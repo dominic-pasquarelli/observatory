@@ -11,27 +11,38 @@ public final class InspectionData {
     public record Destination(String kind, String dimension, int x, int y, int z) {}
     public record ScheduleEntry(int tick, String activity) {}
     public enum ScanMode { NONE, CURRENT, OPEN_GATES }
-    public enum WorldLayer { NONE, HOSTILE_SPAWN, BLOCK_LIGHT, CHUNKS }
+    public enum WorldLayer {
+        NONE, HOSTILE_SPAWN, BLOCK_LIGHT, CHUNKS, SKY_LIGHT, SLIME_CHUNKS;
+
+        public boolean chunkTiles() { return this == CHUNKS || this == SLIME_CHUNKS; }
+    }
     /** An explicit refresh or removal of the viewer's world overlay. */
     public record WorldRequest(WorldLayer layer, int yOffset, int requestId) {}
     public record WorldTile(int x, int y, int z, int value) {}
     public record WorldOverlay(WorldLayer layer, Point origin, int radius, List<WorldTile> tiles,
-            boolean complete, String note, int requestId) {
+            boolean complete, String note, int requestId, long sampledAt) {
         public WorldOverlay { tiles = List.copyOf(tiles); }
         public WorldOverlay(WorldLayer layer, Point origin, int radius, List<WorldTile> tiles,
                 boolean complete, String note) {
-            this(layer, origin, radius, tiles, complete, note, 0);
+            this(layer, origin, radius, tiles, complete, note, 0, 0);
         }
-        public WorldOverlay withRequest(int id) {
-            return new WorldOverlay(layer, origin, radius, tiles, complete, note, id);
+        public WorldOverlay withRequest(int id, long sampledAt) {
+            return new WorldOverlay(layer, origin, radius, tiles, complete, note, id, sampledAt);
         }
+    }
+    public record TradeItem(String item, int count, String detail) {}
+    public record TradeOffer(TradeItem first, TradeItem second, TradeItem result, int uses, int maxUses) {
+        public boolean outOfStock() { return uses >= maxUses; }
+    }
+    public record TradeListing(int level, int experience, boolean generated, boolean truncated, List<TradeOffer> offers) {
+        public TradeListing { offers = List.copyOf(offers); }
     }
     public record MobView(UUID id, int entityId, String name, String profession,
             Point position, String activity, int age, int inventoryFoodUnits,
             boolean sleeping, boolean canBreed, List<Destination> destinations,
             List<Point> path, int pathIndex, List<ScheduleEntry> schedule, List<String> notes,
             String type, String category, String navigation, String intent, Point target,
-            float health, float maxHealth) {
+            float health, float maxHealth, TradeListing trades) {
         public MobView {
             destinations = List.copyOf(destinations);
             path = List.copyOf(path);

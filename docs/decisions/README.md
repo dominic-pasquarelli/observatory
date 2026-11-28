@@ -8,5 +8,6 @@ Decisions record why the implementation should take a particular shape. Their ac
 | [0002](0002-observation-and-time-preview.md) | Accepted | Separate observations, estimates and time preview from world mutation |
 | [0003](0003-resumable-documentation.md) | Accepted | Canonical docs, a short resume point and explicit evidence levels |
 | [0004](0004-targeted-installation.md) | Accepted | Targeted artifact installation with rollback; privacy is independent |
+| [0005](0005-seed-derived-overlays.md) | Accepted | Authorize seed-derived overlays separately from ordinary inspection |
 
 Number new decisions sequentially. Preserve their history when superseded and link to the replacement. Proposed decisions name a revisit trigger in [NEXT](../NEXT.md).

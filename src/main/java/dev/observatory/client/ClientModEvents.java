@@ -31,6 +31,7 @@ public final class ClientModEvents {
     @SubscribeEvent
     public static void setup(FMLClientSetupEvent event) {
         event.enqueueWork(() -> {
+            ClientPreferences.load();
             ObservatoryNetwork.configureClientTransport(() -> Minecraft.getInstance().getConnection() != null
                             && Minecraft.getInstance().getConnection().hasChannel(QueryPayload.TYPE),
                     payload -> PacketDistributor.sendToServer(payload));

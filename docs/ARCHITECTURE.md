@@ -51,6 +51,8 @@ Missing data is never equivalent to an empty inventory, no bed, a blocked route,
 
 Do not assume the stock brain debug packet will arrive from a vanilla server. Its record is useful reference material; Observatory should use a small stable schema rather than raw debug strings or unbounded brain dumps.
 
+Seed-derived slime chunk classifications require separate authorization for non-operators. The server computes the classification and transmits only the result for inspected loaded chunks. It drops buffered results when access is withdrawn. See [server settings](ONBOARDING.md#inspector-controls-and-server-settings).
+
 ## Observation and navigation analysis
 
 Reading current navigation and memory snapshots is the cheap path. Reachability and route probes are explicit, bounded work. Engine calls must first be checked for mutation of navigation caches, POI reservations, or other AI state. Do not attach a probe route to the live villager.
@@ -65,7 +67,7 @@ The `/observatory` command and keybind open the same compact screen in any game 
 
 The target controls include selected/all-nearby scope, selection pinning, radius, opacity, floor/height slice, labels, through-wall display where authorized, and tall boundary curtains. The initial UI implements a subset; [onboarding](ONBOARDING.md) describes its actual controls. Each layer should have a legend and a plain-language explanation of its meaning. Examples of useful explanations are “bed assigned, route not found within scan” and “schedule preview uses current assignments.”
 
-The time slider has an explicit mode: schedule preview first, recorded-day playback later. Changing the server clock or advancing ticks belongs to a separate admin tool. A real simulation would run in a copied world; restoring a time value does not undo AI, inventory, chunk, or world changes.
+The Inspector's time slider previews the villager schedule. The Routes timeline scrubs a bounded client buffer of observations received over the existing live subscription. It stops on dimension or game-time discontinuities and records gaps in coverage. Neither control changes server time or entity state. World simulation would require a dedicated tool and a copied world.
 
 ## Create Aeronautics and future integrations
 

@@ -23,8 +23,10 @@ Develop with a **64-bit JDK 21**. CI should build distributable JARs and record 
 3. Test the cloned full pack on ordinary terrain. Compare diagnostics against observed behavior, including blocked routes, changed beds/workstations, chunk unloads, and multiple nearby villagers. Record performance with overlays off and on.
 4. In Survival, Creative, Adventure and Spectator, open the panel, choose a mob and trigger a World scan with the same authorized player. Try inspect-click in every game mode and check that it leaves the selected mob alone. Repeat on the dedicated server with a non-operator and verify the server setting controls the result. Confirm the schedule preview leaves server time alone.
 5. Under an opaque roof, scan a full-block floor at its standing height on a non-Peaceful difficulty with natural mob spawning enabled. Compare a dark tile, a tile beside a torch and a tile with obstructed headroom. Compare the block-light layer before and after removing the torch. Scan a separate floor with the Y offset and confirm the earlier scan stays anchored when you walk away. Use **Clear** and verify the world layer disappears while mob overlays remain enabled.
-6. Sample chunk activity across a couple of chunk boundaries. Compare the layer and its legend with expected loaded and ticking areas. Check the world layer during a height change, while near an unavailable chunk, and when reconnecting. Try both a standard and a large GUI scale.
-7. Keep Create Aeronautics moving-structure tests separate from ground-based workflows.
+6. Compare skylight under a roof and in the open. Sample chunk activity across a boundary and verify that a slime chunk's classification stays the same at Y 39 and Y 40 while the height warning changes. Check sample age and unknown tiles. On a dedicated server, test a non-operator with general inspection enabled before and after enabling the separate slime setting.
+7. In **Routes**, record a mob as it walks, takes a turn and goes beyond observation range. Stop and scrub the capture. Confirm the path breaks across missing samples, the marker follows captured positions, and switching dimensions stops the recording. Test a standard and a large GUI scale, then relaunch to check that display settings persist.
+8. Select a villager with a remembered bed, a nearby reserved or free bed and a remembered meeting point. Compare the Inspector's separate bed, food and bell facts with the observed world before and after a change. Keep Create Aeronautics moving-structure tests separate from these ground-based workflows.
+9. Select a librarian with an existing trade and compare **Trades** with its merchant screen. Check both inputs, the offer's output enchantment and the remaining stock after making a trade in the test world. Inspect a villager with ungenerated offers and confirm Observatory reports that state.
 
 Only report checks actually run. Where diagnostics estimate reachability or future behavior, validate their labels and limits as well as their rendering.
 
@@ -74,7 +76,7 @@ Keep `Install-Observatory.ps1` and `ObservatoryDistribution.psm1` together in th
 
 ```powershell
 .\scripts\Install-Observatory.ps1 `
-  -JarPath 'C:\Downloads\observatory-bundle\observatory-1.21.1-neoforge-0.1.0-alpha.3.jar' `
+  -JarPath 'C:\Downloads\observatory-bundle\observatory-1.21.1-neoforge-0.1.0-alpha.4.jar' `
   -ProfilePath 'C:\Games\CurseForge\minecraft\Instances\Observatory Test' `
   -WhatIf
 ```
@@ -99,6 +101,8 @@ Remove `-WhatIf` to download and install. Optionally add `-RunId 123456789` to s
 
 The [build workflow](../.github/workflows/build.yml) is configured for `main` pushes, pull requests and manual dispatch, including a real headless GameTest run and a Windows installer-test job. Installable artifacts are retained for 30 days. Downloading Actions artifacts requires GitHub sign-in even though the source repository is public; the updater uses local `gh` authentication. The [release workflow](../.github/workflows/release-draft.yml) is manual: an existing matching version tag is required, and the workflow creates an **unpublished prerelease draft**. It does not publish a release automatically. Workflow files existing is not evidence of a successful hosted run.
 
+The [graphical smoke workflow](../.github/workflows/client-smoke.yml) is configured to launch a disposable integrated Survival world under a virtual display, press **O**, and collect render evidence. See [NEXT](NEXT.md) for run results and remaining playtests.
+
 ## CurseForge app-managed updates
 
 The app can manage updates when Observatory has an approved CurseForge project and at least one published **Release** file. Beta and Alpha files require the corresponding update channel where supported. Observatory's GitHub source and a profile's visibility are independent of its CurseForge mod listing. See [CurseForge project submission](https://support.curseforge.com/support/solutions/articles/9000197241-creating-and-submitting-a-project).
@@ -120,7 +124,7 @@ Read-only mob paths, village diagnostics, and world heatmaps for Minecraft Java.
 
 **Description**
 
-Observatory adds an in-game inspector for designing villages, livestock enclosures, and spawn-proof areas. Watch live mob paths and destinations, inspect villagers' schedules and assigned beds, and compare connected terrain with nearby fence gates closed or open. The World tab maps hostile ground-spawn candidates, block light, and chunk activity at a selected height.
+Observatory adds an in-game inspector for designing villages, livestock enclosures and spawn-proof areas. Watch live mob paths and destinations, record a mob's observed movements, inspect villagers' schedules and bed reservations, and compare connected terrain with nearby fence gates closed or open. Scan hostile ground-spawn candidates, sky and block light, chunk activity and slime chunks at a chosen height.
 
 This early build targets Minecraft Java 1.21.1 and NeoForge 21.1.265. Press O to open Observatory. It works in every game mode for authorized players. For multiplayer, install the matching version on the server and inspecting client. Spawn and terrain scans are bounded estimates of loaded world data.
 

@@ -1,0 +1,52 @@
+name: Graphical client smoke
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'gradle/**'
+      - 'gradlew'
+      - '*.gradle'
+      - 'gradle.properties'
+      - 'scripts/client-smoke.sh'
+      - '.github/workflows/client-smoke.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: observatory-client-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  graphical:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - name: Install virtual display and software OpenGL
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth xdotool libgl1-mesa-dri libglx-mesa0 imagemagick
+      - name: Render Observatory in an integrated Survival world
+        run: xvfb-run -a -s '-screen 0 1280x960x24' bash scripts/client-smoke.sh
+      - name: Upload graphical smoke evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: observatory-client-smoke
+          path: |
+            build/client-smoke/session.*/client.log
+            build/client-smoke/session.*/*.png
+            build/client-smoke/session.*/game/crash-reports
+          if-no-files-found: ignore
+          retention-days: 14

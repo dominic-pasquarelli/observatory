@@ -38,14 +38,14 @@ For the first visual playtest, use these controls.
 1. Close Minecraft and install the matching alpha build on the inspecting client and server. Singleplayer uses its integrated server.
 2. Press **O** or enter **`/observatory`** to open the non-pausing panel in Survival, Creative, Adventure or Spectator. Keybinds can be remapped in Controls.
 3. Choose an animal, villager or other mob from **Nearby**. Use the category filter or search to find it. **I** toggles inspect mode in the world so you can left-click a mob to select it.
-4. Use **Inspector** to see its current route, activity and target, and **Overlays** to control what appears in the world. Pin selections to keep their in-range overlays visible when showing only selected and pinned mobs.
+4. Use **Inspector** to see its current route, activity and target. Select a villager to also see its breeding checks and existing trades. Use **Overlays** to control what appears in the world and pin selections to keep their in-range overlays visible.
 5. For a ground mob, run a terrain scan or compare the hypothetical open-gate layout. See the [enclosure playtest](docs/MOB_TERRAIN.md) to interpret the results and test paths beside excavated ground.
-6. For villagers, inspect remembered beds, workplaces and meeting points. Use the time slider to preview an hourly sample of their schedule while the world clock continues normally.
-7. Open **World** to scan hostile spawn candidates, block light or chunk activity at a chosen height. See the [World overlay controls](docs/ONBOARDING.md#world-overlay-controls).
+6. For villagers, inspect home and meeting-point details, breeding blockers and nearby bed tickets. The **Inspector** time slider previews hourly schedule samples using current assignments. See [Villager tools](docs/VILLAGER_TOOLS.md).
+7. Open **Routes** to record and scrub one mob's observed movements. Open **World** to scan hostile spawn candidates, lighting, chunk activity or slime chunks. See [onboarding](docs/ONBOARDING.md#route-recording-controls).
 
 Inspection availability is governed by server permissions in every game mode. Normal observation leaves AI behavior, POI reservations and the world clock unchanged.
 
-For a first smoke test and server settings, use [onboarding](docs/ONBOARDING.md). See the [Windows updater and CurseForge setup](docs/TESTING_AND_UPDATES.md#update-a-test-profile-on-windows) for installation. Full breeding and housing diagnostics, bell effect regions, golem spawn volumes and recorded-day playback remain future work.
+For a first smoke test and server settings, use [onboarding](docs/ONBOARDING.md). See the [Windows updater and CurseForge setup](docs/TESTING_AND_UPDATES.md#update-a-test-profile-on-windows) for installation.
 
 ## Documents
 

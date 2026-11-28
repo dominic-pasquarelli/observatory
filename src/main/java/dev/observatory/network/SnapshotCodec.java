@@ -67,6 +67,7 @@ public final class SnapshotCodec {
     private static void writeWorld(FriendlyByteBuf b, WorldOverlay world) {
         writeLayer(b, world.layer());
         b.writeVarInt(world.requestId());
+        b.writeLong(world.sampledAt());
         point(b, world.origin());
         b.writeVarInt(world.radius());
         b.writeBoolean(world.complete());
@@ -80,11 +81,13 @@ public final class SnapshotCodec {
         WorldLayer layer = readLayer(b);
         int maximum = switch (layer) {
             case HOSTILE_SPAWN -> 4;
-            case BLOCK_LIGHT -> 16;
+            case BLOCK_LIGHT, SKY_LIGHT -> 16;
             case CHUNKS -> 3;
+            case SLIME_CHUNKS -> 2;
             case NONE -> throw new DecoderException("Missing world overlay layer");
         };
         int requestId = readRequestId(b);
+        long sampledAt = b.readLong();
         Point origin = point(b);
         int radius = b.readVarInt();
         if (radius < 0 || radius > InspectionLimits.MAX_WORLD_RADIUS) {
@@ -94,10 +97,12 @@ public final class SnapshotCodec {
         String note = text(b);
         var tiles = list(b, InspectionLimits.MAX_WORLD_TILES, buf -> {
             int x = buf.readInt(), y = buf.readInt(), z = buf.readInt(), value = buf.readUnsignedByte();
-            if (value > maximum) throw new DecoderException("Invalid world tile value");
+            if (value > maximum || layer.chunkTiles() && ((x | z) & 15) != 0) {
+                throw new DecoderException("Invalid world overlay tile");
+            }
             return new WorldTile(x, y, z, value);
         });
-        return new WorldOverlay(layer, origin, radius, tiles, complete, note, requestId);
+        return new WorldOverlay(layer, origin, radius, tiles, complete, note, requestId, sampledAt);
     }
     static void writeLayer(FriendlyByteBuf b, WorldLayer layer) {
         b.writeByte(switch (layer) {
@@ -105,6 +110,8 @@ public final class SnapshotCodec {
             case HOSTILE_SPAWN -> 1;
             case BLOCK_LIGHT -> 2;
             case CHUNKS -> 3;
+            case SKY_LIGHT -> 4;
+            case SLIME_CHUNKS -> 5;
         });
     }
     static WorldLayer readLayer(FriendlyByteBuf b) {
@@ -113,6 +120,8 @@ public final class SnapshotCodec {
             case 1 -> WorldLayer.HOSTILE_SPAWN;
             case 2 -> WorldLayer.BLOCK_LIGHT;
             case 3 -> WorldLayer.CHUNKS;
+            case 4 -> WorldLayer.SKY_LIGHT;
+            case 5 -> WorldLayer.SLIME_CHUNKS;
             default -> throw new DecoderException("Invalid world overlay layer");
         };
     }
@@ -140,6 +149,8 @@ public final class SnapshotCodec {
         b.writeBoolean(v.target() != null);
         if (v.target() != null) point(b, v.target());
         b.writeFloat(v.health()); b.writeFloat(v.maxHealth());
+        b.writeBoolean(v.trades() != null);
+        if (v.trades() != null) writeTrades(b, v.trades());
     }
     private static MobView mob(FriendlyByteBuf b) {
         UUID id=b.readUUID(); int entity=b.readVarInt(); String name=text(b), profession=text(b); Point position=point(b);
@@ -156,9 +167,51 @@ public final class SnapshotCodec {
         Point target = b.readBoolean() ? point(b) : null;
         float health = b.readFloat(), maximumHealth = b.readFloat();
         if (!Float.isFinite(health) || !Float.isFinite(maximumHealth)) throw new DecoderException("Invalid mob health");
+        TradeListing trades = b.readBoolean() ? readTrades(b) : null;
         return new MobView(id, entity, name, profession, position, activity, age, food,
                 sleeping, breed, destinations, path, index, schedule, notes,
-                type, category, navigation, intent, target, health, maximumHealth);
+                type, category, navigation, intent, target, health, maximumHealth, trades);
+    }
+    private static void writeTrades(FriendlyByteBuf b, TradeListing trades) {
+        b.writeVarInt(trades.level());
+        b.writeVarInt(trades.experience());
+        b.writeBoolean(trades.generated());
+        b.writeBoolean(trades.truncated());
+        list(b, trades.offers(), InspectionLimits.MAX_TRADE_OFFERS, (buf, offer) -> {
+            writeTradeItem(buf, offer.first());
+            buf.writeBoolean(offer.second() != null);
+            if (offer.second() != null) writeTradeItem(buf, offer.second());
+            writeTradeItem(buf, offer.result());
+            buf.writeVarInt(offer.uses());
+            buf.writeVarInt(offer.maxUses());
+        });
+    }
+    private static TradeListing readTrades(FriendlyByteBuf b) {
+        int level = tradeNumber(b), experience = tradeNumber(b);
+        boolean generated = b.readBoolean(), truncated = b.readBoolean();
+        var offers = list(b, generated ? InspectionLimits.MAX_TRADE_OFFERS : 0, buf -> {
+            TradeItem first = readTradeItem(buf);
+            TradeItem second = buf.readBoolean() ? readTradeItem(buf) : null;
+            TradeItem result = readTradeItem(buf);
+            return new TradeOffer(first, second, result, tradeNumber(buf), tradeNumber(buf));
+        });
+        return new TradeListing(level, experience, generated, truncated, offers);
+    }
+    private static void writeTradeItem(FriendlyByteBuf b, TradeItem item) {
+        text(b, item.item());
+        b.writeVarInt(item.count());
+        text(b, item.detail());
+    }
+    private static TradeItem readTradeItem(FriendlyByteBuf b) {
+        String item = text(b);
+        int count = tradeNumber(b);
+        if (item.isBlank() || count == 0) throw new DecoderException("Invalid trade item");
+        return new TradeItem(item, count, text(b));
+    }
+    private static int tradeNumber(FriendlyByteBuf b) {
+        int number = b.readVarInt();
+        if (number < 0) throw new DecoderException("Invalid trade number");
+        return number;
     }
     private static void text(FriendlyByteBuf b,String s){b.writeUtf(InspectionLimits.text(s),InspectionLimits.MAX_TEXT);}
     private static String text(FriendlyByteBuf b){return b.readUtf(InspectionLimits.MAX_TEXT);}

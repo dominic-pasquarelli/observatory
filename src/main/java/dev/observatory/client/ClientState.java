@@ -6,6 +6,7 @@ import dev.observatory.model.InspectionData.ScanMode;
 import dev.observatory.model.InspectionData.WorldLayer;
 import dev.observatory.model.InspectionData.WorldRequest;
 import dev.observatory.model.InspectionLimits;
+import dev.observatory.model.RouteHistory;
 import dev.observatory.network.ObservatoryNetwork;
 import dev.observatory.network.QueryPayload;
 import java.util.LinkedHashSet;
@@ -30,6 +31,9 @@ public final class ClientState {
     public static int radius = 32;
     public static WorldLayer worldLayer = WorldLayer.NONE;
     public static int worldOffset;
+    public static boolean routeTrace = true;
+    public static int routePlaybackIndex = -1;
+    private static final RouteHistory ROUTE_HISTORY = new RouteHistory();
     private static Snapshot snapshot = Snapshot.message("waiting", "Open Observatory to begin inspection.");
     private static UUID selected;
     private static final Set<UUID> pinned = new LinkedHashSet<>();
@@ -47,6 +51,7 @@ public final class ClientState {
     private ClientState() {}
 
     public static Snapshot snapshot() { return snapshot; }
+    public static RouteHistory routeHistory() { return ROUTE_HISTORY; }
     public static UUID selected() { return selected; }
     public static Set<UUID> pinned() { return Set.copyOf(pinned); }
     public static boolean visible(UUID id) { return showAll || id.equals(selected) || pinned.contains(id); }
@@ -71,8 +76,16 @@ public final class ClientState {
         return receivedNanos == 0 ? -1 : Math.max(0, (System.nanoTime() - receivedNanos) / 1_000_000);
     }
     public static void accept(Snapshot incoming) {
+        boolean authorized = "ok".equals(incoming.status());
+        if (authorized && (!enabled || !dimension.equals(incoming.dimension()))) return;
+        if (authorized) {
+            ROUTE_HISTORY.accept(incoming);
+        } else {
+            worldRequestedNanos = 0;
+            if ("denied".equals(incoming.status())) clearRouteRecording();
+            else stopRouteRecording();
+        }
         var world = incoming.world();
-        if (!"ok".equals(incoming.status())) worldRequestedNanos = 0;
         if (world != null && enabled && world.layer() == worldLayer
                 && world.requestId() == worldRequestId && dimension.equals(incoming.dimension())) {
             worldRequestedNanos = 0;
@@ -100,8 +113,21 @@ public final class ClientState {
             inspect = false;
             pendingScan = ScanMode.NONE;
             clearWorld();
+            stopRouteRecording();
         }
         request();
+    }
+    public static void startRouteRecording() {
+        if (!enabled || !isFresh() || !dimension.equals(snapshot.dimension())) return;
+        MobView mob = selectedView();
+        if (mob == null) return;
+        ROUTE_HISTORY.start(snapshot.dimension(), snapshot.gameTick(), mob);
+        routePlaybackIndex = -1;
+    }
+    public static void stopRouteRecording() { ROUTE_HISTORY.stop(); }
+    public static void clearRouteRecording() {
+        ROUTE_HISTORY.clear();
+        routePlaybackIndex = -1;
     }
     public static void request() {
         queryPending = true;
@@ -136,6 +162,7 @@ public final class ClientState {
             snapshot = Snapshot.message("unavailable", "Install the matching Observatory build on this server.");
             receivedNanos = 0;
             worldRequestedNanos = 0;
+            clearRouteRecording();
         }
         queryPending = false;
         pendingScan = ScanMode.NONE;
@@ -180,6 +207,7 @@ public final class ClientState {
             receivedNanos = 0;
             pendingScan = ScanMode.NONE;
             clearWorld();
+            stopRouteRecording();
             if (enabled) request();
         }
         ticks++;
@@ -201,5 +229,6 @@ public final class ClientState {
         scanMode = "current";
         clearWorld();
         worldOffset = 0;
+        clearRouteRecording();
     }
 }

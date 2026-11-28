@@ -1,6 +1,7 @@
 package dev.observatory.server;
 
 import dev.observatory.model.InspectionLimits;
+import dev.observatory.model.InspectionData.WorldLayer;
 
 /** Engine-independent authorization and subscription bounds. Spectator mode grants no privilege. */
 public final class SubscriptionPolicy {
@@ -12,6 +13,10 @@ public final class SubscriptionPolicy {
     public static boolean mayInspect(boolean operator, boolean singleplayerOwner,
             boolean allowNonOperators) {
         return operator || singleplayerOwner || allowNonOperators;
+    }
+
+    static boolean mayInspectWorld(WorldLayer layer, boolean privileged, boolean shareSlimeChunks) {
+        return layer != WorldLayer.SLIME_CHUNKS || privileged || shareSlimeChunks;
     }
 
     public static int boundedRadius(int requested, int configuredMaximum) {

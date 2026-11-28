@@ -1,9 +1,11 @@
 package dev.observatory.server;
 
 import dev.observatory.ObservatoryConfig;
+import dev.observatory.model.InspectionData.Point;
 import dev.observatory.model.InspectionData.ScanMode;
 import dev.observatory.model.InspectionData.Snapshot;
 import dev.observatory.model.InspectionData.WorldLayer;
+import dev.observatory.model.InspectionData.WorldOverlay;
 import dev.observatory.model.InspectionData.WorldRequest;
 import dev.observatory.model.InspectionLimits;
 import dev.observatory.network.SnapshotPayload;
@@ -18,6 +20,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -96,10 +99,17 @@ public final class SubscriptionService {
             subscription.radius = currentLimit;
             subscription.scan = null;
         }
-        if (subscription.world != null && (clock - subscription.worldStarted >= WORLD_SAMPLE_LIFETIME
-                || subscription.worldRadius > ObservatoryConfig.maxRadius.get())) subscription.world = null;
+        if (subscription.world != null) {
+            var world = subscription.world;
+            if (clock - world.started >= WORLD_SAMPLE_LIFETIME || world.radius > ObservatoryConfig.maxRadius.get()) {
+                subscription.world = null;
+            } else if (world.request.layer() == WorldLayer.SLIME_CHUNKS && !mayInspectWorld(player, world.request.layer())) {
+                // Drop the buffered result before a new snapshot if access was revoked mid-scan.
+                world.scan = null;
+            }
+        }
         boolean scanRunning = subscription.scan != null && !subscription.scan.complete();
-        boolean worldRunning = subscription.world != null && !subscription.world.complete();
+        boolean worldRunning = subscription.world != null && subscription.world.running();
         if (!subscription.rates.snapshotDue(clock) && !scanRunning && !worldRunning
                 && !subscription.rates.queryReady(clock)) return SubscriptionWorkQueue.Result.IDLE;
         try {
@@ -138,8 +148,7 @@ public final class SubscriptionService {
                 send(player, MobInspector.snapshot(player, subscription.radius,
                         ObservatoryConfig.maxMobs.get(), subscription.selected,
                         subscription.scan == null ? null : subscription.scan.snapshot())
-                        .withWorld(subscription.world == null ? null
-                                : subscription.world.snapshot().withRequest(subscription.worldRequestId)));
+                        .withWorld(subscription.world == null ? null : subscription.world.snapshot()));
                 subscription.rates.snapshotSent(clock, ObservatoryConfig.refreshTicks.get());
             }
             return SubscriptionWorkQueue.Result.WORKED;
@@ -161,15 +170,15 @@ public final class SubscriptionService {
         BlockPos feet = player.blockPosition();
         int y = Math.clamp(feet.getY() + request.yOffset(), level.getMinBuildHeight(), level.getMaxBuildHeight() - 1);
         BlockPos origin = new BlockPos(feet.getX(), y, feet.getZ());
-        subscription.worldRadius = Math.min(subscription.radius, InspectionLimits.MAX_WORLD_RADIUS);
-        subscription.world = new WorldAreaScan(level, origin, subscription.worldRadius, request.layer());
-        subscription.worldStarted = clock;
-        subscription.worldRequestId = request.requestId();
+        int radius = Math.min(subscription.radius, InspectionLimits.MAX_WORLD_RADIUS);
+        WorldAreaScan scan = mayInspectWorld(player, request.layer())
+                ? new WorldAreaScan(level, origin, radius, request.layer()) : null;
+        subscription.world = new WorldInspection(request, origin, radius, level.getGameTime(), scan);
     }
 
     private static void advanceWorld(Subscription subscription, ServerPlayer player, long deadline) {
-        if (subscription.world != null && !subscription.world.complete()) {
-            subscription.world.advance(player.serverLevel(), deadline, 96);
+        if (subscription.world != null && subscription.world.running()) {
+            subscription.world.scan.advance(player.serverLevel(), deadline, 96);
         }
     }
 
@@ -204,10 +213,18 @@ public final class SubscriptionService {
     }
 
     private static boolean allowed(ServerPlayer player) {
+        return privileged(player) || ObservatoryConfig.allowNonOperators.get();
+    }
+
+    private static boolean privileged(ServerPlayer player) {
         MinecraftServer server = player.getServer();
         return SubscriptionPolicy.mayInspect(player.hasPermissions(2),
-                server != null && server.isSingleplayerOwner(player.getGameProfile()),
-                ObservatoryConfig.allowNonOperators.get());
+                server != null && server.isSingleplayerOwner(player.getGameProfile()), false);
+    }
+
+    private static boolean mayInspectWorld(ServerPlayer player, WorldLayer layer) {
+        return SubscriptionPolicy.mayInspectWorld(layer, privileged(player),
+                ObservatoryConfig.allowSlimeChunksForNonOperators.get());
     }
 
     private static void send(ServerPlayer player, Snapshot snapshot) {
@@ -230,11 +247,34 @@ public final class SubscriptionService {
         private final InspectionRateState rates;
         private boolean initialized;
         private GeometryScan scan;
-        private WorldAreaScan world;
-        private long worldStarted;
-        private int worldRequestId;
-        private int worldRadius;
+        private WorldInspection world;
 
         private Subscription(InspectionRateState rates) { this.rates = rates; }
+    }
+
+    private static final class WorldInspection {
+        private final WorldRequest request;
+        private final BlockPos origin;
+        private final int radius;
+        private final long started = clock;
+        private final long sampledAt;
+        private WorldAreaScan scan;
+
+        private WorldInspection(WorldRequest request, BlockPos origin, int radius, long sampledAt, WorldAreaScan scan) {
+            this.request = request;
+            this.origin = origin;
+            this.radius = radius;
+            this.sampledAt = sampledAt;
+            this.scan = scan;
+        }
+
+        private boolean running() { return scan != null && !scan.complete(); }
+
+        private WorldOverlay snapshot() {
+            if (scan != null) return scan.snapshot().withRequest(request.requestId(), sampledAt);
+            var point = new Point(origin.getX(), origin.getY(), origin.getZ());
+            return new WorldOverlay(request.layer(), point, radius, List.of(), true,
+                    "Slime chunk classification is restricted by server settings.", request.requestId(), sampledAt);
+        }
     }
 }

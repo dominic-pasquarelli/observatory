@@ -22,7 +22,12 @@ class SnapshotCodecTest {
                 List.of(new Point(2.5,65,-3.5),new Point(3.5,65,-3.5)), 1,
                 List.of(new ScheduleEntry(0,"minecraft:idle"),new ScheduleEntry(13000,"minecraft:rest")),
                 List.of("Food reflects inventory only"), "minecraft:villager", "villager", "ground",
-                "Walk target", new Point(-2, 65, -9.5), 16, 20);
+                "Walk target", new Point(-2, 65, -9.5), 16, 20,
+                new TradeListing(2, 15, true, false, List.of(
+                        new TradeOffer(new TradeItem("minecraft:emerald", 12, ""), new TradeItem("minecraft:book", 1, ""),
+                                new TradeItem("minecraft:enchanted_book", 1, "Mending"), 12, 12),
+                        new TradeOffer(new TradeItem("minecraft:paper", 24, ""), null,
+                                new TradeItem("minecraft:emerald", 1, ""), 0, 16))));
     }
     private Snapshot snapshot() {
         return new Snapshot(123456, 6000, "minecraft:overworld", "ok", "Live observation",
@@ -32,7 +37,7 @@ class SnapshotCodecTest {
                         true, "Scan edge reached", "open_gates", true, true, 1, 1, 1),
                 new WorldOverlay(WorldLayer.HOSTILE_SPAWN, new Point(2, 65, -3), 24,
                         List.of(new WorldTile(2, 65, -3, 3), new WorldTile(3, 65, -3, 4)), true,
-                        "Standard hostile ground spawn candidates", 27));
+                        "Standard hostile ground spawn candidates", 27, 123400));
     }
     @Test void preservesIdentityNegativeCoordinatesAgeAndUnknownFrontier() {
         var buf = new FriendlyByteBuf(Unpooled.buffer());
@@ -70,8 +75,25 @@ class SnapshotCodecTest {
         var buf = new FriendlyByteBuf(Unpooled.buffer());
         try {
             var world = new WorldOverlay(WorldLayer.BLOCK_LIGHT, new Point(0, 64, 0), 12,
-                    List.of(new WorldTile(0, 64, 0, 17)), true, "", 1);
+                    List.of(new WorldTile(0, 64, 0, 17)), true, "", 1, 0);
             SnapshotCodec.write(buf, snapshot().withWorld(world));
+            assertThrows(DecoderException.class, () -> SnapshotCodec.read(buf));
+        } finally {buf.release();}
+    }
+    @Test void preservesNewWorldLayersAndRejectsMisalignedChunkTiles() {
+        var buf = new FriendlyByteBuf(Unpooled.buffer());
+        try {
+            for (WorldLayer layer : List.of(WorldLayer.SKY_LIGHT, WorldLayer.SLIME_CHUNKS)) {
+                var world = new WorldOverlay(layer, new Point(-5, 39, 11), 24,
+                        List.of(new WorldTile(-16, 39, 0, layer.chunkTiles() ? 2 : 15)),
+                        true, "", 4, 123400);
+                SnapshotCodec.write(buf, snapshot().withWorld(world));
+                assertEquals(world, SnapshotCodec.read(buf).world());
+                assertEquals(0, buf.readableBytes());
+            }
+            var misaligned = new WorldOverlay(WorldLayer.SLIME_CHUNKS, new Point(0, 39, 0), 24,
+                    List.of(new WorldTile(-1, 39, 0, 2)), true, "", 1, 0);
+            SnapshotCodec.write(buf, snapshot().withWorld(misaligned));
             assertThrows(DecoderException.class, () -> SnapshotCodec.read(buf));
         } finally {buf.release();}
     }
@@ -89,13 +111,20 @@ class SnapshotCodecTest {
                 Collections.nCopies(InspectionLimits.MAX_PATH_NODES,new Point(1,2,3)),0,
                 Collections.nCopies(InspectionLimits.MAX_SCHEDULE,new ScheduleEntry(0,"minecraft:idle")),
                 Collections.nCopies(InspectionLimits.MAX_NOTES,"n".repeat(256)),
-                "minecraft:sheep", "livestock", "ground", "Wandering", new Point(-1, 64, 3), 8, 8);
-        var large=new Snapshot(0,0,"minecraft:overworld","ok","",Collections.nCopies(InspectionLimits.MAX_MOBS,max),
+                "minecraft:sheep", "livestock", "ground", "Wandering", new Point(-1, 64, 3), 8, 8, null);
+        var item = new TradeItem("m:" + "a".repeat(254), 64, "d".repeat(256));
+        var listing = new TradeListing(5, 999, true, true,
+                Collections.nCopies(InspectionLimits.MAX_TRADE_OFFERS, new TradeOffer(item, item, item, 12, 12)));
+        var mobs = new ArrayList<>(Collections.nCopies(InspectionLimits.MAX_MOBS, max));
+        mobs.set(0, new MobView(id, 43, max.name(), max.profession(), max.position(), max.activity(), 0, 0,
+                false, true, max.destinations(), max.path(), max.pathIndex(), max.schedule(), max.notes(),
+                "minecraft:villager", "villager", "ground", max.intent(), max.target(), 20, 20, listing));
+        var large=new Snapshot(0,0,"minecraft:overworld","ok","",mobs,
                 Collections.nCopies(InspectionLimits.MAX_POIS,new PoiView("minecraft:home",1,2,3,0)),
                 new AreaScan(id,new Point(0,64,0),24,Collections.nCopies(InspectionLimits.MAX_TILES,new Tile(1,64,2,0)),true,"truncated", "current", true, false, InspectionLimits.MAX_TILES, 0, 0),
                 new WorldOverlay(WorldLayer.BLOCK_LIGHT, new Point(0, 64, 0), 24,
                         Collections.nCopies(InspectionLimits.MAX_WORLD_TILES, new WorldTile(0, 64, 0, 15)),
-                        true, "", 1));
+                        true, "", 1, 0));
         var buf = new FriendlyByteBuf(Unpooled.buffer());
         try {
             SnapshotCodec.write(buf,large);

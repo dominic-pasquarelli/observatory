@@ -21,7 +21,7 @@ Use a 64-bit JDK 21 and the project's included Gradle wrapper. Get the source fr
 
 On Windows, use `.\gradlew.bat` instead. These are the configured development tasks; [NEXT](NEXT.md) records which have actually passed. `runServer` requires accepting Minecraft's EULA in its generated run directory before startup. Never turn a normal internet-facing server into an offline-mode test server to work around development authentication; use an isolated development instance.
 
-Find the current `observatory-1.21.1-neoforge-*.jar` under `build/libs`. Follow [bundle packaging and installation](TESTING_AND_UPDATES.md#builds-and-installable-bundles). Install matching alpha.3 builds on the inspecting client and server for protocol 3.
+Find the current `observatory-1.21.1-neoforge-*.jar` under `build/libs`. Follow [bundle packaging and installation](TESTING_AND_UPDATES.md#builds-and-installable-bundles). Install matching alpha.4 builds on the inspecting client and server for protocol 4.
 
 ## Playthrough testing
 
@@ -44,6 +44,7 @@ The server's `[inspection]` configuration currently declares:
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `allowNonOperators` | `false` | Grants inspection to connected players when enabled. With the default, inspection requires operator level 2 or the integrated-server owner. |
+| `allowSlimeChunksForNonOperators` | `false` | Shares seed-derived slime chunk classifications with players who already have inspection access through `allowNonOperators`. Operators and the integrated-server owner can use the layer by default. |
 | `maxRadius` | `48` | Server cap on the requested observation radius; configurable 8–64 |
 | `maxVillagers` | `32` | Maximum observed mobs per snapshot, configurable 1–48. The key keeps its alpha.1 name so existing settings carry forward. |
 | `refreshTicks` | `20` | Minimum snapshot interval; configurable 10–200 ticks |
@@ -51,6 +52,16 @@ The server's `[inspection]` configuration currently declares:
 The client may request a larger radius than the server allows. The same permission check applies in Survival, Creative, Adventure and Spectator. The inspector reports missing server support, permission denial, stale samples and out-of-range selections.
 
 Observations become stale after 15 seconds without a usable update. Turning off the overlays clears the live display. See [NEXT](NEXT.md) for the visual smoke test status.
+
+Overlay toggles, trace visibility, opacity and observation radius save automatically on panel close to the client profile's `config/observatory-client.properties`. A new profile starts with the defaults. Selections, scans, routes and inspect mode are session state.
+
+For a selected villager, **Inspector → Trades** jumps to its level, experience and existing offers. The list shows base costs, output, enchantments when present and remaining stock. See [trade details](VILLAGER_TOOLS.md#trades) for how the prices relate to the merchant screen.
+
+## Route recording controls
+
+Select a mob, open **Routes** and press **Record**. **Stop** keeps the current recording available for review. **Replace** starts a new recording of the current selection and **Clear** discards the existing recording. Use the **Trace** toggle to reveal or hide the white trail and sample marker in the world.
+
+Drag the timeline or use the arrow keys to step through observed positions and activities. The right end follows the latest sample. Lines break when the mob goes out of observation, the sample interval exceeds the continuity limit or the mob jumps a long distance. A recording covers one mob for up to 6,000 ticks, about five minutes at the normal tick rate, and stays in memory for the client session. The **Inspector** schedule slider previews a villager's planned activities independently of the **Routes** timeline.
 
 ## World overlay controls
 
@@ -60,9 +71,11 @@ Open **World**, choose a layer, set the **Y** offset with the slider or the **�
 | --- | --- |
 | **Hostile spawn** | Identifies candidates for a standard ground hostile mob at the sampled feet position, alongside terrain, light, disabled or unsupported rules, and unknown states. The check uses the vanilla zombie placement as a baseline. Natural spawns also depend on factors such as species, biome, player distance, caps and any modded spawn rules. |
 | **Block light** | Shows the block-emitted light level from 0 to 15. Use it to locate gaps in torch or lantern coverage. The hostile spawn layer accounts for other applicable conditions. |
+| **Skylight** | Shows stored sky light from 0 to 15 before time and weather darkening. Compare light under a roof with light in an exposed area. Loaded cells in dimensions without skylight report zero. |
 | **Chunk status** | Shows the server's available chunks and their loaded, block-ticking or entity-ticking status. The selected Y determines where the overlay is drawn. Chunk activity applies to the whole chunk column. |
+| **Slime chunks** | Classifies loaded Overworld chunks by the vanilla seed rule. The underground slime chunk route applies to spawn positions below Y 40. Actual spawning also depends on clearance, spawn checks, gamerules and mods. Swamp surface spawning follows a separate rule. The server shares classifications under the permission setting above. |
 
-The scan samples available terrain without loading or generating chunks. A boundary or an unknown tile marks the limits of the sample.
+The panel reports the sample's age, center, height and coverage counts. Age starts when the server begins the scan. The scan samples available terrain without loading or generating chunks. A boundary or an unknown tile marks the limits of the sample.
 
 ## Returning after a break
 

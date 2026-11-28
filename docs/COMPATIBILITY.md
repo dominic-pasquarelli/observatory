@@ -31,7 +31,7 @@ This boundary does not make the mod immune to other mods. Changed entity brains,
 
 The client provides selection, the command-opened GUI and world overlays. The logical server collects authoritative state and answers bounded diagnostic requests. The integrated server in singleplayer uses the same request/response protocol as a dedicated server.
 
-Full diagnostics require matching Observatory versions on the inspecting client and server. Server permissions govern inspection in Survival, Creative, Adventure and Spectator. See [server settings](ONBOARDING.md#inspector-controls-and-server-settings) for the defaults. A dedicated server must start without loading client rendering classes.
+Full diagnostics require matching Observatory versions on the inspecting client and server. Alpha.4 uses protocol 4. Server permissions govern inspection in Survival, Creative, Adventure and Spectator. See [server settings](ONBOARDING.md#inspector-controls-and-server-settings) for the defaults. A dedicated server must start without loading client rendering classes.
 
 The intended connection behavior is capability negotiation: the GUI identifies which features the current server actually supplies. Unknown, unavailable, or stale data must be displayed as such. Do not present a client estimate as a server observation.
 

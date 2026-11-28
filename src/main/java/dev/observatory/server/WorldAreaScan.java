@@ -15,6 +15,7 @@ import net.minecraft.world.entity.SpawnPlacements;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.CollisionGetter;
 import net.minecraft.world.level.GameRules;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.NaturalSpawner;
 import net.minecraft.world.level.block.Blocks;
@@ -22,6 +23,7 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.border.WorldBorder;
 import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.levelgen.WorldgenRandom;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.shapes.VoxelShape;
@@ -47,29 +49,35 @@ final class WorldAreaScan {
     static final int CHUNK_LOADED = 1;
     static final int CHUNK_BLOCK_TICKING = 2;
     static final int CHUNK_ENTITY_TICKING = 3;
+    static final int SLIME_UNAVAILABLE = 0;
+    static final int SLIME_ORDINARY = 1;
+    static final int SLIME_CHUNK = 2;
 
     private final BlockPos origin;
     private final int radius;
     private final WorldLayer layer;
+    private final int coordinateShift;
     private final int startX;
     private final int startZ;
     private final int columns;
     private final int sampleCount;
+    private final String layerNote;
     private final String spawnRestriction;
     private final List<WorldTile> tiles = new ArrayList<>();
-    private boolean unsupportedTerrain;
+    private boolean unsupportedCells;
 
     WorldAreaScan(ServerLevel level, BlockPos origin, int radius, WorldLayer layer) {
         this.origin = origin.immutable();
         this.radius = Math.clamp(radius, 0, InspectionLimits.MAX_WORLD_RADIUS);
         this.layer = layer;
-        int coordinateShift = layer == WorldLayer.CHUNKS ? 4 : 0;
+        coordinateShift = layer.chunkTiles() ? 4 : 0;
         startX = (origin.getX() - this.radius) >> coordinateShift;
         startZ = (origin.getZ() - this.radius) >> coordinateShift;
         columns = ((origin.getX() + this.radius) >> coordinateShift) - startX + 1;
         int rows = ((origin.getZ() + this.radius) >> coordinateShift) - startZ + 1;
         sampleCount = layer == WorldLayer.NONE ? 0 : columns * rows;
         spawnRestriction = layer == WorldLayer.HOSTILE_SPAWN ? spawnRestriction(level) : "";
+        layerNote = describeLayer(level).stripTrailing();
     }
 
     boolean complete() { return tiles.size() == sampleCount; }
@@ -80,38 +88,56 @@ final class WorldAreaScan {
             int index = tiles.size();
             int x = startX + index % columns;
             int z = startZ + index / columns;
-            if (layer == WorldLayer.CHUNKS) {
-                BlockPos pos = new BlockPos(x << 4, origin.getY(), z << 4);
-                tiles.add(new WorldTile(pos.getX(), pos.getY(), pos.getZ(), chunkStatus(terrain, pos)));
-                continue;
-            }
-            BlockPos pos = new BlockPos(x, origin.getY(), z);
-            LevelChunk chunk = terrain.chunk(x >> 4, z >> 4);
+            BlockPos pos = new BlockPos(x << coordinateShift, origin.getY(), z << coordinateShift);
             int value;
             try {
-                value = layer == WorldLayer.BLOCK_LIGHT
-                        ? blockLight(level, chunk, pos) : hostileSpawn(terrain, chunk, pos);
+                value = sampleTile(terrain, pos);
             } catch (RuntimeException exception) {
                 // A custom block can require a live Level in its placement or collision hook.
-                if (!unsupportedTerrain) LOGGER.debug("Unable to sample world overlay at {}", pos, exception);
-                unsupportedTerrain = true;
-                value = layer == WorldLayer.BLOCK_LIGHT ? LIGHT_UNKNOWN : SPAWN_UNKNOWN;
+                if (!unsupportedCells) LOGGER.debug("Unable to sample world overlay at {}", pos, exception);
+                unsupportedCells = true;
+                value = switch (layer) {
+                    case BLOCK_LIGHT, SKY_LIGHT -> LIGHT_UNKNOWN;
+                    case HOSTILE_SPAWN -> SPAWN_UNKNOWN;
+                    case CHUNKS -> CHUNK_UNAVAILABLE;
+                    case SLIME_CHUNKS -> SLIME_UNAVAILABLE;
+                    case NONE -> throw exception;
+                };
             }
-            tiles.add(new WorldTile(x, pos.getY(), z, value));
+            tiles.add(new WorldTile(pos.getX(), pos.getY(), pos.getZ(), value));
         }
     }
 
     WorldOverlay snapshot() {
-        String note = switch (layer) {
+        String note = unsupportedCells ? layerNote + " Some cells could not be sampled safely." : layerNote;
+        return new WorldOverlay(layer, new Point(origin.getX(), origin.getY(), origin.getZ()),
+                radius, tiles, complete(), InspectionLimits.text(note));
+    }
+
+    private String describeLayer(ServerLevel level) {
+        return switch (layer) {
             case HOSTILE_SPAWN -> "Zombie-sized ground and current lighting estimate. Biome, species, cap, "
                     + "player distance, random rolls, and mod spawn rules vary. " + spawnRestriction;
             case BLOCK_LIGHT -> "Block light at this Y level. Unavailable cells have no reliable loaded light data.";
+            case SKY_LIGHT -> level.dimensionType().hasSkyLight()
+                    ? "Stored sky light at this Y level before time and weather darkening."
+                    : "This dimension has no sky light. Loaded cells report zero.";
             case CHUNKS -> "Current server chunk status. Each tile covers one 16 × 16 chunk.";
+            case SLIME_CHUNKS -> describeSlimeChunks(level);
             case NONE -> "";
         };
-        if (unsupportedTerrain) note = note.stripTrailing() + " Some cells could not be sampled safely.";
-        return new WorldOverlay(layer, new Point(origin.getX(), origin.getY(), origin.getZ()),
-                radius, tiles, complete(), InspectionLimits.text(note.stripTrailing()));
+    }
+
+    private int sampleTile(LoadedTerrain terrain, BlockPos pos) {
+        LevelChunk chunk = terrain.chunk(pos.getX() >> 4, pos.getZ() >> 4);
+        return switch (layer) {
+            case HOSTILE_SPAWN -> hostileSpawn(terrain, chunk, pos);
+            case BLOCK_LIGHT -> light(terrain.level, chunk, pos, LightLayer.BLOCK);
+            case SKY_LIGHT -> light(terrain.level, chunk, pos, LightLayer.SKY);
+            case CHUNKS -> chunk == null ? CHUNK_UNAVAILABLE : chunkStatus(terrain.level, pos);
+            case SLIME_CHUNKS -> chunk == null ? SLIME_UNAVAILABLE : slimeChunk(terrain.level, chunk.getPos());
+            case NONE -> throw new IllegalStateException("No layer to sample");
+        };
     }
 
     private static String spawnRestriction(ServerLevel level) {
@@ -125,16 +151,32 @@ final class WorldAreaScan {
         return "";
     }
 
-    private static int chunkStatus(LoadedTerrain terrain, BlockPos pos) {
-        if (terrain.chunk(pos.getX() >> 4, pos.getZ() >> 4) == null) return CHUNK_UNAVAILABLE;
-        if (terrain.level.isPositionEntityTicking(pos)) return CHUNK_ENTITY_TICKING;
-        if (terrain.level.getChunkSource().isPositionTicking(ChunkPos.asLong(pos))) return CHUNK_BLOCK_TICKING;
+    private static int chunkStatus(ServerLevel level, BlockPos pos) {
+        if (level.isPositionEntityTicking(pos)) return CHUNK_ENTITY_TICKING;
+        if (level.getChunkSource().isPositionTicking(ChunkPos.asLong(pos))) return CHUNK_BLOCK_TICKING;
         return CHUNK_LOADED;
     }
 
-    private static int blockLight(ServerLevel level, @Nullable LevelChunk chunk, BlockPos pos) {
+    private static int light(ServerLevel level, @Nullable LevelChunk chunk, BlockPos pos, LightLayer layer) {
         if (chunk == null || !chunk.isLightCorrect() || level.isOutsideBuildHeight(pos)) return LIGHT_UNKNOWN;
-        return level.getBrightness(LightLayer.BLOCK, pos);
+        return level.getBrightness(layer, pos);
+    }
+
+    private static int slimeChunk(ServerLevel level, ChunkPos pos) {
+        if (!Level.OVERWORLD.equals(level.dimension())) return SLIME_UNAVAILABLE;
+        return WorldgenRandom.seedSlimeChunk(pos.x, pos.z, level.getSeed(), 987234911L).nextInt(10) == 0
+                ? SLIME_CHUNK : SLIME_ORDINARY;
+    }
+
+    private static String describeSlimeChunks(ServerLevel level) {
+        if (!Level.OVERWORLD.equals(level.dimension())) return "Slime chunk estimates are available in the Overworld.";
+        String description = "Vanilla underground slime chunk rule applies below Y 40. "
+                + "Terrain, mob caps and mod rules can affect spawning. Swamp spawning uses separate rules.";
+        if (level.getDifficulty() == Difficulty.PEACEFUL) return description + " Peaceful disables hostile spawning.";
+        if (!level.getGameRules().getBoolean(GameRules.RULE_DOMOBSPAWNING)) {
+            return description + " Natural spawning is disabled by doMobSpawning.";
+        }
+        return description;
     }
 
     private int hostileSpawn(LoadedTerrain terrain, @Nullable LevelChunk chunk, BlockPos pos) {
@@ -155,7 +197,7 @@ final class WorldAreaScan {
         if (blocked) return SPAWN_BLOCKED;
 
         ServerLevel level = terrain.level;
-        int blockLight = blockLight(level, chunk, pos);
+        int blockLight = light(level, chunk, pos, LightLayer.BLOCK);
         if (blockLight == LIGHT_UNKNOWN) return SPAWN_UNKNOWN;
         var dimension = level.dimensionType();
         // Vanilla's sky-light roll always has a possible passing result. The

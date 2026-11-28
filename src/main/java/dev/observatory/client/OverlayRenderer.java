@@ -5,13 +5,14 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import dev.observatory.model.InspectionData.AreaScan;
 import dev.observatory.model.InspectionData.Destination;
+import dev.observatory.model.InspectionData.MobView;
 import dev.observatory.model.InspectionData.Point;
 import dev.observatory.model.InspectionData.Snapshot;
 import dev.observatory.model.InspectionData.Tile;
-import dev.observatory.model.InspectionData.MobView;
 import dev.observatory.model.InspectionData.WorldLayer;
 import dev.observatory.model.InspectionData.WorldOverlay;
 import dev.observatory.model.InspectionData.WorldTile;
+import dev.observatory.model.RouteHistory;
 import java.util.List;
 import java.util.UUID;
 import net.minecraft.client.Minecraft;
@@ -26,6 +27,9 @@ import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 
 /** Renders only server-supplied observations; no world queries or navigation probes. */
 public final class OverlayRenderer {
+    static final int ROUTE_COLOR = 0xF2F6FF;
+    private static final float[] RECORDED_COLOR = {0.95F, 0.96F, 1.0F};
+    private static final double ROUTE_HEIGHT = 0.24;
     private static final float[] SELECTED_COLOR = {1F, 0.85F, 0.25F};
     private static final float[] REACHABLE_COLOR = {0.15F, 0.95F, 0.6F};
     private static final float[] GATE_ACCESS_COLOR = {0.1F, 0.85F, 1F};
@@ -41,19 +45,24 @@ public final class OverlayRenderer {
     private static final int UNKNOWN_WORLD = 0xF4B14C;
     private static final int BLOCK_LIGHT_DARK = 0x6244AF;
     private static final int BLOCK_LIGHT_BRIGHT = 0xFFE47B;
+    private static final int SKY_LIGHT_DARK = 0x335386;
+    private static final int SKY_LIGHT_BRIGHT = 0xADEAFB;
     private static ByteBufferBuilder allocation;
     private static MultiBufferSource.BufferSource buffers;
 
     private OverlayRenderer() {}
 
     public static void render(RenderLevelStageEvent event) {
-        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_PARTICLES
-                || !ClientState.enabled || !ClientState.isFresh()) return;
+        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_PARTICLES || !ClientState.enabled) return;
 
         Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.level == null) return;
+        String dimension = minecraft.level.dimension().location().toString();
         Snapshot snapshot = ClientState.snapshot();
-        if (minecraft.level == null || snapshot == null
-                || !minecraft.level.dimension().location().toString().equals(snapshot.dimension())) return;
+        boolean live = ClientState.isFresh() && dimension.equals(snapshot.dimension());
+        RouteHistory route = ClientState.routeHistory();
+        boolean recorded = ClientState.routeTrace && dimension.equals(route.dimension()) && !route.samples().isEmpty();
+        if (!live && !recorded) return;
 
         // Keep a private buffer: ending our batch must not flush another mod's geometry.
         if (allocation == null) {
@@ -69,11 +78,13 @@ public final class OverlayRenderer {
         pose.pushPose();
         try {
             WorldOverlay world = snapshot.world();
-            if (world != null && world.layer() != WorldLayer.NONE && world.layer() == ClientState.worldLayer
+            if (live && world != null && world.layer() != WorldLayer.NONE && world.layer() == ClientState.worldLayer
                     && !ClientState.worldScanPending()) {
                 drawWorld(pose, camera, world, alpha);
             }
             VertexConsumer lines = buffers.getBuffer(RenderType.lines());
+            if (recorded) drawRecordedRoute(pose, lines, camera, route.samples(), alpha);
+            if (!live) return;
             for (MobView mob : snapshot.mobs()) {
                 if (!ClientState.visible(mob.id())) continue;
                 boolean selected = mob.id().equals(ClientState.selected());
@@ -172,6 +183,30 @@ public final class OverlayRenderer {
         }
     }
 
+    private static void drawRecordedRoute(PoseStack pose, VertexConsumer lines, Vec3 camera,
+            List<RouteHistory.Sample> samples, float alpha) {
+        int last = samples.size() - 1;
+        int playback = ClientState.routePlaybackIndex < 0 ? last : Math.min(ClientState.routePlaybackIndex, last);
+        Point previous = null;
+        for (int i = 0; i <= last; i++) {
+            RouteHistory.Sample sample = samples.get(i);
+            Point position = sample.position();
+            float segmentAlpha = alpha * (i <= playback ? 1F : 0.28F);
+            if (previous != null && sample.connectedToPrevious()) {
+                line(pose, lines, camera, previous.x(), previous.y() + ROUTE_HEIGHT, previous.z(),
+                        position.x(), position.y() + ROUTE_HEIGHT, position.z(), RECORDED_COLOR, segmentAlpha);
+            } else if (i != playback) {
+                box(pose, lines, camera, sampleMarker(position, 0.16), RECORDED_COLOR, segmentAlpha * 0.8F);
+            }
+            previous = position;
+        }
+        box(pose, lines, camera, sampleMarker(samples.get(playback).position(), 0.34), RECORDED_COLOR, alpha);
+    }
+
+    private static AABB sampleMarker(Point point, double size) {
+        return AABB.ofSize(new Vec3(point.x(), point.y() + ROUTE_HEIGHT, point.z()), size, size, size);
+    }
+
     private static void drawTerrain(PoseStack pose, VertexConsumer lines, Vec3 camera,
             AreaScan scan, float alpha) {
         for (Tile tile : scan.tiles()) {
@@ -195,7 +230,7 @@ public final class OverlayRenderer {
         if (world.tiles().isEmpty()) return;
         RenderType renderType = RenderType.debugQuads();
         VertexConsumer quads = buffers.getBuffer(renderType);
-        boolean chunks = world.layer() == WorldLayer.CHUNKS;
+        boolean chunks = world.layer().chunkTiles();
         double size = chunks ? 16.0 : 1.0;
         double padding = chunks ? 0.15 : 0.033;
         try {
@@ -229,10 +264,17 @@ public final class OverlayRenderer {
             };
             case BLOCK_LIGHT -> value < 0 || value > 15 ? 0xB9C2CF
                     : FastColor.ARGB32.lerp(value / 15F, BLOCK_LIGHT_DARK, BLOCK_LIGHT_BRIGHT);
+            case SKY_LIGHT -> value < 0 || value > 15 ? 0xB9C2CF
+                    : FastColor.ARGB32.lerp(value / 15F, SKY_LIGHT_DARK, SKY_LIGHT_BRIGHT);
             case CHUNKS -> switch (value) {
                 case 1 -> 0x67A2FA;
                 case 2 -> 0x5EDBE6;
                 case 3 -> 0x64DE8D;
+                default -> UNKNOWN_WORLD;
+            };
+            case SLIME_CHUNKS -> switch (value) {
+                case 1 -> 0x8597A9;
+                case 2 -> 0x9DF266;
                 default -> UNKNOWN_WORLD;
             };
             case NONE -> UNKNOWN_WORLD;

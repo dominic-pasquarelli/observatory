@@ -6,9 +6,14 @@ import dev.observatory.model.InspectionData.MobView;
 import dev.observatory.model.InspectionData.Point;
 import dev.observatory.model.InspectionData.ScheduleEntry;
 import dev.observatory.model.InspectionData.Snapshot;
+import dev.observatory.model.InspectionData.TradeItem;
+import dev.observatory.model.InspectionData.TradeListing;
+import dev.observatory.model.InspectionData.TradeOffer;
 import dev.observatory.model.InspectionData.WorldLayer;
 import dev.observatory.model.InspectionData.WorldOverlay;
+import dev.observatory.model.InspectionData.WorldTile;
 import dev.observatory.model.InspectionLimits;
+import dev.observatory.model.RouteHistory;
 import dev.observatory.network.ObservatoryNetwork;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -34,8 +39,12 @@ import net.minecraft.client.gui.narration.NarratableEntry;
 import net.minecraft.client.gui.narration.NarratedElementType;
 import net.minecraft.client.gui.narration.NarrationElementOutput;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.FormattedCharSequence;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import org.lwjgl.glfw.GLFW;
@@ -61,11 +70,16 @@ public final class ObservatoryScreen extends Screen {
     private MobList nearby;
     private DetailPane details;
     private DetailPane worldDetails;
+    private DetailPane routeDetails;
     private OverlayList overlays;
     private PreviewSlider preview;
-    private Button inspectButton, pinButton, terrainButton, gatesButton;
+    private RouteSlider routeSlider;
+    private Button inspectButton, pinButton, terrainButton, gatesButton, tradeButton;
     private Button worldScanButton, worldClearButton;
+    private Button routeStartButton, routeStopButton, routeClearButton;
     private boolean displayedWorldPending, displayedWorldFresh;
+    private RouteHistory.Status displayedRouteStatus;
+    private boolean displayedRouteFresh;
     private final List<ToggleBinding> toggles = new ArrayList<>();
 
     public ObservatoryScreen() {
@@ -87,10 +101,12 @@ public final class ObservatoryScreen extends Screen {
         nearby = null;
         details = null;
         worldDetails = null;
+        routeDetails = null;
         overlays = null;
         preview = null;
         pinButton = null;
         inspectButton = null;
+        tradeButton = null;
         displayed = null;
         worldScanButton = null;
         worldClearButton = null;
@@ -110,6 +126,7 @@ public final class ObservatoryScreen extends Screen {
             case INSPECTOR -> initInspector();
             case OVERLAYS -> initOverlays();
             case WORLD -> initWorld();
+            case ROUTES -> initRoutes();
         }
         addRenderableWidget(Button.builder(Component.translatable("gui.done"), button -> onClose())
                 .bounds(innerRight() - 72, footer, 72, BUTTON_HEIGHT).build());
@@ -137,6 +154,8 @@ public final class ObservatoryScreen extends Screen {
     private void initInspector() {
         int detailTop = contentTop + 24;
         details = addRenderableWidget(new DetailPane(detailTop, "Mob details"));
+        tradeButton = addRenderableWidget(button("Trades", innerRight() - 64, contentTop, 64, details::scrollToAnchor));
+        tradeButton.setTooltip(Tooltip.create(Component.literal("Jump to the villager's stored trade offers.")));
         preview = addRenderableWidget(new PreviewSlider(innerLeft(), footer - 46, innerWidth()));
         int half = (innerWidth() - GAP) / 2;
         terrainButton = addRenderableWidget(button("Scan terrain", innerLeft(), footer - 23, half,
@@ -183,11 +202,12 @@ public final class ObservatoryScreen extends Screen {
         int controlWidth = innerWidth() - 3 * GAP - 2 * stepWidth;
         int layerWidth = controlWidth / 2;
         var layer = addRenderableWidget(CycleButton.builder(ObservatoryScreen::worldLayerLabel)
-                .withValues(WorldLayer.HOSTILE_SPAWN, WorldLayer.BLOCK_LIGHT, WorldLayer.CHUNKS)
+                .withValues(WorldLayer.HOSTILE_SPAWN, WorldLayer.BLOCK_LIGHT, WorldLayer.SKY_LIGHT,
+                        WorldLayer.CHUNKS, WorldLayer.SLIME_CHUNKS)
                 .withInitialValue(worldDraft).displayOnlyValue()
                 .create(innerLeft(), contentTop, layerWidth, BUTTON_HEIGHT, Component.literal("Heatmap layer"),
                         (button, value) -> { worldDraft = value; updateWorldDetails(); }));
-        layer.setTooltip(Tooltip.create(Component.literal("Choose a layer, then scan the area around you.")));
+        layer.setTooltip(Tooltip.create(Component.literal("Choose a layer, then scan. Shift-click cycles backward.")));
         int stepX = innerLeft() + layerWidth + GAP;
         WorldHeightSlider height = new WorldHeightSlider(stepX + stepWidth + GAP,
                 contentTop, controlWidth - layerWidth);
@@ -207,6 +227,106 @@ public final class ObservatoryScreen extends Screen {
         worldClearButton = addRenderableWidget(button("Clear", innerLeft() + actionWidth + GAP, footer,
                 actionWidth, this::clearWorldScan));
         worldClearButton.setTooltip(Tooltip.create(Component.literal("Hide the world heatmap.")));
+    }
+
+    private void initRoutes() {
+        int traceWidth = 72;
+        routeSlider = addRenderableWidget(new RouteSlider(innerLeft(), contentTop, innerWidth() - traceWidth - GAP));
+        var trace = toggle("Trace", () -> ClientState.routeTrace, value -> ClientState.routeTrace = value, traceWidth);
+        trace.setPosition(innerRight() - traceWidth, contentTop);
+        trace.setTooltip(Tooltip.create(Component.literal("Show the recorded route and sample marker in the world.")));
+        addRenderableWidget(trace);
+
+        int detailTop = contentTop + 24;
+        routeDetails = addRenderableWidget(new DetailPane(detailTop, "Route recording details"));
+        routeDetails.setHeight(Math.max(1, footer - detailTop - GAP));
+
+        int actionWidth = (innerWidth() - 3 * GAP - 72) / 3;
+        routeStartButton = addRenderableWidget(button("Record", innerLeft(), footer, actionWidth, () -> {
+            ClientState.startRouteRecording();
+            routeDetails.scrollToTop();
+            updateRoutes();
+        }));
+        routeStopButton = addRenderableWidget(button("Stop", innerLeft() + actionWidth + GAP,
+                footer, actionWidth, () -> {
+                    ClientState.stopRouteRecording();
+                    updateRoutes();
+                }));
+        routeClearButton = addRenderableWidget(button("Clear", innerLeft() + 2 * (actionWidth + GAP),
+                footer, actionWidth, () -> {
+                    ClientState.clearRouteRecording();
+                    updateRoutes();
+                }));
+        routeStartButton.setTooltip(Tooltip.create(Component.literal("Capture positions from the selected mob.")));
+        routeStopButton.setTooltip(Tooltip.create(Component.literal("Finish recording and keep the captured route.")));
+        routeClearButton.setTooltip(Tooltip.create(Component.literal("Discard the current recording.")));
+    }
+
+    private void updateRoutes() {
+        RouteHistory route = ClientState.routeHistory();
+        MobView selected = ClientState.selectedView();
+        displayedRouteStatus = route.status();
+        displayedRouteFresh = ClientState.isFresh();
+        boolean recording = displayedRouteStatus == RouteHistory.Status.RECORDING;
+        boolean empty = displayedRouteStatus == RouteHistory.Status.EMPTY;
+        routeStartButton.active = !recording && selected != null && displayedRouteFresh && ObservatoryNetwork.canQuery();
+        routeStartButton.setMessage(Component.literal(empty || recording ? "Record" : "Replace"));
+        routeStartButton.setTooltip(Tooltip.create(Component.literal(empty ? "Capture positions from the selected mob."
+                : "Start a recording for the selected mob and replace this capture.")));
+        routeStopButton.active = recording;
+        routeClearButton.active = !empty;
+        routeSlider.sync(route);
+
+        List<Component> lines = new ArrayList<>();
+        if (empty) {
+            lines.add(Component.literal(selected == null ? "Select a mob from Nearby or with Inspect click."
+                    : "Selected mob  " + selected.name()));
+            lines.add(Component.literal("Record up to five minutes of observed movement for one mob.").withColor(MUTED));
+        } else {
+            heading(lines, "Recording for " + route.name());
+            String status = switch (displayedRouteStatus) {
+                case RECORDING -> "Recording";
+                case STOPPED -> "Stopped";
+                case LIMIT_REACHED -> "Capture limit reached";
+                case EMPTY -> "No recording";
+            };
+            List<RouteHistory.Sample> samples = route.samples();
+            lines.add(Component.literal(status + " · " + duration(route.elapsedTicks()) + " · "
+                    + samples.size() + (samples.size() == 1 ? " sample" : " samples") + " · " + route.gaps()
+                    + (route.gaps() == 1 ? " gap" : " gaps")));
+            if (recording && (!displayedRouteFresh || ClientState.snapshot().mobs().stream()
+                    .noneMatch(mob -> mob.id().equals(route.target())))) {
+                lines.add(Component.literal("Waiting for a new observation of this mob.").withColor(WARNING));
+            }
+            if (!samples.isEmpty()) {
+                int index = routeSampleIndex(samples.size());
+                RouteHistory.Sample sample = samples.get(index);
+                lines.add(Component.empty());
+                String title = ClientState.routePlaybackIndex < 0 ? "Latest sample" : "Sample " + (index + 1);
+                heading(lines, title + " · " + duration(sample.tick()));
+                lines.add(Component.literal("Position  " + coords(sample.position())));
+                if (!sample.activity().isBlank()) {
+                    lines.add(Component.literal("Activity  " + titleCase(sample.activity())));
+                }
+                if (index > 0 && !sample.connectedToPrevious()) {
+                    lines.add(Component.literal("Gap before this position").withColor(WARNING));
+                }
+            }
+        }
+        if (!empty) {
+            lines.add(Component.empty());
+            lines.add(Component.literal("White trace joins sampled positions. Breaks mark gaps in observation.")
+                    .withColor(OverlayRenderer.ROUTE_COLOR));
+        }
+        if (!displayedRouteFresh && !ClientState.snapshot().message().isBlank()) {
+            lines.add(Component.literal(ClientState.snapshot().message()).withColor(MUTED));
+        }
+        routeDetails.setLines(lines);
+    }
+
+    private static int routeSampleIndex(int count) {
+        int last = count - 1;
+        return ClientState.routePlaybackIndex < 0 ? last : Math.min(last, ClientState.routePlaybackIndex);
     }
 
     private void scanWorld() {
@@ -245,7 +365,17 @@ public final class ObservatoryScreen extends Screen {
             Point origin = world.origin();
             lines.add(Component.literal("Sample Y " + (int) Math.floor(origin.y()) + " · " + world.radius()
                     + "-block radius · Center X " + (int) Math.floor(origin.x()) + ", Z " + (int) Math.floor(origin.z())));
-            if (!world.complete()) lines.add(Component.literal("Scanning…").withColor(WARNING));
+            if (world.tiles().isEmpty() && world.complete() && !world.note().isBlank()) {
+                lines.add(Component.literal(world.note()).withColor(WARNING));
+                worldDetails.setLines(lines);
+                return;
+            }
+            String unit = world.layer().chunkTiles() ? " chunks" : " cells";
+            long elapsed = Math.max(0, displayed.gameTick() - world.sampledAt());
+            String age = elapsed < 20 ? "just now" : duration(elapsed) + " ago";
+            String summary = world.tiles().size() + unit + " sampled";
+            lines.add(Component.literal(world.complete() ? summary + " · " + age
+                    : "Scanning… " + summary).withColor(world.complete() ? MUTED : WARNING));
             if (changes) lines.add(Component.literal("Scan again to apply the selected layer or Y offset.").withColor(MUTED));
         } else if (ClientState.worldLayer != WorldLayer.NONE) {
             lines.add(Component.literal("Sample unavailable. Scan again from your current position.").withColor(WARNING));
@@ -256,35 +386,47 @@ public final class ObservatoryScreen extends Screen {
 
         WorldLayer legend = world != null || (displayedWorldPending && ClientState.worldLayer != WorldLayer.NONE)
                 ? ClientState.worldLayer : worldDraft;
+        int[] counts = world != null && displayedWorldFresh ? tileCounts(world) : null;
         heading(lines, worldLayerLabel(legend).getString());
         switch (legend) {
             case HOSTILE_SPAWN -> {
-                worldLegend(lines, legend, 3, "Candidate");
-                worldLegend(lines, legend, 2, "Too bright");
-                worldLegend(lines, legend, 1, "Blocked terrain");
-                worldLegend(lines, legend, 4, "Spawn rules suppressed or unavailable");
-                worldLegend(lines, legend, 0, "Unknown");
+                worldLegend(lines, legend, 3, "Candidate", counts);
+                worldLegend(lines, legend, 2, "Too bright", counts);
+                worldLegend(lines, legend, 1, "Blocked terrain", counts);
+                worldLegend(lines, legend, 4, "Spawn rules suppressed or unavailable", counts);
+                worldLegend(lines, legend, 0, "Unknown", counts);
                 if (world == null) {
                     lines.add(Component.literal("Checks placement and light for a standard ground hostile.")
                             .withColor(MUTED));
                 }
             }
-            case BLOCK_LIGHT -> {
-                worldLegend(lines, legend, 0, "0 · Dark");
-                worldLegend(lines, legend, 8, "8 · Medium");
-                worldLegend(lines, legend, 15, "15 · Bright");
-                worldLegend(lines, legend, 16, "Unknown");
+            case BLOCK_LIGHT, SKY_LIGHT -> {
+                if (counts != null) lines.add(Component.literal(lightSummary(counts)));
+                worldLegend(lines, legend, 0, "0 · Dark", null);
+                worldLegend(lines, legend, 8, "8 · Medium", null);
+                worldLegend(lines, legend, 15, "15 · Bright", null);
+                worldLegend(lines, legend, 16, "Unknown", counts);
                 if (world == null) {
-                    lines.add(Component.literal("Shows light from blocks at the sampled height.").withColor(MUTED));
+                    lines.add(Component.literal(legend == WorldLayer.BLOCK_LIGHT
+                            ? "Shows light from blocks at the sampled height."
+                            : "Shows light from the sky at the sampled height.").withColor(MUTED));
                 }
             }
             case CHUNKS -> {
-                worldLegend(lines, legend, 3, "Entity ticking");
-                worldLegend(lines, legend, 2, "Block ticking");
-                worldLegend(lines, legend, 1, "Loaded");
-                worldLegend(lines, legend, 0, "Unavailable");
+                worldLegend(lines, legend, 3, "Entity ticking", counts);
+                worldLegend(lines, legend, 2, "Block ticking", counts);
+                worldLegend(lines, legend, 1, "Loaded", counts);
+                worldLegend(lines, legend, 0, "Unavailable", counts);
                 if (world == null) {
                     lines.add(Component.literal("Y offset sets the height of the chunk map.").withColor(MUTED));
+                }
+            }
+            case SLIME_CHUNKS -> {
+                worldLegend(lines, legend, 2, "Slime chunk", counts);
+                worldLegend(lines, legend, 1, "Ordinary chunk", counts);
+                worldLegend(lines, legend, 0, "Unavailable", counts);
+                if (world != null && world.origin().y() >= 40) {
+                    lines.add(Component.literal("Spawn positions in slime chunks must be below Y 40.").withColor(WARNING));
                 }
             }
             case NONE -> { }
@@ -295,16 +437,36 @@ public final class ObservatoryScreen extends Screen {
         worldDetails.setLines(lines);
     }
 
-    private void worldLegend(List<Component> lines, WorldLayer layer, int value, String label) {
+    private static int[] tileCounts(WorldOverlay world) {
+        int[] counts = new int[17];
+        for (WorldTile tile : world.tiles()) counts[tile.value()]++;
+        return counts;
+    }
+
+    private static String lightSummary(int[] counts) {
+        int low = 0;
+        while (low < 16 && counts[low] == 0) low++;
+        if (low == 16) return "No light readings available";
+        int high = 15;
+        while (counts[high] == 0) high--;
+        return (low == high ? "Light level " + low : "Light range " + low + "–" + high)
+                + " · " + counts[0] + " dark cells";
+    }
+
+    private void worldLegend(List<Component> lines, WorldLayer layer, int value, String label, int[] counts) {
+        Component text = Component.literal(label).withColor(WHITE);
         lines.add(Component.literal("■ ").withColor(OverlayRenderer.worldColor(layer, value))
-                .append(Component.literal(label).withColor(WHITE)));
+                .append(text).append(counts == null ? Component.empty()
+                        : Component.literal(" · " + counts[value]).withColor(MUTED)));
     }
 
     private static Component worldLayerLabel(WorldLayer layer) {
         return Component.literal(switch (layer) {
             case HOSTILE_SPAWN -> "Hostile spawn";
             case BLOCK_LIGHT -> "Block light";
+            case SKY_LIGHT -> "Skylight";
             case CHUNKS -> "Chunk status";
+            case SLIME_CHUNKS -> "Slime chunks";
             case NONE -> "Off";
         });
     }
@@ -345,11 +507,16 @@ public final class ObservatoryScreen extends Screen {
 
     private void refresh() {
         Snapshot snapshot = ClientState.snapshot();
-        if (snapshot != displayed) {
+        boolean newSnapshot = snapshot != displayed;
+        if (newSnapshot) {
             displayed = snapshot;
             if (nearby != null) updateNearby(false);
             if (details != null) updateDetails();
             if (worldDetails != null) updateWorldDetails();
+        }
+        if (routeDetails != null && (newSnapshot || displayedRouteStatus != ClientState.routeHistory().status()
+                || displayedRouteFresh != ClientState.isFresh())) {
+            updateRoutes();
         }
         if (inspectButton != null) inspectButton.active = nearby.getSelected() != null && ClientState.isFresh();
         if (details != null) {
@@ -396,6 +563,7 @@ public final class ObservatoryScreen extends Screen {
         preview.visible = mob != null && !mob.schedule().isEmpty();
         details.setHeight(Math.max(17, (preview.visible ? footer - 50 : footer - 27) - details.getY()));
         List<Component> lines = new ArrayList<>();
+        int tradeHeading = -1;
         if (mob == null) {
             lines.add(Component.literal(ClientState.selected() == null
                     ? "Choose a mob from Nearby or use Inspect click in the world."
@@ -411,8 +579,14 @@ public final class ObservatoryScreen extends Screen {
                 lines.add(Component.empty());
                 for (String note : mob.notes()) lines.add(Component.literal(note).withColor(MUTED));
             }
+            if (mob.trades() != null) {
+                lines.add(Component.empty());
+                tradeHeading = lines.size();
+                describeTrades(mob.trades(), lines);
+            }
         }
-        details.setLines(lines);
+        tradeButton.visible = tradeHeading >= 0;
+        details.setLines(lines, tradeHeading);
     }
 
     private void describeMovement(MobView mob, List<Component> lines) {
@@ -464,9 +638,9 @@ public final class ObservatoryScreen extends Screen {
         lines.add(Component.empty());
         heading(lines, "Villager");
         lines.add(Component.literal("Activity  " + titleCase(mob.activity())));
-        lines.add(Component.literal("Food  " + mob.inventoryFoodUnits()
+        lines.add(Component.literal("Carried food points  " + mob.inventoryFoodUnits()
                 + " · " + (mob.sleeping() ? "Sleeping" : "Awake")));
-        lines.add(Component.literal("Breeding readiness  " + (mob.canBreed() ? "Ready" : "Waiting")));
+        lines.add(Component.literal("Individual breeding check  " + (mob.canBreed() ? "Passed" : "Waiting")));
         if (!mob.destinations().isEmpty()) {
             lines.add(Component.empty());
             heading(lines, "Remembered destinations");
@@ -494,6 +668,39 @@ public final class ObservatoryScreen extends Screen {
             }
             lines.add(Component.literal("Hourly schedule sample. Live events can interrupt it.").withColor(MUTED));
         }
+    }
+
+    private void describeTrades(TradeListing trades, List<Component> lines) {
+        heading(lines, "Trades");
+        lines.add(Component.literal("Level " + trades.level() + " · " + trades.experience() + " experience"));
+        if (trades.offers().isEmpty()) {
+            lines.add(Component.literal(trades.generated() ? "This villager has no stored offers."
+                    : "The game hasn't generated offers for this villager yet.").withColor(MUTED));
+            return;
+        }
+        lines.add(Component.literal("Base prices. Demand and player discounts can change the trading screen price.")
+                .withColor(MUTED));
+        for (TradeOffer offer : trades.offers()) {
+            lines.add(Component.empty());
+            MutableComponent row = Component.literal("• ").append(tradeItem(offer.first()));
+            if (offer.second() != null) row.append(Component.literal(" + ").withColor(MUTED)).append(tradeItem(offer.second()));
+            row.append(Component.literal(" → ").withColor(MUTED)).append(tradeItem(offer.result()).withColor(0xA7F3BA));
+            lines.add(row);
+            String stock = offer.outOfStock() ? "Out of stock" : (offer.maxUses() - offer.uses()) + " remaining";
+            lines.add(Component.literal(stock + " · " + offer.uses() + "/" + offer.maxUses() + " used")
+                    .withColor(offer.outOfStock() ? WARNING : MUTED));
+        }
+        if (trades.truncated()) lines.add(Component.literal("Additional offers were omitted from this sample.").withColor(WARNING));
+    }
+
+    private static MutableComponent tradeItem(TradeItem item) {
+        ResourceLocation id = ResourceLocation.tryParse(item.item());
+        Component name = id == null ? Component.literal(item.item())
+                : BuiltInRegistries.ITEM.getOptional(id).map(Item::getDescription)
+                        .orElseGet(() -> Component.literal(item.item()));
+        MutableComponent label = Component.literal(item.count() + " × ").append(name);
+        if (!item.detail().isBlank()) label.append(Component.literal(" (" + item.detail() + ")").withColor(MUTED));
+        return label;
     }
 
     private String scheduled(List<ScheduleEntry> entries) {
@@ -548,9 +755,10 @@ public final class ObservatoryScreen extends Screen {
         if (mob == null) return;
         Category kind = Category.fromId(mob.category());
         graphics.renderItem(kind.icon(), innerLeft(), contentTop + 2);
-        graphics.drawString(font, fit(mob.name(), innerWidth() - 23), innerLeft() + 22, contentTop, WHITE);
+        int available = innerWidth() - 23 - (tradeButton.visible ? tradeButton.getWidth() + GAP : 0);
+        graphics.drawString(font, fit(mob.name(), available), innerLeft() + 22, contentTop, WHITE);
         String subtitle = typeName(mob) + (mob.profession().isBlank() ? "" : " · " + titleCase(mob.profession()));
-        graphics.drawString(font, fit(subtitle, innerWidth() - 23), innerLeft() + 22, contentTop + 11, MUTED);
+        graphics.drawString(font, fit(subtitle, available), innerLeft() + 22, contentTop + 11, MUTED);
         if (ClientState.scanPending()) {
             String queued = "open_gates".equals(ClientState.scanMode()) ? "Sending comparison…" : "Sending scan…";
             graphics.drawString(font, fit(queued, innerWidth() - 164), innerLeft() + 94, footer + 6, WARNING);
@@ -576,6 +784,12 @@ public final class ObservatoryScreen extends Screen {
 
     @Override
     public boolean isPauseScreen() { return false; }
+
+    @Override
+    public void removed() {
+        ClientPreferences.save();
+        super.removed();
+    }
 
     private int innerLeft() { return left + 8; }
     private int innerRight() { return left + panelWidth - 8; }
@@ -608,7 +822,12 @@ public final class ObservatoryScreen extends Screen {
         return age < 1000 ? "just now" : age / 1000 + "s ago";
     }
 
-    private enum Tab { NEARBY, INSPECTOR, OVERLAYS, WORLD }
+    private static String duration(long ticks) {
+        long seconds = ticks / 20;
+        return seconds < 60 ? seconds + "s" : seconds / 60 + "m " + seconds % 60 + "s";
+    }
+
+    private enum Tab { NEARBY, INSPECTOR, OVERLAYS, WORLD, ROUTES }
 
     private enum Category {
         ALL("all", "All mobs"), VILLAGER("villager", "Villagers"), LIVESTOCK("livestock", "Livestock"),
@@ -738,11 +957,19 @@ public final class ObservatoryScreen extends Screen {
     private final class DetailPane extends AbstractScrollWidget {
         private List<FormattedCharSequence> lines = List.of();
         private Component narration = Component.empty();
+        private int anchor;
         DetailPane(int y, String narration) { super(innerLeft(), y, innerWidth() - 8, 30, Component.literal(narration)); }
         void scrollToTop() { setScrollAmount(0); }
+        void scrollToAnchor() { setScrollAmount(anchor); }
         void setLines(List<Component> content) {
+            setLines(content, -1);
+        }
+        void setLines(List<Component> content, int anchorLine) {
             List<FormattedCharSequence> formatted = new ArrayList<>();
-            for (Component line : content) {
+            anchor = 0;
+            for (int index = 0; index < content.size(); index++) {
+                if (index == anchorLine) anchor = formatted.size() * 12;
+                Component line = content.get(index);
                 if (line.getString().isEmpty()) formatted.add(FormattedCharSequence.EMPTY);
                 else formatted.addAll(font.split(line, getWidth() - totalInnerPadding()));
             }
@@ -803,6 +1030,52 @@ public final class ObservatoryScreen extends Screen {
         @Override protected void applyValue() {
             previewTick = (int) Math.round(value * 23999);
             updateDetails();
+        }
+    }
+
+    private final class RouteSlider extends AbstractSliderButton {
+        RouteSlider(int x, int y, int width) {
+            super(x, y, width, BUTTON_HEIGHT, Component.literal("Recording timeline"), 1);
+            setTooltip(Tooltip.create(Component.literal("Drag to review a sampled position. The right edge follows the latest sample.")));
+        }
+
+        void sync(RouteHistory route) {
+            int count = route.samples().size();
+            active = count > 1;
+            int index = routeSampleIndex(count);
+            value = active ? (double) index / (count - 1) : 1;
+            if (count == 0) {
+                setMessage(Component.literal("Recording timeline"));
+            } else {
+                String label = ClientState.routePlaybackIndex < 0 ? "Latest" : "Sample " + (index + 1);
+                setMessage(Component.literal(label + " · " + duration(route.samples().get(index).tick())));
+            }
+        }
+
+        @Override public boolean keyPressed(int key, int scanCode, int modifiers) {
+            int count = ClientState.routeHistory().samples().size();
+            int current = routeSampleIndex(count);
+            boolean handled = super.keyPressed(key, scanCode, modifiers);
+            if (handled && active && (key == GLFW.GLFW_KEY_LEFT || key == GLFW.GLFW_KEY_RIGHT)) {
+                int step = key == GLFW.GLFW_KEY_LEFT ? -1 : 1;
+                selectSample(Math.clamp(current + step, 0, count - 1), count);
+                sync(ClientState.routeHistory());
+            }
+            return handled;
+        }
+
+        @Override protected void updateMessage() { sync(ClientState.routeHistory()); }
+
+        @Override protected void applyValue() {
+            int count = ClientState.routeHistory().samples().size();
+            if (count > 1) selectSample((int) Math.round(value * (count - 1)), count);
+        }
+
+        private void selectSample(int index, int count) {
+            int playback = index == count - 1 ? -1 : index;
+            if (ClientState.routePlaybackIndex == playback) return;
+            ClientState.routePlaybackIndex = playback;
+            updateRoutes();
         }
     }
 

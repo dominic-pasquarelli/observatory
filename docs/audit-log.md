@@ -8,6 +8,14 @@ updated: 2026-11-28
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
 
+## 2026-11-28 — Alpha.4 routes, villager diagnostics and World layers
+
+The Java 21 run of `./gradlew check build runGameTestServer` passed on Minecraft 1.21.1 and NeoForge 21.1.265. All 34 JUnit tests passed. Coverage includes recording gaps, time and dimension boundaries, client preference parsing and replacement, new world layer and trade payload bounds, and slime chunk permissions. All 12 required Minecraft GameTests passed. New fixtures compare skylight with a covered and uncovered floor, observe seed-derived slime classifications without loading distant terrain, and read selected villager housing, breeding, bell and trade state without taking tickets or changing offers.
+
+All 20 distribution tests passed with Python and PowerShell. The standalone JAR contains its access transformer declarations and excludes the development fixture classes and bundled JARs. Local checks validated links and workflow syntax.
+
+The graphical smoke workflow is configured to launch a disposable integrated Survival world and exercise the panel and hostile-spawn heatmap under Xvfb. Hosted results require a workflow run. The separate dedicated-client connection, remaining in-game controls, actual Windows profile, CurseForge publishing and Create/Aeronautics pack still need their respective checks.
+
 ## 2026-11-28 — Alpha.3 world overlays and distribution
 
 The Java 21 build passed `./gradlew check build runGameTestServer` on Minecraft 1.21.1 and NeoForge 21.1.265. All 24 JUnit tests passed, including world snapshot bounds, same-request round trips, and world scan request coalescing. All nine required server GameTests passed. New fixtures cover dark and lit floor cells, blocked headroom, missing support, gamerule suppression, scan budgets, chunk alignment, and preserving unloaded chunks.

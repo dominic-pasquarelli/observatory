@@ -9,10 +9,12 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameRules;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.SlabBlock;
 import net.minecraft.world.level.block.state.properties.SlabType;
+import net.minecraft.world.level.levelgen.WorldgenRandom;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
@@ -51,6 +53,13 @@ public final class WorldAreaGameTests {
             helper.assertTrue(valueAt(light, dark) == 0 && level.getBrightness(LightLayer.SKY, dark) == 0,
                     "Enclosed room should report zero block and sky light");
             helper.assertTrue(valueAt(light, lit) == 14, "Block light should report the adjacent sea lantern's level");
+            var sky = finish(helper, new WorldAreaScan(level, dark, 4, WorldLayer.SKY_LIGHT));
+            helper.assertTrue(valueAt(sky, dark) == 0 && valueAt(sky, lit) == 0,
+                    "The roof blocks sky light even where the lantern emits block light");
+            BlockPos aboveRoof = dark.above(3);
+            var exposed = finish(helper, new WorldAreaScan(level, aboveRoof, 0, WorldLayer.SKY_LIGHT));
+            helper.assertTrue(valueAt(exposed, aboveRoof) == 15,
+                    "Open sky should report full stored sky light");
 
             var rule = level.getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING);
             boolean initialRule = rule.get();
@@ -116,14 +125,60 @@ public final class WorldAreaGameTests {
                 "Scan radius should clamp and prior snapshots should stay immutable");
         helper.assertTrue(light.tiles().stream().allMatch(tile -> tile.value() == WorldAreaScan.LIGHT_UNKNOWN),
                 "Unloaded block light should report unknown");
+        var sky = finish(helper, new WorldAreaScan(level, missing, 0, WorldLayer.SKY_LIGHT));
+        helper.assertTrue(valueAt(sky, missing) == WorldAreaScan.LIGHT_UNKNOWN,
+                "Unloaded sky light should report unknown");
         var spawn = finish(helper, new WorldAreaScan(level, missing, 0, WorldLayer.HOSTILE_SPAWN));
         helper.assertTrue(valueAt(spawn, missing) == WorldAreaScan.SPAWN_UNKNOWN,
                 "Unloaded spawn geometry should report unknown");
         var remote = finish(helper, new WorldAreaScan(level, missing, 0, WorldLayer.CHUNKS));
         helper.assertTrue(valueAt(remote, missing) == WorldAreaScan.CHUNK_UNAVAILABLE,
                 "Unloaded chunks should report unavailable");
+        var remoteSlime = finish(helper, new WorldAreaScan(level, missing, 0, WorldLayer.SLIME_CHUNKS));
+        var remoteCorner = new BlockPos(missingChunk.getMinBlockX(), missing.getY(), missingChunk.getMinBlockZ());
+        helper.assertTrue(valueAt(remoteSlime, remoteCorner) == WorldAreaScan.SLIME_UNAVAILABLE,
+                "Slime chunk scans should leave unavailable chunks unclassified");
         helper.assertTrue(level.getChunkSource().getChunkNow(missingChunk.x, missingChunk.z) == null,
                 "World scans should leave a previously unloaded chunk untouched");
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty")
+    public static void slimeChunkScanMatchesTheVanillaSeedRuleAtEitherHeight(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos center = helper.absolutePos(new BlockPos(7, 3, 7));
+        var belowLimit = finish(helper, new WorldAreaScan(level, center.atY(39), 24, WorldLayer.SLIME_CHUNKS));
+        var atLimit = finish(helper, new WorldAreaScan(level, center.atY(40), 24, WorldLayer.SLIME_CHUNKS));
+        helper.assertTrue(belowLimit.tiles().size() == atLimit.tiles().size(),
+                "Chunk classifications should cover the same area at both heights");
+        int classified = 0;
+        for (var tile : belowLimit.tiles()) {
+            var position = new BlockPos(tile.x(), tile.y(), tile.z());
+            var chunk = new ChunkPos(position);
+            helper.assertTrue(tile.x() == chunk.getMinBlockX() && tile.z() == chunk.getMinBlockZ(),
+                    "Slime boundaries must align to actual chunk corners");
+            helper.assertTrue(valueAt(atLimit, position.atY(40)) == tile.value(),
+                    "Y 40 limits underground spawning without changing slime chunk membership");
+            if (level.getChunkSource().getChunkNow(chunk.x, chunk.z) == null) {
+                helper.assertTrue(tile.value() == WorldAreaScan.SLIME_UNAVAILABLE,
+                        "Only loaded chunks should be classified");
+                continue;
+            }
+            boolean slime = WorldgenRandom.seedSlimeChunk(chunk.x, chunk.z, level.getSeed(), 987234911L)
+                    .nextInt(10) == 0;
+            int expected = slime ? WorldAreaScan.SLIME_CHUNK : WorldAreaScan.SLIME_ORDINARY;
+            helper.assertTrue(tile.value() == expected, "Membership should agree with the seed check used by vanilla");
+            classified++;
+        }
+        helper.assertTrue(classified > 0, "The fixture should include a loaded chunk");
+
+        ServerLevel nether = level.getServer().getLevel(Level.NETHER);
+        if (nether != null) {
+            var unavailable = new WorldAreaScan(nether, new BlockPos(0, 39, 0), 0, WorldLayer.SLIME_CHUNKS);
+            unavailable.advance(nether, Long.MAX_VALUE, 1);
+            helper.assertTrue(valueAt(unavailable.snapshot(), new BlockPos(0, 39, 0)) == WorldAreaScan.SLIME_UNAVAILABLE,
+                    "The vanilla Overworld estimate is unavailable in the Nether");
+        }
         helper.succeed();
     }
 

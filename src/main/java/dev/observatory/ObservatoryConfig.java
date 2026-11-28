@@ -5,6 +5,7 @@ import net.neoforged.neoforge.common.ModConfigSpec;
 public final class ObservatoryConfig {
     public static final ModConfigSpec SPEC;
     public static final ModConfigSpec.BooleanValue allowNonOperators;
+    public static final ModConfigSpec.BooleanValue allowSlimeChunksForNonOperators;
     public static final ModConfigSpec.IntValue maxRadius;
     public static final ModConfigSpec.IntValue maxMobs;
     public static final ModConfigSpec.IntValue refreshTicks;
@@ -15,6 +16,8 @@ public final class ObservatoryConfig {
                 .push("inspection");
         allowNonOperators = builder.comment("Allow all connected players to inspect nearby loaded mobs and world data.")
                 .define("allowNonOperators", false);
+        allowSlimeChunksForNonOperators = builder.comment("Share seed-derived slime chunk classifications with authorized non-operators.")
+                .define("allowSlimeChunksForNonOperators", false);
         maxRadius = builder.defineInRange("maxRadius", 48, 8, 64);
         maxMobs = builder.comment("Maximum nearby mobs per snapshot. Retains the alpha.1 configuration key.")
                 .defineInRange("maxVillagers", 32, 1, 48);

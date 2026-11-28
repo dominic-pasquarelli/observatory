@@ -1,5 +1,6 @@
 package dev.observatory.server;
 
+import dev.observatory.model.InspectionData.WorldLayer;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -13,6 +14,15 @@ class SubscriptionPolicyTest {
         assertTrue(SubscriptionPolicy.mayInspect(true, false, false));
         assertTrue(SubscriptionPolicy.mayInspect(false, true, false));
         assertTrue(SubscriptionPolicy.mayInspect(false, false, true));
+    }
+
+    @Test
+    void seedDerivedOverlayRequiresSeparatePermission() {
+        assertTrue(SubscriptionPolicy.mayInspectWorld(WorldLayer.CHUNKS, false, false));
+        assertTrue(SubscriptionPolicy.mayInspectWorld(WorldLayer.SKY_LIGHT, false, false));
+        assertFalse(SubscriptionPolicy.mayInspectWorld(WorldLayer.SLIME_CHUNKS, false, false));
+        assertTrue(SubscriptionPolicy.mayInspectWorld(WorldLayer.SLIME_CHUNKS, true, false));
+        assertTrue(SubscriptionPolicy.mayInspectWorld(WorldLayer.SLIME_CHUNKS, false, true));
     }
 
     @Test

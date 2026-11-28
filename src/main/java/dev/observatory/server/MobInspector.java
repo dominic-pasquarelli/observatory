@@ -7,9 +7,14 @@ import dev.observatory.model.InspectionData.Point;
 import dev.observatory.model.InspectionData.PoiView;
 import dev.observatory.model.InspectionData.ScheduleEntry;
 import dev.observatory.model.InspectionData.Snapshot;
+import dev.observatory.model.InspectionData.TradeItem;
+import dev.observatory.model.InspectionData.TradeListing;
+import dev.observatory.model.InspectionData.TradeOffer;
 import dev.observatory.model.InspectionLimits;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.GlobalPos;
+import net.minecraft.core.SectionPos;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -28,10 +33,20 @@ import net.minecraft.world.entity.ai.goal.TemptGoal;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.ai.navigation.GroundPathNavigation;
 import net.minecraft.world.entity.ai.navigation.PathNavigation;
+import net.minecraft.world.entity.ai.village.poi.PoiManager;
+import net.minecraft.world.entity.ai.village.poi.PoiRecord;
+import net.minecraft.world.entity.ai.village.poi.PoiSection;
+import net.minecraft.world.entity.ai.village.poi.PoiTypes;
 import net.minecraft.world.entity.animal.Animal;
 import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.enchantment.Enchantment;
+import net.minecraft.world.item.enchantment.ItemEnchantments;
+import net.minecraft.world.level.block.BedBlock;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.pathfinder.Path;
 import net.minecraft.world.phys.Vec3;
 
@@ -39,10 +54,20 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 /** All methods run on the owning server thread and only copy observed state. */
 public final class MobInspector {
+    private static final int HOME_SAMPLE_RADIUS = 16;
+    private static final int MAX_HOME_RECORDS = 256;
+    // Leave room for the remembered destinations of all nearby inspected mobs.
+    private static final int MAX_HOME_MARKERS = 64;
+    private static final double BELL_HEARING_RADIUS = 32.0;
+    private static final long GOLEM_RECENT_SLEEP_TICKS = 24_000L;
+    private static final int MAX_TRADED_ITEM_ENCHANTMENTS = 4;
+
     private MobInspector() {}
 
     public static Mob selected(ServerPlayer player, UUID id, int radius) {
@@ -72,29 +97,11 @@ public final class MobInspector {
         int cap = Math.clamp(maximum, 1, InspectionLimits.MAX_MOBS);
         boolean truncated = nearby.size() > cap;
         List<MobView> views = new ArrayList<>();
-        for (Mob mob : nearby.subList(0, Math.min(cap, nearby.size()))) {
-            views.add(view(mob, mob.getUUID().equals(selectedId)));
-        }
-
-        // Read only POIs referenced by observed assignments. Broad POI queries can
-        // lazy-load storage sections; this first collector deliberately avoids them.
         var pois = new LinkedHashMap<BlockPos, PoiView>();
-        for (MobView mob : views) {
-            for (Destination destination : mob.destinations()) {
-                if (!destination.dimension().equals(level.dimension().location().toString())) continue;
-                BlockPos pos = new BlockPos(destination.x(), destination.y(), destination.z());
-                if (pos.distSqr(player.blockPosition()) > (double) radius * radius
-                        || !loaded(level, pos) || pois.containsKey(pos)) continue;
-                // World chunk is already available. getType/getFreeTickets only
-                // inspect its POI section; no take/release or navigation is invoked.
-                level.getPoiManager().getType(pos).ifPresent(type -> {
-                    String key = type.unwrapKey().map(k -> k.location().toString()).orElse("unknown");
-                    pois.put(pos, new PoiView(InspectionLimits.text(key), pos.getX(), pos.getY(),
-                            pos.getZ(), level.getPoiManager().getFreeTickets(pos)));
-                });
-                if (pois.size() >= InspectionLimits.MAX_POIS) break;
-            }
+        for (Mob mob : nearby.subList(0, Math.min(cap, nearby.size()))) {
+            views.add(view(mob, mob.getUUID().equals(selectedId), level, player.blockPosition(), radius, pois));
         }
+        addAssignmentPois(level, player.blockPosition(), radius, views, pois);
 
         String message = "Live observations of loaded mobs.";
         if (truncated) message += " Nearby list limited to " + cap + " mobs. Narrow the radius or select a mob directly.";
@@ -107,11 +114,42 @@ public final class MobInspector {
     }
 
     static boolean loaded(ServerLevel level, BlockPos pos) {
-        return pos.getY() >= level.getMinBuildHeight() && pos.getY() < level.getMaxBuildHeight()
-                && level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4) != null;
+        return loadedChunk(level, pos) != null;
     }
 
-    private static MobView view(Mob mob, boolean detailed) {
+    private static LevelChunk loadedChunk(ServerLevel level, BlockPos pos) {
+        if (level.isOutsideBuildHeight(pos)) return null;
+        return level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4);
+    }
+
+    private static void addAssignmentPois(ServerLevel level, BlockPos viewer, int radius,
+            List<MobView> views, Map<BlockPos, PoiView> pois) {
+        String dimension = level.dimension().location().toString();
+        for (MobView mob : views) {
+            for (Destination destination : mob.destinations()) {
+                if (pois.size() >= InspectionLimits.MAX_POIS) return;
+                if (!destination.dimension().equals(dimension)) continue;
+                BlockPos pos = new BlockPos(destination.x(), destination.y(), destination.z());
+                if (!within(pos, viewer, radius) || !loaded(level, pos) || pois.containsKey(pos)) continue;
+                cachedPoiSection(level, pos).flatMap(section -> section.getType(pos).map(type ->
+                        new PoiView(InspectionLimits.text(type.getRegisteredName()), pos.getX(), pos.getY(),
+                                pos.getZ(), section.getFreeTickets(pos)))).ifPresent(poi -> pois.put(pos, poi));
+            }
+        }
+    }
+
+    private static Optional<PoiSection> cachedPoiSection(ServerLevel level, BlockPos pos) {
+        // Unlike getOrLoad, SectionStorage.get leaves absent POI columns untouched.
+        var cached = level.getPoiManager().get(SectionPos.asLong(pos));
+        return cached == null ? Optional.empty() : cached;
+    }
+
+    private static boolean within(BlockPos pos, BlockPos center, int radius) {
+        return pos.distSqr(center) <= (double) radius * radius;
+    }
+
+    private static MobView view(Mob mob, boolean detailed, ServerLevel level, BlockPos viewer, int radius,
+            Map<BlockPos, PoiView> pois) {
         Brain<?> brain = mob.getBrain();
         var navigation = mob.getNavigation();
         Path path = navigation == null ? null : navigation.getPath();
@@ -142,6 +180,7 @@ public final class MobInspector {
         int food = 0;
         boolean canBreed = false;
         String profession = "";
+        TradeListing trades = null;
         if (mob instanceof Villager villager) {
             destination(destinations, brain, MemoryModuleType.HOME, "home");
             destination(destinations, brain, MemoryModuleType.JOB_SITE, "work");
@@ -154,7 +193,15 @@ public final class MobInspector {
                 food += Villager.FOOD_POINTS.getOrDefault(stack.getItem(), 0) * stack.getCount();
             }
             canBreed = villager.canBreed();
-            if (detailed) sampleVillager(villager, schedule, notes);
+            if (detailed) {
+                trades = trades(villager);
+                sampleVillager(villager, schedule);
+                notes.add(breedingNote(villager, food, canBreed));
+                notes.add(nearbyHomes(level, villager.blockPosition(), viewer, radius, pois));
+                notes.add(homeNote(level, brain, viewer, radius));
+                notes.add(bellNote(level, villager, viewer, radius));
+                notes.add(golemNote(level, brain));
+            }
         } else if (mob instanceof Animal animal) {
             canBreed = animal.getAge() == 0 && animal.isInLove();
             if (detailed) notes.add(animal.isInLove()
@@ -183,25 +230,180 @@ public final class MobInspector {
                 notes.stream().limit(InspectionLimits.MAX_NOTES).map(InspectionLimits::text).toList(),
                 InspectionLimits.text(BuiltInRegistries.ENTITY_TYPE.getKey(mob.getType()).toString()),
                 category(mob, ground), ground ? "ground" : "other",
-                InspectionLimits.text(movement.label()), movement.target(), mob.getHealth(), mob.getMaxHealth());
+                InspectionLimits.text(movement.label()), movement.target(), mob.getHealth(), mob.getMaxHealth(), trades);
     }
 
-    private static void sampleVillager(Villager villager, List<ScheduleEntry> schedule, List<String> notes) {
+    private static TradeListing trades(Villager villager) {
+        int level = villager.getVillagerData().getLevel();
+        int experience = Math.max(0, villager.getVillagerXp());
+        // getOffers() can roll trades and consume RNG. Inspect the existing list only.
+        var existing = villager.offers;
+        if (existing == null) return new TradeListing(level, experience, false, false, List.of());
+        int bound = Math.min(existing.size(), InspectionLimits.MAX_TRADE_OFFERS);
+        List<TradeOffer> offers = new ArrayList<>(bound);
+        for (int i = 0; i < bound; i++) {
+            var offer = existing.get(i);
+            if (offer == null) continue;
+            ItemStack first = offer.getBaseCostA();
+            ItemStack result = offer.getResult();
+            if (first.isEmpty() || result.isEmpty()) continue;
+            ItemStack second = offer.getCostB();
+            offers.add(new TradeOffer(tradeItem(first), second.isEmpty() ? null : tradeItem(second), tradeItem(result),
+                    Math.max(0, offer.getUses()), Math.max(0, offer.getMaxUses())));
+        }
+        return new TradeListing(level, experience, true, offers.size() != existing.size(), offers);
+    }
+
+    private static TradeItem tradeItem(ItemStack stack) {
+        var label = stack.get(DataComponents.CUSTOM_NAME);
+        var enchantments = stack.getOrDefault(DataComponents.STORED_ENCHANTMENTS, ItemEnchantments.EMPTY);
+        if (enchantments.isEmpty()) enchantments = stack.getOrDefault(DataComponents.ENCHANTMENTS, ItemEnchantments.EMPTY);
+        List<String> details = new ArrayList<>();
+        if (label != null) details.add(label.getString());
+        enchantments.entrySet().stream().limit(MAX_TRADED_ITEM_ENCHANTMENTS)
+                .map(entry -> Enchantment.getFullname(entry.getKey(), entry.getIntValue()).getString())
+                .forEach(details::add);
+        if (enchantments.size() > MAX_TRADED_ITEM_ENCHANTMENTS) details.add("more enchantments");
+        String id = BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
+        return new TradeItem(InspectionLimits.text(id), stack.getCount(), InspectionLimits.text(String.join(", ", details)));
+    }
+
+    private static void sampleVillager(Villager villager, List<ScheduleEntry> schedule) {
         Brain<Villager> brain = villager.getBrain();
         for (int tick = 0; tick < 24000; tick += 1000) {
             var activity = brain.getSchedule().getActivityAt(tick);
             schedule.add(new ScheduleEntry(tick, activity == null ? "unknown"
                     : InspectionLimits.text(BuiltInRegistries.ACTIVITY.getKey(activity).toString())));
         }
-        notes.add("Schedule sampled each game hour.");
-        notes.add("Food units count carried items. Internal food is a separate value.");
-        notes.add("Breeding also requires a partner and an available reachable bed.");
-        notes.add(villager.wantsToSpawnGolem(villager.level().getGameTime())
-                ? "Willing to summon a golem. Group and location checks still apply."
-                : "Currently unwilling to summon a golem.");
-        if (brain.getMemories().containsKey(MemoryModuleType.LAST_SLEPT)) {
-            brain.getMemory(MemoryModuleType.LAST_SLEPT).ifPresent(last -> notes.add("Last slept at game tick " + last + "."));
+    }
+
+    private static String breedingNote(Villager villager, int carried, boolean canBreed) {
+        int stored = villager.foodLevel;
+        int threshold = Villager.BREEDING_FOOD_THRESHOLD;
+        int age = villager.getAge();
+        String food = " Food points are " + carried + " carried and " + stored + " stored. Vanilla needs " + threshold + ".";
+        if (canBreed) return "Meets its individual breeding check. Vanilla also needs a partner and a reachable free bed." + food;
+        if (villager.getClass() != Villager.class) return "Custom villager has not passed its breeding check." + food;
+        if (age < 0) return "Too young to breed for another " + -(long) age + " ticks." + food;
+        if (age > 0) return "Breeding cooldown has " + age + " ticks remaining." + food;
+        if (villager.isSleeping()) return "Villager must wake before breeding." + food;
+        if (stored + carried < threshold) return "Needs " + (threshold - stored - carried) + " more food points to breed." + food;
+        return "Individual breeding check failed. Custom rules may apply." + food;
+    }
+
+    private static String nearbyHomes(ServerLevel level, BlockPos origin, BlockPos viewer, int radius,
+            Map<BlockPos, PoiView> pois) {
+        int sample = Math.min(radius, HOME_SAMPLE_RADIUS);
+        int minimumY = SectionPos.blockToSectionCoord(Math.max(origin.getY() - sample, level.getMinBuildHeight()));
+        int maximumY = SectionPos.blockToSectionCoord(Math.min(origin.getY() + sample, level.getMaxBuildHeight() - 1));
+        int homes = 0;
+        int free = 0;
+        int visited = 0;
+        boolean partial = Math.sqrt(origin.distSqr(viewer)) + sample > radius;
+        search:
+        for (int x = (origin.getX() - sample) >> 4; x <= (origin.getX() + sample) >> 4; x++) {
+            for (int z = (origin.getZ() - sample) >> 4; z <= (origin.getZ() + sample) >> 4; z++) {
+                LevelChunk chunk = level.getChunkSource().getChunkNow(x, z);
+                if (chunk == null) {
+                    partial = true;
+                    continue;
+                }
+                for (int y = minimumY; y <= maximumY; y++) {
+                    var cached = level.getPoiManager().get(SectionPos.asLong(x, y, z));
+                    if (cached == null || cached.isEmpty()) {
+                        // A loaded palette can still rule out home blocks in an uncached section.
+                        partial |= chunk.getSection(level.getSectionIndexFromSectionY(y)).maybeHas(MobInspector::homeBlock);
+                        continue;
+                    }
+                    var records = cached.get().getRecords(type -> type.is(PoiTypes.HOME), PoiManager.Occupancy.ANY).iterator();
+                    while (records.hasNext()) {
+                        if (visited++ >= MAX_HOME_RECORDS) {
+                            partial = true;
+                            break search;
+                        }
+                        PoiRecord record = records.next();
+                        BlockPos pos = record.getPos();
+                        if (!within(pos, origin, sample) || !within(pos, viewer, radius)) continue;
+                        if (!homeBlock(chunk.getBlockState(pos))) {
+                            partial = true;
+                            continue;
+                        }
+                        homes++;
+                        if (record.hasSpace()) free++;
+                        if (pois.size() < MAX_HOME_MARKERS) {
+                            pois.put(pos, new PoiView("minecraft:home", pos.getX(), pos.getY(), pos.getZ(), record.getFreeTickets()));
+                        }
+                    }
+                }
+            }
         }
+        return free + " of " + homes + " observed home beds within " + sample + " blocks have a free POI ticket."
+                + (partial ? " Coverage is partial." : "")
+                + (homes > MAX_HOME_MARKERS ? " Some markers are omitted." : "")
+                + " Reachability is unchecked.";
+    }
+
+    private static boolean homeBlock(BlockState state) {
+        return PoiTypes.forState(state).filter(type -> type.is(PoiTypes.HOME)).isPresent();
+    }
+
+    private static String homeNote(ServerLevel level, Brain<?> brain, BlockPos viewer, int radius) {
+        var home = memory(brain, MemoryModuleType.HOME);
+        if (home.isEmpty()) return "No remembered home bed.";
+        GlobalPos assignment = home.get();
+        BlockPos pos = assignment.pos();
+        if (!assignment.dimension().equals(level.dimension()) || !within(pos, viewer, radius)) {
+            return "Remembered home bed is outside this inspection area.";
+        }
+        var chunk = loadedChunk(level, pos);
+        if (chunk == null) return "Remembered home bed is in unavailable terrain.";
+        var state = chunk.getBlockState(pos);
+        if (!homeBlock(state)) {
+            return "No registered home bed block at the remembered home position.";
+        }
+        var poi = cachedPoiSection(level, pos).filter(section -> section.exists(pos, type -> type.is(PoiTypes.HOME)));
+        if (poi.isEmpty()) return "Remembered home bed is present. Its POI ticket data is unavailable.";
+        boolean occupied = state.hasProperty(BedBlock.OCCUPIED) && state.getValue(BedBlock.OCCUPIED);
+        return "Remembered home bed is present and " + (occupied ? "occupied" : "empty") + ". Its POI ticket is "
+                + (poi.get().getFreeTickets(pos) > 0 ? "free." : "reserved.");
+    }
+
+    private static String bellNote(ServerLevel level, Villager villager, BlockPos viewer, int radius) {
+        var meeting = memory(villager.getBrain(), MemoryModuleType.MEETING_POINT);
+        String observedRing = memory(villager.getBrain(), MemoryModuleType.HEARD_BELL_TIME)
+                .map(tick -> " Heard a bell " + Math.max(0L, level.getGameTime() - tick) + " ticks ago.").orElse("");
+        if (meeting.isEmpty()) return "No remembered meeting point." + observedRing;
+        GlobalPos assignment = meeting.get();
+        BlockPos pos = assignment.pos();
+        if (!assignment.dimension().equals(level.dimension()) || !within(pos, viewer, radius)) {
+            return "Remembered meeting point is outside this inspection area." + observedRing;
+        }
+        var chunk = loadedChunk(level, pos);
+        if (chunk == null) return "Remembered meeting point is in unavailable terrain." + observedRing;
+        if (!chunk.getBlockState(pos).is(Blocks.BELL)) return "No vanilla bell at the remembered meeting point." + observedRing;
+        String hearing = pos.closerToCenterThan(villager.position(), BELL_HEARING_RADIUS)
+                ? "Inside the bell's nominal 32-block hearing radius." : "Outside the bell's nominal 32-block hearing radius.";
+        String ticketNote = cachedPoiSection(level, pos).filter(section -> section.exists(pos, type -> type.is(PoiTypes.MEETING)))
+                .map(section -> " The meeting POI has " + section.getFreeTickets(pos) + " free tickets.")
+                .orElse(" Meeting POI tickets are unavailable.");
+        return hearing + ticketNote + observedRing;
+    }
+
+    private static String golemNote(ServerLevel level, Brain<?> brain) {
+        if (!brain.getMemories().containsKey(MemoryModuleType.LAST_SLEPT)
+                || !brain.getMemories().containsKey(MemoryModuleType.GOLEM_DETECTED_RECENTLY)) {
+            return "Golem eligibility data is unavailable for this brain.";
+        }
+        var slept = memory(brain, MemoryModuleType.LAST_SLEPT);
+        boolean recentSleep = slept.map(tick -> level.getGameTime() - tick < GOLEM_RECENT_SLEEP_TICKS).orElse(false);
+        boolean recentGolem = brain.hasMemoryValue(MemoryModuleType.GOLEM_DETECTED_RECENTLY);
+        String sleepNote = slept.map(tick -> " Last slept " + Math.max(0L, level.getGameTime() - tick) + " ticks ago.").orElse("");
+        if (recentSleep && !recentGolem) {
+            return "Meets vanilla sleep and recent-golem checks. Group and spawn site still matter." + sleepNote;
+        }
+        String reason = recentSleep ? "" : " Needs a sleep record within one in-game day.";
+        if (recentGolem) reason += " The villager remembers a recently detected golem.";
+        return "Individual golem check is waiting." + reason + sleepNote;
     }
 
     private static String category(Mob mob, boolean ground) {
@@ -259,10 +461,13 @@ public final class MobInspector {
 
     private static void destination(List<Destination> output, Brain<?> brain,
             MemoryModuleType<GlobalPos> memory, String kind) {
-        // Modified brains can omit modules. Check registration before reading.
-        if (!brain.getMemories().containsKey(memory)) return;
-        brain.getMemory(memory).ifPresent(value -> output.add(new Destination(kind,
+        memory(brain, memory).ifPresent(value -> output.add(new Destination(kind,
                 value.dimension().location().toString(), value.pos().getX(), value.pos().getY(), value.pos().getZ())));
+    }
+
+    private static <T> Optional<T> memory(Brain<?> brain, MemoryModuleType<T> type) {
+        // Modified brains can omit modules. Check registration before reading.
+        return brain.getMemories().containsKey(type) ? brain.getMemory(type) : Optional.empty();
     }
 
     private record Movement(String label, Point target) {}
