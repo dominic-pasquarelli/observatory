@@ -14,6 +14,8 @@ The local Java 21 build for Minecraft 1.21.1 and NeoForge 21.1.265 produced the 
 
 These server fixtures exercise collection and geometry. The new GUI's appearance, spectator selection through a running client, a client connection, and the full CurseForge pack still need the [enclosure playtest](MOB_TERRAIN.md).
 
+The final run also checked that an airborne starting point reports the gate comparison as unavailable. All 13 packaging and installer tests passed locally. The hosted Linux build, server GameTests, JAR packaging and Windows installer tests passed for commit `7e2a762`. The installable build is available in the [workflow artifacts](https://github.com/dominic-pasquarelli/observatory/actions/runs/46108880143).
+
 ## 2026-11-27 — Hosted alpha build and Windows verification
 
 **Scope:** independently build and package code commit `c9ef30fcc8f3314f1b9e61f11e513c51d9495271` in GitHub-hosted environments. [Workflow run 46107565789](https://github.com/dominic-pasquarelli/observatory/actions/runs/46107565789) completed successfully for both jobs.

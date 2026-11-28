@@ -15,6 +15,7 @@ Prepare the alpha.2 mob inspector for a first visual playtest, using Minecraft 1
 | Area | State |
 | --- | --- |
 | Alpha.2 exact-target build and server GameTests | 21 Java unit tests and seven Minecraft server GameTests passed locally. See the [audit record](audit-log.md) for the fixtures. |
+| Alpha.2 hosted build and distribution | Linux build, seven server GameTests, artifact upload and Windows installer tests passed. [Build run](https://github.com/dominic-pasquarelli/observatory/actions/runs/46108880143) |
 | Visual client and connection to a dedicated server | Awaiting an in-game session |
 | CurseForge and full Create/Aeronautics pack | Awaiting the cloned-profile playtest |
 | Moving structures, other loaders and future Minecraft versions | Outside this alpha's validation scope |
