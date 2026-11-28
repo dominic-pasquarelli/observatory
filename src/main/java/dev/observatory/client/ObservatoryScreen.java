@@ -71,6 +71,10 @@ public final class ObservatoryScreen extends Screen {
     private static final int ACCENT = 0x69DDC8;
     private static final int GAP = 5;
     private static final int BUTTON_HEIGHT = 20;
+    private static final Tooltip TERRAIN_HELP = Tooltip.create(
+            Component.literal("Estimate connected walking surfaces around the selected mob."));
+    private static final Tooltip GATES_HELP = Tooltip.create(
+            Component.literal("Show the additional surfaces that opening nearby fence gates could connect."));
     private static Tab lastTab = Tab.NEARBY;
     private static UUID lastSelection;
 
@@ -115,7 +119,7 @@ public final class ObservatoryScreen extends Screen {
     private EnclosureView displayedEnclosure;
     private boolean displayedEnclosurePending;
     private final List<ToggleBinding> toggles = new ArrayList<>();
-    private final List<AbstractWidget> serverOverlays = new ArrayList<>();
+    private final Map<AbstractWidget, Tooltip> serverOverlays = new LinkedHashMap<>();
 
     public ObservatoryScreen() {
         this(false);
@@ -254,10 +258,8 @@ public final class ObservatoryScreen extends Screen {
         int half = (innerWidth() - GAP) / 2;
         terrainButton = addRenderableWidget(button("Scan terrain", innerLeft(), footer - 23, half,
                 () -> startScan(false)));
-        terrainButton.setTooltip(Tooltip.create(Component.literal("Estimate connected walking surfaces around the selected mob.")));
         gatesButton = addRenderableWidget(button("Compare open gates", innerLeft() + half + GAP, footer - 23,
                 innerWidth() - half - GAP, () -> startScan(true)));
-        gatesButton.setTooltip(Tooltip.create(Component.literal("Show the additional surfaces that opening nearby fence gates could connect.")));
         pinButton = addRenderableWidget(button("Pin mob", innerLeft(), footer, 88, ClientState::togglePin));
         pinButton.setTooltip(Tooltip.create(Component.literal("Keep this mob's overlays visible in selected and pinned scope.")));
     }
@@ -295,7 +297,7 @@ public final class ObservatoryScreen extends Screen {
     }
 
     private void addServerOverlays(AbstractWidget... widgets) {
-        serverOverlays.addAll(List.of(widgets));
+        for (AbstractWidget widget : widgets) serverOverlays.put(widget, widget.getTooltip());
         overlays.add(widgets);
     }
 
@@ -471,7 +473,7 @@ public final class ObservatoryScreen extends Screen {
         highlightPairButton.setMessage(Component.literal(highlighted ? "Hide pair" : "Highlight pair"));
         enclosureScanButton.active = available && !displayedEnclosurePending;
         enclosureScanButton.setMessage(Component.literal(ClientState.hasEnclosureAnchor() ? "Rescan" : "Pick fence"));
-        enclosureScanButton.setTooltip(Tooltip.create(Component.literal(!available ? "Enclosure scans require server data"
+        enclosureScanButton.setTooltip(Tooltip.create(Component.literal(!available ? ClientState.serverToolsRestriction()
                 : ClientState.hasEnclosureAnchor() ? "Scan this enclosure again" : "Return to the world to click a fence")));
         enclosureClearButton.active = ClientState.hasEnclosureAnchor();
         enclosureInspectButton.active = closed && fresh && enclosureList.getSelected() != null;
@@ -643,7 +645,7 @@ public final class ObservatoryScreen extends Screen {
 
         List<Component> lines = new ArrayList<>();
         if (ClientState.clientOnly()) {
-            lines.add(Component.literal("World layers require Observatory on the server.").withColor(MUTED));
+            lines.add(Component.literal(ClientState.serverToolsRestriction()).withColor(MUTED));
             worldDetails.setLines(lines);
             return;
         } else if (displayed != null && !"ok".equals(displayed.status()) && !"waiting".equals(displayed.status())
@@ -965,6 +967,8 @@ public final class ObservatoryScreen extends Screen {
 
     private void refresh() {
         Snapshot snapshot = ClientState.snapshot();
+        boolean serverTools = ClientState.serverToolsAvailable();
+        Tooltip restriction = serverTools ? null : Tooltip.create(Component.literal(ClientState.serverToolsRestriction()));
         boolean newSnapshot = snapshot != displayed;
         if (newSnapshot) {
             displayed = snapshot;
@@ -984,14 +988,11 @@ public final class ObservatoryScreen extends Screen {
             boolean pinned = selection != null && ClientState.pinned().contains(selection);
             pinButton.setMessage(Component.literal(pinned ? "Unpin mob" : "Pin mob"));
             boolean canScan = mob != null && "ground".equals(mob.navigation())
-                    && ClientState.serverToolsAvailable() && ClientState.isFresh();
+                    && serverTools && ClientState.isFresh();
             terrainButton.active = canScan;
             gatesButton.active = canScan;
-            if (ClientState.clientOnly()) {
-                var tooltip = Tooltip.create(Component.literal("Requires Observatory on the server"));
-                terrainButton.setTooltip(tooltip);
-                gatesButton.setTooltip(tooltip);
-            }
+            terrainButton.setTooltip(serverTools ? TERRAIN_HELP : restriction);
+            gatesButton.setTooltip(serverTools ? GATES_HELP : restriction);
             horseMateButton.active = horseMateButton.visible && !horseCandidates.isEmpty() && ClientState.isFresh();
         }
         if (worldDetails != null) {
@@ -1001,10 +1002,10 @@ public final class ObservatoryScreen extends Screen {
             updateWorldActions();
         }
         if (enclosureList != null) updateEnclosure();
-        for (AbstractWidget widget : serverOverlays) {
-            widget.active = ClientState.serverToolsAvailable();
-            if (ClientState.clientOnly()) widget.setTooltip(Tooltip.create(Component.literal("Requires Observatory on the server")));
-        }
+        serverOverlays.forEach((widget, tooltip) -> {
+            widget.active = serverTools;
+            widget.setTooltip(serverTools ? tooltip : restriction);
+        });
         for (ToggleBinding toggle : toggles) {
             boolean value = toggle.getter.getAsBoolean();
             if (toggle.button.getValue() != value) toggle.button.setValue(value);
@@ -1014,6 +1015,8 @@ public final class ObservatoryScreen extends Screen {
     private void updateWorldActions() {
         worldScanButton.active = ClientState.serverToolsAvailable()
                 && (worldDraft != WorldLayer.GOLEM_SPAWN || hasGolemTarget());
+        worldScanButton.setTooltip(ClientState.clientOnly()
+                ? Tooltip.create(Component.literal(ClientState.serverToolsRestriction())) : null);
         boolean sameLayer = ClientState.worldLayer == worldDraft && ClientState.worldOffset == selectedWorldOffset();
         worldScanButton.setMessage(Component.literal(sameLayer ? "Refresh" : "Scan area"));
         worldClearButton.active = ClientState.worldLayer != WorldLayer.NONE;
@@ -1332,7 +1335,8 @@ public final class ObservatoryScreen extends Screen {
         drawRight(graphics, status, innerRight(), top + 9, ClientState.isFresh() && ClientState.enabled ? MUTED : WARNING);
         if (ClientState.clientOnly() && mouseY >= top + 7 && mouseY < top + 20
                 && mouseX >= innerRight() - font.width(status) && mouseX <= innerRight()) {
-            setTooltipForNextRenderPass(Component.literal("Shows mobs your client is tracking"));
+            setTooltipForNextRenderPass(Component.literal("Shows mobs your client is tracking. "
+                    + ClientState.serverToolsRestriction()));
         }
         if (chooseWorldLayer) {
             int half = (innerWidth() - GAP) / 2;
@@ -1362,7 +1366,7 @@ public final class ObservatoryScreen extends Screen {
                 case AMBIGUOUS -> "Multiple enclosed sides";
                 case CLOSED -> "Closed enclosure";
             };
-        } else title = ClientState.clientOnly() ? "Enclosures require server data" : "Pick a fence to inspect an enclosure";
+        } else title = ClientState.clientOnly() ? ClientState.serverToolsRestriction() : "Pick a fence to inspect an enclosure";
         graphics.drawString(font, fit(title, innerWidth()), innerLeft(), contentTop, closed ? ACCENT : WHITE);
         if (hasView && !displayedEnclosure.note().isBlank() && mouseX >= innerLeft() && mouseX <= innerRight()
                 && mouseY >= contentTop && mouseY < contentTop + 12) {

@@ -41,7 +41,7 @@ Full diagnostics require a compatible Observatory protocol on the inspecting cli
 | **Server data** | The connected server has a matching channel and grants inspection | The same authoritative tools, within that server's settings |
 | **Client view** | A compatible Observatory channel is absent, or the server denies inspection | Already-tracked mobs, synchronized position and health, selection and local Routes. Server-only controls are disabled. |
 
-Client view follows the data Minecraft already sends to the client. Its nearby list can lose entities when the server stops tracking them. Matching server data is required for private AI paths and memories, horse breeding attributes, enclosure rosters, and World scans.
+Client view follows the data Minecraft already sends to the client. Its nearby list can lose entities when the server stops tracking them. Matching server data is required for private AI paths and memories, horse breeding attributes, enclosure rosters, and World scans. The disabled tools tell you whether to ask the server operator for access or install a compatible server copy.
 
 ## What “vanilla compatible” means
 

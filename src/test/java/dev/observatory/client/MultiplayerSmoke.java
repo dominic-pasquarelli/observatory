@@ -3,6 +3,7 @@ package dev.observatory.client;
 import dev.observatory.model.InspectionData.WorldLayer;
 import dev.observatory.network.ObservatoryNetwork;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.screens.DisconnectedScreen;
 import net.minecraft.world.level.GameType;
 import net.neoforged.api.distmarker.Dist;
@@ -55,6 +56,7 @@ public final class MultiplayerSmoke {
             }
             case LOCAL_WORLD -> {
                 if (clientRoster && ClientSmoke.hasInactiveWidget(screen, "Scan area")) {
+                    verifyWorldRestriction(screen);
                     stage = SESSION.equals("companion") ? Stage.AUTHORIZED : Stage.COMPLETE;
                     LOGGER.info("Observatory smoke REMOTE_WORLD_LOCKED");
                 }
@@ -74,6 +76,27 @@ public final class MultiplayerSmoke {
             }
             default -> { }
         }
+    }
+
+    private static void verifyWorldRestriction(ObservatoryScreen screen) {
+        var widget = screen.children().stream()
+                .filter(child -> child instanceof AbstractWidget button && button.getMessage().getString().equals("Scan area"))
+                .map(AbstractWidget.class::cast).findFirst().orElseThrow();
+        var text = new StringBuilder();
+        var tooltip = widget.getTooltip();
+        if (tooltip != null) {
+            for (var line : tooltip.toCharSequence(Minecraft.getInstance())) {
+                if (!text.isEmpty()) text.append(' ');
+                line.accept((index, style, codePoint) -> {
+                    text.appendCodePoint(codePoint);
+                    return true;
+                });
+            }
+        }
+        String expected = SESSION.equals("companion")
+                ? "Ask a server operator for Observatory access."
+                : "Install a compatible Observatory version on the server.";
+        if (!expected.contentEquals(text)) throw new AssertionError("Unexpected disabled scan tooltip: " + text);
     }
 
     private enum Stage { CONNECTING, LOCAL_ROSTER, LOCAL_WORLD, AUTHORIZED, SCAN, COMPLETE }

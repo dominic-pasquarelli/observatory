@@ -73,6 +73,11 @@ public final class ClientState {
     public static boolean visible(UUID id) { return showAll || id.equals(selected) || pinned.contains(id); }
     public static boolean serverToolsAvailable() { return ObservatoryNetwork.canQuery() && !serverDenied; }
     public static boolean clientOnly() { return !serverToolsAvailable(); }
+    static String serverToolsRestriction() {
+        return serverDenied && ObservatoryNetwork.canQuery()
+                ? "Ask a server operator for Observatory access."
+                : "Install a compatible Observatory version on the server.";
+    }
     public static String sessionLabel() {
         if (clientOnly()) return "Client view";
         return Minecraft.getInstance().getSingleplayerServer() == null ? "Server data" : "Local world";
@@ -255,7 +260,7 @@ public final class ClientState {
         Minecraft game = Minecraft.getInstance();
         if (game.player == null || game.level == null) return;
         if (!serverToolsAvailable()) {
-            game.player.displayClientMessage(Component.literal("Enclosures need Observatory server data."), true);
+            game.player.displayClientMessage(Component.literal(serverToolsRestriction()), true);
             return;
         }
         if (!anchor.equals(enclosureAnchor) || face != enclosureFace) {
