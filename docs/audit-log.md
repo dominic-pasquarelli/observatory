@@ -8,6 +8,16 @@ updated: 2026-11-28
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
 
+## 2026-11-28 — Alpha.14 browser map
+
+For commit `371ae0d`, Java 21 ran all 60 unit tests and 28 required server GameTests on Minecraft 1.21.1 and NeoForge 21.1.265. Tests covered loopback HTTP policy and listener shutdown, tile RGB order, transparent surfaces and unloaded-chunk preservation. The [hosted build](https://github.com/dominic-pasquarelli/observatory/actions/runs/46196164679) passed all 23 distribution checks and the Windows installer job. The offline bundle checksum and credential-free CurseForge preview passed. The [Survival](https://github.com/dominic-pasquarelli/observatory/actions/runs/46196164740) and [dedicated and vanilla](https://github.com/dominic-pasquarelli/observatory/actions/runs/46196164738) workflows passed.
+
+The integrated Survival fixture ran with cheats disabled. The owner opened `/observatory_map`, received 41 terrain tiles and a player marker, and stopped the listener. Chromium opened the actual game-backed page and exercised an authenticated session, marker following and dimension switching. Separate desktop and mobile browser checks exercised pan, zoom, coverage fitting, layer filtering, session-key replacement and literal rendering of untrusted labels.
+
+A dedicated no-optional-mod fixture published known RGB tiles with zero players. The exact Aeronautics 1.3.2 and Sable 2.0.6 dedicated fixture passed against the packaged JAR after an initial dedicated-only reflection failure was fixed with exact server method handles. It assembled a real sub-level, moved it in its parent world and verified a stable marker ID and changed coordinates. Removing the sub-level removed its marker. The dedicated fixture also verified incorrect or absent credentials, rejected host and origin, listener shutdown, and key rotation.
+
+The required All of Create profile opened the map from a copied disposable world with the final packaged JAR. The authorized endpoint returned 41 terrain tiles, the local player and the `available` Aeronautics capability. A two-block Sable craft kept the same marker ID as its parent-world position changed. Missing and invalid keys returned `401`. The map listener closed on command and the world saved cleanly. The test used Linux software rendering with the export's shader-off setting, the patched Create JAR and the supplied configuration.
+
 ## 2026-11-28 — Alpha.13 modpack compatibility
 
 For commit `d2aa16d`, [hosted build and installer checks](https://github.com/dominic-pasquarelli/observatory/actions/runs/46192635369) passed on the pinned Minecraft 1.21.1 and NeoForge 21.1.265 target. All 57 Java unit tests, 27 required server GameTests, and 23 distribution tests passed. The [Survival](https://github.com/dominic-pasquarelli/observatory/actions/runs/46192635364) and [dedicated and vanilla multiplayer](https://github.com/dominic-pasquarelli/observatory/actions/runs/46192635357) smoke checks passed. The validated offline Windows bundle matches the source commit and packaged JAR checksum.
