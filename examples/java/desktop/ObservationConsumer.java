@@ -1,4 +1,6 @@
 import dev.observatory.api.Observation;
+import dev.observatory.api.ClientDisplay;
+import dev.observatory.api.ClientSession;
 import dev.observatory.api.ScanJob;
 import dev.observatory.api.ScanRequest;
 import dev.observatory.api.ScanResult;
@@ -11,6 +13,7 @@ import dev.observatory.model.InspectionData.WorldTile;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 /** A dashboard's summary function and a fixture that runs on Java 21 alone. */
@@ -36,6 +39,13 @@ public final class ObservationConsumer {
     }
 
     public static void main(String[] args) {
+        var display = new ClientDisplay(Set.of(ClientDisplay.Overlay.PATHS), ClientDisplay.Scope.SELECTED_AND_PINNED,
+                32, 0.6F, ClientDisplay.RouteDisplay.TRAIL);
+        var session = new ClientSession(ClientSession.Mode.CLIENT_VIEW, true, false, false, null, Set.of(),
+                WorldLayer.NONE, 0, false, false, false, null, false, Set.of(), null);
+        if (!display.overlays().contains(ClientDisplay.Overlay.PATHS) || session.serverToolsAvailable()) {
+            throw new AssertionError("Unexpected client control data");
+        }
         var world = new WorldOverlay(WorldLayer.BLOCK_LIGHT, new Point(12, 67, -4), 8,
                 List.of(new WorldTile(12, 67, -4, 6)), true, "");
         var snapshot = new Snapshot(431, 7000, "minecraft:overworld", "ok", "",

@@ -18,6 +18,7 @@ import net.neoforged.neoforge.event.RegisterCommandsEvent;
 @Mod("observatory_sdk_example")
 public final class ApiExampleMod {
     public ApiExampleMod() {
+        IntegrationExample.register();
         NeoForge.EVENT_BUS.addListener(this::register);
     }
 

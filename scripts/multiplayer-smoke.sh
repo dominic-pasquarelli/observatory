@@ -153,6 +153,8 @@ start_client() {
     wait_for_log "$server_log" 'Summoned new NetworkStable' 30 "$server_pid"
     if [[ "$OBSERVATORY_SMOKE_SESSION" == companion ]]; then
         wait_for_log "$server_log" 'Observatory smoke SERVER_API_DENIED' 30 "$server_pid"
+        printf '%s\n' "execute as $player at @s run observatory_sdk_block ~6 ~ ~" >&"$console_fd"
+        wait_for_log "$server_log" 'Observatory block inspection DENIED' 30 "$server_pid"
         printf '%s\n' "op $player" >&"$console_fd"
         wait_for_log "$server_log" 'Observatory smoke SERVER_API_DIRECT' 30 "$server_pid"
         printf '%s\n' "deop $player" >&"$console_fd"
@@ -210,6 +212,9 @@ wait_for_log "$server_log" 'Observatory smoke SERVER_API_CACHED_SCAN' 30 "$serve
 printf '%s\n' "execute as $player run observatory_sdk_count" >&"$console_fd"
 wait_for_log "$server_log" 'Observatory observed [1-9][0-9]* nearby mobs?\.' 30 "$server_pid"
 run_sdk_scan
+printf '%s\n' "execute as $player at @s run setblock ~6 ~ ~ minecraft:oak_log[axis=x]" >&"$console_fd"
+printf '%s\n' "execute as $player at @s run observatory_sdk_block ~6 ~ ~" >&"$console_fd"
+wait_for_log "$server_log" 'Observatory block minecraft:oak_log.*observatory_sdk_example:block_state.*create=MISSING_MODS.*missing=MISSING_MODS' 30 "$server_pid"
 printf '%s\n' "deop $player" >&"$console_fd"
 wait_for_log "$server_log" 'Observatory smoke SERVER_API_REVOKED' 30 "$server_pid"
 stop_session
@@ -238,4 +243,4 @@ PY
 server_pid=$!
 start_client
 stop_session
-echo "Dedicated permission transitions, scan lifecycle, separate SDK mod, and vanilla fallback verified over TCP. Evidence: $output"
+echo "Dedicated permissions, scan lifecycle, optional-addon fallback, and vanilla connection verified over TCP. Evidence: $output"

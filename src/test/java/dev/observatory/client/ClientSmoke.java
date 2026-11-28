@@ -1,7 +1,10 @@
 package dev.observatory.client;
 
 import dev.observatory.api.Observation;
+import dev.observatory.api.ClientDisplay;
+import dev.observatory.api.ClientRoute;
 import dev.observatory.api.ObservatoryClient;
+import dev.observatory.api.ObservatoryPanel;
 import dev.observatory.model.InspectionData.EnclosureStatus;
 import dev.observatory.model.InspectionData.WorldLayer;
 import dev.observatory.network.ObservatoryNetwork;
@@ -71,6 +74,9 @@ public final class ClientSmoke {
     private static CompletableFuture<Boolean> worldFixture;
     private static CompletableFuture<BlockPos> penFixture;
     private static CompletableFuture<CombatFixture> combatFixture;
+    private static CompletableFuture<ObservatoryPanel.ExportResult> sdkExport;
+    private static ClientDisplay sdkPreviousDisplay;
+    private static int sdkSampleY;
 
     private ClientSmoke() {}
 
@@ -123,7 +129,18 @@ public final class ClientSmoke {
                 && hit.getEntity().getUUID().equals(combatFixture.join().warden())) {
             stage = Stage.WARDEN_INSPECT;
             LOGGER.info("Observatory smoke WARDEN_AIMED");
+        } else if (stage == Stage.SDK_CLIENT_START && game.screen == null) {
+            startSdkControl(game);
+        } else if (stage == Stage.SDK_CLIENT_SCAN && sdkScanFinished()) {
+            require(ObservatoryPanel.open(ObservatoryPanel.Tab.WORLD), "SDK could not open the World panel");
+            stage = Stage.SDK_CLIENT_PANEL;
+        } else if (stage == Stage.SDK_CLIENT_CLOSING && game.screen == null) {
+            stage = Stage.SDK_EXAMPLE_PANEL;
+            LOGGER.info("Observatory smoke SDK_CLIENT_CLOSED");
         } else if (stage == Stage.CLIENT_VIEW_READY && clientViewReady()) {
+            require(!ObservatoryClient.scanWorld(WorldLayer.BLOCK_LIGHT, 0)
+                            && !ObservatoryPanel.scanWorldDraft() && !ObservatoryClient.scanTerrain(false),
+                    "Client view must refuse server scan actions through the SDK");
             stage = Stage.CLIENT_VIEW_PANEL;
             LOGGER.info("Observatory smoke CLIENT_VIEW_READY");
         }
@@ -131,8 +148,22 @@ public final class ClientSmoke {
 
     @SubscribeEvent
     public static void simulateMissingCompanion(InputEvent.Key event) {
-        if (!ENABLED || stage != Stage.CLIENT_VIEW_ENABLE || event.getKey() != GLFW.GLFW_KEY_F8
-                || event.getAction() != GLFW.GLFW_PRESS) return;
+        if (!ENABLED || event.getAction() != GLFW.GLFW_PRESS) return;
+        if (stage == Stage.SDK_CLIENT_ENABLE && event.getKey() == GLFW.GLFW_KEY_F7) {
+            stage = Stage.SDK_CLIENT_START;
+            return;
+        }
+        if (stage == Stage.SDK_CLIENT_VISIBLE && event.getKey() == GLFW.GLFW_KEY_F6) {
+            ObservatoryClient.setDisplay(sdkPreviousDisplay);
+            ObservatoryClient.setPinned(combatFixture.join().warden(), false);
+            ObservatoryClient.clearRoute();
+            ObservatoryPanel.setNearbyFilter(ObservatoryPanel.NearbyCategory.ALL, "");
+            ObservatoryPanel.setWorldDraft(WorldLayer.BLOCK_LIGHT, 2);
+            require(ObservatoryPanel.close(), "SDK could not close the World panel");
+            stage = Stage.SDK_CLIENT_CLOSING;
+            return;
+        }
+        if (stage != Stage.CLIENT_VIEW_ENABLE || event.getKey() != GLFW.GLFW_KEY_F8) return;
         // Keep the same disposable world and tracked mobs while removing access to its mod channel.
         ObservatoryNetwork.configureClientTransport(() -> false, ignored -> {
             throw new AssertionError("Client view attempted to send an Observatory query");
@@ -241,8 +272,35 @@ public final class ClientSmoke {
                             || observation.snapshot() != ClientState.snapshot()) {
                         throw new AssertionError("Client API should return the same authoritative Warden observation");
                     }
-                    stage = Stage.CLIENT_VIEW_ENABLE;
+                    stage = Stage.SDK_CLIENT_ENABLE;
                     LOGGER.info("Observatory smoke WARDEN_INSPECTOR_RENDERED");
+                }
+            }
+            case SDK_CLIENT_PANEL -> {
+                if (ObservatoryPanel.state().tab() == ObservatoryPanel.Tab.WORLD
+                        && hasWidget(event.getScreen(), "Block light")) {
+                    require(ObservatoryPanel.state().worldOffset() == 2
+                                    && ObservatoryClient.display().opacity() == 0.45F,
+                            "The open panel should retain the SDK's layer and display choices");
+                    ObservatoryPanel.setWorldDraft(WorldLayer.SKY_LIGHT, -2);
+                    stage = Stage.SDK_CLIENT_LIVE_CHANGE;
+                    LOGGER.info("Observatory smoke SDK_CLIENT_WORLD_RENDERED");
+                }
+            }
+            case SDK_CLIENT_LIVE_CHANGE -> {
+                if (hasWidget(event.getScreen(), "Skylight")) {
+                    require(ObservatoryPanel.state().worldOffset() == -2
+                                    && ObservatoryClient.latest().orElseThrow().snapshot().world().layer() == WorldLayer.BLOCK_LIGHT,
+                            "The open panel should show the new draft while retaining the completed scan");
+                    stage = Stage.SDK_CLIENT_VISIBLE;
+                    LOGGER.info("Observatory smoke SDK_CLIENT_DRAFT_RENDERED");
+                }
+            }
+            case SDK_EXAMPLE_PANEL -> {
+                if (ObservatoryPanel.state().tab() == ObservatoryPanel.Tab.WORLD
+                        && hasWidget(event.getScreen(), "Block light")) {
+                    stage = Stage.CLIENT_VIEW_ENABLE;
+                    LOGGER.info("Observatory smoke SDK_EXAMPLE_PANEL_VISIBLE");
                 }
             }
             case CLIENT_VIEW_PANEL -> {
@@ -264,6 +322,55 @@ public final class ClientSmoke {
             }
             default -> { }
         }
+    }
+
+    private static void startSdkControl(Minecraft game) {
+        UUID warden = combatFixture.join().warden();
+        ObservatoryPanel.setNearbyFilter(ObservatoryPanel.NearbyCategory.HOSTILE, WARDEN);
+        var nearby = ObservatoryPanel.nearbyMobs();
+        require(nearby.size() == 1 && nearby.getFirst().id().equals(warden)
+                        && ObservatoryPanel.highlightNearby(warden) && ObservatoryPanel.inspectHighlightedMob(),
+                "SDK could not filter and inspect the Warden");
+        require(ObservatoryClient.setPinned(warden, true) && ObservatoryClient.session().pinnedMobs().contains(warden),
+                "SDK could not pin the Warden");
+        require(ObservatoryClient.recordRoute(), "SDK could not start a Warden route");
+        ObservatoryClient.setRoutePlayback(0);
+        ObservatoryClient.stopRoute();
+        ClientRoute route = ObservatoryClient.route();
+        require(warden.equals(route.target()) && route.status() == ClientRoute.Status.STOPPED
+                        && !route.samples().isEmpty() && route.playbackIndex() == 0 && route.heatmap().sampleCount() == 1,
+                "SDK route capture, playback and heatmap should share the client's data");
+
+        sdkPreviousDisplay = ObservatoryClient.display();
+        ObservatoryClient.setOpacity(0.45F);
+        long dayTime = game.level.getDayTime();
+        ObservatoryPanel.setSchedulePreviewTick(13000);
+        require(ObservatoryPanel.state().schedulePreviewTick() == 13000 && game.level.getDayTime() == dayTime,
+                "SDK schedule preview must leave the world's clock alone");
+        sdkExport = ObservatoryPanel.exportJson();
+        sdkSampleY = game.player.blockPosition().getY() + 2;
+        ObservatoryPanel.setWorldDraft(WorldLayer.BLOCK_LIGHT, 2);
+        require(ObservatoryPanel.scanWorldDraft() && game.screen == null,
+                "SDK could not request a World scan with the panel closed");
+        stage = Stage.SDK_CLIENT_SCAN;
+    }
+
+    private static boolean sdkScanFinished() {
+        var observation = ObservatoryClient.latest();
+        if (observation.isEmpty() || !sdkExport.isDone()) return false;
+        var world = observation.get().snapshot().world();
+        if (world == null || world.layer() != WorldLayer.BLOCK_LIGHT || !world.complete()) return false;
+        require(!world.tiles().isEmpty() && world.origin().y() == sdkSampleY,
+                "SDK World scan should honor the drafted Y offset");
+        var export = sdkExport.join();
+        require(export.status() == ObservatoryPanel.ExportStatus.SAVED
+                        && export.path().filter(java.nio.file.Files::isRegularFile).isPresent(),
+                "SDK export should return the completed JSON file");
+        return true;
+    }
+
+    private static void require(boolean condition, String message) {
+        if (!condition) throw new AssertionError(message);
     }
 
     @SubscribeEvent
@@ -542,6 +649,9 @@ public final class ClientSmoke {
         ENCLOSURE_OPEN, ENCLOSURE_FIXTURE, ENCLOSURE_PAIR, ENCLOSURE_HIGHLIGHT, ENCLOSURE_OVERLAY,
         ENCLOSURE_LOCATE_ROW, ENCLOSURE_LOCATE_BUTTON, ENCLOSURE_LOCATE_OVERLAY, ENCLOSURE_HIDE_BUTTON,
         ENCLOSURE_HIDE_COMPLETE, TARGETS_START, TARGETS_FIXTURE, WARDEN_PICK, WARDEN_INSPECT,
+        SDK_CLIENT_ENABLE, SDK_CLIENT_START, SDK_CLIENT_SCAN, SDK_CLIENT_PANEL, SDK_CLIENT_LIVE_CHANGE, SDK_CLIENT_VISIBLE,
+        SDK_CLIENT_CLOSING,
+        SDK_EXAMPLE_PANEL,
         CLIENT_VIEW_ENABLE, CLIENT_VIEW_READY, CLIENT_VIEW_PANEL, CLIENT_VIEW_WORLD_OPEN, CLIENT_VIEW_WORLD, COMPLETE
     }
 }

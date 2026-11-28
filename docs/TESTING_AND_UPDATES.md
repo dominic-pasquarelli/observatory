@@ -93,7 +93,7 @@ To use the raw JAR and its metadata instead, keep `Install-Observatory.ps1` and 
 
 ```powershell
 .\scripts\Install-Observatory.ps1 `
-  -JarPath 'C:\Downloads\observatory-bundle\observatory-1.21.1-neoforge-0.1.0-alpha.11.jar' `
+  -JarPath 'C:\Downloads\observatory-bundle\observatory-1.21.1-neoforge-0.1.0-alpha.12.jar' `
   -ProfilePath 'C:\Games\CurseForge\minecraft\Instances\Observatory Test' `
   -WhatIf
 ```
@@ -131,7 +131,7 @@ In GitHub Actions, run **Preview or submit a CurseForge file** on `main`. Enter 
 The same preview works on a locally downloaded, extracted bundle with Python 3.11 or later. Replace `<commit>` with the `commit` from `build-metadata.json`, and use the bundle's `modVersion` as the next argument.
 
 ```sh
-python3 scripts/curseforge_upload.py preview /path/to/bundle '<commit>' 0.1.0-alpha.11 alpha
+python3 scripts/curseforge_upload.py preview /path/to/bundle '<commit>' 0.1.0-alpha.12 alpha
 ```
 
 ### Enable publishing after the playtest

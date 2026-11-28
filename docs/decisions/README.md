@@ -12,5 +12,6 @@ Decisions record why the implementation should take a particular shape. Their ac
 | [0006](0006-client-view-fallback.md) | Accepted | Use synchronized mob observations when authoritative server inspection is unavailable |
 | [0007](0007-read-only-integration-api.md) | Accepted | Publish a Java SDK and versioned JSON observations |
 | [0008](0008-viewer-owned-scan-jobs.md) | Accepted | Share the server inspection budget with viewer-owned Java scan jobs |
+| [0009](0009-shared-client-controls-and-optional-inspectors.md) | Accepted | Share panel control state with the SDK and gate optional providers on loaded mods |
 
 Number new decisions sequentially. Preserve their history when superseded and link to the replacement. Proposed decisions name a revisit trigger in [NEXT](../NEXT.md).

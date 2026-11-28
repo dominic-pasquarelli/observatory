@@ -12,6 +12,13 @@ output=$(mktemp -d "$repo/build/client-smoke/session.XXXXXX")
 game_dir="$output/game"
 log="$output/client.log"
 mkdir -p "$game_dir/config"
+mkdir -p "$game_dir/mods"
+mod_version=$(sed -n 's/^mod_version=//p' gradle.properties)
+if ! ./gradlew --no-daemon --console=plain apiExampleMod > "$output/example-build.log" 2>&1; then
+    cat "$output/example-build.log" >&2
+    exit 1
+fi
+cp "build/examples/observatory-api-example-$mod_version.jar" "$game_dir/mods/"
 printf 'attackTargets=true\n' > "$game_dir/config/observatory-client.properties"
 cat > "$game_dir/options.txt" <<'OPTIONS'
 fullscreen:false
@@ -212,6 +219,19 @@ PY
 }
 
 check_export AUTHORITATIVE
+xdotool key --clearmodifiers F7
+wait_for_marker SDK_CLIENT_WORLD_RENDERED 45
+wait_for_marker SDK_CLIENT_DRAFT_RENDERED 45
+import -window "$window" "$output/sdk-world.png"
+xdotool key --clearmodifiers F6
+wait_for_marker SDK_CLIENT_CLOSED 45
+xdotool key --clearmodifiers t
+xdotool sleep 0.25
+xdotool type --clearmodifiers '/observatory_sdk_panel world'
+xdotool key --clearmodifiers Return
+wait_for_marker SDK_EXAMPLE_PANEL_VISIBLE 45
+xdotool key --clearmodifiers Escape
+xdotool sleep 0.25
 xdotool key --clearmodifiers F8
 wait_for_marker CLIENT_VIEW_READY 45
 xdotool key --clearmodifiers o
@@ -227,4 +247,4 @@ wait_for_marker CLIENT_VIEW_WORLD_LOCKED 45
 import -window "$window" "$output/client-view-locked.png"
 xdotool key --clearmodifiers Escape
 check_export CLIENT_TRACKED
-echo "Survival overlays, both API sources, and JSON exports verified. Evidence: $output"
+echo "Survival overlays, SDK controls, and both JSON export sources verified. Evidence: $output"

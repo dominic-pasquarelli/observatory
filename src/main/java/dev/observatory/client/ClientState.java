@@ -1,6 +1,14 @@
 package dev.observatory.client;
 
+import dev.observatory.api.ClientDisplay;
+import dev.observatory.api.ClientDisplay.Overlay;
+import dev.observatory.api.ClientDisplay.RouteDisplay;
+import dev.observatory.api.ClientDisplay.Scope;
+import dev.observatory.api.ClientRoute;
+import dev.observatory.api.ClientSession;
 import dev.observatory.api.Observation;
+import dev.observatory.api.ScanRequest.Face;
+import dev.observatory.model.InspectionData.BlockPoint;
 import dev.observatory.model.InspectionData.EnclosureRequest;
 import dev.observatory.model.InspectionData.EnclosureStatus;
 import dev.observatory.model.InspectionData.Snapshot;
@@ -12,7 +20,9 @@ import dev.observatory.model.InspectionLimits;
 import dev.observatory.model.RouteHistory;
 import dev.observatory.network.ObservatoryNetwork;
 import dev.observatory.network.QueryPayload;
+import java.util.EnumSet;
 import java.util.LinkedHashSet;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -20,6 +30,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
+import net.minecraft.tags.BlockTags;
 
 /** Client-only session state. It never reads or changes an entity's server brain. */
 public final class ClientState {
@@ -70,16 +81,117 @@ public final class ClientState {
     private ClientState() {}
 
     public static Snapshot snapshot() { return snapshot; }
-    public static Optional<Observation> latestObservation() {
+    public static Minecraft requireClientThread() {
         Minecraft game = Minecraft.getInstance();
-        if (!game.isSameThread()) throw new IllegalStateException("Read Observatory on the client thread");
-        if (!enabled || game.player == null || game.level == null || !isFresh() || localSource != clientOnly()
-                || !snapshot.dimension().equals(game.level.dimension().location().toString())) {
-            return Optional.empty();
+        if (game == null || !game.isSameThread()) {
+            throw new IllegalStateException("Use Observatory on the Minecraft client thread");
         }
+        return game;
+    }
+
+    public static Optional<Observation> latestObservation() {
+        Minecraft game = requireClientThread();
+        if (!enabled || !freshObservation(game)) return Optional.empty();
         var source = localSource ? Observation.Source.CLIENT_TRACKED : Observation.Source.AUTHORITATIVE;
         return Optional.of(new Observation(source, selected, ageMillis(), snapshot));
     }
+
+    private static boolean freshObservation(Minecraft game) {
+        return game.player != null && game.level != null && isFresh() && localSource == clientOnly()
+                && snapshot.dimension().equals(game.level.dimension().location().toString());
+    }
+
+    public static ClientSession session() {
+        Minecraft game = requireClientThread();
+        if (game.player == null || game.level == null) {
+            return new ClientSession(ClientSession.Mode.NONE, false, false, false, null, Set.of(),
+                    WorldLayer.NONE, 0, false, false, false, null, false, Set.of(), null);
+        }
+        boolean changingDimension = !dimension.equals(game.level.dimension().location().toString());
+        boolean server = serverToolsAvailable();
+        var mode = !server ? ClientSession.Mode.CLIENT_VIEW
+                : game.getSingleplayerServer() != null ? ClientSession.Mode.LOCAL_WORLD : ClientSession.Mode.SERVER_DATA;
+        if (changingDimension) {
+            return new ClientSession(mode, enabled, inspect, serverDenied && ObservatoryNetwork.canQuery(), null, Set.of(),
+                    WorldLayer.NONE, 0, false, false, false, null, false, Set.of(), null);
+        }
+        BlockPoint anchor = enclosureAnchor == null ? null
+                : new BlockPoint(enclosureAnchor.getX(), enclosureAnchor.getY(), enclosureAnchor.getZ());
+        return new ClientSession(mode, enabled, inspect, serverDenied && ObservatoryNetwork.canQuery(), selected, pinned,
+                server ? worldLayer : WorldLayer.NONE, server ? worldOffset : 0, server && scanPending(),
+                server && worldScanPending(), server && enclosurePending(), server ? anchor : null,
+                server && enclosureFocused(), server ? highlightedPair : Set.of(), server ? locatedEnclosureAnimal : null);
+    }
+
+    public static ClientDisplay display() {
+        var overlays = EnumSet.noneOf(Overlay.class);
+        if (paths) overlays.add(Overlay.PATHS);
+        if (intents) overlays.add(Overlay.MOVE_TARGETS);
+        if (attackTargets) overlays.add(Overlay.ATTACK_TARGETS);
+        if (destinations) overlays.add(Overlay.ASSIGNMENTS);
+        if (pois) overlays.add(Overlay.POIS);
+        if (terrain) overlays.add(Overlay.TERRAIN);
+        if (curtains) overlays.add(Overlay.SCAN_EXTENT);
+        if (bellRange) overlays.add(Overlay.BELL_RANGE);
+        return new ClientDisplay(overlays, showAll ? Scope.ALL_NEARBY : Scope.SELECTED_AND_PINNED, radius,
+                opacity, !routeTrace ? RouteDisplay.OFF : routeHeatmap ? RouteDisplay.HEATMAP : RouteDisplay.TRAIL);
+    }
+
+    public static void setDisplay(ClientDisplay preferences) {
+        for (Overlay overlay : Overlay.values()) setOverlay(overlay, preferences.overlays().contains(overlay));
+        setOverlayScope(preferences.scope());
+        setRadius(preferences.radius());
+        setOpacity(preferences.opacity());
+        setRouteDisplay(preferences.routeDisplay());
+    }
+
+    public static void setOverlay(Overlay overlay, boolean value) {
+        switch (overlay) {
+            case PATHS -> paths = value;
+            case MOVE_TARGETS -> intents = value;
+            case ATTACK_TARGETS -> attackTargets = value;
+            case ASSIGNMENTS -> destinations = value;
+            case POIS -> pois = value;
+            case TERRAIN -> terrain = value;
+            case SCAN_EXTENT -> curtains = value;
+            case BELL_RANGE -> bellRange = value;
+        }
+    }
+
+    public static void setOverlayScope(Scope scope) { showAll = scope == Scope.ALL_NEARBY; }
+
+    public static void setRadius(int blocks) {
+        if (radius == blocks) return;
+        radius = blocks;
+        if (enabled) request();
+    }
+
+    public static void setOpacity(float value) { opacity = value; }
+
+    public static void setRouteDisplay(RouteDisplay display) {
+        routeTrace = display != RouteDisplay.OFF;
+        if (routeTrace) routeHeatmap = display == RouteDisplay.HEATMAP;
+    }
+
+    public static void saveDisplay() { ClientPreferences.save(); }
+
+    public static ClientRoute route() {
+        var route = ROUTE_HISTORY;
+        var heatmap = route.visitHeatmap(routePlaybackIndex);
+        return new ClientRoute(route.target(), route.name(), route.dimension(), ClientRoute.Status.valueOf(route.status().name()),
+                route.elapsedTicks(), route.gaps(), routePlaybackIndex,
+                route.samples().stream().map(sample -> new ClientRoute.Sample(sample.tick(), sample.position(),
+                        sample.activity(), sample.connectedToPrevious())).toList(),
+                new ClientRoute.Heatmap(heatmap.cells().stream().map(cell -> new ClientRoute.Cell(cell.x(), cell.y(),
+                        cell.z(), cell.samples(), cell.highestY())).toList(), heatmap.sampleCount(), heatmap.peakSamples()));
+    }
+
+    public static boolean setRoutePlayback(int index) {
+        if (index < -1 || index >= ROUTE_HISTORY.samples().size()) return false;
+        routePlaybackIndex = index;
+        return true;
+    }
+
     public static RouteHistory routeHistory() { return ROUTE_HISTORY; }
     public static UUID selected() { return selected; }
     public static Set<UUID> pinned() { return Set.copyOf(pinned); }
@@ -103,7 +215,8 @@ public final class ClientState {
     }
     public static UUID locatedEnclosureAnimal() { return locatedEnclosureAnimal; }
     public static boolean locateEnclosureAnimal(UUID id) {
-        if (!isFresh() || enclosurePending() || !hasEnclosureAnimal(id)) return false;
+        if (!enabled || !serverToolsAvailable() || !freshObservation(requireClientThread())
+                || enclosurePending() || !hasEnclosureAnimal(id)) return false;
         locatedEnclosureAnimal = id;
         return true;
     }
@@ -118,12 +231,15 @@ public final class ClientState {
         return first != null && second != null && !first.equals(second)
                 && highlightedPair.contains(first) && highlightedPair.contains(second);
     }
-    public static void highlightPair(UUID first, UUID second) {
+    public static boolean highlightPair(UUID first, UUID second) {
         if (first == null || second == null) {
             highlightedPair = Set.of();
-        } else if (!first.equals(second) && isFresh() && hasPairMembers(first, second)) {
-            highlightedPair = Set.of(first, second);
+            return true;
         }
+        if (first.equals(second) || !enabled || !serverToolsAvailable() || !freshObservation(requireClientThread())
+                || enclosurePending() || !hasPairMembers(first, second)) return false;
+        highlightedPair = Set.of(first, second);
+        return true;
     }
     private static boolean hasPairMembers(UUID first, UUID second) {
         var view = snapshot.enclosure();
@@ -199,7 +315,7 @@ public final class ClientState {
         receivedNanos = System.nanoTime();
     }
     public static void select(UUID id) {
-        if (!java.util.Objects.equals(selected, id)) {
+        if (!Objects.equals(selected, id)) {
             pendingScan = ScanMode.NONE;
             if (worldLayer == WorldLayer.GOLEM_SPAWN) {
                 clearWorld();
@@ -211,9 +327,13 @@ public final class ClientState {
     }
     public static void togglePin() {
         if (selected == null) return;
-        if (!pinned.remove(selected)) {
+        setPinned(selected, !pinned.contains(selected));
+    }
+    public static void setPinned(UUID id, boolean value) {
+        if (!value) pinned.remove(id);
+        else if (!pinned.contains(id)) {
             if (pinned.size() >= 16) pinned.remove(pinned.iterator().next());
-            pinned.add(selected);
+            pinned.add(id);
         }
     }
     public static void setEnabled(boolean value) {
@@ -227,12 +347,13 @@ public final class ClientState {
         }
         request();
     }
-    public static void startRouteRecording() {
-        if (!enabled || !isFresh() || !dimension.equals(snapshot.dimension())) return;
+    public static boolean startRouteRecording() {
+        if (ROUTE_HISTORY.status() == RouteHistory.Status.RECORDING || latestObservation().isEmpty()) return false;
         MobView mob = selectedView();
-        if (mob == null) return;
+        if (mob == null) return false;
         ROUTE_HISTORY.start(snapshot.dimension(), snapshot.gameTick(), mob);
         routePlaybackIndex = -1;
+        return true;
     }
     public static void stopRouteRecording() { ROUTE_HISTORY.stop(); }
     public static void clearRouteRecording() {
@@ -241,6 +362,14 @@ public final class ClientState {
     }
     public static void request() {
         queryPending = true;
+    }
+    public static boolean scanTerrain(boolean openGates) {
+        if (!serverToolsAvailable() || !freshObservation(requireClientThread())) return false;
+        MobView mob = selectedView();
+        if (mob == null || !"ground".equals(mob.navigation())) return false;
+        terrain = true;
+        requestScan(openGates);
+        return true;
     }
     public static void requestScan(boolean openGates) {
         if (selected == null || !serverToolsAvailable()) return;
@@ -259,6 +388,31 @@ public final class ClientState {
         snapshot = snapshot.withWorld(null);
         request();
     }
+    public static boolean scanWorld(WorldLayer layer, int yOffset) {
+        if (layer == WorldLayer.NONE || !serverToolsAvailable()) return false;
+        if (layer == WorldLayer.GOLEM_SPAWN) {
+            MobView mob = selectedView();
+            if (!freshObservation(requireClientThread()) || mob == null || !"villager".equals(mob.category())) return false;
+        }
+        worldLayer = layer;
+        worldOffset = switch (layer) {
+            case STRUCTURES -> 0;
+            case GOLEM_SPAWN -> Math.clamp(yOffset, -InspectionLimits.GOLEM_VERTICAL_RANGE, InspectionLimits.GOLEM_VERTICAL_RANGE);
+            default -> Math.clamp(yOffset, -InspectionLimits.MAX_WORLD_OFFSET, InspectionLimits.MAX_WORLD_OFFSET);
+        };
+        requestWorldScan();
+        return true;
+    }
+    public static boolean clearWorldScan() {
+        if (worldLayer == WorldLayer.NONE) return false;
+        clearWorld();
+        setEnclosureFocus(false);
+        if (enabled && serverToolsAvailable()) {
+            pendingWorld = new WorldRequest(WorldLayer.NONE, 0, nextWorldRequestId());
+            request();
+        }
+        return true;
+    }
     private static int nextWorldRequestId() {
         worldRequestId = worldRequestId == Integer.MAX_VALUE ? 1 : worldRequestId + 1;
         return worldRequestId;
@@ -276,6 +430,20 @@ public final class ClientState {
             game.player.displayClientMessage(Component.literal(serverToolsRestriction()), true);
             return;
         }
+        if (requestEnclosure(anchor, face)) game.setScreen(new ObservatoryScreen(true));
+    }
+    public static boolean requestEnclosure(BlockPoint anchor, Face face) {
+        return requestEnclosure(new BlockPos(anchor.x(), anchor.y(), anchor.z()),
+                face == Face.AUTO ? null : Direction.valueOf(face.name()));
+    }
+    private static boolean requestEnclosure(BlockPos anchor, Direction face) {
+        Minecraft game = Minecraft.getInstance();
+        if (game.player == null || game.level == null || !serverToolsAvailable()
+                || game.level.isOutsideBuildHeight(anchor) || !game.level.hasChunk(anchor.getX() >> 4, anchor.getZ() >> 4)) {
+            return false;
+        }
+        var state = game.level.getBlockState(anchor);
+        if (!state.is(BlockTags.FENCES) && !state.is(BlockTags.FENCE_GATES) && !state.is(BlockTags.WALLS)) return false;
         if (!anchor.equals(enclosureAnchor) || face != enclosureFace) {
             highlightedPair = Set.of();
             clearLocatedEnclosureAnimal();
@@ -284,7 +452,7 @@ public final class ClientState {
         enclosureFace = face;
         setEnclosureFocus(true);
         refreshEnclosure();
-        game.setScreen(new ObservatoryScreen(true));
+        return true;
     }
     public static void refreshEnclosure() {
         if (enclosureAnchor == null || !serverToolsAvailable()) return;
@@ -356,6 +524,25 @@ public final class ClientState {
             if (!dimension.isEmpty()) reset();
             return;
         }
+        synchronizeSession(game);
+        ticks++;
+        if (enabled && localSource && (!isFresh() || queryPending || ticks % 10 == 0)) {
+            snapshot = ClientObservation.snapshot(game, radius, selected);
+            ROUTE_HISTORY.accept(snapshot);
+            receivedNanos = System.nanoTime();
+        }
+        if (enabled && ticks % 80 == 0) request();
+        flushQuery();
+    }
+
+    public static boolean prepareWorldAction() {
+        Minecraft game = requireClientThread();
+        if (game.level == null || game.player == null) return false;
+        synchronizeSession(game);
+        return true;
+    }
+
+    private static void synchronizeSession(Minecraft game) {
         String current = game.level.dimension().location().toString();
         if (!dimension.equals(current)) {
             dimension = current;
@@ -369,7 +556,6 @@ public final class ClientState {
             stopRouteRecording();
             if (enabled) request();
         }
-        ticks++;
         boolean useLocal = clientOnly();
         if (useLocal != localSource) {
             localSource = useLocal;
@@ -380,13 +566,6 @@ public final class ClientState {
             receivedNanos = 0;
             if (enabled) request();
         }
-        if (enabled && useLocal && (!isFresh() || queryPending || ticks % 10 == 0)) {
-            snapshot = ClientObservation.snapshot(game, radius, selected);
-            ROUTE_HISTORY.accept(snapshot);
-            receivedNanos = System.nanoTime();
-        }
-        if (enabled && ticks % 80 == 0) request();
-        flushQuery();
     }
     public static void reset() {
         enabled = false;
@@ -407,5 +586,6 @@ public final class ClientState {
         resetEnclosure();
         worldOffset = 0;
         clearRouteRecording();
+        ClientPanel.reset();
     }
 }

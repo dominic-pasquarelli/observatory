@@ -145,6 +145,10 @@ public final class SubscriptionService {
         return new StartResult(status, Optional.empty());
     }
 
+    public static boolean canInspect(ServerPlayer viewer) {
+        return connectedViewer(viewer) && allowed(viewer);
+    }
+
     static boolean canReadJob(ServerPlayer viewer, ScanRequest request) {
         return connectedViewer(viewer) && allowed(viewer)
                 && (!(request instanceof ScanRequest.World world) || mayInspectWorld(viewer, world.layer()));

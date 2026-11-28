@@ -6,25 +6,27 @@ updated: 2026-11-28
 
 # Observatory integration API
 
-Observatory provides a read-only Java SDK for NeoForge mods and a versioned JSON snapshot for desktop and web tools. Alpha.11 adds server-side jobs for terrain, World, and enclosure scans. The SDK and exports use the same observation data as the inspector.
+Observatory provides a Java SDK for NeoForge mods and versioned JSON snapshots for desktop and web tools. Alpha.12 adds client inspection and panel controls plus an extension point for optional mod diagnostics. Server calls continue to use viewer-scoped observations and scan jobs.
 
 ## Use the Java SDK
 
 Download the **observatory-java-sdk** artifact from a successful [Build Observatory](https://github.com/dominic-pasquarelli/observatory/actions/workflows/build.yml) run or build it with `./gradlew apiJar apiSourcesJar`. The binary and sources are in `build/sdk/`.
 
-Use `observatory-api-0.1.0-alpha.11.jar` as a compile-only dependency in your NeoForge project. At runtime install the Observatory mod JAR. Declare the mod ID `observatory_debug` in your mod metadata when the dependency is required. For an optional integration, check that the mod is loaded before loading classes that call the adapters. The [Java examples](../examples/java/README.md) include a runnable platform-neutral DTO consumer and a separate NeoForge mod. [NeoForge dependency setup](https://docs.neoforged.net/toolchain/docs/dependencies/)
+Use `observatory-api-0.1.0-alpha.12.jar` as a compile-only dependency in your NeoForge project. At runtime install the Observatory mod JAR. Declare the mod ID `observatory_debug` in your mod metadata when the dependency is required. For an optional integration, check that the mod is loaded before loading classes that call the adapters. The [Java examples](../examples/java/README.md) include a runnable platform-neutral DTO consumer and a separate NeoForge mod. [NeoForge dependency setup](https://docs.neoforged.net/toolchain/docs/dependencies/)
 
 ```groovy
 dependencies {
-    compileOnly files('libs/observatory-api-0.1.0-alpha.11.jar')
+    compileOnly files('libs/observatory-api-0.1.0-alpha.12.jar')
 }
 ```
 
-| Entry point | What it reads |
+| Entry point | Purpose |
 | --- | --- |
 | `ObservatoryClient.latest()` | Fresh observation in the active client session, including client-tracked data if the server channel is unavailable. Call from the client thread. |
+| `ObservatoryClient` and `ObservatoryPanel` | Control the local inspector, overlays, routes, World and enclosure views, and exports. See [client controls](CLIENT_API.md). |
 | `ObservatoryServer.latest(viewer)` | The authorized viewer's recent subscription snapshot, including any available terrain, World and enclosure scans. Call from the viewer's server thread. |
 | `ObservatoryServer.inspectNearby(viewer, radius, selectedMob)` | Fresh nearby mobs and points of interest for a connected player. Call from the server thread. The optional UUID requests selected-mob detail. |
+| `ObservatoryIntegrations` | Discover capabilities and register optional read-only block diagnostics. See [optional integrations](COMPATIBILITY.md#optional-integrations). |
 
 Use `latest` to read a panel-driven inspection. It returns an empty `Optional` when fresh authorized data is unavailable, such as after a disconnect, permission revocation, or dimension change. The scan job API below has its own result handles and works with the panel closed.
 
@@ -42,7 +44,7 @@ result.observation().ifPresent(observation ->
         }));
 ```
 
-Once acquired, `Observation` and the records it holds may be passed to a worker thread. Only the public records in `dev.observatory.api` and `InspectionData` are part of the integration contract. The API adapter methods require the matching NeoForge environment. The observation records can be used in plain Java 21.
+Once acquired, `Observation` and the records it holds may be passed to a worker thread. The SDK exposes `dev.observatory.api` and its integration package, the `InspectionData` records, and the `HorseBreeding` and `HorsePairing` result types. The game-facing methods require the matching NeoForge environment. The observation records can be used in plain Java 21.
 
 ## Start and manage scan jobs
 
@@ -92,7 +94,7 @@ Use `ObservatoryServer.cancelScan(viewer, jobId)` when the caller no longer need
 
 ## Read an export in another program
 
-Start inspection, wait for live data, then choose **Export JSON** or run `/observatory export`. The file is written to `observatory/exports` inside the Minecraft profile. The chat message links to the folder. Exports contain the client session's current observation, so finish any panel-driven scans you want in that file. Use `scanStatus` to read Java job results.
+Start inspection, wait for live data, then choose **Export JSON**, run `/observatory export`, or call `ObservatoryPanel.exportJson()`. The file is written to `observatory/exports` inside the Minecraft profile. The chat message links to the folder, and the Java call reports the outcome asynchronously. Exports contain the client session's current observation, so finish any panel-driven scans you want in that file. Use `scanStatus` to read Java job results.
 
 The document is UTF-8 JSON. It can include player or animal names, entity IDs and in-world coordinates. Review it before sharing.
 

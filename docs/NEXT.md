@@ -8,7 +8,7 @@ updated: 2026-11-28
 
 ## Active focus
 
-Install alpha.11 in a cloned CurseForge profile using the [offline Windows bundle](TESTING_AND_UPDATES.md#install-from-a-downloaded-bundle). Keep Minecraft 1.21.1 and NeoForge 21.1.265. On a disposable server, [start, inspect and cancel an SDK scan](API.md#start-and-manage-scan-jobs). Use the [enclosure playtest](MOB_TERRAIN.md) and [target overlays](MOB_TERRAIN.md#track-movement-and-attack-targets) to validate the actual pack.
+Install alpha.12 in a cloned CurseForge profile using the [offline Windows bundle](TESTING_AND_UPDATES.md#install-from-a-downloaded-bundle). Keep Minecraft 1.21.1 and NeoForge 21.1.265. Use the [client API](CLIENT_API.md) to drive the panel and call the [optional Create inspector](COMPATIBILITY.md#optional-integrations) on a stationary machine. Use a separate playtest for moving structures.
 
 ## Current evidence
 

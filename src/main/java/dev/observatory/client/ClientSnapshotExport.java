@@ -1,6 +1,8 @@
 package dev.observatory.client;
 
 import dev.observatory.api.ObservatoryClient;
+import dev.observatory.api.ObservatoryPanel.ExportResult;
+import dev.observatory.api.ObservatoryPanel.ExportStatus;
 import net.minecraft.ChatFormatting;
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
@@ -11,6 +13,7 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 
 /** Handles one explicit export at a time on behalf of the local player. */
@@ -22,29 +25,30 @@ final class ClientSnapshotExport {
 
     static boolean writing() { return writing; }
 
-    static void request() {
+    static CompletableFuture<ExportResult> request() {
         Minecraft game = Minecraft.getInstance();
         var player = game.player;
-        if (player == null) return;
+        if (player == null) return unavailable(ExportStatus.NO_OBSERVATION);
         if (writing) {
             player.displayClientMessage(Component.translatable("observatory_debug.export.pending"), false);
-            return;
+            return unavailable(ExportStatus.BUSY);
         }
         var current = ObservatoryClient.latest();
         if (current.isEmpty()) {
             player.displayClientMessage(Component.translatable("observatory_debug.export.empty"), false);
-            return;
+            return unavailable(ExportStatus.NO_OBSERVATION);
         }
         var gameDirectory = game.gameDirectory.toPath();
         var observation = current.get();
         writing = true;
-        CompletableFuture.supplyAsync(() -> {
+        var write = CompletableFuture.supplyAsync(() -> {
             try {
                 return ObservationJson.write(gameDirectory, observation);
             } catch (IOException exception) {
                 throw new UncheckedIOException(exception);
             }
-        }, Util.ioPool()).whenComplete((file, failure) -> game.execute(() -> {
+        }, Util.ioPool());
+        write.whenComplete((file, failure) -> game.execute(() -> {
             writing = false;
             if (failure != null) LOGGER.warn("Could not export Observatory snapshot", failure);
             if (game.player != player) return;
@@ -58,5 +62,12 @@ final class ClientSnapshotExport {
                     .withClickEvent(new ClickEvent(ClickEvent.Action.OPEN_FILE, file.getParent().toString())));
             player.displayClientMessage(Component.translatable("observatory_debug.export.saved", link), false);
         }));
+        return write.handle((file, failure) -> failure == null
+                ? new ExportResult(ExportStatus.SAVED, Optional.of(file))
+                : new ExportResult(ExportStatus.FAILED, Optional.empty()));
+    }
+
+    private static CompletableFuture<ExportResult> unavailable(ExportStatus status) {
+        return CompletableFuture.completedFuture(new ExportResult(status, Optional.empty()));
     }
 }

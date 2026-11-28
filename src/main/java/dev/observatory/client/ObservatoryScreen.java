@@ -1,5 +1,10 @@
 package dev.observatory.client;
 
+import dev.observatory.api.ClientDisplay.Overlay;
+import dev.observatory.api.ClientDisplay.RouteDisplay;
+import dev.observatory.api.ClientDisplay.Scope;
+import dev.observatory.api.ObservatoryPanel.NearbyCategory;
+import dev.observatory.api.ObservatoryPanel.Tab;
 import dev.observatory.model.InspectionData.AreaScan;
 import dev.observatory.model.InspectionData.AllayView;
 import dev.observatory.model.InspectionData.BlockPoint;
@@ -11,7 +16,6 @@ import dev.observatory.model.InspectionData.EntityTarget;
 import dev.observatory.model.InspectionData.HorseView;
 import dev.observatory.model.InspectionData.MobView;
 import dev.observatory.model.InspectionData.Point;
-import dev.observatory.model.InspectionData.ScheduleEntry;
 import dev.observatory.model.InspectionData.Snapshot;
 import dev.observatory.model.InspectionData.SpawnerView;
 import dev.observatory.model.InspectionData.StructureBox;
@@ -27,7 +31,6 @@ import dev.observatory.model.HorsePairing;
 import dev.observatory.model.InspectionLimits;
 import dev.observatory.model.RouteHistory;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -78,24 +81,25 @@ public final class ObservatoryScreen extends Screen {
             Component.literal("Estimate connected walking surfaces around the selected mob."));
     private static final Tooltip GATES_HELP = Tooltip.create(
             Component.literal("Show the additional surfaces that opening nearby fence gates could connect."));
-    private static Tab lastTab = Tab.NEARBY;
-    private static UUID lastSelection;
-
     private Tab tab;
-    private Tab nextTab;
     private boolean chooseWorldLayer;
     private boolean closing;
-    private Category category = Category.ALL;
-    private String search = "";
-    private int previewTick = 6000;
+    private WorldLayer worldDraft;
+    private int shownWorldOffset;
+    private int shownPreviewTick;
+    private UUID shownHorseMate;
+    private UUID shownSelection;
+    private int shownRoutePlayback;
+    private NearbyCategory shownCategory;
+    private String shownSearch;
+    private CycleButton<NearbyCategory> categoryButton;
+    private EditBox searchField;
+    private WorldHeightSlider worldHeight;
+    private CycleButton<RouteDisplay> routeDisplayButton;
+    private CycleButton<Boolean> scopeButton;
+    private CycleButton<Integer> radiusButton;
+    private OpacitySlider opacitySlider;
     private int left, top, panelWidth, bottom, contentTop, footer;
-    private WorldLayer worldDraft = ClientState.worldLayer == WorldLayer.NONE
-            ? WorldLayer.HOSTILE_SPAWN : ClientState.worldLayer;
-    private int worldDraftOffset = ClientState.worldLayer == WorldLayer.GOLEM_SPAWN
-            || ClientState.worldLayer == WorldLayer.SPAWNER ? 0 : ClientState.worldOffset;
-    private int golemDraftOffset = ClientState.worldLayer == WorldLayer.GOLEM_SPAWN
-            ? Math.clamp(ClientState.worldOffset, -InspectionLimits.GOLEM_VERTICAL_RANGE, InspectionLimits.GOLEM_VERTICAL_RANGE) : 0;
-    private int spawnerDraftOffset = ClientState.worldLayer == WorldLayer.SPAWNER ? ClientState.worldOffset : 0;
     private Snapshot displayed;
     private MobList nearby;
     private DetailPane details;
@@ -107,8 +111,6 @@ public final class ObservatoryScreen extends Screen {
     private Button exportButton;
     private Button inspectButton, pinButton, terrainButton, gatesButton, tradeButton;
     private Button horseMateButton;
-    private UUID primaryHorse;
-    private UUID horseMate;
     private List<MobView> horseCandidates = List.of();
     private Button worldScanButton, worldClearButton;
     private Button routeStartButton, routeStopButton, routeClearButton;
@@ -119,7 +121,7 @@ public final class ObservatoryScreen extends Screen {
     private Button enclosureScanButton, enclosureClearButton, highlightPairButton, enclosureInspectButton;
     private IconButton enclosureLocateButton;
     private final List<Button> pairingGoalButtons = new ArrayList<>();
-    private HorsePairing.Goal pairingGoal = HorsePairing.Goal.BALANCED;
+    private HorsePairing.Goal shownPairingGoal;
     private HorsePairing.Pair recommendedPair;
     private EnclosureView displayedEnclosure;
     private boolean displayedEnclosurePending;
@@ -132,20 +134,22 @@ public final class ObservatoryScreen extends Screen {
 
     public ObservatoryScreen(boolean showEnclosure) {
         super(Component.literal("Observatory"));
-        UUID selected = ClientState.selected();
-        if (showEnclosure) tab = Tab.ENCLOSURE;
-        else if (selected != null && !Objects.equals(selected, lastSelection)) tab = Tab.INSPECTOR;
-        else if ((lastTab == Tab.ENCLOSURE && !ClientState.hasEnclosureAnchor())
-                || (lastTab == Tab.WORLD && ClientState.clientOnly())
-                || (lastTab == Tab.INSPECTOR && selected == null)) tab = Tab.NEARBY;
-        else tab = lastTab;
-        if ("ok".equals(ClientState.snapshot().status())) {
-            previewTick = (int) Math.floorMod(ClientState.snapshot().dayTime(), 24000);
-        }
+        ClientPanel.opened(showEnclosure);
     }
 
     @Override
     protected void init() {
+        tab = ClientPanel.tab();
+        chooseWorldLayer = ClientPanel.worldChooserOpen();
+        worldDraft = ClientPanel.worldLayer();
+        shownWorldOffset = ClientPanel.worldOffset();
+        shownPreviewTick = ClientPanel.previewTick();
+        shownHorseMate = ClientPanel.horseMate();
+        shownSelection = ClientState.selected();
+        shownPairingGoal = ClientPanel.pairingGoal();
+        shownCategory = ClientPanel.category();
+        shownSearch = ClientPanel.search();
+        shownRoutePlayback = ClientState.routePlaybackIndex;
         panelWidth = Math.min(width - 12, 432);
         left = (width - panelWidth) / 2;
         int panelHeight = Math.min(height - 12, 338);
@@ -154,6 +158,13 @@ public final class ObservatoryScreen extends Screen {
         contentTop = top + 49;
         footer = bottom - 26;
         nearby = null;
+        categoryButton = null;
+        searchField = null;
+        worldHeight = null;
+        routeDisplayButton = null;
+        scopeButton = null;
+        radiusButton = null;
+        opacitySlider = null;
         details = null;
         worldDetails = null;
         routeDetails = null;
@@ -221,7 +232,7 @@ public final class ObservatoryScreen extends Screen {
             int width = available >= needed
                     ? minimum + spare / tabs.length + (value.ordinal() < spare % tabs.length ? 1 : 0)
                     : (allocated + minimum) * available / needed - allocated * available / needed;
-            Button button = addRenderableWidget(new IconButton(name, value.icon, x, top + 23, width,
+            Button button = addRenderableWidget(new IconButton(name, tabIcon(value), x, top + 23, width,
                     () -> openTab(value), tab == value, icons));
             button.setTooltip(Tooltip.create(Component.literal(name)));
             button.active = tab != value;
@@ -230,26 +241,21 @@ public final class ObservatoryScreen extends Screen {
         }
     }
 
-    private void openTab(Tab target) {
-        chooseWorldLayer = false;
-        if (target == Tab.WORLD) ClientState.setEnclosureFocus(false);
-        else if (target == Tab.ENCLOSURE) ClientState.setEnclosureFocus(true);
-        nextTab = target;
-    }
+    private void openTab(Tab target) { ClientPanel.changeTab(target); }
 
     private void initNearby() {
         int categoryWidth = Math.min(108, innerWidth() / 2);
-        addRenderableWidget(CycleButton.builder(Category::label).withValues(Category.values())
-                .withInitialValue(category).displayOnlyValue()
+        categoryButton = addRenderableWidget(CycleButton.builder(ObservatoryScreen::categoryLabel).withValues(NearbyCategory.values())
+                .withInitialValue(ClientPanel.category()).displayOnlyValue()
                 .create(innerLeft(), contentTop, categoryWidth, BUTTON_HEIGHT, Component.literal("Mob category"),
-                        (button, selected) -> { category = selected; updateNearby(true); }));
+                        (button, selected) -> ClientPanel.setFilter(selected, ClientPanel.search())));
         int x = innerLeft() + categoryWidth + GAP;
-        EditBox field = addRenderableWidget(new EditBox(font, x, contentTop, innerRight() - x, BUTTON_HEIGHT,
+        searchField = addRenderableWidget(new EditBox(font, x, contentTop, innerRight() - x, BUTTON_HEIGHT,
                 Component.literal("Search nearby mobs")));
-        field.setMaxLength(64);
-        field.setHint(Component.literal("Search name or type"));
-        field.setValue(search);
-        field.setResponder(value -> { search = value; updateNearby(true); });
+        searchField.setMaxLength(64);
+        searchField.setHint(Component.literal("Search name or type"));
+        searchField.setValue(ClientPanel.search());
+        searchField.setResponder(value -> ClientPanel.setFilter(ClientPanel.category(), value));
         int listTop = contentTop + 37;
         nearby = addRenderableWidget(new MobList(listTop, footer - listTop - 4));
         inspectButton = addRenderableWidget(button("Inspect", innerRight() - 150, footer, 72, this::inspectHighlighted));
@@ -259,14 +265,13 @@ public final class ObservatoryScreen extends Screen {
     }
 
     private void pickInWorld() {
-        ClientState.setInspect(true);
-        onClose();
+        ClientPanel.pickInWorld();
     }
 
     private void initInspector() {
         int detailTop = contentTop + 24;
         details = addRenderableWidget(new DetailPane(detailTop, "Mob details"));
-        tradeButton = addRenderableWidget(button("Trades", innerRight() - 64, contentTop, 64, details::scrollToAnchor));
+        tradeButton = addRenderableWidget(button("Trades", innerRight() - 64, contentTop, 64, ClientPanel::showTrades));
         tradeButton.setTooltip(Tooltip.create(Component.literal("Jump to the villager's stored trade offers.")));
         int mateWidth = Math.min(136, innerWidth() / 2);
         horseMateButton = addRenderableWidget(button("Choose mate", innerRight() - mateWidth, contentTop,
@@ -286,33 +291,31 @@ public final class ObservatoryScreen extends Screen {
         int half = (overlays.getRowWidth() - GAP) / 2;
         overlays.add(toggle("Inspection", () -> ClientState.enabled, ClientState::setEnabled, half),
                 toggle("Inspect click", () -> ClientState.inspect, ClientState::setInspect, half));
-        CycleButton<Boolean> scope = CycleButton.booleanBuilder(Component.literal("All nearby"),
+        scopeButton = CycleButton.booleanBuilder(Component.literal("All nearby"),
                 Component.literal("Selected + pinned")).displayOnlyValue().withInitialValue(ClientState.showAll)
                 .create(0, 0, half, BUTTON_HEIGHT, Component.literal("Overlay scope"),
-                        (widget, value) -> ClientState.showAll = value);
-        CycleButton<Integer> radius = CycleButton.builder((Integer value) -> Component.literal(value + " blocks"))
+                        (widget, value) -> ClientState.setOverlayScope(value ? Scope.ALL_NEARBY : Scope.SELECTED_AND_PINNED));
+        radiusButton = CycleButton.builder((Integer value) -> Component.literal(value + " blocks"))
                 .withValues(16, 32, 48, 64).withInitialValue(ClientState.radius)
-                .create(0, 0, half, BUTTON_HEIGHT, Component.literal("Radius"), (widget, value) -> {
-                    ClientState.radius = value;
-                    ClientState.request();
-                });
-        overlays.add(scope, radius);
-        var movement = toggle("Move targets", () -> ClientState.intents, value -> ClientState.intents = value, half);
+                .create(0, 0, half, BUTTON_HEIGHT, Component.literal("Radius"), (widget, value) -> ClientState.setRadius(value));
+        overlays.add(scopeButton, radiusButton);
+        var movement = toggle("Move targets", () -> ClientState.intents, value -> ClientState.setOverlay(Overlay.MOVE_TARGETS, value), half);
         movement.setTooltip(Tooltip.create(Component.literal("Magenta dashes lead to the intended movement block.")));
-        var attacks = toggle("Attack targets", () -> ClientState.attackTargets, value -> ClientState.attackTargets = value, half);
+        var attacks = toggle("Attack targets", () -> ClientState.attackTargets, value -> ClientState.setOverlay(Overlay.ATTACK_TARGETS, value), half);
         attacks.setTooltip(Tooltip.create(Component.literal("Orange-red lines lead to the mob's active attack target.")));
         addServerOverlays(movement, attacks);
-        addServerOverlays(toggle("Live paths", () -> ClientState.paths, value -> ClientState.paths = value, half),
-                toggle("Assignments", () -> ClientState.destinations, value -> ClientState.destinations = value, half));
-        var terrain = toggle("Terrain", () -> ClientState.terrain, value -> ClientState.terrain = value, half);
+        addServerOverlays(toggle("Live paths", () -> ClientState.paths, value -> ClientState.setOverlay(Overlay.PATHS, value), half),
+                toggle("Assignments", () -> ClientState.destinations, value -> ClientState.setOverlay(Overlay.ASSIGNMENTS, value), half));
+        var terrain = toggle("Terrain", () -> ClientState.terrain, value -> ClientState.setOverlay(Overlay.TERRAIN, value), half);
         terrain.setTooltip(Tooltip.create(Component.literal("Green shows connected surfaces. Cyan shows added surfaces with gates open. Red marks blocked terrain. Amber marks unknown terrain.")));
-        var extent = toggle("Scan extent", () -> ClientState.curtains, value -> ClientState.curtains = value, half);
+        var extent = toggle("Scan extent", () -> ClientState.curtains, value -> ClientState.setOverlay(Overlay.SCAN_EXTENT, value), half);
         extent.setTooltip(Tooltip.create(Component.literal("Blue vertical lines mark the scan limit.")));
         addServerOverlays(terrain, extent);
-        var bell = toggle("Bell range", () -> ClientState.bellRange, value -> ClientState.bellRange = value, half);
+        var bell = toggle("Bell range", () -> ClientState.bellRange, value -> ClientState.setOverlay(Overlay.BELL_RANGE, value), half);
         bell.setTooltip(Tooltip.create(Component.literal("Outline the nominal hearing range of the selected villager's confirmed meeting bell.")));
-        addServerOverlays(toggle("POI markers", () -> ClientState.pois, value -> ClientState.pois = value, half), bell);
-        overlays.add(new OpacitySlider(overlays.getRowWidth()));
+        addServerOverlays(toggle("POI markers", () -> ClientState.pois, value -> ClientState.setOverlay(Overlay.POIS, value), half), bell);
+        opacitySlider = new OpacitySlider(overlays.getRowWidth());
+        overlays.add(opacitySlider);
     }
 
     private void addServerOverlays(AbstractWidget... widgets) {
@@ -327,6 +330,7 @@ public final class ObservatoryScreen extends Screen {
         int stepX = innerLeft() + layerWidth + GAP;
         WorldHeightSlider height = new WorldHeightSlider(stepX + stepWidth + GAP,
                 contentTop, controlWidth - layerWidth);
+        worldHeight = height;
         var lower = button("−", stepX, contentTop, stepWidth, () -> height.adjust(-1));
         var raise = button("+", innerRight() - stepWidth, contentTop, stepWidth, () -> height.adjust(1));
         Runnable syncHeight = () -> {
@@ -335,10 +339,7 @@ public final class ObservatoryScreen extends Screen {
             raise.active = height.active;
         };
         var layer = addRenderableWidget(new IconButton(worldLayerLabel(worldDraft).getString(), worldLayerIcon(worldDraft),
-                innerLeft(), contentTop, layerWidth, () -> {
-                    chooseWorldLayer = true;
-                    nextTab = Tab.WORLD;
-                }, false));
+                innerLeft(), contentTop, layerWidth, () -> ClientPanel.setWorldChooser(true), false));
         layer.setTooltip(Tooltip.create(Component.literal("Choose a world layer")));
         lower.setTooltip(Tooltip.create(Component.literal("Lower the sample by one block.")));
         addRenderableWidget(lower);
@@ -374,7 +375,7 @@ public final class ObservatoryScreen extends Screen {
         for (WorldLayer layer : layers) {
             addRenderableWidget(new IconButton(worldLayerLabel(layer).getString(), worldLayerIcon(layer),
                     x, y, width, () -> {
-                        worldDraft = layer;
+                        ClientPanel.changeWorldLayer(layer);
                         openTab(Tab.WORLD);
                     }, worldDraft == layer));
             y += BUTTON_HEIGHT + 2;
@@ -421,43 +422,28 @@ public final class ObservatoryScreen extends Screen {
     }
 
     private void choosePairingGoal(HorsePairing.Goal goal) {
-        pairingGoal = goal;
+        ClientPanel.setPairingGoal(goal);
         updatePairRecommendation();
         updateEnclosureActions();
     }
 
     private void updatePairRecommendation() {
-        recommendedPair = displayedEnclosure != null && displayedEnclosure.status() == EnclosureStatus.CLOSED
-                ? HorsePairing.rank(displayedEnclosure.animals(), pairingGoal).stream().findFirst().orElse(null) : null;
+        shownPairingGoal = ClientPanel.pairingGoal();
+        recommendedPair = ClientPanel.rankedPairs(displayedEnclosure).stream().findFirst().orElse(null);
     }
 
     private void togglePairHighlight() {
         if (recommendedPair == null) return;
-        UUID first = recommendedPair.first().id();
-        UUID second = recommendedPair.second().id();
-        if (ClientState.pairHighlighted(first, second)) ClientState.highlightPair(null, null);
-        else ClientState.highlightPair(first, second);
+        ClientPanel.setRecommendedPairHighlighted(
+                !ClientState.pairHighlighted(recommendedPair.first().id(), recommendedPair.second().id()));
         updateEnclosureActions();
     }
 
-    private void inspectEnclosureAnimal() {
-        EnclosureRow selected = enclosureList.getSelected();
-        if (selected == null) return;
-        ClientState.select(selected.animal.id());
-        openTab(Tab.INSPECTOR);
-    }
+    private void inspectEnclosureAnimal() { ClientPanel.inspectHighlightedAnimal(); }
 
     private void toggleEnclosureLocation() {
-        EnclosureRow selected = enclosureList.getSelected();
-        if (selected == null) return;
-        UUID id = selected.animal.id();
-        if (id.equals(ClientState.locatedEnclosureAnimal())) {
-            ClientState.clearLocatedEnclosureAnimal();
-            updateEnclosureActions();
-        } else if (ClientState.locateEnclosureAnimal(id)) {
-            ClientState.setInspect(false);
-            closePanel();
-        }
+        ClientPanel.locateHighlightedAnimal();
+        updateEnclosureActions();
     }
 
     private void updateEnclosure() {
@@ -470,6 +456,8 @@ public final class ObservatoryScreen extends Screen {
                     ? enclosure.animals() : List.of());
             updatePairRecommendation();
         }
+        if (shownPairingGoal != ClientPanel.pairingGoal()) updatePairRecommendation();
+        enclosureList.updateSelection();
         updateEnclosureActions();
     }
 
@@ -482,8 +470,8 @@ public final class ObservatoryScreen extends Screen {
         for (HorsePairing.Goal goal : HorsePairing.Goal.values()) {
             Button button = pairingGoalButtons.get(goal.ordinal());
             button.visible = hasTwoHorses;
-            button.active = fresh && goal != pairingGoal;
-            if (button instanceof IconButton iconButton) iconButton.marked = goal == pairingGoal;
+            button.active = fresh && goal != ClientPanel.pairingGoal();
+            if (button instanceof IconButton iconButton) iconButton.marked = goal == ClientPanel.pairingGoal();
         }
         highlightPairButton.visible = recommendedPair != null;
         highlightPairButton.active = fresh && available && recommendedPair != null;
@@ -508,17 +496,14 @@ public final class ObservatoryScreen extends Screen {
     private void initRoutes() {
         int modeWidth = 84;
         routeSlider = addRenderableWidget(new RouteSlider(innerLeft(), contentTop, innerWidth() - modeWidth - GAP));
-        RouteDisplay initial = !ClientState.routeTrace ? RouteDisplay.OFF
-                : ClientState.routeHeatmap ? RouteDisplay.HEATMAP : RouteDisplay.TRAIL;
-        var display = addRenderableWidget(CycleButton.builder((RouteDisplay value) -> Component.literal(titleCase(value.name())))
-                .withValues(RouteDisplay.values()).withInitialValue(initial).displayOnlyValue()
+        routeDisplayButton = addRenderableWidget(CycleButton.builder((RouteDisplay value) -> Component.literal(titleCase(value.name())))
+                .withValues(RouteDisplay.values()).withInitialValue(routeDisplay()).displayOnlyValue()
                 .create(innerRight() - modeWidth, contentTop, modeWidth, BUTTON_HEIGHT, Component.literal("Recorded route display"),
                         (button, value) -> {
-                            ClientState.routeTrace = value != RouteDisplay.OFF;
-                            if (ClientState.routeTrace) ClientState.routeHeatmap = value == RouteDisplay.HEATMAP;
+                            ClientState.setRouteDisplay(value);
                             updateRoutes();
                         }));
-        display.setTooltip(Tooltip.create(Component.literal("Choose a trail, a visit heatmap, or no recorded route overlay.")));
+        routeDisplayButton.setTooltip(Tooltip.create(Component.literal("Choose a trail, a visit heatmap, or no recorded route overlay.")));
 
         int detailTop = contentTop + 24;
         routeDetails = addRenderableWidget(new DetailPane(detailTop, "Route recording details"));
@@ -545,7 +530,14 @@ public final class ObservatoryScreen extends Screen {
         routeClearButton.setTooltip(Tooltip.create(Component.literal("Discard the current recording.")));
     }
 
+    private static RouteDisplay routeDisplay() {
+        return !ClientState.routeTrace ? RouteDisplay.OFF
+                : ClientState.routeHeatmap ? RouteDisplay.HEATMAP : RouteDisplay.TRAIL;
+    }
+
     private void updateRoutes() {
+        shownRoutePlayback = ClientState.routePlaybackIndex;
+        routeDisplayButton.setValue(routeDisplay());
         RouteHistory route = ClientState.routeHistory();
         MobView selected = ClientState.selectedView();
         displayedRouteStatus = route.status();
@@ -625,30 +617,18 @@ public final class ObservatoryScreen extends Screen {
     }
 
     private void scanWorld() {
-        if (worldDraft == WorldLayer.GOLEM_SPAWN && !hasGolemTarget()) return;
-        if (!ClientState.enabled) ClientState.setEnabled(true);
-        ClientState.worldLayer = worldDraft;
-        ClientState.worldOffset = selectedWorldOffset();
-        ClientState.requestWorldScan();
+        if (!ClientPanel.scanWorldDraft()) return;
         worldDetails.scrollToTop();
         updateWorldDetails();
     }
 
     private void clearWorldScan() {
-        ClientState.worldLayer = WorldLayer.NONE;
-        ClientState.requestWorldScan();
+        ClientState.clearWorldScan();
         worldDetails.scrollToTop();
         updateWorldDetails();
     }
 
-    private int selectedWorldOffset() {
-        return switch (worldDraft) {
-            case GOLEM_SPAWN -> golemDraftOffset;
-            case SPAWNER -> spawnerDraftOffset;
-            case STRUCTURES -> 0;
-            default -> worldDraftOffset;
-        };
-    }
+    private int selectedWorldOffset() { return ClientPanel.worldOffset(); }
 
     private boolean hasGolemTarget() {
         MobView selected = ClientState.selectedView();
@@ -656,6 +636,7 @@ public final class ObservatoryScreen extends Screen {
     }
 
     private void updateWorldDetails() {
+        shownWorldOffset = ClientPanel.worldOffset();
         displayedWorldPending = ClientState.worldScanPending();
         displayedWorldFresh = ClientState.isFresh();
         WorldOverlay world = displayed == null ? null : displayed.world();
@@ -962,23 +943,15 @@ public final class ObservatoryScreen extends Screen {
     }
 
     private void startScan(boolean openGates) {
-        if (!ClientState.enabled) ClientState.setEnabled(true);
-        ClientState.terrain = true;
-        ClientState.requestScan(openGates);
+        ClientState.scanTerrain(openGates);
     }
 
-    private void inspectHighlighted() {
-        MobRow row = nearby.getSelected();
-        if (row == null) return;
-        ClientState.select(row.mob.id());
-        openTab(Tab.INSPECTOR);
-    }
+    private void inspectHighlighted() { ClientPanel.inspectHighlightedMob(); }
 
     @Override
     public void tick() {
-        if (nextTab != null) {
-            tab = nextTab;
-            nextTab = null;
+        if (tab != ClientPanel.tab() || chooseWorldLayer != ClientPanel.worldChooserOpen()
+                || tab == Tab.WORLD && worldDraft != ClientPanel.worldLayer()) {
             rebuildWidgets();
         }
         refresh();
@@ -989,14 +962,26 @@ public final class ObservatoryScreen extends Screen {
         boolean serverTools = ClientState.serverToolsAvailable();
         Tooltip restriction = serverTools ? null : Tooltip.create(Component.literal(ClientState.serverToolsRestriction()));
         boolean newSnapshot = snapshot != displayed;
+        if (worldHeight != null && shownWorldOffset != ClientPanel.worldOffset()) worldHeight.syncLayer();
         if (newSnapshot) {
             displayed = snapshot;
             if (nearby != null) updateNearby(false);
             if (details != null) updateDetails();
             if (worldDetails != null) updateWorldDetails();
         }
+        if (nearby != null) {
+            if (!Objects.equals(shownSearch, ClientPanel.search()) || shownCategory != ClientPanel.category()) {
+                shownSearch = ClientPanel.search();
+                shownCategory = ClientPanel.category();
+                categoryButton.setValue(shownCategory);
+                if (!searchField.getValue().equals(shownSearch)) searchField.setValue(shownSearch);
+                updateNearby(true);
+            }
+            nearby.updateSelection();
+        }
         if (routeDetails != null && (newSnapshot || displayedRouteStatus != ClientState.routeHistory().status()
-                || displayedRouteFresh != ClientState.isFresh())) {
+                || displayedRouteFresh != ClientState.isFresh() || shownRoutePlayback != ClientState.routePlaybackIndex
+                || routeDisplayButton.getValue() != routeDisplay())) {
             updateRoutes();
         }
         if (exportButton != null) {
@@ -1007,6 +992,11 @@ public final class ObservatoryScreen extends Screen {
         }
         if (inspectButton != null) inspectButton.active = nearby.getSelected() != null && ClientState.isFresh();
         if (details != null) {
+            if (shownPreviewTick != ClientPanel.previewTick() || !Objects.equals(shownHorseMate, ClientPanel.horseMate())
+                    || !Objects.equals(shownSelection, ClientState.selected())) {
+                updateDetails();
+            }
+            if (ClientPanel.takeInspectorAnchor()) details.scrollToAnchor();
             MobView mob = ClientState.selectedView();
             UUID selection = ClientState.selected();
             pinButton.active = selection != null;
@@ -1021,12 +1011,18 @@ public final class ObservatoryScreen extends Screen {
             horseMateButton.active = horseMateButton.visible && !horseCandidates.isEmpty() && ClientState.isFresh();
         }
         if (worldDetails != null) {
-            if (ClientState.worldScanPending() != displayedWorldPending || ClientState.isFresh() != displayedWorldFresh) {
+            if (ClientState.worldScanPending() != displayedWorldPending || ClientState.isFresh() != displayedWorldFresh
+                    || shownWorldOffset != ClientPanel.worldOffset()) {
                 updateWorldDetails();
             }
             updateWorldActions();
         }
         if (enclosureList != null) updateEnclosure();
+        if (overlays != null) {
+            scopeButton.setValue(ClientState.showAll);
+            radiusButton.setValue(ClientState.radius);
+            opacitySlider.syncValue();
+        }
         serverOverlays.forEach((widget, tooltip) -> {
             widget.active = serverTools;
             widget.setTooltip(serverTools ? tooltip : restriction);
@@ -1040,8 +1036,7 @@ public final class ObservatoryScreen extends Screen {
     private void updateWorldActions() {
         worldScanButton.active = ClientState.serverToolsAvailable()
                 && (worldDraft != WorldLayer.GOLEM_SPAWN || hasGolemTarget());
-        worldScanButton.setTooltip(ClientState.clientOnly()
-                ? Tooltip.create(Component.literal(ClientState.serverToolsRestriction())) : null);
+        updateWorldScanTooltip();
         boolean sameLayer = ClientState.worldLayer == worldDraft && ClientState.worldOffset == selectedWorldOffset();
         worldScanButton.setMessage(Component.literal(sameLayer ? "Refresh" : "Scan area"));
         worldClearButton.active = ClientState.worldLayer != WorldLayer.NONE;
@@ -1049,7 +1044,7 @@ public final class ObservatoryScreen extends Screen {
 
     private void updateWorldScanTooltip() {
         worldScanButton.setTooltip(Tooltip.create(Component.literal(!ClientState.serverToolsAvailable()
-                ? "Requires server inspection access" : switch (worldDraft) {
+                ? ClientState.serverToolsRestriction() : switch (worldDraft) {
             case GOLEM_SPAWN -> "Sample around the selected villager.";
             case SPAWNER -> "Find the nearest loaded monster spawner and sample around it.";
             default -> "Sample around your position.";
@@ -1057,19 +1052,14 @@ public final class ObservatoryScreen extends Screen {
     }
 
     private void updateNearby(boolean resetScroll) {
-        if (nearby != null) nearby.update(ClientState.snapshot().mobs().stream().filter(this::matches).toList(), resetScroll);
-    }
-
-    private boolean matches(MobView mob) {
-        if (category != Category.ALL && !category.id.equals(mob.category())) return false;
-        String query = search.strip().toLowerCase(Locale.ROOT);
-        return query.isEmpty() || mob.name().toLowerCase(Locale.ROOT).contains(query)
-                || mob.type().toLowerCase(Locale.ROOT).contains(query)
-                || typeName(mob).toLowerCase(Locale.ROOT).contains(query)
-                || (!mob.profession().isBlank() && titleCase(mob.profession()).toLowerCase(Locale.ROOT).contains(query));
+        if (nearby != null) nearby.update(ClientPanel.matchingMobs(ClientState.snapshot().mobs()), resetScroll);
     }
 
     private void updateDetails() {
+        shownHorseMate = ClientPanel.horseMate();
+        shownSelection = ClientState.selected();
+        shownPreviewTick = ClientPanel.previewTick();
+        preview.syncTick();
         MobView mob = ClientState.selectedView();
         updateHorseMateButton(mob);
         preview.visible = mob != null && !mob.schedule().isEmpty();
@@ -1118,17 +1108,7 @@ public final class ObservatoryScreen extends Screen {
 
     private void updateHorseMateButton(MobView selected) {
         horseMateButton.visible = selected != null && selected.horse() != null;
-        UUID primary = horseMateButton.visible ? selected.id() : null;
-        if (!java.util.Objects.equals(primaryHorse, primary)) horseMate = null;
-        primaryHorse = primary;
-        if (primary == null || selected.age() < 0) {
-            horseCandidates = List.of();
-        } else {
-            horseCandidates = displayed.mobs().stream()
-                    .filter(mob -> mob.horse() != null && mob.age() >= 0 && !mob.id().equals(primary))
-                    .sorted(Comparator.comparing(MobView::name, String.CASE_INSENSITIVE_ORDER).thenComparing(MobView::id))
-                    .toList();
-        }
+        horseCandidates = ClientPanel.horseMateCandidates(selected, displayed.mobs());
         MobView mate = currentHorseMate();
         String text = mate != null ? "Mate " + (horseCandidates.indexOf(mate) + 1) + "/" + horseCandidates.size() + " · " + mate.name()
                 : horseCandidates.isEmpty() ? "No mate reported" : "Choose mate";
@@ -1139,7 +1119,8 @@ public final class ObservatoryScreen extends Screen {
     }
 
     private MobView currentHorseMate() {
-        return horseCandidates.stream().filter(mob -> mob.id().equals(horseMate)).findFirst().orElse(null);
+        UUID mate = ClientPanel.horseMate();
+        return horseCandidates.stream().filter(mob -> mob.id().equals(mate)).findFirst().orElse(null);
     }
 
     private void cycleHorseMate() {
@@ -1147,7 +1128,7 @@ public final class ObservatoryScreen extends Screen {
         MobView mate = currentHorseMate();
         int current = mate == null ? 0 : horseCandidates.indexOf(mate) + 1;
         int next = Math.floorMod(current + (hasShiftDown() ? -1 : 1), horseCandidates.size() + 1);
-        horseMate = next == 0 ? null : horseCandidates.get(next - 1).id();
+        if (!ClientPanel.setHorseMate(next == 0 ? null : horseCandidates.get(next - 1).id())) return;
         updateDetails();
         details.scrollToAnchor();
     }
@@ -1160,7 +1141,7 @@ public final class ObservatoryScreen extends Screen {
         lines.add(horseReadiness(mob));
         MobView mate = currentHorseMate();
         if (mate == null) {
-            if (mob.age() >= 0) lines.add(Component.literal(horseMate != null
+            if (mob.age() >= 0) lines.add(Component.literal(ClientPanel.horseMate() != null
                     ? "The chosen horse is outside the current observations."
                     : "Choose a nearby adult horse to see potential foal stats.").withColor(MUTED));
             return;
@@ -1324,24 +1305,14 @@ public final class ObservatoryScreen extends Screen {
                         + destination.x() + ", " + destination.y() + ", " + destination.z() + dim));
             }
         }
-        if (!mob.schedule().isEmpty()) {
+        ClientPanel.schedulePreview(mob).ifPresent(schedule -> {
             lines.add(Component.empty());
             heading(lines, "Schedule preview");
-            String activity = scheduled(mob.schedule());
-            lines.add(Component.literal(clock(previewTick) + "  " + titleCase(activity)));
-            String kind = switch (shortId(activity)) {
-                case "rest" -> "home";
-                case "work" -> "work";
-                case "meet" -> "meeting";
-                default -> "";
-            };
-            if (!kind.isEmpty()) {
-                mob.destinations().stream().filter(destination -> kind.equals(destination.kind())).findFirst().ifPresent(destination ->
-                        lines.add(Component.literal("Current " + kind + " assignment  " + destination.x()
-                                + ", " + destination.y() + ", " + destination.z())));
-            }
+            lines.add(Component.literal(clock(schedule.tick()) + "  " + titleCase(schedule.activity())));
+            schedule.destination().ifPresent(destination -> lines.add(Component.literal("Current "
+                    + destination.kind() + " assignment  " + destination.x() + ", " + destination.y() + ", " + destination.z())));
             lines.add(Component.literal("Hourly schedule sample. Live events can interrupt it.").withColor(MUTED));
-        }
+        });
     }
 
     private void describeTrades(TradeListing trades, List<Component> lines) {
@@ -1375,18 +1346,6 @@ public final class ObservatoryScreen extends Screen {
         MutableComponent label = Component.literal(item.count() + " × ").append(name);
         if (!item.detail().isBlank()) label.append(Component.literal(" (" + item.detail() + ")").withColor(MUTED));
         return label;
-    }
-
-    private String scheduled(List<ScheduleEntry> entries) {
-        String activity = entries.getLast().activity();
-        int latest = -1;
-        for (ScheduleEntry entry : entries) {
-            if (entry.tick() <= previewTick && entry.tick() > latest) {
-                activity = entry.activity();
-                latest = entry.tick();
-            }
-        }
-        return activity;
     }
 
     private void heading(List<Component> lines, String title) {
@@ -1458,7 +1417,7 @@ public final class ObservatoryScreen extends Screen {
                 : pair.first().horse().loveTicks() > 0 ? "Feed " + pair.second().name()
                 : pair.second().horse().loveTicks() > 0 ? "Feed " + pair.first().name() : "Feed both horses";
         var prediction = pair.prediction();
-        String expected = switch (pairingGoal) {
+        String expected = switch (ClientPanel.pairingGoal()) {
             case HEALTH -> String.format(Locale.ROOT, "%.1f HP", prediction.health().expected());
             case SPEED -> String.format(Locale.ROOT, "%.3f speed", prediction.speed().expected());
             case JUMP -> String.format(Locale.ROOT, "%.3f jump", prediction.jump().expected());
@@ -1489,7 +1448,7 @@ public final class ObservatoryScreen extends Screen {
     private void renderInspectorHeader(GuiGraphics graphics) {
         MobView mob = ClientState.selectedView();
         if (mob == null) return;
-        graphics.renderItem(mobIcon(mob.type(), Category.fromId(mob.category())), innerLeft(), contentTop + 2);
+        graphics.renderItem(mobIcon(mob.type(), categoryFromId(mob.category())), innerLeft(), contentTop + 2);
         int actionRoom = tradeButton.visible ? tradeButton.getWidth() + GAP
                 : horseMateButton.visible ? horseMateButton.getWidth() + GAP : 0;
         int available = innerWidth() - 23 - actionRoom;
@@ -1528,7 +1487,7 @@ public final class ObservatoryScreen extends Screen {
         else closePanel();
     }
 
-    private void closePanel() { closing = true; }
+    void closePanel() { closing = true; }
 
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
@@ -1539,8 +1498,7 @@ public final class ObservatoryScreen extends Screen {
 
     @Override
     public void removed() {
-        lastTab = tab;
-        lastSelection = ClientState.selected();
+        ClientPanel.closed();
         ClientPreferences.save();
         super.removed();
     }
@@ -1558,13 +1516,13 @@ public final class ObservatoryScreen extends Screen {
     private static String typeName(String type) {
         return Component.translatableWithFallback("entity." + type.replace(':', '.'), titleCase(type)).getString();
     }
-    private static ItemStack mobIcon(String type, Category fallback) {
+    private static ItemStack mobIcon(String type, NearbyCategory fallback) {
         if (type.equals("minecraft:villager")) return new ItemStack(Items.EMERALD);
         if (type.equals("minecraft:horse")) return new ItemStack(Items.SADDLE);
         ResourceLocation id = ResourceLocation.tryParse(type);
         var entityType = id == null ? null : BuiltInRegistries.ENTITY_TYPE.getOptional(id).orElse(null);
         var egg = entityType == null ? null : SpawnEggItem.byId(entityType);
-        return egg != null ? new ItemStack(egg) : fallback.icon();
+        return egg != null ? new ItemStack(egg) : categoryIcon(fallback);
     }
     private static String shortId(String value) {
         int namespace = value.indexOf(':');
@@ -1590,35 +1548,39 @@ public final class ObservatoryScreen extends Screen {
         return seconds < 60 ? seconds + "s" : seconds / 60 + "m " + seconds % 60 + "s";
     }
 
-    private enum Tab {
-        NEARBY(Items.SPYGLASS), INSPECTOR(Items.BOOK), OVERLAYS(Items.GLOW_INK_SAC), WORLD(Items.MAP),
-        ROUTES(Items.COMPASS), ENCLOSURE(Items.OAK_FENCE);
-
-        final Item icon;
-        Tab(Item icon) { this.icon = icon; }
+    private static Item tabIcon(Tab tab) {
+        return switch (tab) {
+            case NEARBY -> Items.SPYGLASS;
+            case INSPECTOR -> Items.BOOK;
+            case OVERLAYS -> Items.GLOW_INK_SAC;
+            case WORLD -> Items.MAP;
+            case ROUTES -> Items.COMPASS;
+            case ENCLOSURE -> Items.OAK_FENCE;
+        };
     }
 
-    private enum RouteDisplay { TRAIL, HEATMAP, OFF }
+    private static Component categoryLabel(NearbyCategory category) {
+        return Component.literal(switch (category) {
+            case ALL -> "All mobs";
+            case VILLAGER -> "Villagers";
+            case LIVESTOCK -> "Livestock";
+            case HOSTILE -> "Hostiles";
+            case OTHER -> "Other mobs";
+        });
+    }
 
-    private enum Category {
-        ALL("all", "All mobs"), VILLAGER("villager", "Villagers"), LIVESTOCK("livestock", "Livestock"),
-        HOSTILE("hostile", "Hostiles"), OTHER("other", "Other mobs");
-        final String id;
-        final Component label;
-        Category(String id, String name) { this.id = id; this.label = Component.literal(name); }
-        Component label() { return label; }
-        ItemStack icon() {
-            return new ItemStack(switch (this) {
-                case VILLAGER -> Items.EMERALD;
-                case LIVESTOCK -> Items.WHEAT;
-                case HOSTILE -> Items.ROTTEN_FLESH;
-                default -> Items.COMPASS;
-            });
-        }
-        static Category fromId(String id) {
-            for (Category value : values()) if (value.id.equals(id)) return value;
-            return OTHER;
-        }
+    private static NearbyCategory categoryFromId(String id) {
+        for (NearbyCategory value : NearbyCategory.values()) if (value.name().equalsIgnoreCase(id)) return value;
+        return NearbyCategory.OTHER;
+    }
+
+    private static ItemStack categoryIcon(NearbyCategory category) {
+        return new ItemStack(switch (category) {
+            case VILLAGER -> Items.EMERALD;
+            case LIVESTOCK -> Items.WHEAT;
+            case HOSTILE -> Items.ROTTEN_FLESH;
+            default -> Items.COMPASS;
+        });
     }
 
     private record ToggleBinding(CycleButton<Boolean> button, BooleanSupplier getter) {}
@@ -1674,7 +1636,6 @@ public final class ObservatoryScreen extends Screen {
             Map<UUID, MobRow> old = new HashMap<>();
             for (MobRow entry : children()) old.put(entry.mob.id(), entry);
             List<MobRow> next = new ArrayList<>(mobs.size());
-            UUID selected = getSelected() == null ? ClientState.selected() : getSelected().mob.id();
             for (MobView mob : mobs) {
                 MobRow entry = old.get(mob.id());
                 if (entry == null) entry = new MobRow(mob);
@@ -1683,10 +1644,22 @@ public final class ObservatoryScreen extends Screen {
             }
             if (getFocused() != null && !next.contains(getFocused())) setFocused(null);
             replaceEntries(next);
-            next.stream().filter(entry -> entry.mob.id().equals(selected)).findFirst().ifPresent(this::setSelected);
+            updateSelection();
             if (resetScroll) setScrollAmount(0);
             else clampScrollAmount();
         }
+        @Override public void setSelected(MobRow row) {
+            super.setSelected(row);
+            ClientPanel.setNearbyRow(row == null ? null : row.mob.id());
+        }
+
+        void updateSelection() {
+            UUID id = ClientPanel.highlightedNearby();
+            MobRow current = getSelected();
+            if (current != null && children().contains(current) && current.mob.id().equals(id)) return;
+            super.setSelected(id == null ? null : children().stream().filter(row -> row.mob.id().equals(id)).findFirst().orElse(null));
+        }
+
         @Override
         protected void renderDecorations(GuiGraphics graphics, int mouseX, int mouseY) {
             if (!children().isEmpty()) return;
@@ -1722,7 +1695,7 @@ public final class ObservatoryScreen extends Screen {
         private long lastClick = -1;
         MobRow(MobView mob) {
             this.mob = mob;
-            icon = mobIcon(mob.type(), Category.fromId(mob.category()));
+            icon = mobIcon(mob.type(), categoryFromId(mob.category()));
         }
         @Override public Component getNarration() {
             return Component.literal(mob.name() + ", " + typeName(mob) + ", " + status() + ". Press Enter to inspect.");
@@ -1772,8 +1745,6 @@ public final class ObservatoryScreen extends Screen {
         void update(List<EnclosureAnimal> animals) {
             Map<UUID, EnclosureRow> previous = new HashMap<>();
             for (EnclosureRow row : children()) previous.put(row.animal.id(), row);
-            EnclosureRow previousSelection = getSelected();
-            UUID selectedId = previousSelection == null ? ClientState.locatedEnclosureAnimal() : previousSelection.animal.id();
             List<EnclosureRow> next = new ArrayList<>(animals.size());
             for (EnclosureAnimal animal : animals) {
                 EnclosureRow row = previous.get(animal.id());
@@ -1783,8 +1754,20 @@ public final class ObservatoryScreen extends Screen {
             }
             if (getFocused() != null && !next.contains(getFocused())) setFocused(null);
             replaceEntries(next);
-            setSelected(next.stream().filter(row -> row.animal.id().equals(selectedId)).findFirst().orElse(null));
+            updateSelection();
             clampScrollAmount();
+        }
+
+        @Override public void setSelected(EnclosureRow row) {
+            super.setSelected(row);
+            ClientPanel.setAnimalRow(row == null ? null : row.animal.id());
+        }
+
+        void updateSelection() {
+            UUID id = ClientPanel.highlightedAnimal();
+            EnclosureRow current = getSelected();
+            if (current != null && children().contains(current) && current.animal.id().equals(id)) return;
+            super.setSelected(id == null ? null : children().stream().filter(row -> row.animal.id().equals(id)).findFirst().orElse(null));
         }
 
         @Override public boolean keyPressed(int key, int scanCode, int modifiers) {
@@ -1811,7 +1794,7 @@ public final class ObservatoryScreen extends Screen {
 
         EnclosureRow(EnclosureAnimal animal) {
             this.animal = animal;
-            icon = mobIcon(animal.type(), Category.LIVESTOCK);
+            icon = mobIcon(animal.type(), NearbyCategory.LIVESTOCK);
         }
 
         @Override public Component getNarration() {
@@ -1953,9 +1936,7 @@ public final class ObservatoryScreen extends Screen {
             int limit = limit();
             int offset = (int) Math.round(value * 2 * limit) - limit;
             if (offset == selectedWorldOffset()) return;
-            if (worldDraft == WorldLayer.GOLEM_SPAWN) golemDraftOffset = offset;
-            else if (worldDraft == WorldLayer.SPAWNER) spawnerDraftOffset = offset;
-            else worldDraftOffset = offset;
+            ClientPanel.setWorldDraft(worldDraft, offset);
             updateWorldDetails();
             updateWorldActions();
         }
@@ -1968,13 +1949,19 @@ public final class ObservatoryScreen extends Screen {
 
     private final class PreviewSlider extends AbstractSliderButton {
         PreviewSlider(int x, int y, int width) {
-            super(x, y, width, BUTTON_HEIGHT, Component.empty(), previewTick / 23999.0);
+            super(x, y, width, BUTTON_HEIGHT, Component.empty(), ClientPanel.previewTick() / 23999.0);
             updateMessage();
             setTooltip(Tooltip.create(Component.literal("Preview scheduled activity without advancing world time.")));
         }
-        @Override protected void updateMessage() { setMessage(Component.literal("Schedule preview  " + clock(previewTick))); }
+        void syncTick() {
+            value = ClientPanel.previewTick() / 23999.0;
+            updateMessage();
+        }
+        @Override protected void updateMessage() {
+            setMessage(Component.literal("Schedule preview  " + clock(ClientPanel.previewTick())));
+        }
         @Override protected void applyValue() {
-            previewTick = (int) Math.round(value * 23999);
+            ClientPanel.setSchedulePreviewTick((int) Math.round(value * 23999));
             updateDetails();
         }
     }
@@ -2020,7 +2007,7 @@ public final class ObservatoryScreen extends Screen {
         private void selectSample(int index, int count) {
             int playback = index == count - 1 ? -1 : index;
             if (ClientState.routePlaybackIndex == playback) return;
-            ClientState.routePlaybackIndex = playback;
+            ClientState.setRoutePlayback(playback);
             updateRoutes();
         }
     }
@@ -2033,6 +2020,10 @@ public final class ObservatoryScreen extends Screen {
         @Override protected void updateMessage() {
             setMessage(Component.literal("Overlay opacity  " + Math.round(ClientState.opacity * 100) + "%"));
         }
-        @Override protected void applyValue() { ClientState.opacity = (float) (0.1 + 0.9 * value); }
+        void syncValue() {
+            value = (ClientState.opacity - 0.1) / 0.9;
+            updateMessage();
+        }
+        @Override protected void applyValue() { ClientState.setOpacity((float) (0.1 + 0.9 * value)); }
     }
 }

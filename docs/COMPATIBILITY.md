@@ -25,13 +25,45 @@ The exact NeoForge release is available from its official Maven repository. Pin 
 
 The current mod declares only Minecraft and NeoForge as required runtime dependencies. It does not require Carpet, Fabric API, Architectury, Create, Aeronautics, Axon or a third-party GUI library. Development/build tools and test libraries are not additional mods that players must install. The packaging validator rejects bundled third-party JARs and unexpected runtime dependency declarations.
 
-This boundary does not make the mod immune to other mods. Changed entity brains, blocks, collision behavior or moving coordinate frames can make an observation unavailable or a geometric estimate inaccurate. Compatibility is established by the actual environment tests below.
+Changed entity brains, blocks, collision behavior, and moving coordinate frames can affect an observation. Compatibility claims follow the tested environments recorded in [NEXT](NEXT.md).
+
+## Optional integrations
+
+`dev.observatory.api.integration.ObservatoryIntegrations` lets an add-on declare a capability and the runtime mod IDs it needs. The registry exposes capability states and runs a registered inspector when its required mods are present. [Java SDK setup](API.md#use-the-java-sdk)
+
+| Java entry point | Purpose |
+| --- | --- |
+| `isModLoaded(modId)` | Query the mods loaded in this runtime. A multiplayer client sees its own mod list. |
+| `capabilities()` | Discover registered capability IDs, labels, required mods and status. An integration can be `AVAILABLE`, `MISSING_MODS`, or `FAILED`. |
+| `registerBlockInspector(capability, inspector)` | Register an inspector under a namespaced capability ID. Registration reports `REGISTERED`, `DUPLICATE`, or `LIMIT_REACHED`. |
+| `inspectBlock(viewer, position)` | Request a block inspection for a connected viewer on the logical server thread. Outcomes are `OK`, `DENIED`, `UNAVAILABLE`, and `RATE_LIMITED`. |
+
+A `Capability` has a namespaced ID, a display label, and one to eight distinct required runtime mod IDs. Register during mod setup and keep optional class references behind the loader check. The `BlockInspector` callback runs on the server thread and receives an immutable `BlockContext` with the dimension, block position, registry ID, and the block's declared state properties. Return an empty list for an unrelated block. Inspections read nearby loaded blocks under the viewer's permissions and the server's rate limits. An `OK` result includes the observed block and any applicable reports. A provider that throws a runtime or linkage error is marked `FAILED` for the rest of the process.
+
+```java
+import dev.observatory.api.integration.ObservatoryIntegrations;
+import dev.observatory.api.integration.ObservatoryIntegrations.BlockDetail;
+import dev.observatory.api.integration.ObservatoryIntegrations.Capability;
+import java.util.List;
+
+ObservatoryIntegrations.registerBlockInspector(
+        new Capability("my_addon:create_axis", "Create shaft axis", List.of("create")),
+        block -> block.blockId().equals("create:shaft") && block.properties().containsKey("axis")
+                ? List.of(new BlockDetail("axis", block.properties().get("axis")))
+                : List.of());
+```
+
+The [NeoForge example mod](../examples/java/neoforge/src/main/java/dev/observatory/examples/IntegrationExample.java) demonstrates registration, inactive dependencies, and viewer-scoped inspection.
+
+The built-in `observatory_debug:create_blocks` capability activates with Create's `create` mod ID. It classifies stationary Create blocks and reports selected declared state properties. [Create 1.21.1 source metadata](https://github.com/Creators-of-Create/Create/blob/mc1.21.1/dev/gradle.properties)
+
+The Create Aeronautics release bundles the `aeronautics` module alongside Simulated and Offroad. Sable uses the runtime mod ID `sable`. These IDs are available for loader checks. [Aeronautics source metadata](https://github.com/Creators-of-Aeronautics/Simulated-Project/blob/main/aeronautics/gradle.properties) · [Aeronautics release build](https://github.com/Creators-of-Aeronautics/Simulated-Project/blob/main/aeronautics-bundled/build.gradle) · [Sable source metadata](https://github.com/ryanhcode/sable/blob/main/gradle.properties)
 
 ## Client and server roles
 
 The client provides selection, the command-opened GUI and world overlays. The logical server collects authoritative state and answers bounded diagnostic requests. The integrated server in singleplayer uses the same request/response protocol as a dedicated server.
 
-Full diagnostics require a compatible Observatory protocol on the inspecting client and server. Use the same build on both sides when testing. Alpha.9 through alpha.11 use protocol 8. The Java integration API starts with alpha.10 and requires the mod on the side calling it. Java scan jobs start with alpha.11 on the server. Alpha.7 and alpha.8 use protocol 7. Server permissions govern authoritative inspection in Survival, Creative, Adventure and Spectator. A dedicated server must start without loading client rendering classes. [Server settings](ONBOARDING.md#inspector-controls-and-server-settings)
+Full diagnostics require a compatible Observatory protocol on the inspecting client and server. Use the same build on both sides when testing. Alpha.9 through alpha.12 use protocol 8. The Java integration API starts with alpha.10 and requires the mod on the side calling it. Java scan jobs start with alpha.11 on the server. Client controls and optional block inspectors start with alpha.12. Alpha.7 and alpha.8 use protocol 7. Server permissions govern authoritative inspection in Survival, Creative, Adventure and Spectator. A dedicated server must start without loading client rendering classes. [Server settings](ONBOARDING.md#inspector-controls-and-server-settings)
 
 ### Session capabilities
 
@@ -64,7 +96,7 @@ Fabric is a later target. Forge and Quilt require explicit, version-specific bui
 
 Initial development should avoid adding world-generation features, blocks, items, or persistent gameplay state. Inspection should observe existing AI rather than substitute a simplified AI implementation. These design choices reduce integration impact but do not establish compatibility with every mod.
 
-**Structure borders** uses Minecraft's stored generated-structure metadata in stationary world coordinates. It can describe a modded generated structure when the server exposes its bounds through the same metadata. Create Aeronautics moving structures still require a coordinate adapter and validation of their transforms, collision geometry, entity movement, and pathfinding. Test ground-based villages first.
+**Structure borders** uses Minecraft's stored generated-structure metadata in stationary world coordinates. It can describe a modded generated structure when the server exposes its bounds through the same metadata. Moving Aeronautics structures require an adapter that accounts for each Sable sub-level's plot-local coordinates and its pose in the parent world. The adapter must validate server ranges in world coordinates and render in the moving frame. It also needs separate tests for collisions, entity movement, pathfinding, and pose changes. [Create Aeronautics project page](https://modrinth.com/mod/create-aeronautics) · [Sable Companion developer guide](https://github.com/ryanhcode/sable-companion#compatibility-advice)
 
 Each released version should publish a tested-environment matrix. “Tested with this pack” must identify its manifest/configuration snapshot, Minecraft version, and loader version, rather than claiming universal All of Create compatibility.
 

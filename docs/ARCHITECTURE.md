@@ -14,7 +14,7 @@ This is the architecture contract. [NEXT](NEXT.md) owns implementation coverage 
 | --- | --- |
 | Common models | Typed entity, POI and enclosure snapshots, overlay descriptions, quality labels, and recording formats |
 | Server diagnostics | Observe authoritative state, authorize subscriptions, run budgeted analysis, and emit snapshots |
-| Integration API | Expose immutable observations and server scan jobs to NeoForge mods, and export client snapshots as versioned JSON |
+| Integration API | Expose client controls, immutable observations, server scan jobs, and optional diagnostic providers to NeoForge mods |
 | Client observation | Read bounded, synchronized state from entities Minecraft already tracks when server data is unavailable |
 | Client interface | Icon tabs, direct layer picker, nearby and enclosure lists, selection, timeline, legends, and display preferences |
 | Client renderer | Batched paths, terrain tiles, outlines, icons, labels, translucent volumes, and elevated perimeter curtains |
@@ -33,7 +33,7 @@ Register diagnostic providers with stable namespaced identifiers such as `observ
 - Refresh policy, cache invalidation triggers, and supported overlays.
 - Whether data is observed, inferred, recorded, or unavailable.
 
-These internal provider boundaries keep individual mechanics separate. Integrations consume the public Java SDK to read observations or manage built-in scans. [Integration API](API.md)
+These internal provider boundaries keep individual mechanics separate. The public optional block-inspector registry checks its mod requirements and supplies providers with immutable facts from an authorized, already-loaded block. The initial Create inspector uses ordinary block state and runs automatically when Create is present. [Integration API](API.md)
 
 ## Subscription and data quality
 
@@ -74,6 +74,8 @@ An enclosure request names a boundary block and its clicked face. The server che
 ## Interface
 
 The `/observatory` command and keybind open the same compact screen in any game mode. Icon tabs, direct layer selection and contextual actions keep controls beside the results they affect. Dedicated inspect mode intercepts the usual click action for mob selection or a fence inspection. Server authorization applies regardless of game mode.
+
+The screen and SDK share client session, presentation, and display state. An SDK caller can prepare controls with the panel closed, then open a tab to show the same state. The owning client thread applies these actions and the logical server remains the authority for diagnostic queries. [Client controls](CLIENT_API.md)
 
 The target controls include selected/all-nearby scope, selection pinning, radius, opacity, floor/height slice, labels, through-wall display where authorized, and tall boundary curtains. The initial UI implements a subset; [onboarding](ONBOARDING.md) describes its actual controls. Each layer should have a legend and a plain-language explanation of its meaning. Examples of useful explanations are “bed assigned, route not found within scan” and “schedule preview uses current assignments.”
 
