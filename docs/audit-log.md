@@ -14,6 +14,8 @@ The Java 21 build passed `./gradlew check build runGameTestServer` on Minecraft 
 
 All 20 distribution tests passed with Python and PowerShell on Linux. They cover installer rollback, profile selection, current-build detection, validated downloads, artifact provenance, and the mocked CurseForge upload and manual-release contract. The public GitHub source and an installable test artifact are independent of a CurseForge listing.
 
+The [hosted workflow](https://github.com/dominic-pasquarelli/observatory/actions/runs/46111331322) passed both the Linux build and Windows installer jobs for commit `c8a5c98`. GitHub lists the `observatory-neoforge-1.21.1` installable artifact for that run.
+
 The virtual display could not connect on this host. Rendering and game mode controls still need the in-game playtest. The actual Windows profile, CurseForge author submission, app updates, and Create/Aeronautics pack still need their respective checks.
 
 ## 2026-11-27 — Alpha.2 livestock and terrain comparisons

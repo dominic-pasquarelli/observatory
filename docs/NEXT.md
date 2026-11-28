@@ -15,7 +15,7 @@ Prepare alpha.3 for a first visual playtest using Minecraft 1.21.1, NeoForge 21.
 | Area | State |
 | --- | --- |
 | Alpha.3 exact-target build | 24 Java unit tests, nine dedicated-server GameTests, and 20 distribution tests passed locally. See the [audit log](audit-log.md). |
-| Alpha.3 hosted build | Check the [Build Observatory runs](https://github.com/dominic-pasquarelli/observatory/actions/workflows/build.yml) for the main push. |
+| Alpha.3 hosted build | Linux target build, server GameTests, packaging, and Windows installer tests passed. [Installable artifact and checks](https://github.com/dominic-pasquarelli/observatory/actions/runs/46111331322) |
 | Alpha.2 exact-target build and server GameTests | 21 Java unit tests and seven Minecraft server GameTests passed locally. See the [audit record](audit-log.md) for the fixtures. |
 | Alpha.2 hosted build and distribution | Linux build, seven server GameTests, artifact upload and Windows installer tests passed. [Build run](https://github.com/dominic-pasquarelli/observatory/actions/runs/46108880143) |
 | Visual client and connection to a dedicated server | Awaiting an in-game session |
