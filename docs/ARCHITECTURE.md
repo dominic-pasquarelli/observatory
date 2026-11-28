@@ -86,9 +86,9 @@ The Inspector's time slider previews the villager schedule. The Routes timeline 
 
 [Create Aeronautics](https://modrinth.com/mod/create-aeronautics) uses Sable for physics contraptions. Loading alongside the pack and correctly interpreting villagers or POIs on moving structures are separate compatibility milestones.
 
-The browser map reads loaded sub-levels' logical poses and plots the parent-world pivot and heading. Frame-aware paths, POIs, selections and scans on a moving structure need their own geometry and validation. [Browser world map](WORLD_MAP.md) · [ADR 0010](decisions/0010-loopback-browser-map.md)
+The logical server captures the poses and available physics velocities of loaded sub-levels. The browser map uses those same frames for the parent-world pivot and heading. The Java SDK and scoped HTTP routes expose full orientation and recent observed trajectories. Frame-aware paths, POIs, selections and scans on a moving structure need their own geometry and validation. [Airship telemetry](AIRSHIP_TELEMETRY.md) · [ADR 0011](decisions/0011-published-airship-telemetry.md)
 
-Possible later modules include more species-specific spawn rules, trial spawners, hostile detection, POI assignment conflicts, redstone state, farm throughput and measured tick cost. An optional CC:Tweaked or Axon bridge can be considered later without making the debug tool depend on either project.
+Possible later modules include more species-specific spawn rules, trial spawners, hostile detection, POI assignment conflicts, redstone state, farm throughput and measured tick cost. External integrations can use the same read-only telemetry contract as the browser map.
 
 ## Evidence and implementation references
 

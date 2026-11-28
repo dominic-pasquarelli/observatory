@@ -1,12 +1,14 @@
 package dev.observatory.map;
 
 import com.google.gson.Gson;
-import dev.observatory.integration.SableMapMarkers;
+import dev.observatory.api.AirshipTelemetry.State;
+import dev.observatory.api.ObservatoryAirships;
 import dev.observatory.model.InspectionLimits;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -25,7 +27,6 @@ final class MapSnapshots {
     private static final int MAX_TILES = 384;
     private static final int MAX_ANCHORS = 12;
     private static final int MAX_PLAYERS = 128;
-    private static final int MAX_SHIPS = 96;
     private static final int MAX_ATTEMPTS_PER_TICK = 12;
     private static final int MAX_SAMPLES_PER_TICK = 2;
     private static final long SAMPLE_NANOS = 1_000_000;
@@ -60,9 +61,14 @@ final class MapSnapshots {
         var anchors = new ArrayList<Anchor>();
         var shipAnchors = new ArrayList<Anchor>();
         var activeDimensions = new HashSet<ResourceKey<Level>>();
-        String integrationStatus = "missing";
+        var shipsByDimension = new HashMap<String, List<State>>();
+        var telemetry = ObservatoryAirships.latest(server);
+        telemetry.ifPresent(frame -> {
+            for (State ship : frame.airships()) {
+                shipsByDimension.computeIfAbsent(ship.dimension(), key -> new ArrayList<>()).add(ship);
+            }
+        });
         int playerCount = 0;
-        int shipCount = 0;
         for (ServerLevel level : server.getAllLevels()) {
             activeDimensions.add(level.dimension());
             boolean surface = !level.dimensionType().hasCeiling();
@@ -80,20 +86,13 @@ final class MapSnapshots {
                 if (surface) anchors.add(new Anchor(level, new ChunkPos(player.blockPosition())));
                 playerCount++;
             }
-            if (shipCount < MAX_SHIPS) {
-                var ships = SableMapMarkers.read(level, MAX_SHIPS - shipCount);
-                if (integrationStatus.equals("missing") || ships.status().equals("available")) {
-                    integrationStatus = ships.status();
-                }
-                for (var ship : ships.markers()) {
-                    if (!worldPosition(ship.x(), ship.y(), ship.z())) continue;
-                    markers.add(new Marker("sable:" + ship.id(), "aeronautics", InspectionLimits.text(ship.label()),
-                            ship.x(), ship.y(), ship.z(), ship.yaw()));
-                    if (surface) {
-                        shipAnchors.add(new Anchor(level,
-                                new ChunkPos(BlockPos.containing(ship.x(), ship.y(), ship.z()))));
-                    }
-                    shipCount++;
+            var ships = shipsByDimension.getOrDefault(level.dimension().location().toString(), List.of());
+            for (State ship : ships) {
+                var pos = ship.position();
+                markers.add(new Marker("sable:" + ship.id(), "aeronautics", ship.name(),
+                        pos.x(), pos.y(), pos.z(), ship.headingDegrees()));
+                if (surface) {
+                    shipAnchors.add(new Anchor(level, new ChunkPos(BlockPos.containing(pos.x(), pos.y(), pos.z()))));
                 }
             }
 
@@ -110,7 +109,7 @@ final class MapSnapshots {
         anchors.addAll(shipAnchors);
         tiles.keySet().removeIf(key -> !activeDimensions.contains(key.dimension()));
         worlds = List.copyOf(currentWorlds);
-        aeronautics = new Integration("aeronautics", integrationStatus);
+        aeronautics = new Integration("aeronautics", telemetry.map(frame -> frame.availability()).orElse("unavailable"));
         schedule(anchors);
     }
 

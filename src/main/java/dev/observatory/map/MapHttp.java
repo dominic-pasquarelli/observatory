@@ -13,15 +13,23 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
 
 /** A loopback-only HTTP endpoint for immutable snapshots published by the server thread. */
 public final class MapHttp implements AutoCloseable {
-    private static final String API_PATH = "/api/v1/map";
+    private static final String MAP_PATH = "/api/v1/map";
+    private static final String CAPABILITIES_PATH = "/api/v1/capabilities";
+    private static final String AIRSHIPS_PATH = "/api/v1/airships";
+    private static final Pattern AIRSHIP_PATH = Pattern.compile(AIRSHIPS_PATH
+            + "/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(/trajectory)?");
+    private static final Pattern TELEMETRY_TOKEN = Pattern.compile("[A-Za-z0-9_-]{32,128}");
     private static final String TEXT = "text/plain; charset=utf-8";
+    private static final String JSON = "application/json; charset=utf-8";
     private static final String POLICY = "default-src 'none'; script-src 'self'; style-src 'self'; "
             + "img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
     private static final int BACKLOG = 16;
@@ -33,16 +41,20 @@ public final class MapHttp implements AutoCloseable {
     private final int port;
     private final String key;
     private final byte[] expectedAuthorization;
+    private final byte[] telemetryAuthorization;
     private final Supplier<byte[]> frames;
+    private final Telemetry telemetry;
     private final Map<String, Resource> assets;
 
     private MapHttp(HttpServer server, ThreadPoolExecutor workers, Supplier<byte[]> frames,
-            Map<String, Resource> assets) {
+            Map<String, Resource> assets, Telemetry telemetry, String telemetryToken) {
         this.server = server;
         this.workers = workers;
         this.port = server.getAddress().getPort();
         this.frames = frames;
         this.assets = assets;
+        this.telemetry = telemetry;
+        this.telemetryAuthorization = telemetryToken == null ? null : utf8("Bearer " + telemetryToken);
         byte[] random = new byte[32];
         new SecureRandom().nextBytes(random);
         this.key = Base64.getUrlEncoder().withoutPadding().encodeToString(random);
@@ -50,7 +62,19 @@ public final class MapHttp implements AutoCloseable {
     }
 
     public static MapHttp start(int port, Supplier<byte[]> frames) throws IOException {
+        return start(port, frames, null, null);
+    }
+
+    public static MapHttp start(int port, Supplier<byte[]> frames, Telemetry telemetry) throws IOException {
+        Objects.requireNonNull(telemetry, "telemetry");
+        return start(port, frames, telemetry, System.getenv("OBSERVATORY_TELEMETRY_TOKEN"));
+    }
+
+    static MapHttp start(int port, Supplier<byte[]> frames, Telemetry telemetry, String telemetryToken) throws IOException {
         Objects.requireNonNull(frames, "frames");
+        if (telemetryToken != null && !TELEMETRY_TOKEN.matcher(telemetryToken).matches()) {
+            throw new IOException("OBSERVATORY_TELEMETRY_TOKEN must contain 32 to 128 base64url characters.");
+        }
         Map<String, Resource> assets = Map.of(
                 "/", readAsset("index.html", "text/html; charset=utf-8"),
                 "/app.css", readAsset("app.css", "text/css; charset=utf-8"),
@@ -60,7 +84,7 @@ public final class MapHttp implements AutoCloseable {
         var workers = new ThreadPoolExecutor(WORKERS, WORKERS, 0, TimeUnit.MILLISECONDS,
                 new ArrayBlockingQueue<>(QUEUE_CAPACITY), Thread.ofPlatform().daemon().name("Observatory map ", 1).factory());
         try {
-            var http = new MapHttp(server, workers, frames, assets);
+            var http = new MapHttp(server, workers, frames, assets, telemetry, telemetryToken);
             server.setExecutor(workers);
             server.createContext("/", http::handle);
             server.start();
@@ -107,9 +131,9 @@ public final class MapHttp implements AutoCloseable {
                 sendText(exchange, 405, "Method not allowed");
             } else if (target.getRawQuery() != null) {
                 sendText(exchange, 404, "Not found");
-            } else if (API_PATH.equals(target.getRawPath())) {
+            } else if (MAP_PATH.equals(target.getRawPath())) {
                 serveMap(exchange);
-            } else {
+            } else if (!serveTelemetry(exchange, target.getRawPath())) {
                 var asset = assets.get(target.getRawPath());
                 if (asset == null) sendText(exchange, 404, "Not found");
                 else send(exchange, 200, asset.contentType(), asset.body());
@@ -132,20 +156,55 @@ public final class MapHttp implements AutoCloseable {
     }
 
     private void serveMap(HttpExchange exchange) throws IOException {
-        List<String> credentials = exchange.getRequestHeaders().get("Authorization");
-        if (credentials == null || credentials.size() != 1
-                || !MessageDigest.isEqual(expectedAuthorization, utf8(credentials.getFirst()))) {
-            exchange.getResponseHeaders().set("WWW-Authenticate", "Bearer");
-            sendText(exchange, 401, "Map access key required");
-            return;
-        }
+        if (!authorize(exchange, false)) return;
         byte[] frame = frames.get();
         if (frame == null) {
             exchange.getResponseHeaders().set("Retry-After", "2");
             sendText(exchange, 503, "Waiting for the first map snapshot");
             return;
         }
-        send(exchange, 200, "application/json; charset=utf-8", frame);
+        send(exchange, 200, JSON, frame);
+    }
+
+    private boolean serveTelemetry(HttpExchange exchange, String path) throws IOException {
+        if (telemetry == null) return false;
+        boolean capabilities = CAPABILITIES_PATH.equals(path);
+        boolean list = AIRSHIPS_PATH.equals(path);
+        var ship = AIRSHIP_PATH.matcher(path);
+        if (!capabilities && !list && !ship.matches()) return false;
+        if (!authorize(exchange, true)) return true;
+
+        byte[] payload;
+        if (capabilities) {
+            payload = telemetry.capabilities();
+        } else if (list) {
+            payload = telemetry.airships();
+        } else {
+            UUID id = UUID.fromString(ship.group(1));
+            payload = ship.group(2) == null ? telemetry.airship(id) : telemetry.trajectory(id);
+        }
+        if (payload != null) {
+            send(exchange, 200, JSON, payload);
+        } else if (capabilities || list) {
+            exchange.getResponseHeaders().set("Retry-After", "2");
+            sendText(exchange, 503, "Waiting for the first telemetry snapshot");
+        } else {
+            sendText(exchange, 404, "Not found");
+        }
+        return true;
+    }
+
+    private boolean authorize(HttpExchange exchange, boolean allowTelemetryToken) throws IOException {
+        List<String> credentials = exchange.getRequestHeaders().get("Authorization");
+        if (credentials != null && credentials.size() == 1) {
+            byte[] actual = utf8(credentials.getFirst());
+            if (MessageDigest.isEqual(expectedAuthorization, actual)
+                    || allowTelemetryToken && telemetryAuthorization != null
+                            && MessageDigest.isEqual(telemetryAuthorization, actual)) return true;
+        }
+        exchange.getResponseHeaders().set("WWW-Authenticate", "Bearer");
+        sendText(exchange, 401, allowTelemetryToken ? "Telemetry access key required" : "Map access key required");
+        return false;
     }
 
     private static Resource readAsset(String name, String contentType) throws IOException {
@@ -172,6 +231,14 @@ public final class MapHttp implements AutoCloseable {
     }
 
     private static byte[] utf8(String value) { return value.getBytes(StandardCharsets.UTF_8); }
+
+    /** Supplies immutable, ready-to-serve JSON snapshots to HTTP workers. */
+    public interface Telemetry {
+        byte[] capabilities();
+        byte[] airships();
+        byte[] airship(UUID id);
+        byte[] trajectory(UUID id);
+    }
 
     private record Resource(String contentType, byte[] body) {}
 }

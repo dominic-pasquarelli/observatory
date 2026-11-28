@@ -6,7 +6,7 @@ updated: 2026-11-28
 
 # Observatory integration API
 
-Observatory provides a Java SDK for NeoForge mods and versioned JSON snapshots for desktop and web tools. Alpha.12 adds client inspection and panel controls plus an extension point for optional mod diagnostics. Server calls continue to use viewer-scoped observations and scan jobs.
+Observatory provides a Java SDK for NeoForge mods and versioned JSON snapshots for desktop and web tools. Client inspection and panel controls are available to mods, alongside viewer-scoped observations, scan jobs and an extension point for optional diagnostics. Use the [airship telemetry API](AIRSHIP_TELEMETRY.md) for world-space pose, motion and recent observed trajectories.
 
 ## Use the Java SDK
 

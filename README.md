@@ -61,6 +61,7 @@ For a first smoke test and server settings, use [onboarding](docs/ONBOARDING.md)
 | Understand client/server and provider boundaries | [Architecture](docs/ARCHITECTURE.md) |
 | Drive the inspector and its panel from a NeoForge mod | [Client controls](docs/CLIENT_API.md) |
 | View the world in a browser or read the live map API | [Browser world map](docs/WORLD_MAP.md) |
+| Read airship pose, velocity and trajectory from another tool | [Airship telemetry](docs/AIRSHIP_TELEMETRY.md) |
 | Start scans from a NeoForge mod or read observations in a desktop tool | [Integration API](docs/API.md) |
 | Register optional mod diagnostics | [Optional integrations](docs/COMPATIBILITY.md#optional-integrations) |
 | Check loader, version and moving-structure limits | [Compatibility](docs/COMPATIBILITY.md) |

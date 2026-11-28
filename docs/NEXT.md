@@ -8,7 +8,7 @@ updated: 2026-11-28
 
 ## Active focus
 
-Use a cloned CurseForge profile to open the alpha.14 [browser world map](WORLD_MAP.md) with `/observatory_map` on Minecraft 1.21.1 and NeoForge 21.1.265. Verify terrain and a moving Aeronautics marker, then test the same route through a dedicated server and its loopback forward. [Install the offline Windows bundle](TESTING_AND_UPDATES.md#install-from-a-downloaded-bundle)
+Use the alpha.15 [airship telemetry API](AIRSHIP_TELEMETRY.md) in a cloned profile on Minecraft 1.21.1 and NeoForge 21.1.265. Start `/observatory_map`, identify a loaded craft by UUID, and check its orientation, velocity and trail with the Python example. [Install the offline Windows bundle](TESTING_AND_UPDATES.md#install-from-a-downloaded-bundle)
 
 ## Current evidence
 
@@ -53,7 +53,7 @@ Build and install commands are in [onboarding](ONBOARDING.md) and [testing and u
 | Reachable bed checks, bell behavior and observed golem spawns | The terrain and nominal bell overlays have been validated in-game |
 | Full-day capture and movement density across multiple mobs | The short single-mob recorder has evidence for sampling fidelity and resource use |
 | Browser map atlas and additional diagnostic layers | The bounded live map has in-pack evidence and an integration needs persistent coverage or detailed diagnostic results. [Map contract](WORLD_MAP.md) |
-| External actions and continuous diagnostic data beyond the map | An integration needs observations continuously. Use the [API and JSON exports](API.md) to validate the required data first. |
+| Continuous diagnostics beyond the map and airship telemetry | An integration needs another observed data type. Use the [API and JSON exports](API.md) to define that data first. |
 | Fabric port; Forge/Quilt qualification | NeoForge's useful inspector is stable |
 | Moving-structure adapter | Exact Aeronautics/Sable versions and an in-pack test case are available |
 | Open-source licensing and public binary release | Owner separately chooses licensing and publishes a reviewed release; public source does not itself grant a license |

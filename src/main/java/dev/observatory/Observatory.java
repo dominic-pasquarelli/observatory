@@ -3,6 +3,7 @@ package dev.observatory;
 import dev.observatory.map.WorldMapService;
 import dev.observatory.network.ObservatoryNetwork;
 import dev.observatory.server.SubscriptionService;
+import dev.observatory.telemetry.AirshipTelemetryService;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModContainer;
@@ -29,11 +30,15 @@ public final class Observatory {
     }
     private static void onTick(ServerTickEvent.Post event) {
         SubscriptionService.tick(event.getServer());
+        AirshipTelemetryService.tick(event.getServer());
         WorldMapService.tick(event.getServer());
     }
     private static void onLogout(PlayerEvent.PlayerLoggedOutEvent event) { SubscriptionService.remove(event.getEntity().getUUID()); }
     private static void onDimensionChange(PlayerEvent.PlayerChangedDimensionEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) SubscriptionService.removeScanJobs(player.getUUID());
     }
-    private static void onStop(ServerStoppedEvent event) { SubscriptionService.clear(); }
+    private static void onStop(ServerStoppedEvent event) {
+        AirshipTelemetryService.stop(event.getServer());
+        SubscriptionService.clear();
+    }
 }

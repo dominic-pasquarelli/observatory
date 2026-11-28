@@ -42,3 +42,5 @@ Keep the tunnel open and use the same link in your local browser. Set `autoStart
 The version-one frame contains `schemaVersion`, `sampledAt` in Unix milliseconds, `dimensions`, and `integrations`. A dimension contains its registry `id`, a world-space `center`, `tiles`, and `markers`. Each tile contains integer chunk `x` and `z`, plus `rgb` with 768 Base64-encoded RGB bytes for a 16 × 16 grid. Rows increase along Z and columns increase along X. Markers include `id`, `kind`, `label`, and world-space `x`, `y`, and `z`, with `yaw` in Minecraft degrees when available. The Aeronautics integration reports `available`, `missing`, or `unavailable`.
 
 The map's key provides read access across dimensions. Player-scoped diagnostic jobs use the [Java SDK](API.md#start-and-manage-scan-jobs).
+
+For airship orientation, motion and recent trajectories, use the [airship telemetry API](AIRSHIP_TELEMETRY.md). Its dedicated integration token can read telemetry while keeping the browser map's terrain and player data private.

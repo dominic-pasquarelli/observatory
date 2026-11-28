@@ -14,5 +14,6 @@ Decisions record why the implementation should take a particular shape. Their ac
 | [0008](0008-viewer-owned-scan-jobs.md) | Accepted | Share the server inspection budget with viewer-owned Java scan jobs |
 | [0009](0009-shared-client-controls-and-optional-inspectors.md) | Accepted | Share panel control state with the SDK and gate optional providers on loaded mods |
 | [0010](0010-loopback-browser-map.md) | Accepted | Serve bounded world map frames from an opt-in loopback listener |
+| [0011](0011-published-airship-telemetry.md) | Accepted | Share bounded airship telemetry between the map, SDK and scoped HTTP routes |
 
 Number new decisions sequentially. Preserve their history when superseded and link to the replacement. Proposed decisions name a revisit trigger in [NEXT](../NEXT.md).

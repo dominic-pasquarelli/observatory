@@ -15,12 +15,19 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.Locale;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
 class MapHttpTest {
     private static final String API = "/api/v1/map";
     private static final String FRAME = "{\"schemaVersion\":1,\"dimensions\":[]}";
+    private static final String CAPABILITIES = "/api/v1/capabilities";
+    private static final String AIRSHIPS = "/api/v1/airships";
+    private static final UUID SHIP = UUID.fromString("fa348f2c-0522-41a8-8877-3e4227c79840");
+    private static final String DETAIL = AIRSHIPS + "/" + SHIP;
+    private static final String TRAJECTORY = DETAIL + "/trajectory";
 
     @Test
     void mapDataRequiresTheSessionKeyInTheAuthorizationHeader() throws Exception {
@@ -33,6 +40,7 @@ class MapHttpTest {
             assertEquals(401, get(client, map, API, key + "x").statusCode());
             assertEquals(404, get(client, map, API + "?key=" + key, null).statusCode());
             assertEquals(404, get(client, map, "/api/v1/%6dap", key).statusCode());
+            assertEquals(404, get(client, map, CAPABILITIES, key).statusCode());
             assertEquals(503, get(client, map, API, key).statusCode());
 
             frame.set(FRAME.getBytes(StandardCharsets.UTF_8));
@@ -83,6 +91,73 @@ class MapHttpTest {
         }
     }
 
+    @Test
+    void telemetryCredentialsHaveTheirOwnScopeWhileMapSessionsCanReadAllRoutes() throws Exception {
+        String stableToken = "flow_key-" + "a".repeat(23);
+        var data = new Fixture();
+        try (var map = MapHttp.start(0, () -> utf8(FRAME), data, stableToken); var client = HttpClient.newHttpClient()) {
+            var unauthorized = get(client, map, CAPABILITIES, null);
+            assertEquals(401, unauthorized.statusCode());
+            assertEquals("Bearer", unauthorized.headers().firstValue("WWW-Authenticate").orElseThrow());
+            assertEquals(401, get(client, map, DETAIL, stableToken + "x").statusCode());
+            assertEquals(401, get(client, map, API, stableToken).statusCode());
+            assertEquals(200, get(client, map, API, key(map)).statusCode());
+            assertFalse(map.url().contains(stableToken));
+            assertFalse(get(client, map, "/", null).body().contains(stableToken));
+
+            for (String key : new String[]{key(map), stableToken}) {
+                var capabilities = get(client, map, CAPABILITIES, key);
+                assertEquals(200, capabilities.statusCode());
+                assertEquals("{\"apiVersion\":1}", capabilities.body());
+                assertEquals("no-store", capabilities.headers().firstValue("Cache-Control").orElseThrow());
+                assertFalse(capabilities.headers().firstValue("Access-Control-Allow-Origin").isPresent());
+                assertEquals(200, get(client, map, AIRSHIPS, key).statusCode());
+                assertEquals("{\"airship\":\"" + SHIP + "\"}", get(client, map, DETAIL, key).body());
+                assertEquals("{\"samples\":[]}", get(client, map, TRAJECTORY, key).body());
+            }
+        }
+    }
+
+    @Test
+    void telemetryRequiresAnExactLoopbackRouteAndReportsUnavailableData() throws Exception {
+        var data = new Fixture();
+        data.airshipList.set(null);
+        try (var map = MapHttp.start(0, () -> null, data, null); var client = HttpClient.newHttpClient()) {
+            String key = key(map);
+            assertEquals(401, get(client, map, AIRSHIPS, "a".repeat(32)).statusCode());
+            var waiting = get(client, map, AIRSHIPS, key);
+            assertEquals(503, waiting.statusCode());
+            assertEquals("2", waiting.headers().firstValue("Retry-After").orElseThrow());
+            String missing = AIRSHIPS + "/00000000-0000-0000-0000-000000000000";
+            assertEquals(404, get(client, map, missing, key).statusCode());
+            assertEquals(404, get(client, map, missing + "/trajectory", key).statusCode());
+            assertEquals(404, get(client, map, AIRSHIPS + "/1-2-3-4-5", key).statusCode());
+            assertEquals(404, get(client, map, AIRSHIPS + "/" + SHIP.toString().toUpperCase(Locale.ROOT), key).statusCode());
+            assertEquals(404, get(client, map, DETAIL + "/", key).statusCode());
+            assertEquals(404, get(client, map, DETAIL + "/%74rajectory", key).statusCode());
+            assertEquals(404, get(client, map, TRAJECTORY + "?key=" + key, null).statusCode());
+
+            var wrongOrigin = HttpRequest.newBuilder(uri(map, CAPABILITIES)).header("Authorization", "Bearer " + key)
+                    .header("Origin", "https://untrusted.example").build();
+            assertEquals(403, client.send(wrongOrigin, HttpResponse.BodyHandlers.discarding()).statusCode());
+            var duplicateCredentials = HttpRequest.newBuilder(uri(map, CAPABILITIES))
+                    .headers("Authorization", "Bearer " + key, "Authorization", "Bearer " + key).build();
+            assertEquals(401, client.send(duplicateCredentials, HttpResponse.BodyHandlers.discarding()).statusCode());
+
+            var post = HttpRequest.newBuilder(uri(map, AIRSHIPS)).header("Authorization", "Bearer " + key)
+                    .POST(HttpRequest.BodyPublishers.noBody()).build();
+            assertEquals(405, client.send(post, HttpResponse.BodyHandlers.discarding()).statusCode());
+        }
+    }
+
+    @Test
+    void startupRejectsMalformedTelemetryConfigurationWithoutEchoingIt() {
+        for (String malformed : new String[]{"", "too-short", "a".repeat(129), "secret-" + ".".repeat(28)}) {
+            var failure = assertThrows(IOException.class, () -> MapHttp.start(0, () -> null, new Fixture(), malformed));
+            assertEquals("OBSERVATORY_TELEMETRY_TOKEN must contain 32 to 128 base64url characters.", failure.getMessage());
+        }
+    }
+
     private static HttpResponse<String> get(HttpClient client, MapHttp map, String path, String key) throws Exception {
         var request = HttpRequest.newBuilder(uri(map, path)).timeout(Duration.ofSeconds(3));
         if (key != null) request.header("Authorization", "Bearer " + key);
@@ -92,6 +167,24 @@ class MapHttpTest {
     private static URI uri(MapHttp map, String path) { return URI.create("http://127.0.0.1:" + map.port() + path); }
 
     private static String key(MapHttp map) { return URI.create(map.url()).getFragment().substring("key=".length()); }
+
+    private static byte[] utf8(String value) { return value.getBytes(StandardCharsets.UTF_8); }
+
+    private static final class Fixture implements MapHttp.Telemetry {
+        final AtomicReference<byte[]> airshipList = new AtomicReference<>(utf8("{\"airships\":[]}"));
+
+        @Override public byte[] capabilities() { return utf8("{\"apiVersion\":1}"); }
+
+        @Override public byte[] airships() { return airshipList.get(); }
+
+        @Override public byte[] airship(UUID id) {
+            return SHIP.equals(id) ? utf8("{\"airship\":\"" + id + "\"}") : null;
+        }
+
+        @Override public byte[] trajectory(UUID id) {
+            return SHIP.equals(id) ? utf8("{\"samples\":[]}") : null;
+        }
+    }
 
     private static String rawGet(int port, String host, String extraHeaders) throws IOException {
         try (var socket = new Socket()) {

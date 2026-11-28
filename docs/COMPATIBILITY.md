@@ -23,7 +23,7 @@ The exact NeoForge release is available from its official Maven repository. Pin 
 
 ## Runtime dependency boundary
 
-The current mod declares only Minecraft and NeoForge as required runtime dependencies. It does not require Carpet, Fabric API, Architectury, Create, Aeronautics, Axon or a third-party GUI library. Development/build tools and test libraries are not additional mods that players must install. The packaging validator rejects bundled third-party JARs and unexpected runtime dependency declarations.
+The current mod declares only Minecraft and NeoForge as required runtime dependencies. Optional integrations activate when their compatible mods are present. The packaging validator rejects bundled third-party JARs and unexpected runtime dependency declarations.
 
 Changed entity brains, blocks, collision behavior, and moving coordinate frames can affect an observation. Compatibility claims follow the tested environments recorded in [NEXT](NEXT.md).
 
