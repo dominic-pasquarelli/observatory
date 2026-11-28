@@ -14,6 +14,7 @@ Install alpha.10 in a cloned CurseForge profile using the [offline Windows bundl
 
 | Area | State |
 | --- | --- |
+| Alpha.10 verification | 52 Java unit tests, 27 required GameTests and 23 distribution tests passed. The standalone SDK consumer, integrated JSON exports and the separate example mod on a dedicated server all passed. [Build and SDK](https://github.com/dominic-pasquarelli/observatory/actions/runs/46186010506) · [Survival exports](https://github.com/dominic-pasquarelli/observatory/actions/runs/46186010466) · [Multiplayer SDK](https://github.com/dominic-pasquarelli/observatory/actions/runs/46186010609) |
 | Alpha.9 verification | 49 Java unit tests, 27 required server GameTests and 23 distribution tests passed. Survival graphics verified both target markers before selection, and the Warden Inspector. Dedicated NeoForge and vanilla multiplayer smoke passed. [Build](https://github.com/dominic-pasquarelli/observatory/actions/runs/46127622468) · [Survival](https://github.com/dominic-pasquarelli/observatory/actions/runs/46127622497) · [Multiplayer](https://github.com/dominic-pasquarelli/observatory/actions/runs/46127622470) |
 | Alpha.8 local verification | 48 Java unit tests, 25 dedicated-server GameTests and 23 distribution tests passed. |
 | Alpha.8 hosted verification | Build, Windows installer, credential-free CurseForge preview, Survival graphics and two real multiplayer connections passed. [Build](https://github.com/dominic-pasquarelli/observatory/actions/runs/46118947862) · [Survival](https://github.com/dominic-pasquarelli/observatory/actions/runs/46118947836) · [Multiplayer](https://github.com/dominic-pasquarelli/observatory/actions/runs/46118947959) |
@@ -47,6 +48,7 @@ Build and install commands are in [onboarding](ONBOARDING.md) and [testing and u
 | Trial spawners and more species' spawn rules | Farm playtests identify the next useful conditions and confirm the current layers' limits |
 | Reachable bed checks, bell behavior and observed golem spawns | The terrain and nominal bell overlays have been validated in-game |
 | Full-day capture and movement density across multiple mobs | The short single-mob recorder has evidence for sampling fidelity and resource use |
+| Programmatic scan jobs and a live external bridge | An integration needs to initiate scans or consume observations continuously. Use the [API](API.md) to validate the data contract first. |
 | Fabric port; Forge/Quilt qualification | NeoForge's useful inspector is stable |
 | Moving-structure adapter | Exact Aeronautics/Sable versions and an in-pack test case are available |
 | Open-source licensing and public binary release | Owner separately chooses licensing and publishes a reviewed release; public source does not itself grant a license |

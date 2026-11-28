@@ -8,6 +8,16 @@ updated: 2026-11-28
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
 
+## 2026-11-28 — Alpha.10 Java SDK and JSON export
+
+Java 21 `./gradlew check build runGameTestServer` passed locally for Minecraft 1.21.1 and NeoForge 21.1.265. All 52 Java unit tests and 27 required server GameTests passed. The Java consumer compiled and ran with only the SDK on its classpath. The example NeoForge JAR compiled against the SDK and the game dependencies. The local distribution bundle and SDK checksums were verified.
+
+For commit `8b55411`, the [hosted build](https://github.com/dominic-pasquarelli/observatory/actions/runs/46186010506) published separate runtime and SDK artifacts and passed all 23 distribution tests, including the Windows installer. The CurseForge metadata preview passed.
+
+The [integrated Survival smoke](https://github.com/dominic-pasquarelli/observatory/actions/runs/46186010466) verified the client adapter before and after a simulated companion loss. It ran the export command in both modes and the independent Python reader parsed both files. The authoritative export retained the selected Warden's attack target and goal block. In Client view the corresponding server fields were absent. The screenshot shows Export JSON in the panel header.
+
+The [multiplayer smoke](https://github.com/dominic-pasquarelli/observatory/actions/runs/46186010609) verified denial, a rate-limited on-demand server query, a cached authorized World scan and permission revocation. It loaded the example as a separate mod and verified `/observatory_sdk_count` produced a mob count. The same workflow exercised a vanilla loopback connection. The user's full Create/Aeronautics pack remains pending.
+
 ## 2026-11-28 — Alpha.9 mob targets and Warden anger
 
 Java 21 `./gradlew check build runGameTestServer` passed locally for Minecraft 1.21.1 and NeoForge 21.1.265. All 49 Java unit tests and 27 required server GameTests passed. Coverage includes preserving an existing path, reading the requested block of a partial route, suppressing a removed attack target, and distinguishing Warden anger, leading suspect, remembered disturbance, and active attack without changing AI. Protocol 8 preserves separate movement, attack and Warden fields within the tested payload budget.
