@@ -6,7 +6,9 @@ import dev.observatory.model.InspectionData.WorldOverlay;
 import dev.observatory.model.InspectionData.WorldTile;
 import dev.observatory.model.InspectionLimits;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.util.SpawnUtil;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
@@ -18,6 +20,7 @@ import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.NaturalSpawner;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
@@ -25,6 +28,7 @@ import net.minecraft.world.level.border.WorldBorder;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.WorldgenRandom;
 import net.minecraft.world.level.material.FluidState;
+import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
@@ -37,7 +41,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /** Tick-budgeted sampling of a loaded horizontal world slice. */
-final class WorldAreaScan {
+final class WorldAreaScan implements WorldScan {
     private static final Logger LOGGER = LoggerFactory.getLogger(WorldAreaScan.class);
     static final int SPAWN_UNKNOWN = 0;
     static final int SPAWN_BLOCKED = 1;
@@ -52,6 +56,11 @@ final class WorldAreaScan {
     static final int SLIME_UNAVAILABLE = 0;
     static final int SLIME_ORDINARY = 1;
     static final int SLIME_CHUNK = 2;
+    static final int GOLEM_UNKNOWN = 0;
+    static final int GOLEM_NO_SURFACE = 1;
+    static final int GOLEM_HIGHER_SURFACE = 2;
+    static final int GOLEM_BLOCKED = 3;
+    static final int GOLEM_CANDIDATE = 4;
 
     private final BlockPos origin;
     private final int radius;
@@ -61,29 +70,41 @@ final class WorldAreaScan {
     private final int startZ;
     private final int columns;
     private final int sampleCount;
+    private final int golemAnchorY;
+    private final BlockPos viewer;
+    private final double viewerRadiusSquared;
     private final String layerNote;
     private final String spawnRestriction;
     private final List<WorldTile> tiles = new ArrayList<>();
     private boolean unsupportedCells;
 
     WorldAreaScan(ServerLevel level, BlockPos origin, int radius, WorldLayer layer) {
+        this(level, origin, radius, layer, origin.getY(), origin, radius);
+    }
+
+    WorldAreaScan(ServerLevel level, BlockPos origin, int radius, WorldLayer layer, int golemAnchorY,
+            BlockPos viewer, int viewerRadius) {
         this.origin = origin.immutable();
-        this.radius = Math.clamp(radius, 0, InspectionLimits.MAX_WORLD_RADIUS);
+        int maximum = layer == WorldLayer.GOLEM_SPAWN ? InspectionLimits.GOLEM_RADIUS : InspectionLimits.MAX_WORLD_RADIUS;
+        this.radius = Math.clamp(radius, 0, maximum);
         this.layer = layer;
+        this.golemAnchorY = golemAnchorY;
+        this.viewer = viewer.immutable();
+        viewerRadiusSquared = (double) viewerRadius * viewerRadius;
         coordinateShift = layer.chunkTiles() ? 4 : 0;
         startX = (origin.getX() - this.radius) >> coordinateShift;
         startZ = (origin.getZ() - this.radius) >> coordinateShift;
         columns = ((origin.getX() + this.radius) >> coordinateShift) - startX + 1;
         int rows = ((origin.getZ() + this.radius) >> coordinateShift) - startZ + 1;
-        sampleCount = layer == WorldLayer.NONE ? 0 : columns * rows;
+        sampleCount = layer == WorldLayer.NONE || layer == WorldLayer.STRUCTURES ? 0 : columns * rows;
         spawnRestriction = layer == WorldLayer.HOSTILE_SPAWN ? spawnRestriction(level) : "";
         layerNote = describeLayer(level).stripTrailing();
     }
 
-    boolean complete() { return tiles.size() == sampleCount; }
+    @Override public boolean complete() { return tiles.size() == sampleCount; }
 
-    void advance(ServerLevel level, long deadline, int maxSteps) {
-        LoadedTerrain terrain = new LoadedTerrain(level);
+    @Override public void advance(ServerLevel level, long deadline, int maxSteps) {
+        LoadedTerrain terrain = new LoadedTerrain(level, layer == WorldLayer.GOLEM_SPAWN ? viewer : null, viewerRadiusSquared);
         for (int step = 0; step < maxSteps && !complete() && System.nanoTime() < deadline; step++) {
             int index = tiles.size();
             int x = startX + index % columns;
@@ -101,14 +122,15 @@ final class WorldAreaScan {
                     case HOSTILE_SPAWN -> SPAWN_UNKNOWN;
                     case CHUNKS -> CHUNK_UNAVAILABLE;
                     case SLIME_CHUNKS -> SLIME_UNAVAILABLE;
-                    case NONE -> throw exception;
+                    case GOLEM_SPAWN -> GOLEM_UNKNOWN;
+                    case NONE, STRUCTURES -> throw exception;
                 };
             }
             tiles.add(new WorldTile(pos.getX(), pos.getY(), pos.getZ(), value));
         }
     }
 
-    WorldOverlay snapshot() {
+    @Override public WorldOverlay snapshot() {
         String note = unsupportedCells ? layerNote + " Some cells could not be sampled safely." : layerNote;
         return new WorldOverlay(layer, new Point(origin.getX(), origin.getY(), origin.getZ()),
                 radius, tiles, complete(), InspectionLimits.text(note));
@@ -124,7 +146,9 @@ final class WorldAreaScan {
                     : "This dimension has no sky light. Loaded cells report zero.";
             case CHUNKS -> "Current server chunk status. Each tile covers one 16 × 16 chunk.";
             case SLIME_CHUNKS -> describeSlimeChunks(level);
-            case NONE -> "";
+            case GOLEM_SPAWN -> "Vanilla golem attempts search columns from +6 to -6 Y around the villager. "
+                    + "This slice estimates the first floor and its clearance. Group eligibility, nearby entities, random attempts and mod hooks can affect spawning.";
+            case NONE, STRUCTURES -> "";
         };
     }
 
@@ -136,7 +160,8 @@ final class WorldAreaScan {
             case SKY_LIGHT -> light(terrain.level, chunk, pos, LightLayer.SKY);
             case CHUNKS -> chunk == null ? CHUNK_UNAVAILABLE : chunkStatus(terrain.level, pos);
             case SLIME_CHUNKS -> chunk == null ? SLIME_UNAVAILABLE : slimeChunk(terrain.level, chunk.getPos());
-            case NONE -> throw new IllegalStateException("No layer to sample");
+            case GOLEM_SPAWN -> chunk == null ? GOLEM_UNKNOWN : golemSpawn(terrain, pos);
+            case NONE, STRUCTURES -> throw new IllegalStateException("No raster layer to sample");
         };
     }
 
@@ -179,6 +204,47 @@ final class WorldAreaScan {
         return description;
     }
 
+    @SuppressWarnings("deprecation") // This is the strategy used by Villager.spawnGolemIfNeeded in the target version.
+    private int golemSpawn(LoadedTerrain terrain, BlockPos slice) {
+        int top = golemAnchorY + InspectionLimits.GOLEM_VERTICAL_RANGE;
+        int bottom = golemAnchorY - InspectionLimits.GOLEM_VERTICAL_RANGE;
+        if (slice.getY() > top || slice.getY() < bottom || terrain.isOutsideBuildHeight(slice)) return GOLEM_UNKNOWN;
+        if (!terrain.getWorldBorder().isWithinBounds(slice)) return GOLEM_NO_SURFACE;
+
+        terrain.missing = false;
+        BlockPos.MutableBlockPos feet = slice.mutable().setY(top);
+        BlockState space = terrain.getBlockState(feet);
+        // Vanilla stops at the first suitable floor even if its later obstruction check fails.
+        while (feet.getY() >= slice.getY()) {
+            BlockPos floor = feet.below();
+            BlockState support = terrain.getBlockState(floor);
+            if (terrain.missing) return GOLEM_UNKNOWN;
+            if (SpawnUtil.Strategy.LEGACY_IRON_GOLEM.canSpawnOn(terrain.level, floor, support, feet, space)) {
+                if (feet.getY() != slice.getY()) return GOLEM_HIGHER_SURFACE;
+                boolean clear = golemClearance(terrain, floor, support, slice, space);
+                if (terrain.missing) return GOLEM_UNKNOWN;
+                return clear ? GOLEM_CANDIDATE : GOLEM_BLOCKED;
+            }
+            space = support;
+            feet.move(Direction.DOWN);
+        }
+        return GOLEM_NO_SURFACE;
+    }
+
+    private static boolean golemClearance(LoadedTerrain terrain, BlockPos floor, BlockState support,
+            BlockPos feet, BlockState space) {
+        if (!Block.isFaceFull(support.getCollisionShape(terrain, floor), Direction.UP)) return false;
+        for (int offset = 1; offset <= 2; offset++) {
+            BlockPos head = feet.above(offset);
+            BlockState state = terrain.getBlockState(head);
+            if (!NaturalSpawner.isValidEmptySpawnBlock(terrain, head, state, state.getFluidState(), EntityType.IRON_GOLEM)) {
+                return false;
+            }
+        }
+        // The summoned golem's feet may be in liquid. The head checks still use the real fluid states.
+        return NaturalSpawner.isValidEmptySpawnBlock(terrain, feet, space, Fluids.EMPTY.defaultFluidState(), EntityType.IRON_GOLEM);
+    }
+
     private int hostileSpawn(LoadedTerrain terrain, @Nullable LevelChunk chunk, BlockPos pos) {
         if (chunk == null) return SPAWN_UNKNOWN;
         BlockPos floor = pos.below();
@@ -215,10 +281,16 @@ final class WorldAreaScan {
 
     private static final class LoadedTerrain implements CollisionGetter {
         private final ServerLevel level;
+        @Nullable private final BlockPos viewer;
+        private final double viewerRadiusSquared;
         private final Map<Long, LevelChunk> chunks = new HashMap<>();
         private boolean missing;
 
-        private LoadedTerrain(ServerLevel level) { this.level = level; }
+        private LoadedTerrain(ServerLevel level, @Nullable BlockPos viewer, double viewerRadiusSquared) {
+            this.level = level;
+            this.viewer = viewer;
+            this.viewerRadiusSquared = viewerRadiusSquared;
+        }
 
         @Nullable
         private LevelChunk chunk(int x, int z) {
@@ -242,6 +314,7 @@ final class WorldAreaScan {
         @Override
         public BlockState getBlockState(BlockPos pos) {
             if (isOutsideBuildHeight(pos)) return Blocks.VOID_AIR.defaultBlockState();
+            if (!mayRead(pos)) return Blocks.VOID_AIR.defaultBlockState();
             LevelChunk chunk = getChunkForCollisions(pos.getX() >> 4, pos.getZ() >> 4);
             return chunk == null ? Blocks.VOID_AIR.defaultBlockState() : chunk.getBlockState(pos);
         }
@@ -251,12 +324,19 @@ final class WorldAreaScan {
         @Nullable
         @Override
         public BlockEntity getBlockEntity(BlockPos pos) {
+            if (!mayRead(pos)) return null;
             LevelChunk chunk = getChunkForCollisions(pos.getX() >> 4, pos.getZ() >> 4);
             if (chunk == null) return null;
             // Reading the map avoids promoting or creating a pending block entity.
             BlockEntity blockEntity = chunk.getBlockEntities().get(pos);
             if (blockEntity == null && chunk.getBlockState(pos).hasBlockEntity()) missing = true;
             return blockEntity;
+        }
+
+        private boolean mayRead(BlockPos pos) {
+            if (viewer == null || pos.distSqr(viewer) <= viewerRadiusSquared) return true;
+            missing = true;
+            return false;
         }
 
         @Override

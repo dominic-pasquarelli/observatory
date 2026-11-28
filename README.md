@@ -6,7 +6,7 @@ updated: 2026-11-28
 
 # Observatory
 
-A visual Minecraft debugging toolkit for inspecting mob navigation, testing enclosures, designing villages and mapping spawn conditions.
+A visual Minecraft debugging toolkit for inspecting mob navigation, testing enclosures, designing villages, and mapping spawn conditions and generated structures.
 
 Observatory is intended to make the world's behavior legible: select an entity, choose an overlay, and see its current state, destinations, and relevant mechanics directly in the world. The interface takes inspiration from management-game heatmaps and the breadth of Carpet's technical tools.
 
@@ -41,7 +41,8 @@ For the first visual playtest, use these controls.
 4. Use **Inspector** to see its current route, activity and target. Select a villager to also see its breeding checks and existing trades. Use **Overlays** to control what appears in the world and pin selections to keep their in-range overlays visible.
 5. For a ground mob, run a terrain scan or compare the hypothetical open-gate layout. See the [enclosure playtest](docs/MOB_TERRAIN.md) to interpret the results and test paths beside excavated ground.
 6. For villagers, inspect home and meeting-point details, breeding blockers and nearby bed tickets. The **Inspector** time slider previews hourly schedule samples using current assignments. See [Villager tools](docs/VILLAGER_TOOLS.md).
-7. Open **Routes** to record and scrub one mob's observed movements. Open **World** to scan hostile spawn candidates, lighting, chunk activity or slime chunks. See [onboarding](docs/ONBOARDING.md#route-recording-controls).
+7. Open **Routes** to record and scrub one mob's trail or visit heatmap. See [route recording](docs/ONBOARDING.md#route-recording-controls).
+8. Open **World → Structure borders** to outline nearby generated structures in 3D. The World tab also has golem terrain, hostile spawn, light, chunk activity, and slime chunk layers. See [world overlay controls](docs/ONBOARDING.md#world-overlay-controls).
 
 Inspection availability is governed by server permissions in every game mode. Normal observation leaves AI behavior, POI reservations and the world clock unchanged.
 

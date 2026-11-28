@@ -138,6 +138,10 @@ public final class WorldAreaGameTests {
         var remoteCorner = new BlockPos(missingChunk.getMinBlockX(), missing.getY(), missingChunk.getMinBlockZ());
         helper.assertTrue(valueAt(remoteSlime, remoteCorner) == WorldAreaScan.SLIME_UNAVAILABLE,
                 "Slime chunk scans should leave unavailable chunks unclassified");
+        var remoteGolems = finish(helper, new WorldAreaScan(level, missing, 0, WorldLayer.GOLEM_SPAWN,
+                missing.getY(), missing, 24));
+        helper.assertTrue(valueAt(remoteGolems, missing) == WorldAreaScan.GOLEM_UNKNOWN,
+                "Golem floor scans should leave unavailable terrain unknown");
         helper.assertTrue(level.getChunkSource().getChunkNow(missingChunk.x, missingChunk.z) == null,
                 "World scans should leave a previously unloaded chunk untouched");
         helper.succeed();
@@ -179,6 +183,59 @@ public final class WorldAreaGameTests {
             helper.assertTrue(valueAt(unavailable.snapshot(), new BlockPos(0, 39, 0)) == WorldAreaScan.SLIME_UNAVAILABLE,
                     "The vanilla Overworld estimate is unavailable in the Nether");
         }
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty", skyAccess = true)
+    public static void golemSliceFindsFirstFloorAndUsesGolemClearance(GameTestHelper helper) {
+        // The test framework's barrier roof would sit inside the vanilla column search.
+        var level = helper.getLevel();
+        var origin = helper.absolutePos(new BlockPos(8, 5, 8));
+        var shadowed = helper.absolutePos(new BlockPos(5, 5, 8));
+        var glassSupport = helper.absolutePos(new BlockPos(8, 5, 5));
+        var blockedHead = helper.absolutePos(new BlockPos(11, 5, 8));
+        var wetFeet = helper.absolutePos(new BlockPos(8, 5, 11));
+        helper.setBlock(8, 4, 8, Blocks.STONE);
+        helper.setBlock(5, 4, 8, Blocks.STONE);
+        helper.setBlock(5, 8, 8, Blocks.STONE);
+        helper.setBlock(8, 4, 5, Blocks.GLASS);
+        helper.setBlock(11, 4, 8, Blocks.STONE);
+        helper.setBlock(11, 7, 8, Blocks.GLASS);
+        helper.setBlock(8, 4, 11, Blocks.STONE);
+        helper.setBlock(8, 5, 11, Blocks.WATER);
+
+        var entities = StreamSupport.stream(level.getAllEntities().spliterator(), false)
+                .map(entity -> entity.getUUID()).collect(Collectors.toSet());
+        long gameTime = level.getGameTime();
+        var golems = finish(helper, new WorldAreaScan(level, origin, 24, WorldLayer.GOLEM_SPAWN, origin.getY(), origin, 24));
+        helper.assertTrue(golems.radius() == 8 && golems.tiles().size() == 17 * 17,
+                "Columns must stay within the vanilla eight-block attempt radius");
+        helper.assertTrue(valueAt(golems, origin) == WorldAreaScan.GOLEM_CANDIDATE,
+                "A solid floor with centered clearance should qualify as a terrain candidate");
+        helper.assertTrue(valueAt(golems, shadowed) == WorldAreaScan.GOLEM_HIGHER_SURFACE,
+                "The first higher floor should shadow a lower floor in the same column");
+        helper.assertTrue(valueAt(golems, glassSupport) == WorldAreaScan.GOLEM_NO_SURFACE,
+                "Glass should not count as a legacy golem floor");
+        helper.assertTrue(valueAt(golems, blockedHead) == WorldAreaScan.GOLEM_BLOCKED,
+                "Non-supporting glass can still obstruct the golem's headroom");
+        helper.assertTrue(valueAt(golems, wetFeet) == WorldAreaScan.GOLEM_CANDIDATE,
+                "Water at feet height alone should not block a golem terrain candidate");
+
+        var upper = shadowed.above(4);
+        var high = finish(helper, new WorldAreaScan(level, upper, 0, WorldLayer.GOLEM_SPAWN, origin.getY(), origin, 24));
+        helper.assertTrue(valueAt(high, upper) == WorldAreaScan.GOLEM_CANDIDATE,
+                "Changing the slice should reveal the previously higher floor");
+        var outOfScope = finish(helper, new WorldAreaScan(level, origin, 0, WorldLayer.GOLEM_SPAWN, origin.getY(), origin, 4));
+        helper.assertTrue(valueAt(outOfScope, origin) == WorldAreaScan.GOLEM_UNKNOWN,
+                "An out-of-scope part of the column prevents a conclusive floor result");
+        var outOfHeight = origin.above(7);
+        var impossible = finish(helper, new WorldAreaScan(level, outOfHeight, 0, WorldLayer.GOLEM_SPAWN, origin.getY(), origin, 24));
+        helper.assertTrue(valueAt(impossible, outOfHeight) == WorldAreaScan.GOLEM_UNKNOWN,
+                "Slices outside the 13 candidate feet heights should stay unknown");
+
+        helper.assertTrue(level.getGameTime() == gameTime && entities.equals(StreamSupport.stream(level.getAllEntities().spliterator(), false)
+                .map(entity -> entity.getUUID()).collect(Collectors.toSet())),
+                "Inspecting potential golem surfaces should preserve time and entity IDs");
         helper.succeed();
     }
 

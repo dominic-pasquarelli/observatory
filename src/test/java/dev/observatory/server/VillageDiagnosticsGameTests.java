@@ -1,6 +1,7 @@
 package dev.observatory.server;
 
 import com.mojang.authlib.GameProfile;
+import dev.observatory.model.InspectionData.Point;
 import dev.observatory.model.InspectionData.PoiView;
 import dev.observatory.model.InspectionLimits;
 import net.minecraft.core.BlockPos;
@@ -9,6 +10,7 @@ import net.minecraft.core.GlobalPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.EntityType;
@@ -22,9 +24,11 @@ import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.item.trading.ItemCost;
 import net.minecraft.world.item.trading.MerchantOffer;
 import net.minecraft.world.item.trading.MerchantOffers;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.BellBlockEntity;
 import net.minecraft.world.level.block.state.properties.BedPart;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
@@ -102,6 +106,60 @@ public final class VillageDiagnosticsGameTests {
         var missing = MobInspector.snapshot(viewer, 8, 1, villager.getUUID(), null).mobs().getFirst();
         helper.assertTrue(missing.notes().stream().anyMatch(note -> note.contains("No registered home bed block")),
                 "The inspector must distinguish a stale remembered position from a real bed");
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty")
+    public static void observesOnlyResidentSelectedMeetingBell(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var relativeBell = new BlockPos(10, 1, 5);
+        helper.setBlock(relativeBell, Blocks.BELL);
+        BlockPos bell = helper.absolutePos(relativeBell);
+        var chunk = level.getChunkSource().getChunkNow(bell.getX() >> 4, bell.getZ() >> 4);
+        var bellEntity = (BellBlockEntity) chunk.getBlockEntities().get(bell);
+        helper.assertTrue(bellEntity != null && !bellEntity.shaking && bellEntity.ticks == 0,
+                "The vanilla test bell must start at rest");
+
+        var villager = helper.spawn(EntityType.VILLAGER, new BlockPos(6, 1, 5));
+        villager.setNoAi(true);
+        var brain = villager.getBrain();
+        var assignment = GlobalPos.of(level.dimension(), bell);
+        long heardAt = level.getGameTime() - 17;
+        brain.setMemory(MemoryModuleType.MEETING_POINT, assignment);
+        brain.setMemory(MemoryModuleType.HEARD_BELL_TIME, heardAt);
+        var viewer = viewer(helper, new BlockPos(4, 1, 5));
+        var id = villager.getUUID();
+
+        var coverage = MobInspector.snapshot(viewer, 8, 1, id, null).mobs().getFirst().bell();
+        helper.assertTrue(coverage != null && coverage.hearingRadius() == 32.0
+                        && coverage.center().equals(new Point(bell.getX() + 0.5, bell.getY() + 0.5, bell.getZ() + 0.5)),
+                "Coverage must use the exact bell block center and nominal hearing radius");
+        helper.assertTrue(!bellEntity.shaking && bellEntity.ticks == 0
+                        && brain.getMemory(MemoryModuleType.HEARD_BELL_TIME).orElseThrow() == heardAt,
+                "Observing coverage must neither ring the bell nor change a villager's memory");
+
+        helper.assertTrue(MobInspector.snapshot(viewer, 8, 1, null, null).mobs().getFirst().bell() == null,
+                "Bell coverage must only be published for the selected villager");
+        var outsideViewer = viewer(helper, new BlockPos(1, 1, 5));
+        helper.assertTrue(MobInspector.snapshot(outsideViewer, 8, 1, id, null).mobs().getFirst().bell() == null,
+                "The assigned bell must be within the viewer radius even when the villager is nearby");
+
+        var otherDimension = level.dimension().equals(Level.OVERWORLD) ? Level.NETHER : Level.OVERWORLD;
+        brain.setMemory(MemoryModuleType.MEETING_POINT, GlobalPos.of(otherDimension, bell));
+        helper.assertTrue(MobInspector.snapshot(viewer, 8, 1, id, null).mobs().getFirst().bell() == null,
+                "A cross-dimension assignment must not resolve to a local bell at matching coordinates");
+        brain.setMemory(MemoryModuleType.MEETING_POINT, assignment);
+
+        chunk.removeBlockEntity(bell);
+        var pending = new CompoundTag();
+        pending.putString("id", "DUMMY");
+        pending.putInt("x", bell.getX());
+        pending.putInt("y", bell.getY());
+        pending.putInt("z", bell.getZ());
+        chunk.setBlockEntityNbt(pending);
+        helper.assertTrue(MobInspector.snapshot(viewer, 8, 1, id, null).mobs().getFirst().bell() == null
+                        && chunk.getBlockEntities().get(bell) == null && chunk.getBlockEntityNbt(bell) == pending,
+                "A pending bell entity must not be promoted to supply coverage");
         helper.succeed();
     }
 

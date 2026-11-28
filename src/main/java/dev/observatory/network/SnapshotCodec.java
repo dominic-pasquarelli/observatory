@@ -76,33 +76,62 @@ public final class SnapshotCodec {
             pos(buf, tile.x(), tile.y(), tile.z());
             buf.writeByte(tile.value());
         });
+        if (world.layer() == WorldLayer.GOLEM_SPAWN) {
+            b.writeBoolean(world.attemptBounds() != null);
+            if (world.attemptBounds() != null) writeBounds(b, world.attemptBounds());
+        }
+        if (world.layer() == WorldLayer.STRUCTURES) {
+            list(b, world.structures(), InspectionLimits.MAX_STRUCTURE_BOXES, (buf, box) -> {
+                text(buf, box.kind());
+                writeBounds(buf, box.bounds());
+                buf.writeBoolean(box.piece());
+            });
+        }
     }
     private static WorldOverlay readWorld(FriendlyByteBuf b) {
         WorldLayer layer = readLayer(b);
         int maximum = switch (layer) {
-            case HOSTILE_SPAWN -> 4;
+            case HOSTILE_SPAWN, GOLEM_SPAWN -> 4;
             case BLOCK_LIGHT, SKY_LIGHT -> 16;
             case CHUNKS -> 3;
             case SLIME_CHUNKS -> 2;
+            case STRUCTURES -> 0;
             case NONE -> throw new DecoderException("Missing world overlay layer");
         };
         int requestId = readRequestId(b);
         long sampledAt = b.readLong();
         Point origin = point(b);
         int radius = b.readVarInt();
-        if (radius < 0 || radius > InspectionLimits.MAX_WORLD_RADIUS) {
+        int radiusLimit = layer == WorldLayer.STRUCTURES ? InspectionLimits.MAX_RADIUS : InspectionLimits.MAX_WORLD_RADIUS;
+        if (radius < 0 || radius > radiusLimit) {
             throw new DecoderException("Invalid world overlay radius");
         }
         boolean complete = b.readBoolean();
         String note = text(b);
-        var tiles = list(b, InspectionLimits.MAX_WORLD_TILES, buf -> {
+        int tileLimit = layer == WorldLayer.STRUCTURES ? 0 : InspectionLimits.MAX_WORLD_TILES;
+        var tiles = list(b, tileLimit, buf -> {
             int x = buf.readInt(), y = buf.readInt(), z = buf.readInt(), value = buf.readUnsignedByte();
             if (value > maximum || layer.chunkTiles() && ((x | z) & 15) != 0) {
                 throw new DecoderException("Invalid world overlay tile");
             }
             return new WorldTile(x, y, z, value);
         });
-        return new WorldOverlay(layer, origin, radius, tiles, complete, note, requestId, sampledAt);
+        var bounds = layer == WorldLayer.GOLEM_SPAWN && b.readBoolean() ? readBounds(b) : null;
+        List<StructureBox> structures = layer == WorldLayer.STRUCTURES
+                ? list(b, InspectionLimits.MAX_STRUCTURE_BOXES, buf -> new StructureBox(text(buf), readBounds(buf), buf.readBoolean()))
+                : List.of();
+        return new WorldOverlay(layer, origin, radius, tiles, complete, note, requestId, sampledAt, bounds, structures);
+    }
+    private static void writeBounds(FriendlyByteBuf b, BlockBounds bounds) {
+        pos(b, bounds.minX(), bounds.minY(), bounds.minZ());
+        pos(b, bounds.maxX(), bounds.maxY(), bounds.maxZ());
+    }
+    private static BlockBounds readBounds(FriendlyByteBuf b) {
+        var bounds = new BlockBounds(b.readInt(), b.readInt(), b.readInt(), b.readInt(), b.readInt(), b.readInt());
+        if (bounds.minX() > bounds.maxX() || bounds.minY() > bounds.maxY() || bounds.minZ() > bounds.maxZ()) {
+            throw new DecoderException("Invalid world bounds");
+        }
+        return bounds;
     }
     static void writeLayer(FriendlyByteBuf b, WorldLayer layer) {
         b.writeByte(switch (layer) {
@@ -112,6 +141,8 @@ public final class SnapshotCodec {
             case CHUNKS -> 3;
             case SKY_LIGHT -> 4;
             case SLIME_CHUNKS -> 5;
+            case GOLEM_SPAWN -> 6;
+            case STRUCTURES -> 7;
         });
     }
     static WorldLayer readLayer(FriendlyByteBuf b) {
@@ -122,6 +153,8 @@ public final class SnapshotCodec {
             case 3 -> WorldLayer.CHUNKS;
             case 4 -> WorldLayer.SKY_LIGHT;
             case 5 -> WorldLayer.SLIME_CHUNKS;
+            case 6 -> WorldLayer.GOLEM_SPAWN;
+            case 7 -> WorldLayer.STRUCTURES;
             default -> throw new DecoderException("Invalid world overlay layer");
         };
     }
@@ -151,6 +184,11 @@ public final class SnapshotCodec {
         b.writeFloat(v.health()); b.writeFloat(v.maxHealth());
         b.writeBoolean(v.trades() != null);
         if (v.trades() != null) writeTrades(b, v.trades());
+        b.writeBoolean(v.bell() != null);
+        if (v.bell() != null) {
+            point(b, v.bell().center());
+            b.writeDouble(v.bell().hearingRadius());
+        }
     }
     private static MobView mob(FriendlyByteBuf b) {
         UUID id=b.readUUID(); int entity=b.readVarInt(); String name=text(b), profession=text(b); Point position=point(b);
@@ -168,9 +206,16 @@ public final class SnapshotCodec {
         float health = b.readFloat(), maximumHealth = b.readFloat();
         if (!Float.isFinite(health) || !Float.isFinite(maximumHealth)) throw new DecoderException("Invalid mob health");
         TradeListing trades = b.readBoolean() ? readTrades(b) : null;
+        BellView bell = null;
+        if (b.readBoolean()) {
+            Point center = point(b);
+            double radius = b.readDouble();
+            if (!(radius > 0 && radius <= 32)) throw new DecoderException("Invalid bell hearing radius");
+            bell = new BellView(center, radius);
+        }
         return new MobView(id, entity, name, profession, position, activity, age, food,
                 sleeping, breed, destinations, path, index, schedule, notes,
-                type, category, navigation, intent, target, health, maximumHealth, trades);
+                type, category, navigation, intent, target, health, maximumHealth, trades, bell);
     }
     private static void writeTrades(FriendlyByteBuf b, TradeListing trades) {
         b.writeVarInt(trades.level());

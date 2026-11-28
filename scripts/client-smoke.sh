@@ -16,6 +16,7 @@ cat > "$game_dir/options.txt" <<'OPTIONS'
 fullscreen:false
 guiScale:2
 lang:en_us
+tutorialStep:none
 maxFps:30
 renderDistance:4
 simulationDistance:5
@@ -68,10 +69,15 @@ wait_for_marker() {
     echo "Reached $marker."
 }
 
-click_marker() {
+move_to_marker() {
     local marker=$1 x y
     read -r x y < <(sed -nE "s/.*Observatory smoke $marker ([0-9]+) ([0-9]+).*/\1 \2/p" "$log" | tail -n 1)
-    xdotool mousemove --sync --window "$window" "$x" "$y" click 1
+    xdotool mousemove --sync --window "$window" "$x" "$y"
+}
+
+click_marker() {
+    move_to_marker "$1"
+    xdotool click 1
 }
 
 wait_for_marker SURVIVAL_READY 600
@@ -88,4 +94,17 @@ import -window "$window" "$output/world-panel.png"
 xdotool key --clearmodifiers Escape
 wait_for_marker OVERLAY_RENDERED 45
 import -window "$window" "$output/world-overlay.png"
-echo "Graphical Survival and World scan verified. Evidence: $output"
+xdotool key --clearmodifiers o
+wait_for_marker STRUCTURE_WORLD_TAB 45
+click_marker STRUCTURE_WORLD_TAB
+wait_for_marker STRUCTURE_LAYER_SELECTOR 45
+move_to_marker STRUCTURE_LAYER_SELECTOR
+xdotool keydown Shift_L click 1 keyup Shift_L
+wait_for_marker STRUCTURE_SCAN_BUTTON 45
+click_marker STRUCTURE_SCAN_BUTTON
+wait_for_marker STRUCTURE_SCAN_RENDERED 45
+import -window "$window" "$output/structure-panel.png"
+xdotool key --clearmodifiers Escape
+wait_for_marker STRUCTURE_OVERLAY_RENDERED 45
+import -window "$window" "$output/structure-overlay.png"
+echo "Graphical Survival, hostile spawn and structure bounds verified. Evidence: $output"

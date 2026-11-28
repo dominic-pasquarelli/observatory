@@ -4,6 +4,7 @@ import dev.observatory.model.InspectionData.MobView;
 import dev.observatory.model.InspectionData.Point;
 import dev.observatory.model.InspectionData.Snapshot;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.UUID;
 
@@ -20,8 +21,28 @@ public final class RouteHistory {
     /** Relative game tick. A disconnected sample starts a new observed segment. */
     public record Sample(int tick, Point position, String activity, boolean connectedToPrevious) {}
 
+    /** Block containing observed feet positions, plus the highest included observation in that block. */
+    public record VisitCell(int x, int y, int z, int samples, double highestY) {}
+
+    public record VisitHeatmap(List<VisitCell> cells, int sampleCount, int peakSamples) {
+        public VisitHeatmap { cells = List.copyOf(cells); }
+    }
+
+    private record Cell(int x, int y, int z) {}
+    private static final class VisitTally {
+        private int count;
+        private double highestY = Double.NEGATIVE_INFINITY;
+
+        private void add(double y) {
+            count++;
+            highestY = Math.max(highestY, y);
+        }
+    }
+    private static final VisitHeatmap EMPTY_HEATMAP = new VisitHeatmap(List.of(), 0, 0);
+
     private final List<Sample> observations = new ArrayList<>();
     private List<Sample> samples = List.of();
+    private VisitHeatmap heatmap = EMPTY_HEATMAP;
     private UUID target;
     private String dimension = "";
     private String name = "";
@@ -39,6 +60,29 @@ public final class RouteHistory {
     public List<Sample> samples() { return samples; }
     public int elapsedTicks() { return elapsedTicks; }
     public int gaps() { return gaps + (gapBeforeNext ? 1 : 0); }
+
+    /** Counts only observations through the selected sample. A negative index follows the latest sample. */
+    public VisitHeatmap visitHeatmap(int playbackIndex) {
+        int included = playbackIndex < 0 ? samples.size() : Math.min(playbackIndex, samples.size() - 1) + 1;
+        // Within a recording, an unchanged prefix length still refers to the same observations.
+        if (included == heatmap.sampleCount()) return heatmap;
+
+        var tallies = new LinkedHashMap<Cell, VisitTally>();
+        int peak = 0;
+        for (int index = 0; index < included; index++) {
+            Point position = samples.get(index).position();
+            var cell = new Cell((int) Math.floor(position.x()), (int) Math.floor(position.y()),
+                    (int) Math.floor(position.z()));
+            VisitTally tally = tallies.computeIfAbsent(cell, ignored -> new VisitTally());
+            tally.add(position.y());
+            peak = Math.max(peak, tally.count);
+        }
+
+        var cells = new ArrayList<VisitCell>(tallies.size());
+        tallies.forEach((cell, tally) -> cells.add(new VisitCell(cell.x(), cell.y(), cell.z(), tally.count, tally.highestY)));
+        heatmap = new VisitHeatmap(cells, included, peak);
+        return heatmap;
+    }
 
     /** Starts at the snapshot used to identify the mob. A new recording replaces the previous one. */
     public void start(String dimension, long gameTick, MobView mob) {
@@ -97,6 +141,7 @@ public final class RouteHistory {
     public void clear() {
         observations.clear();
         samples = List.of();
+        heatmap = EMPTY_HEATMAP;
         target = null;
         dimension = "";
         name = "";

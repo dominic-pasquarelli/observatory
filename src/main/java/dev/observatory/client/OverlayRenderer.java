@@ -4,10 +4,13 @@ import com.mojang.blaze3d.vertex.ByteBufferBuilder;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import dev.observatory.model.InspectionData.AreaScan;
+import dev.observatory.model.InspectionData.BellView;
+import dev.observatory.model.InspectionData.BlockBounds;
 import dev.observatory.model.InspectionData.Destination;
 import dev.observatory.model.InspectionData.MobView;
 import dev.observatory.model.InspectionData.Point;
 import dev.observatory.model.InspectionData.Snapshot;
+import dev.observatory.model.InspectionData.StructureBox;
 import dev.observatory.model.InspectionData.Tile;
 import dev.observatory.model.InspectionData.WorldLayer;
 import dev.observatory.model.InspectionData.WorldOverlay;
@@ -28,7 +31,16 @@ import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 /** Renders only server-supplied observations; no world queries or navigation probes. */
 public final class OverlayRenderer {
     static final int ROUTE_COLOR = 0xF2F6FF;
+    static final int VISITS_LOW_COLOR = 0x7976D9;
+    static final int VISITS_HIGH_COLOR = 0xFFD278;
+    static final int GOLEM_BOUNDS_COLOR = 0xFCE2A0;
+    static final int STRUCTURE_COLOR = 0x69E5DD;
+    static final int PIECE_COLOR = 0xF1A16A;
     private static final float[] RECORDED_COLOR = {0.95F, 0.96F, 1.0F};
+    private static final float[] GOLEM_BOUNDS_EDGE = rgb(GOLEM_BOUNDS_COLOR);
+    private static final float[] STRUCTURE_EDGE = rgb(STRUCTURE_COLOR);
+    private static final float[] PIECE_EDGE = rgb(PIECE_COLOR);
+    private static final float[] BELL_EDGE = rgb(0xDB97FB);
     private static final double ROUTE_HEIGHT = 0.24;
     private static final float[] SELECTED_COLOR = {1F, 0.85F, 0.25F};
     private static final float[] REACHABLE_COLOR = {0.15F, 0.95F, 0.6F};
@@ -77,14 +89,16 @@ public final class OverlayRenderer {
         // to vertices, so overlays also remain usable far from the world origin.
         pose.pushPose();
         try {
-            WorldOverlay world = snapshot.world();
-            if (live && world != null && world.layer() != WorldLayer.NONE && world.layer() == ClientState.worldLayer
-                    && !ClientState.worldScanPending()) {
-                drawWorld(pose, camera, world, alpha);
-            }
+            WorldOverlay world = live && !ClientState.worldScanPending() ? snapshot.world() : null;
+            if (world != null && world.layer() != ClientState.worldLayer) world = null;
+            if (world != null) drawWorld(pose, camera, world, alpha);
+            boolean showVisits = recorded && ClientState.routeHeatmap;
+            if (showVisits) drawRouteHeatmap(pose, camera, route.visitHeatmap(ClientState.routePlaybackIndex), alpha);
+
             VertexConsumer lines = buffers.getBuffer(RenderType.lines());
-            if (recorded) drawRecordedRoute(pose, lines, camera, route.samples(), alpha);
+            if (recorded) drawRecordedRoute(pose, lines, camera, route.samples(), !showVisits, alpha);
             if (!live) return;
+            if (world != null) drawWorldBounds(pose, lines, camera, world, alpha);
             for (MobView mob : snapshot.mobs()) {
                 if (!ClientState.visible(mob.id())) continue;
                 boolean selected = mob.id().equals(ClientState.selected());
@@ -109,6 +123,9 @@ public final class OverlayRenderer {
                     }
                 }
                 if (selected) {
+                    if (ClientState.bellRange && mob.bell() != null) {
+                        drawBellRange(pose, lines, camera, mob.bell(), alpha);
+                    }
                     Entity entity = minecraft.level.getEntity(mob.entityId());
                     if (entity != null && entity.getUUID().equals(mob.id())) {
                         box(pose, lines, camera, entity.getBoundingBox().inflate(0.06), color, alpha);
@@ -184,23 +201,61 @@ public final class OverlayRenderer {
     }
 
     private static void drawRecordedRoute(PoseStack pose, VertexConsumer lines, Vec3 camera,
-            List<RouteHistory.Sample> samples, float alpha) {
+            List<RouteHistory.Sample> samples, boolean trail, float alpha) {
         int last = samples.size() - 1;
         int playback = ClientState.routePlaybackIndex < 0 ? last : Math.min(ClientState.routePlaybackIndex, last);
-        Point previous = null;
-        for (int i = 0; i <= last; i++) {
-            RouteHistory.Sample sample = samples.get(i);
-            Point position = sample.position();
-            float segmentAlpha = alpha * (i <= playback ? 1F : 0.28F);
-            if (previous != null && sample.connectedToPrevious()) {
-                line(pose, lines, camera, previous.x(), previous.y() + ROUTE_HEIGHT, previous.z(),
-                        position.x(), position.y() + ROUTE_HEIGHT, position.z(), RECORDED_COLOR, segmentAlpha);
-            } else if (i != playback) {
-                box(pose, lines, camera, sampleMarker(position, 0.16), RECORDED_COLOR, segmentAlpha * 0.8F);
+        if (trail) {
+            Point previous = null;
+            for (int i = 0; i <= last; i++) {
+                RouteHistory.Sample sample = samples.get(i);
+                Point position = sample.position();
+                float segmentAlpha = alpha * (i <= playback ? 1F : 0.28F);
+                if (previous != null && sample.connectedToPrevious()) {
+                    line(pose, lines, camera, previous.x(), previous.y() + ROUTE_HEIGHT, previous.z(),
+                            position.x(), position.y() + ROUTE_HEIGHT, position.z(), RECORDED_COLOR, segmentAlpha);
+                } else if (i != playback) {
+                    box(pose, lines, camera, sampleMarker(position, 0.16), RECORDED_COLOR, segmentAlpha * 0.8F);
+                }
+                previous = position;
             }
-            previous = position;
         }
         box(pose, lines, camera, sampleMarker(samples.get(playback).position(), 0.34), RECORDED_COLOR, alpha);
+    }
+
+    private static void drawRouteHeatmap(PoseStack pose, Vec3 camera, RouteHistory.VisitHeatmap heatmap, float alpha) {
+        if (heatmap.cells().isEmpty()) return;
+        RenderType renderType = RenderType.debugQuads();
+        VertexConsumer quads = buffers.getBuffer(renderType);
+        try {
+            for (var cell : heatmap.cells()) {
+                float intensity = (float) Math.sqrt((cell.samples() - 1F) / Math.max(1, heatmap.peakSamples() - 1));
+                int rgb = FastColor.ARGB32.lerp(intensity, VISITS_LOW_COLOR, VISITS_HIGH_COLOR);
+                int argb = FastColor.ARGB32.color(Math.round(alpha * (124 + 67 * intensity)), rgb);
+                quad(pose, quads, camera, cell.x(), cell.highestY() + 0.048, cell.z(), 1.0, 0.09, argb);
+            }
+        } finally {
+            buffers.endBatch(renderType);
+        }
+    }
+
+    private static void drawBellRange(PoseStack pose, VertexConsumer lines, Vec3 camera, BellView bell, float alpha) {
+        Point center = bell.center();
+        double r = bell.hearingRadius();
+        double previousX = r;
+        double previousY = 0;
+        for (int segment = 1; segment <= 64; segment++) {
+            double angle = segment * Math.PI * 2 / 64;
+            double x = r * Math.cos(angle);
+            double y = r * Math.sin(angle);
+            line(pose, lines, camera, center.x() + previousX, center.y(), center.z() + previousY,
+                    center.x() + x, center.y(), center.z() + y, BELL_EDGE, alpha * 0.8F);
+            line(pose, lines, camera, center.x() + previousX, center.y() + previousY, center.z(),
+                    center.x() + x, center.y() + y, center.z(), BELL_EDGE, alpha * 0.5F);
+            line(pose, lines, camera, center.x(), center.y() + previousY, center.z() + previousX,
+                    center.x(), center.y() + y, center.z() + x, BELL_EDGE, alpha * 0.5F);
+            previousX = x;
+            previousY = y;
+        }
     }
 
     private static AABB sampleMarker(Point point, double size) {
@@ -236,21 +291,46 @@ public final class OverlayRenderer {
         try {
             for (WorldTile tile : world.tiles()) {
                 int rgb = worldColor(world.layer(), tile.value());
-                boolean subdued = chunks || (world.layer() == WorldLayer.HOSTILE_SPAWN && tile.value() == 1);
+                boolean subdued = chunks || (world.layer() == WorldLayer.HOSTILE_SPAWN && tile.value() == 1)
+                        || (world.layer() == WorldLayer.GOLEM_SPAWN && tile.value() == 1);
                 int argb = FastColor.ARGB32.color(Math.round(alpha * (subdued ? 90 : 158)), rgb);
-                float x0 = (float) (tile.x() + padding - camera.x);
-                float z0 = (float) (tile.z() + padding - camera.z);
-                float x1 = (float) (tile.x() + size - padding - camera.x);
-                float z1 = (float) (tile.z() + size - padding - camera.z);
-                float y = (float) (tile.y() + 0.018 - camera.y);
-                quads.addVertex(pose.last(), x0, y, z0).setColor(argb);
-                quads.addVertex(pose.last(), x0, y, z1).setColor(argb);
-                quads.addVertex(pose.last(), x1, y, z1).setColor(argb);
-                quads.addVertex(pose.last(), x1, y, z0).setColor(argb);
+                quad(pose, quads, camera, tile.x(), tile.y() + 0.018, tile.z(), size, padding, argb);
             }
         } finally {
             buffers.endBatch(renderType);
         }
+    }
+
+    private static void quad(PoseStack pose, VertexConsumer quads, Vec3 camera,
+            double x, double y, double z, double size, double padding, int argb) {
+        float x0 = (float) (x + padding - camera.x);
+        float z0 = (float) (z + padding - camera.z);
+        float x1 = (float) (x + size - padding - camera.x);
+        float z1 = (float) (z + size - padding - camera.z);
+        float relativeY = (float) (y - camera.y);
+        quads.addVertex(pose.last(), x0, relativeY, z0).setColor(argb);
+        quads.addVertex(pose.last(), x0, relativeY, z1).setColor(argb);
+        quads.addVertex(pose.last(), x1, relativeY, z1).setColor(argb);
+        quads.addVertex(pose.last(), x1, relativeY, z0).setColor(argb);
+    }
+
+    private static void drawWorldBounds(PoseStack pose, VertexConsumer lines, Vec3 camera, WorldOverlay world, float alpha) {
+        if (world.attemptBounds() != null) {
+            box(pose, lines, camera, bounds(world.attemptBounds()), GOLEM_BOUNDS_EDGE, alpha * 0.8F);
+        }
+        for (StructureBox structure : world.structures()) {
+            AABB shape = bounds(structure.bounds());
+            if (structure.piece()) {
+                box(pose, lines, camera, shape.deflate(0.035), PIECE_EDGE, alpha * 0.46F);
+            } else {
+                box(pose, lines, camera, shape, STRUCTURE_EDGE, alpha * 0.9F);
+            }
+        }
+    }
+
+    private static AABB bounds(BlockBounds bounds) {
+        return new AABB(bounds.minX(), bounds.minY(), bounds.minZ(),
+                bounds.maxX() + 1.0, bounds.maxY() + 1.0, bounds.maxZ() + 1.0);
     }
 
     static int worldColor(WorldLayer layer, int value) {
@@ -277,7 +357,14 @@ public final class OverlayRenderer {
                 case 2 -> 0x9DF266;
                 default -> UNKNOWN_WORLD;
             };
-            case NONE -> UNKNOWN_WORLD;
+            case GOLEM_SPAWN -> switch (value) {
+                case 1 -> 0x79869A;
+                case 2 -> 0x60BFE4;
+                case 3 -> 0xEA8077;
+                case 4 -> 0x84E487;
+                default -> UNKNOWN_WORLD;
+            };
+            case NONE, STRUCTURES -> UNKNOWN_WORLD;
         };
     }
 
@@ -356,5 +443,9 @@ public final class OverlayRenderer {
         return new float[] {0.45F + (hash & 255) / 510F,
                 0.45F + ((hash >>> 8) & 255) / 510F,
                 0.45F + ((hash >>> 16) & 255) / 510F};
+    }
+
+    private static float[] rgb(int color) {
+        return new float[] {((color >>> 16) & 255) / 255F, ((color >>> 8) & 255) / 255F, (color & 255) / 255F};
     }
 }

@@ -8,11 +8,15 @@ public final class InspectionData {
     private InspectionData() {}
 
     public record Point(double x, double y, double z) {}
+    public record BellView(Point center, double hearingRadius) {}
+    /** Block coordinates of an inclusive world volume. */
+    public record BlockBounds(int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {}
+    public record StructureBox(String kind, BlockBounds bounds, boolean piece) {}
     public record Destination(String kind, String dimension, int x, int y, int z) {}
     public record ScheduleEntry(int tick, String activity) {}
     public enum ScanMode { NONE, CURRENT, OPEN_GATES }
     public enum WorldLayer {
-        NONE, HOSTILE_SPAWN, BLOCK_LIGHT, CHUNKS, SKY_LIGHT, SLIME_CHUNKS;
+        NONE, HOSTILE_SPAWN, BLOCK_LIGHT, CHUNKS, SKY_LIGHT, SLIME_CHUNKS, GOLEM_SPAWN, STRUCTURES;
 
         public boolean chunkTiles() { return this == CHUNKS || this == SLIME_CHUNKS; }
     }
@@ -20,14 +24,28 @@ public final class InspectionData {
     public record WorldRequest(WorldLayer layer, int yOffset, int requestId) {}
     public record WorldTile(int x, int y, int z, int value) {}
     public record WorldOverlay(WorldLayer layer, Point origin, int radius, List<WorldTile> tiles,
-            boolean complete, String note, int requestId, long sampledAt) {
-        public WorldOverlay { tiles = List.copyOf(tiles); }
+            boolean complete, String note, int requestId, long sampledAt, BlockBounds attemptBounds,
+            List<StructureBox> structures) {
+        public WorldOverlay {
+            tiles = List.copyOf(tiles);
+            structures = List.copyOf(structures);
+        }
         public WorldOverlay(WorldLayer layer, Point origin, int radius, List<WorldTile> tiles,
                 boolean complete, String note) {
             this(layer, origin, radius, tiles, complete, note, 0, 0);
         }
+        public WorldOverlay(WorldLayer layer, Point origin, int radius, List<WorldTile> tiles,
+                boolean complete, String note, int requestId, long sampledAt) {
+            this(layer, origin, radius, tiles, complete, note, requestId, sampledAt, null, List.of());
+        }
         public WorldOverlay withRequest(int id, long sampledAt) {
-            return new WorldOverlay(layer, origin, radius, tiles, complete, note, id, sampledAt);
+            return new WorldOverlay(layer, origin, radius, tiles, complete, note, id, sampledAt, attemptBounds, structures);
+        }
+        public WorldOverlay withAttemptBounds(BlockBounds bounds) {
+            return new WorldOverlay(layer, origin, radius, tiles, complete, note, requestId, sampledAt, bounds, structures);
+        }
+        public WorldOverlay withStructures(List<StructureBox> boxes) {
+            return new WorldOverlay(layer, origin, radius, tiles, complete, note, requestId, sampledAt, attemptBounds, boxes);
         }
     }
     public record TradeItem(String item, int count, String detail) {}
@@ -42,7 +60,7 @@ public final class InspectionData {
             boolean sleeping, boolean canBreed, List<Destination> destinations,
             List<Point> path, int pathIndex, List<ScheduleEntry> schedule, List<String> notes,
             String type, String category, String navigation, String intent, Point target,
-            float health, float maxHealth, TradeListing trades) {
+            float health, float maxHealth, TradeListing trades, BellView bell) {
         public MobView {
             destinations = List.copyOf(destinations);
             path = List.copyOf(path);

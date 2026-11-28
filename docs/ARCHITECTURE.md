@@ -53,6 +53,8 @@ Do not assume the stock brain debug packet will arrive from a vanilla server. It
 
 Seed-derived slime chunk classifications require separate authorization for non-operators. The server computes the classification and transmits only the result for inspected loaded chunks. It drops buffered results when access is withdrawn. See [server settings](ONBOARDING.md#inspector-controls-and-server-settings).
 
+The structure scan reads bounds and references from resident chunks. It follows a reference only when its start chunk is resident, deduplicates references to the same start, and prioritizes whole structure bounds over pieces under the response cap. Missing chunks or start data limit coverage. Structure boxes mark saved generation spans in world coordinates.
+
 ## Observation and navigation analysis
 
 Reading current navigation and memory snapshots is the cheap path. Reachability and route probes are explicit, bounded work. Engine calls must first be checked for mutation of navigation caches, POI reservations, or other AI state. Do not attach a probe route to the live villager.
@@ -67,7 +69,7 @@ The `/observatory` command and keybind open the same compact screen in any game 
 
 The target controls include selected/all-nearby scope, selection pinning, radius, opacity, floor/height slice, labels, through-wall display where authorized, and tall boundary curtains. The initial UI implements a subset; [onboarding](ONBOARDING.md) describes its actual controls. Each layer should have a legend and a plain-language explanation of its meaning. Examples of useful explanations are “bed assigned, route not found within scan” and “schedule preview uses current assignments.”
 
-The Inspector's time slider previews the villager schedule. The Routes timeline scrubs a bounded client buffer of observations received over the existing live subscription. It stops on dimension or game-time discontinuities and records gaps in coverage. Neither control changes server time or entity state. World simulation would require a dedicated tool and a copied world.
+The Inspector's time slider previews the villager schedule. The Routes timeline scrubs a bounded client buffer of observations received over the existing live subscription. It stops on dimension or game-time discontinuities and records gaps in coverage. The visit heatmap groups observed positions through the selected time by block, while the trail draws continuous portions of the recording. These controls leave server time and entity state unchanged. World simulation would require a dedicated tool and a copied world.
 
 ## Create Aeronautics and future integrations
 

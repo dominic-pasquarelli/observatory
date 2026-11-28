@@ -1,6 +1,7 @@
 package dev.observatory.server;
 
 import dev.observatory.model.InspectionData;
+import dev.observatory.model.InspectionData.BellView;
 import dev.observatory.model.InspectionData.Destination;
 import dev.observatory.model.InspectionData.MobView;
 import dev.observatory.model.InspectionData.Point;
@@ -45,6 +46,7 @@ import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.item.enchantment.ItemEnchantments;
 import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.BellBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.pathfinder.Path;
@@ -181,6 +183,7 @@ public final class MobInspector {
         boolean canBreed = false;
         String profession = "";
         TradeListing trades = null;
+        BellView bell = null;
         if (mob instanceof Villager villager) {
             destination(destinations, brain, MemoryModuleType.HOME, "home");
             destination(destinations, brain, MemoryModuleType.JOB_SITE, "work");
@@ -199,7 +202,9 @@ public final class MobInspector {
                 notes.add(breedingNote(villager, food, canBreed));
                 notes.add(nearbyHomes(level, villager.blockPosition(), viewer, radius, pois));
                 notes.add(homeNote(level, brain, viewer, radius));
-                notes.add(bellNote(level, villager, viewer, radius));
+                var meetingBell = observeBell(level, villager, viewer, radius);
+                bell = meetingBell.view();
+                notes.add(meetingBell.note());
                 notes.add(golemNote(level, brain));
             }
         } else if (mob instanceof Animal animal) {
@@ -230,7 +235,7 @@ public final class MobInspector {
                 notes.stream().limit(InspectionLimits.MAX_NOTES).map(InspectionLimits::text).toList(),
                 InspectionLimits.text(BuiltInRegistries.ENTITY_TYPE.getKey(mob.getType()).toString()),
                 category(mob, ground), ground ? "ground" : "other",
-                InspectionLimits.text(movement.label()), movement.target(), mob.getHealth(), mob.getMaxHealth(), trades);
+                InspectionLimits.text(movement.label()), movement.target(), mob.getHealth(), mob.getMaxHealth(), trades, bell);
     }
 
     private static TradeListing trades(Villager villager) {
@@ -368,25 +373,35 @@ public final class MobInspector {
                 + (poi.get().getFreeTickets(pos) > 0 ? "free." : "reserved.");
     }
 
-    private static String bellNote(ServerLevel level, Villager villager, BlockPos viewer, int radius) {
+    private static BellObservation observeBell(ServerLevel level, Villager villager, BlockPos viewer, int radius) {
         var meeting = memory(villager.getBrain(), MemoryModuleType.MEETING_POINT);
         String observedRing = memory(villager.getBrain(), MemoryModuleType.HEARD_BELL_TIME)
                 .map(tick -> " Heard a bell " + Math.max(0L, level.getGameTime() - tick) + " ticks ago.").orElse("");
-        if (meeting.isEmpty()) return "No remembered meeting point." + observedRing;
+        if (meeting.isEmpty()) return new BellObservation(null, "No remembered meeting point." + observedRing);
         GlobalPos assignment = meeting.get();
         BlockPos pos = assignment.pos();
         if (!assignment.dimension().equals(level.dimension()) || !within(pos, viewer, radius)) {
-            return "Remembered meeting point is outside this inspection area." + observedRing;
+            return new BellObservation(null, "Remembered meeting point is outside this inspection area." + observedRing);
         }
         var chunk = loadedChunk(level, pos);
-        if (chunk == null) return "Remembered meeting point is in unavailable terrain." + observedRing;
-        if (!chunk.getBlockState(pos).is(Blocks.BELL)) return "No vanilla bell at the remembered meeting point." + observedRing;
+        if (chunk == null) {
+            return new BellObservation(null, "Remembered meeting point is in unavailable terrain." + observedRing);
+        }
+        if (!chunk.getBlockState(pos).is(Blocks.BELL)) {
+            return new BellObservation(null, "No vanilla bell at the remembered meeting point." + observedRing);
+        }
+        // getBlockEntity can promote pending data. Read only the entity already resident in this chunk.
+        var blockEntity = chunk.getBlockEntities().get(pos);
+        if (blockEntity == null || blockEntity.isRemoved() || blockEntity.getClass() != BellBlockEntity.class) {
+            return new BellObservation(null, "A loaded vanilla bell entity is unavailable." + observedRing);
+        }
         String hearing = pos.closerToCenterThan(villager.position(), BELL_HEARING_RADIUS)
                 ? "Inside the bell's nominal 32-block hearing radius." : "Outside the bell's nominal 32-block hearing radius.";
         String ticketNote = cachedPoiSection(level, pos).filter(section -> section.exists(pos, type -> type.is(PoiTypes.MEETING)))
                 .map(section -> " The meeting POI has " + section.getFreeTickets(pos) + " free tickets.")
                 .orElse(" Meeting POI tickets are unavailable.");
-        return hearing + ticketNote + observedRing;
+        return new BellObservation(new BellView(point(pos.getCenter()), BELL_HEARING_RADIUS),
+                hearing + ticketNote + observedRing);
     }
 
     private static String golemNote(ServerLevel level, Brain<?> brain) {
@@ -471,4 +486,5 @@ public final class MobInspector {
     }
 
     private record Movement(String label, Point target) {}
+    private record BellObservation(BellView view, String note) {}
 }

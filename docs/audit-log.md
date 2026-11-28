@@ -8,6 +8,14 @@ updated: 2026-11-28
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
 
+## 2026-11-28 — Alpha.5 structure and village overlays
+
+The Java 21 run of `./gradlew check build runGameTestServer` passed on Minecraft 1.21.1 and NeoForge 21.1.265. All 37 JUnit tests and all 15 required server GameTests passed. New checks cover structure bounds from loaded neighboring start chunks, duplicate and unavailable references, golem floor ordering and clearance, nominal bell coverage without ringing a bell, route visit counts across different Y levels, and bounding-box packet validation.
+
+All 20 Python and PowerShell distribution tests passed. The standalone JAR excludes development test classes and nested JARs. Relative documentation links and the graphical smoke shell syntax passed local validation.
+
+The graphical workflow exercises a known swamp hut's recorded box in a disposable Survival world. The full modpack, a separate dedicated client connection, and in-game playtests of the remaining alpha.5 controls still need validation.
+
 ## 2026-11-28 — Alpha.4 routes, villager diagnostics and World layers
 
 The Java 21 run of `./gradlew check build runGameTestServer` passed on Minecraft 1.21.1 and NeoForge 21.1.265. All 34 JUnit tests passed. Coverage includes recording gaps, time and dimension boundaries, client preference parsing and replacement, new world layer and trade payload bounds, and slime chunk permissions. All 12 required Minecraft GameTests passed. New fixtures compare skylight with a covered and uncovered floor, observe seed-derived slime classifications without loading distant terrain, and read selected villager housing, breeding, bell and trade state without taking tickets or changing offers.

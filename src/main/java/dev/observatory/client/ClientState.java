@@ -32,6 +32,8 @@ public final class ClientState {
     public static WorldLayer worldLayer = WorldLayer.NONE;
     public static int worldOffset;
     public static boolean routeTrace = true;
+    public static boolean routeHeatmap;
+    public static boolean bellRange;
     public static int routePlaybackIndex = -1;
     private static final RouteHistory ROUTE_HISTORY = new RouteHistory();
     private static Snapshot snapshot = Snapshot.message("waiting", "Open Observatory to begin inspection.");
@@ -96,7 +98,13 @@ public final class ClientState {
         receivedNanos = System.nanoTime();
     }
     public static void select(UUID id) {
-        if (!java.util.Objects.equals(selected, id)) pendingScan = ScanMode.NONE;
+        if (!java.util.Objects.equals(selected, id)) {
+            pendingScan = ScanMode.NONE;
+            if (worldLayer == WorldLayer.GOLEM_SPAWN) {
+                clearWorld();
+                pendingWorld = new WorldRequest(WorldLayer.NONE, 0, nextWorldRequestId());
+            }
+        }
         selected = id;
         request();
     }
@@ -141,12 +149,15 @@ public final class ClientState {
     }
     public static void requestWorldScan() {
         if (!enabled) setEnabled(true);
-        worldRequestId = worldRequestId == Integer.MAX_VALUE ? 1 : worldRequestId + 1;
         int offset = Math.clamp(worldOffset, -InspectionLimits.MAX_WORLD_OFFSET, InspectionLimits.MAX_WORLD_OFFSET);
-        pendingWorld = new WorldRequest(worldLayer, offset, worldRequestId);
+        pendingWorld = new WorldRequest(worldLayer, offset, nextWorldRequestId());
         worldRequestedNanos = worldLayer == WorldLayer.NONE ? 0 : System.nanoTime();
         snapshot = snapshot.withWorld(null);
         request();
+    }
+    private static int nextWorldRequestId() {
+        worldRequestId = worldRequestId == Integer.MAX_VALUE ? 1 : worldRequestId + 1;
+        return worldRequestId;
     }
     private static void clearWorld() {
         worldLayer = WorldLayer.NONE;

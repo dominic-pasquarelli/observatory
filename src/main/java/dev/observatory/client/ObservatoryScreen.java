@@ -6,6 +6,7 @@ import dev.observatory.model.InspectionData.MobView;
 import dev.observatory.model.InspectionData.Point;
 import dev.observatory.model.InspectionData.ScheduleEntry;
 import dev.observatory.model.InspectionData.Snapshot;
+import dev.observatory.model.InspectionData.StructureBox;
 import dev.observatory.model.InspectionData.TradeItem;
 import dev.observatory.model.InspectionData.TradeListing;
 import dev.observatory.model.InspectionData.TradeOffer;
@@ -17,6 +18,7 @@ import dev.observatory.model.RouteHistory;
 import dev.observatory.network.ObservatoryNetwork;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -65,7 +67,9 @@ public final class ObservatoryScreen extends Screen {
     private int left, top, panelWidth, bottom, contentTop, footer;
     private WorldLayer worldDraft = ClientState.worldLayer == WorldLayer.NONE
             ? WorldLayer.HOSTILE_SPAWN : ClientState.worldLayer;
-    private int worldDraftOffset = ClientState.worldOffset;
+    private int worldDraftOffset = ClientState.worldLayer == WorldLayer.GOLEM_SPAWN ? 0 : ClientState.worldOffset;
+    private int golemDraftOffset = ClientState.worldLayer == WorldLayer.GOLEM_SPAWN
+            ? Math.clamp(ClientState.worldOffset, -InspectionLimits.GOLEM_VERTICAL_RANGE, InspectionLimits.GOLEM_VERTICAL_RANGE) : 0;
     private Snapshot displayed;
     private MobList nearby;
     private DetailPane details;
@@ -194,6 +198,9 @@ public final class ObservatoryScreen extends Screen {
         var extent = toggle("Scan extent", () -> ClientState.curtains, value -> ClientState.curtains = value, half);
         extent.setTooltip(Tooltip.create(Component.literal("Blue vertical lines mark the scan limit.")));
         overlays.add(terrain, extent);
+        var bell = toggle("Bell range", () -> ClientState.bellRange, value -> ClientState.bellRange = value, half);
+        bell.setTooltip(Tooltip.create(Component.literal("Outline the nominal hearing range of the selected villager's confirmed meeting bell.")));
+        overlays.add(bell);
         overlays.add(new OpacitySlider(overlays.getRowWidth()));
     }
 
@@ -201,21 +208,34 @@ public final class ObservatoryScreen extends Screen {
         int stepWidth = 20;
         int controlWidth = innerWidth() - 3 * GAP - 2 * stepWidth;
         int layerWidth = controlWidth / 2;
-        var layer = addRenderableWidget(CycleButton.builder(ObservatoryScreen::worldLayerLabel)
-                .withValues(WorldLayer.HOSTILE_SPAWN, WorldLayer.BLOCK_LIGHT, WorldLayer.SKY_LIGHT,
-                        WorldLayer.CHUNKS, WorldLayer.SLIME_CHUNKS)
-                .withInitialValue(worldDraft).displayOnlyValue()
-                .create(innerLeft(), contentTop, layerWidth, BUTTON_HEIGHT, Component.literal("Heatmap layer"),
-                        (button, value) -> { worldDraft = value; updateWorldDetails(); }));
-        layer.setTooltip(Tooltip.create(Component.literal("Choose a layer, then scan. Shift-click cycles backward.")));
         int stepX = innerLeft() + layerWidth + GAP;
         WorldHeightSlider height = new WorldHeightSlider(stepX + stepWidth + GAP,
                 contentTop, controlWidth - layerWidth);
-        var lower = addRenderableWidget(button("−", stepX, contentTop, stepWidth, () -> height.adjust(-1)));
+        var lower = button("−", stepX, contentTop, stepWidth, () -> height.adjust(-1));
+        var raise = button("+", innerRight() - stepWidth, contentTop, stepWidth, () -> height.adjust(1));
+        Runnable syncHeight = () -> {
+            height.syncLayer();
+            lower.active = height.active;
+            raise.active = height.active;
+        };
+        var layer = addRenderableWidget(CycleButton.builder(ObservatoryScreen::worldLayerLabel)
+                .withValues(WorldLayer.HOSTILE_SPAWN, WorldLayer.BLOCK_LIGHT, WorldLayer.SKY_LIGHT,
+                        WorldLayer.CHUNKS, WorldLayer.SLIME_CHUNKS, WorldLayer.GOLEM_SPAWN, WorldLayer.STRUCTURES)
+                .withInitialValue(worldDraft).displayOnlyValue()
+                .create(innerLeft(), contentTop, layerWidth, BUTTON_HEIGHT, Component.literal("Heatmap layer"),
+                        (button, value) -> {
+                            worldDraft = value;
+                            syncHeight.run();
+                            updateWorldDetails();
+                            updateWorldActions();
+                        }));
+        layer.setTooltip(Tooltip.create(Component.literal("Choose a layer, then scan. Shift-click cycles backward.")));
         lower.setTooltip(Tooltip.create(Component.literal("Lower the sample by one block.")));
+        addRenderableWidget(lower);
         addRenderableWidget(height);
-        var raise = addRenderableWidget(button("+", innerRight() - stepWidth, contentTop, stepWidth, () -> height.adjust(1)));
         raise.setTooltip(Tooltip.create(Component.literal("Raise the sample by one block.")));
+        addRenderableWidget(raise);
+        syncHeight.run();
 
         int detailTop = contentTop + 24;
         worldDetails = addRenderableWidget(new DetailPane(detailTop, "Heatmap details"));
@@ -223,19 +243,26 @@ public final class ObservatoryScreen extends Screen {
 
         int actionWidth = (innerWidth() - 2 * GAP - 72) / 2;
         worldScanButton = addRenderableWidget(button("Scan area", innerLeft(), footer, actionWidth, this::scanWorld));
-        worldScanButton.setTooltip(Tooltip.create(Component.literal("Sample this layer around your current position.")));
+        worldScanButton.setTooltip(Tooltip.create(Component.literal("Sample the selected layer. Iron golem scans use the selected villager's position.")));
         worldClearButton = addRenderableWidget(button("Clear", innerLeft() + actionWidth + GAP, footer,
                 actionWidth, this::clearWorldScan));
-        worldClearButton.setTooltip(Tooltip.create(Component.literal("Hide the world heatmap.")));
+        worldClearButton.setTooltip(Tooltip.create(Component.literal("Hide the current World overlay.")));
     }
 
     private void initRoutes() {
-        int traceWidth = 72;
-        routeSlider = addRenderableWidget(new RouteSlider(innerLeft(), contentTop, innerWidth() - traceWidth - GAP));
-        var trace = toggle("Trace", () -> ClientState.routeTrace, value -> ClientState.routeTrace = value, traceWidth);
-        trace.setPosition(innerRight() - traceWidth, contentTop);
-        trace.setTooltip(Tooltip.create(Component.literal("Show the recorded route and sample marker in the world.")));
-        addRenderableWidget(trace);
+        int modeWidth = 84;
+        routeSlider = addRenderableWidget(new RouteSlider(innerLeft(), contentTop, innerWidth() - modeWidth - GAP));
+        RouteDisplay initial = !ClientState.routeTrace ? RouteDisplay.OFF
+                : ClientState.routeHeatmap ? RouteDisplay.HEATMAP : RouteDisplay.TRAIL;
+        var display = addRenderableWidget(CycleButton.builder((RouteDisplay value) -> Component.literal(titleCase(value.name())))
+                .withValues(RouteDisplay.values()).withInitialValue(initial).displayOnlyValue()
+                .create(innerRight() - modeWidth, contentTop, modeWidth, BUTTON_HEIGHT, Component.literal("Recorded route display"),
+                        (button, value) -> {
+                            ClientState.routeTrace = value != RouteDisplay.OFF;
+                            if (ClientState.routeTrace) ClientState.routeHeatmap = value == RouteDisplay.HEATMAP;
+                            updateRoutes();
+                        }));
+        display.setTooltip(Tooltip.create(Component.literal("Choose a trail, a visit heatmap, or no recorded route overlay.")));
 
         int detailTop = contentTop + 24;
         routeDetails = addRenderableWidget(new DetailPane(detailTop, "Route recording details"));
@@ -313,10 +340,22 @@ public final class ObservatoryScreen extends Screen {
                 }
             }
         }
-        if (!empty) {
+        if (!empty && ClientState.routeTrace) {
             lines.add(Component.empty());
-            lines.add(Component.literal("White trace joins sampled positions. Breaks mark gaps in observation.")
-                    .withColor(OverlayRenderer.ROUTE_COLOR));
+            if (ClientState.routeHeatmap) {
+                var heatmap = route.visitHeatmap(ClientState.routePlaybackIndex);
+                heading(lines, "Visit heatmap");
+                lines.add(Component.literal(heatmap.cells().size() + " blocks sampled · " + heatmap.peakSamples()
+                        + " at the busiest block"));
+                var low = Component.literal("Low").withColor(OverlayRenderer.VISITS_LOW_COLOR);
+                var high = Component.literal("High").withColor(OverlayRenderer.VISITS_HIGH_COLOR);
+                lines.add(low.append(Component.literal(" → ").withColor(MUTED)).append(high)
+                        .append(Component.literal(" observation count").withColor(MUTED)));
+                lines.add(Component.literal("Includes samples through the selected point on the timeline.").withColor(MUTED));
+            } else {
+                lines.add(Component.literal("White trace joins sampled positions. Breaks mark gaps in observation.")
+                        .withColor(OverlayRenderer.ROUTE_COLOR));
+            }
         }
         if (!displayedRouteFresh && !ClientState.snapshot().message().isBlank()) {
             lines.add(Component.literal(ClientState.snapshot().message()).withColor(MUTED));
@@ -330,9 +369,10 @@ public final class ObservatoryScreen extends Screen {
     }
 
     private void scanWorld() {
+        if (worldDraft == WorldLayer.GOLEM_SPAWN && !hasGolemTarget()) return;
         if (!ClientState.enabled) ClientState.setEnabled(true);
         ClientState.worldLayer = worldDraft;
-        ClientState.worldOffset = worldDraftOffset;
+        ClientState.worldOffset = selectedWorldOffset();
         ClientState.requestWorldScan();
         worldDetails.scrollToTop();
         updateWorldDetails();
@@ -345,12 +385,25 @@ public final class ObservatoryScreen extends Screen {
         updateWorldDetails();
     }
 
+    private int selectedWorldOffset() {
+        return switch (worldDraft) {
+            case GOLEM_SPAWN -> golemDraftOffset;
+            case STRUCTURES -> 0;
+            default -> worldDraftOffset;
+        };
+    }
+
+    private boolean hasGolemTarget() {
+        MobView selected = ClientState.selectedView();
+        return ClientState.isFresh() && selected != null && "villager".equals(selected.category());
+    }
+
     private void updateWorldDetails() {
         displayedWorldPending = ClientState.worldScanPending();
         displayedWorldFresh = ClientState.isFresh();
         WorldOverlay world = displayed == null ? null : displayed.world();
         if (world != null && world.layer() != ClientState.worldLayer) world = null;
-        boolean changes = worldDraft != ClientState.worldLayer || worldDraftOffset != ClientState.worldOffset;
+        boolean changes = worldDraft != ClientState.worldLayer || selectedWorldOffset() != ClientState.worldOffset;
 
         List<Component> lines = new ArrayList<>();
         if (!ObservatoryNetwork.canQuery()) {
@@ -360,12 +413,17 @@ public final class ObservatoryScreen extends Screen {
             lines.add(Component.literal(displayed.message()).withColor(WARNING));
         } else if (displayedWorldPending && ClientState.worldLayer != WorldLayer.NONE) {
             lines.add(Component.literal("Scanning " + worldLayerLabel(ClientState.worldLayer).getString()
-                    + " around your position…").withColor(WARNING));
+                    + (ClientState.worldLayer == WorldLayer.GOLEM_SPAWN ? " around the selected villager…" : " around your position…"))
+                    .withColor(WARNING));
         } else if (world != null && displayedWorldFresh) {
             Point origin = world.origin();
-            lines.add(Component.literal("Sample Y " + (int) Math.floor(origin.y()) + " · " + world.radius()
-                    + "-block radius · Center X " + (int) Math.floor(origin.x()) + ", Z " + (int) Math.floor(origin.z())));
-            if (world.tiles().isEmpty() && world.complete() && !world.note().isBlank()) {
+            boolean structures = world.layer() == WorldLayer.STRUCTURES;
+            String center = "Center X " + (int) Math.floor(origin.x()) + ", Z " + (int) Math.floor(origin.z());
+            String range = world.radius() + "-block scan radius";
+            lines.add(Component.literal(structures ? range + " · " + center
+                    : "Sample Y " + (int) Math.floor(origin.y()) + " · " + range + " · " + center));
+            if (world.tiles().isEmpty() && world.structures().isEmpty() && world.attemptBounds() == null
+                    && world.complete() && !world.note().isBlank() && !structures) {
                 lines.add(Component.literal(world.note()).withColor(WARNING));
                 worldDetails.setLines(lines);
                 return;
@@ -373,14 +431,22 @@ public final class ObservatoryScreen extends Screen {
             String unit = world.layer().chunkTiles() ? " chunks" : " cells";
             long elapsed = Math.max(0, displayed.gameTick() - world.sampledAt());
             String age = elapsed < 20 ? "just now" : duration(elapsed) + " ago";
-            String summary = world.tiles().size() + unit + " sampled";
+            long wholeStructures = world.structures().stream().filter(box -> !box.piece()).count();
+            String summary = structures ? wholeStructures + " structures · " + (world.structures().size() - wholeStructures) + " pieces"
+                    : world.tiles().size() + unit + " sampled";
             lines.add(Component.literal(world.complete() ? summary + " · " + age
                     : "Scanning… " + summary).withColor(world.complete() ? MUTED : WARNING));
             if (changes) lines.add(Component.literal("Scan again to apply the selected layer or Y offset.").withColor(MUTED));
         } else if (ClientState.worldLayer != WorldLayer.NONE) {
-            lines.add(Component.literal("Sample unavailable. Scan again from your current position.").withColor(WARNING));
-        } else {
+            lines.add(Component.literal("Sample unavailable. Run another scan.").withColor(WARNING));
+        } else if (worldDraft != WorldLayer.GOLEM_SPAWN && worldDraft != WorldLayer.STRUCTURES) {
             lines.add(Component.literal("Scans use your current position. Y offset is relative to your feet.").withColor(MUTED));
+        }
+        if (worldDraft == WorldLayer.GOLEM_SPAWN) {
+            MobView selected = ClientState.selectedView();
+            lines.add(hasGolemTarget() && selected != null
+                    ? Component.literal("Y offset is relative to " + selected.name() + "'s feet.").withColor(MUTED)
+                    : Component.literal("Select a nearby villager to enable this scan.").withColor(WARNING));
         }
         lines.add(Component.empty());
 
@@ -399,6 +465,14 @@ public final class ObservatoryScreen extends Screen {
                     lines.add(Component.literal("Checks placement and light for a standard ground hostile.")
                             .withColor(MUTED));
                 }
+            }
+            case GOLEM_SPAWN -> {
+                worldLegend(lines, legend, 4, "Terrain candidate", counts);
+                worldLegend(lines, legend, 3, "Blocked support or clearance", counts);
+                worldLegend(lines, legend, 2, "Higher surface checked first", counts);
+                worldLegend(lines, legend, 1, "No surface at this height", counts);
+                worldLegend(lines, legend, 0, "Unknown", counts);
+                colorLegend(lines, OverlayRenderer.GOLEM_BOUNDS_COLOR, "Vanilla attempt bounds");
             }
             case BLOCK_LIGHT, SKY_LIGHT -> {
                 if (counts != null) lines.add(Component.literal(lightSummary(counts)));
@@ -427,6 +501,21 @@ public final class ObservatoryScreen extends Screen {
                 worldLegend(lines, legend, 0, "Unavailable", counts);
                 if (world != null && world.origin().y() >= 40) {
                     lines.add(Component.literal("Spawn positions in slime chunks must be below Y 40.").withColor(WARNING));
+                }
+            }
+            case STRUCTURES -> {
+                colorLegend(lines, OverlayRenderer.STRUCTURE_COLOR, "Stored structure bounds");
+                colorLegend(lines, OverlayRenderer.PIECE_COLOR, "Stored piece bounds");
+                if (world == null) {
+                    lines.add(Component.literal("Inspect generated structure bounds around your position at all heights.")
+                            .withColor(MUTED));
+                } else if (displayedWorldFresh) {
+                    Map<String, Integer> kinds = new LinkedHashMap<>();
+                    for (StructureBox box : world.structures()) {
+                        if (!box.piece()) kinds.merge(box.kind(), 1, Integer::sum);
+                    }
+                    if (kinds.isEmpty()) lines.add(Component.literal("No structure bounds returned.").withColor(MUTED));
+                    kinds.forEach((kind, count) -> lines.add(Component.literal(kind + " · " + count)));
                 }
             }
             case NONE -> { }
@@ -460,6 +549,10 @@ public final class ObservatoryScreen extends Screen {
                         : Component.literal(" · " + counts[value]).withColor(MUTED)));
     }
 
+    private void colorLegend(List<Component> lines, int color, String label) {
+        lines.add(Component.literal("■ ").withColor(color).append(Component.literal(label).withColor(WHITE)));
+    }
+
     private static Component worldLayerLabel(WorldLayer layer) {
         return Component.literal(switch (layer) {
             case HOSTILE_SPAWN -> "Hostile spawn";
@@ -467,6 +560,8 @@ public final class ObservatoryScreen extends Screen {
             case SKY_LIGHT -> "Skylight";
             case CHUNKS -> "Chunk status";
             case SLIME_CHUNKS -> "Slime chunks";
+            case GOLEM_SPAWN -> "Iron golem spawn";
+            case STRUCTURES -> "Structure borders";
             case NONE -> "Off";
         });
     }
@@ -534,15 +629,20 @@ public final class ObservatoryScreen extends Screen {
             if (ClientState.worldScanPending() != displayedWorldPending || ClientState.isFresh() != displayedWorldFresh) {
                 updateWorldDetails();
             }
-            worldScanButton.active = ObservatoryNetwork.canQuery() && !"denied".equals(snapshot.status());
-            boolean sameLayer = ClientState.worldLayer == worldDraft && ClientState.worldOffset == worldDraftOffset;
-            worldScanButton.setMessage(Component.literal(sameLayer ? "Refresh" : "Scan area"));
-            worldClearButton.active = ClientState.worldLayer != WorldLayer.NONE;
+            updateWorldActions();
         }
         for (ToggleBinding toggle : toggles) {
             boolean value = toggle.getter.getAsBoolean();
             if (toggle.button.getValue() != value) toggle.button.setValue(value);
         }
+    }
+
+    private void updateWorldActions() {
+        worldScanButton.active = ObservatoryNetwork.canQuery() && !"denied".equals(ClientState.snapshot().status())
+                && (worldDraft != WorldLayer.GOLEM_SPAWN || hasGolemTarget());
+        boolean sameLayer = ClientState.worldLayer == worldDraft && ClientState.worldOffset == selectedWorldOffset();
+        worldScanButton.setMessage(Component.literal(sameLayer ? "Refresh" : "Scan area"));
+        worldClearButton.active = ClientState.worldLayer != WorldLayer.NONE;
     }
 
     private void updateNearby(boolean resetScroll) {
@@ -641,6 +741,10 @@ public final class ObservatoryScreen extends Screen {
         lines.add(Component.literal("Carried food points  " + mob.inventoryFoodUnits()
                 + " · " + (mob.sleeping() ? "Sleeping" : "Awake")));
         lines.add(Component.literal("Individual breeding check  " + (mob.canBreed() ? "Passed" : "Waiting")));
+        if (mob.bell() != null) {
+            lines.add(Component.literal("Meeting bell  " + coords(mob.bell().center()) + " · "
+                    + Math.round(mob.bell().hearingRadius()) + "-block nominal hearing range").withColor(MUTED));
+        }
         if (!mob.destinations().isEmpty()) {
             lines.add(Component.empty());
             heading(lines, "Remembered destinations");
@@ -829,6 +933,8 @@ public final class ObservatoryScreen extends Screen {
 
     private enum Tab { NEARBY, INSPECTOR, OVERLAYS, WORLD, ROUTES }
 
+    private enum RouteDisplay { TRAIL, HEATMAP, OFF }
+
     private enum Category {
         ALL("all", "All mobs"), VILLAGER("villager", "Villagers"), LIVESTOCK("livestock", "Livestock"),
         HOSTILE("hostile", "Hostiles"), OTHER("other", "Other mobs");
@@ -891,7 +997,9 @@ public final class ObservatoryScreen extends Screen {
                 y += 11;
             }
             if (ready && y + 11 <= getBottom()) {
-                graphics.drawCenteredString(font, fit("Narrow the radius or inspect by clicking.", getWidth() - 12), center, y + 2, MUTED);
+                String hint = displayed.mobs().isEmpty() ? "Move closer to a mob or increase the overlay radius."
+                        : "Try a different category or search.";
+                graphics.drawCenteredString(font, fit(hint, getWidth() - 12), center, y + 2, MUTED);
             }
         }
         @Override
@@ -995,28 +1103,50 @@ public final class ObservatoryScreen extends Screen {
     }
 
     private final class WorldHeightSlider extends AbstractSliderButton {
-        private static final int LIMIT = InspectionLimits.MAX_WORLD_OFFSET;
-
         WorldHeightSlider(int x, int y, int width) {
-            super(x, y, width, BUTTON_HEIGHT, Component.empty(), (worldDraftOffset + LIMIT) / (2.0 * LIMIT));
+            super(x, y, width, BUTTON_HEIGHT, Component.empty(), 0.5);
+        }
+
+        void syncLayer() {
+            active = worldDraft != WorldLayer.STRUCTURES;
+            int limit = limit();
+            value = (selectedWorldOffset() + limit) / (2.0 * limit);
             updateMessage();
-            setTooltip(Tooltip.create(Component.literal("Vertical offset in blocks from your feet when you scan.")));
+            setTooltip(Tooltip.create(Component.literal(switch (worldDraft) {
+                case GOLEM_SPAWN -> "Vertical offset from the selected villager's feet.";
+                case STRUCTURES -> "Structure borders are collected at all heights.";
+                default -> "Vertical offset from your feet when you scan.";
+            })));
         }
+
         void adjust(int blocks) {
-            int offset = Math.clamp(worldDraftOffset + blocks, -LIMIT, LIMIT);
-            this.value = (offset + LIMIT) / (2.0 * LIMIT);
-            this.applyValue();
-            this.updateMessage();
+            if (!active) return;
+            int limit = limit();
+            int offset = Math.clamp(selectedWorldOffset() + blocks, -limit, limit);
+            value = (offset + limit) / (2.0 * limit);
+            applyValue();
+            updateMessage();
         }
+
         @Override protected void updateMessage() {
-            setMessage(Component.literal("Y " + (worldDraftOffset > 0 ? "+" : "") + worldDraftOffset));
+            int offset = selectedWorldOffset();
+            setMessage(Component.literal(active ? "Y " + (offset > 0 ? "+" : "") + offset : "All heights"));
         }
+
         @Override protected void applyValue() {
-            int offset = (int) Math.round(value * 2 * LIMIT) - LIMIT;
-            if (offset != worldDraftOffset) {
-                worldDraftOffset = offset;
-                updateWorldDetails();
-            }
+            if (!active) return;
+            int limit = limit();
+            int offset = (int) Math.round(value * 2 * limit) - limit;
+            if (offset == selectedWorldOffset()) return;
+            if (worldDraft == WorldLayer.GOLEM_SPAWN) golemDraftOffset = offset;
+            else worldDraftOffset = offset;
+            updateWorldDetails();
+            updateWorldActions();
+        }
+
+        private int limit() {
+            return worldDraft == WorldLayer.GOLEM_SPAWN
+                    ? InspectionLimits.GOLEM_VERTICAL_RANGE : InspectionLimits.MAX_WORLD_OFFSET;
         }
     }
 

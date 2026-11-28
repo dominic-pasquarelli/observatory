@@ -24,9 +24,11 @@ Develop with a **64-bit JDK 21**. CI should build distributable JARs and record 
 4. In Survival, Creative, Adventure and Spectator, open the panel, choose a mob and trigger a World scan with the same authorized player. Try inspect-click in every game mode and check that it leaves the selected mob alone. Repeat on the dedicated server with a non-operator and verify the server setting controls the result. Confirm the schedule preview leaves server time alone.
 5. Under an opaque roof, scan a full-block floor at its standing height on a non-Peaceful difficulty with natural mob spawning enabled. Compare a dark tile, a tile beside a torch and a tile with obstructed headroom. Compare the block-light layer before and after removing the torch. Scan a separate floor with the Y offset and confirm the earlier scan stays anchored when you walk away. Use **Clear** and verify the world layer disappears while mob overlays remain enabled.
 6. Compare skylight under a roof and in the open. Sample chunk activity across a boundary and verify that a slime chunk's classification stays the same at Y 39 and Y 40 while the height warning changes. Check sample age and unknown tiles. On a dedicated server, test a non-operator with general inspection enabled before and after enabling the separate slime setting.
-7. In **Routes**, record a mob as it walks, takes a turn and goes beyond observation range. Stop and scrub the capture. Confirm the path breaks across missing samples, the marker follows captured positions, and switching dimensions stops the recording. Test a standard and a large GUI scale, then relaunch to check that display settings persist.
-8. Select a villager with a remembered bed, a nearby reserved or free bed and a remembered meeting point. Compare the Inspector's separate bed, food and bell facts with the observed world before and after a change. Keep Create Aeronautics moving-structure tests separate from these ground-based workflows.
+7. In **Routes**, record a mob as it pauses, takes a turn and goes beyond observation range. Stop and scrub the capture. Check that **Trail** breaks across missing samples and **Heatmap** counts only observations through the selected time. Verify that visits at different heights form separate cells. Test a standard and a large GUI scale, then relaunch to check that display settings persist.
+8. Select a villager with a remembered bed, a nearby reserved or free bed, and a remembered meeting bell. Compare the Inspector's bed, food and bell facts with the observed world before and after a change. Enable **Bell range** and check that the sphere is centered on the remembered bell. Select another mob to confirm the previous bell outline disappears.
 9. Select a librarian with an existing trade and compare **Trades** with its merchant screen. Check both inputs, the offer's output enchantment and the remaining stock after making a trade in the test world. Inspect a villager with ungenerated offers and confirm Observatory reports that state.
+10. Run **Structure borders** beside a generated structure near a chunk edge. Check the structure's ID, whole outline and available pieces. Repeat from farther away and after the start chunk unloads to check the partial-data counts. Keep Create Aeronautics moving-structure tests separate from this stationary scan.
+11. With a selected villager, scan **Iron golem spawn** at two heights in a column with stacked floors. Compare an open candidate to a blocked floor and a floor with a higher priority surface in the same column. Confirm the attempt box stays anchored at the scan start and a new selection invalidates the previous result.
 
 Only report checks actually run. Where diagnostics estimate reachability or future behavior, validate their labels and limits as well as their rendering.
 
@@ -76,7 +78,7 @@ Keep `Install-Observatory.ps1` and `ObservatoryDistribution.psm1` together in th
 
 ```powershell
 .\scripts\Install-Observatory.ps1 `
-  -JarPath 'C:\Downloads\observatory-bundle\observatory-1.21.1-neoforge-0.1.0-alpha.4.jar' `
+  -JarPath 'C:\Downloads\observatory-bundle\observatory-1.21.1-neoforge-0.1.0-alpha.5.jar' `
   -ProfilePath 'C:\Games\CurseForge\minecraft\Instances\Observatory Test' `
   -WhatIf
 ```

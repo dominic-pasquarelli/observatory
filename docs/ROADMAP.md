@@ -30,13 +30,13 @@ Acceptance: demonstrate doors, fences, elevation changes and disconnected spaces
 
 ## 4. Daily life and failure explanations
 
-Build on the schedule preview and the selected-villager notes for breeding, beds, bells and golems. Extend the bounded bed sample with reachability checks and add distinct bell effect and golem search layers. Validate dimensions and thresholds against exact target code.
+Build on the schedule preview, selected-villager notes, nominal bell range and golem terrain scan. Extend the bounded bed sample with reachability checks and investigate actual bell responses and golem group readiness. Validate dimensions and thresholds against exact target code.
 
 Acceptance: previewing a time does not change world time; current assignments are distinguished from predicted destinations; unavailable bed tickets differ from missing bed blocks; golem search volume differs from checked candidates and observed events; unsupported mod overrides are qualified.
 
 ## 5. Recorded-day analysis
 
-Extend the short single-mob position and activity recorder to full-day capture, several villagers and movement-density views. Preserve capture gaps, dimension transitions and explicit retention limits.
+Extend the short single-mob recorder and visit heatmap to full-day capture and several villagers. Preserve capture gaps, dimension transitions and explicit retention limits.
 
 Acceptance: playback reproduces recorded observations without moving live entities; unobserved periods are visible; recording has a measured storage and runtime budget. Isolated world simulation remains a separate later investigation.
 

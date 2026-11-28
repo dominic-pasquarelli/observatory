@@ -58,7 +58,11 @@ The inspector leaves bed reservations unchanged. Modded breeding rules can chang
 
 The meeting-point note checks whether the remembered position contains a vanilla bell and whether the selected villager is within its nominal 32-block hearing radius. It shows free meeting POI tickets when cached. The villager's last heard bell time comes from its memory. That memory does not identify the bell it heard.
 
-Golem notes report recent sleep and recently detected golem memory. Group readiness, the search volume, candidate spawn surfaces and observed spawning are separate future diagnostics. Registered POIs, village sections and bell effects also have separate boundaries.
+Turn on **Overlays → Bell range** for a selected villager with a verified, loaded meeting bell. The wireframe marks the nominal sphere inside which a ring can update a mob's bell memory. Sound distance, hiding behavior, and raider highlighting have separate rules.
+
+Select a villager and scan **World → Iron golem spawn** to see an attempt box extending eight blocks horizontally and six blocks vertically from the villager's position at scan start. The **Y** slider chooses the feet-height slice within that box. A scan distinguishes terrain candidates, blocked support or clearance, columns where a higher surface takes priority, and unknown cells. It checks terrain without making a spawn attempt. Villager group readiness, random column choice, live entity overlap, and modded spawn hooks can also affect where a golem actually appears.
+
+Golem notes continue to report recent sleep and recently detected golem memory. Registered POIs, village sections, bell effects, golem terrain, and [generated structure borders](ONBOARDING.md#structure-borders) each track different information.
 
 ### Trades
 

@@ -31,7 +31,7 @@ This boundary does not make the mod immune to other mods. Changed entity brains,
 
 The client provides selection, the command-opened GUI and world overlays. The logical server collects authoritative state and answers bounded diagnostic requests. The integrated server in singleplayer uses the same request/response protocol as a dedicated server.
 
-Full diagnostics require matching Observatory versions on the inspecting client and server. Alpha.4 uses protocol 4. Server permissions govern inspection in Survival, Creative, Adventure and Spectator. See [server settings](ONBOARDING.md#inspector-controls-and-server-settings) for the defaults. A dedicated server must start without loading client rendering classes.
+Full diagnostics require matching Observatory versions on the inspecting client and server. Alpha.5 uses protocol 5. Server permissions govern inspection in Survival, Creative, Adventure and Spectator. See [server settings](ONBOARDING.md#inspector-controls-and-server-settings) for the defaults. A dedicated server must start without loading client rendering classes.
 
 The intended connection behavior is capability negotiation: the GUI identifies which features the current server actually supplies. Unknown, unavailable, or stale data must be displayed as such. Do not present a client estimate as a server observation.
 
@@ -56,7 +56,7 @@ Fabric is a later target. Forge and Quilt require explicit, version-specific bui
 
 Initial development should avoid adding world-generation features, blocks, items, or persistent gameplay state. Inspection should observe existing AI rather than substitute a simplified AI implementation. These design choices reduce integration impact but do not establish compatibility with every mod.
 
-Create Aeronautics moving structures are **unsupported until validated**. Their coordinate transforms, collision geometry, entity movement, and any modified pathfinding can invalidate ordinary world-space overlays and reachability estimates. Test ground-based villages first. A moving-structure adapter may be necessary; do not render apparently precise paths in an unverified coordinate system.
+**Structure borders** uses Minecraft's stored generated-structure metadata in stationary world coordinates. It can describe a modded generated structure when the server exposes its bounds through the same metadata. Create Aeronautics moving structures still require a coordinate adapter and validation of their transforms, collision geometry, entity movement, and pathfinding. Test ground-based villages first.
 
 Each released version should publish a tested-environment matrix. “Tested with this pack” must identify its manifest/configuration snapshot, Minecraft version, and loader version, rather than claiming universal All of Create compatibility.
 

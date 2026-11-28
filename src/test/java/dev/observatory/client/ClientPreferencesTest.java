@@ -12,7 +12,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 class ClientPreferencesTest {
     private static final ClientPreferences.Values DEFAULTS = new ClientPreferences.Values(
-            true, true, true, false, true, true, true, true, 0.8F, 32);
+            true, true, true, false, true, true, true, true, false, false, 0.8F, 32);
 
     @TempDir Path folder;
 
@@ -27,6 +27,8 @@ class ClientPreferencesTest {
         assertEquals(DEFAULTS.opacity(), loaded.opacity());
         assertEquals(DEFAULTS.radius(), loaded.radius());
         assertFalse(loaded.routeTrace());
+        assertFalse(loaded.routeHeatmap());
+        assertFalse(loaded.bellRange());
     }
 
     @Test
@@ -34,7 +36,7 @@ class ClientPreferencesTest {
         Path file = folder.resolve("observatory-client.properties");
         ClientPreferences.write(file, DEFAULTS);
         var customized = new ClientPreferences.Values(false, true, false, true, false, false,
-                false, false, 0.37F, 64);
+                false, false, true, true, 0.37F, 64);
         ClientPreferences.write(file, customized);
         assertEquals(customized, ClientPreferences.read(file, DEFAULTS));
         try (var files = Files.list(folder)) {

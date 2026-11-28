@@ -27,7 +27,8 @@ class SnapshotCodecTest {
                         new TradeOffer(new TradeItem("minecraft:emerald", 12, ""), new TradeItem("minecraft:book", 1, ""),
                                 new TradeItem("minecraft:enchanted_book", 1, "Mending"), 12, 12),
                         new TradeOffer(new TradeItem("minecraft:paper", 24, ""), null,
-                                new TradeItem("minecraft:emerald", 1, ""), 0, 16))));
+                                new TradeItem("minecraft:emerald", 1, ""), 0, 16))),
+                new BellView(new Point(8.5, 67.5, -9.5), 32));
     }
     private Snapshot snapshot() {
         return new Snapshot(123456, 6000, "minecraft:overworld", "ok", "Live observation",
@@ -104,6 +105,25 @@ class SnapshotCodecTest {
         assertEquals(1,snapshot.mobs().size());
         assertThrows(UnsupportedOperationException.class,()->snapshot.mobs().clear());
     }
+    @Test void preservesThreeDimensionalStructureBoundsAndGolemAttemptEnvelope() {
+        var buf = new FriendlyByteBuf(Unpooled.buffer());
+        try {
+            var bounds = new BlockBounds(-12, 63, -27, 3, 76, -11);
+            var structures = new WorldOverlay(WorldLayer.STRUCTURES, new Point(-6, 67, -20), InspectionLimits.MAX_RADIUS,
+                    List.of(), true, "", 15, 123);
+            structures = structures.withStructures(List.of(new StructureBox("minecraft:mineshaft", bounds, false)));
+            var golems = new WorldOverlay(WorldLayer.GOLEM_SPAWN, new Point(-6, 67, -20), 8,
+                    List.of(new WorldTile(-6, 67, -20, 4)), true, "", 16, 124).withAttemptBounds(bounds);
+            for (WorldOverlay world : List.of(structures, golems)) {
+                SnapshotCodec.write(buf, snapshot().withWorld(world));
+                assertEquals(world, SnapshotCodec.read(buf).world());
+                assertEquals(0, buf.readableBytes());
+            }
+            var inverted = new BlockBounds(12, 63, -27, 3, 76, -11);
+            SnapshotCodec.write(buf, snapshot().withWorld(golems.withAttemptBounds(inverted)));
+            assertThrows(DecoderException.class, () -> SnapshotCodec.read(buf));
+        } finally {buf.release();}
+    }
     @Test void worstCaseAllowedGeometryFitsClientPayloadBudget() {
         var base=villager();
         var max=new MobView(id,42,"x".repeat(256),"p".repeat(256),base.position(),"a".repeat(256),0,0,false,true,
@@ -111,14 +131,14 @@ class SnapshotCodecTest {
                 Collections.nCopies(InspectionLimits.MAX_PATH_NODES,new Point(1,2,3)),0,
                 Collections.nCopies(InspectionLimits.MAX_SCHEDULE,new ScheduleEntry(0,"minecraft:idle")),
                 Collections.nCopies(InspectionLimits.MAX_NOTES,"n".repeat(256)),
-                "minecraft:sheep", "livestock", "ground", "Wandering", new Point(-1, 64, 3), 8, 8, null);
+                "minecraft:sheep", "livestock", "ground", "Wandering", new Point(-1, 64, 3), 8, 8, null, null);
         var item = new TradeItem("m:" + "a".repeat(254), 64, "d".repeat(256));
         var listing = new TradeListing(5, 999, true, true,
                 Collections.nCopies(InspectionLimits.MAX_TRADE_OFFERS, new TradeOffer(item, item, item, 12, 12)));
         var mobs = new ArrayList<>(Collections.nCopies(InspectionLimits.MAX_MOBS, max));
         mobs.set(0, new MobView(id, 43, max.name(), max.profession(), max.position(), max.activity(), 0, 0,
                 false, true, max.destinations(), max.path(), max.pathIndex(), max.schedule(), max.notes(),
-                "minecraft:villager", "villager", "ground", max.intent(), max.target(), 20, 20, listing));
+                "minecraft:villager", "villager", "ground", max.intent(), max.target(), 20, 20, listing, base.bell()));
         var large=new Snapshot(0,0,"minecraft:overworld","ok","",mobs,
                 Collections.nCopies(InspectionLimits.MAX_POIS,new PoiView("minecraft:home",1,2,3,0)),
                 new AreaScan(id,new Point(0,64,0),24,Collections.nCopies(InspectionLimits.MAX_TILES,new Tile(1,64,2,0)),true,"truncated", "current", true, false, InspectionLimits.MAX_TILES, 0, 0),

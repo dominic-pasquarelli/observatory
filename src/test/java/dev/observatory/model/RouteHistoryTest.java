@@ -6,6 +6,7 @@ import dev.observatory.model.InspectionData.MobView;
 import dev.observatory.model.InspectionData.Point;
 import dev.observatory.model.InspectionData.Snapshot;
 import dev.observatory.model.RouteHistory.Status;
+import dev.observatory.model.RouteHistory.VisitCell;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -102,13 +103,53 @@ class RouteHistoryTest {
         assertEquals(0, history.gaps());
     }
 
+    @Test void heatmapCountsObservedBlocksThroughThePlaybackSampleWithoutConnectingGaps() {
+        history.start(OVERWORLD, 0, mob(RECORDED, new Point(-0.1, 64.7, -1.1), "unknown"));
+        history.accept(snapshot(20, OVERWORLD, mob(RECORDED, new Point(-0.9, 64.9, -1.8), "unknown")));
+        history.accept(snapshot(40, OVERWORLD, mob(RECORDED, new Point(-0.2, 65.3, -1.3), "unknown")));
+        history.accept(snapshot(60, OVERWORLD));
+        history.accept(snapshot(80, OVERWORLD, mob(RECORDED, new Point(21, 64, -2), "unknown")));
+
+        assertEquals(64.7, history.visitHeatmap(0).cells().getFirst().highestY());
+        var prefix = history.visitHeatmap(1);
+        assertEquals(List.of(new VisitCell(-1, 64, -2, 2, 64.9)), prefix.cells());
+        assertEquals(2, prefix.sampleCount());
+        assertEquals(2, prefix.peakSamples());
+        assertSame(prefix, history.visitHeatmap(1));
+
+        var latest = history.visitHeatmap(-1);
+        assertEquals(List.of(new VisitCell(-1, 64, -2, 2, 64.9), new VisitCell(-1, 65, -2, 1, 65.3),
+                new VisitCell(21, 64, -2, 1, 64)), latest.cells());
+        assertEquals(4, latest.sampleCount());
+        assertEquals(2, latest.peakSamples());
+        assertSame(latest, history.visitHeatmap(Integer.MAX_VALUE));
+        assertThrows(UnsupportedOperationException.class, () -> latest.cells().clear());
+    }
+
+    @Test void replacingARecordingInvalidatesTheCachedHeatmap() {
+        history.start(OVERWORLD, 0, mob(RECORDED, 2, "unknown"));
+        var previous = history.visitHeatmap(-1);
+        history.accept(snapshot(20, OVERWORLD, mob(RECORDED, 3, "unknown")));
+        assertSame(previous, history.visitHeatmap(0));
+
+        history.start(OVERWORLD, 60, mob(OTHER, 9, "unknown"));
+        assertEquals(List.of(new VisitCell(9, 64, 0, 1, 64)), history.visitHeatmap(-1).cells());
+        history.clear();
+        assertTrue(history.visitHeatmap(0).cells().isEmpty());
+        assertEquals(0, history.visitHeatmap(0).peakSamples());
+    }
+
     private static Snapshot snapshot(long tick, String dimension, MobView... mobs) {
         return new Snapshot(tick, 0, dimension, "ok", "", List.of(mobs), List.of(), null);
     }
 
     private static MobView mob(UUID id, double x, String activity) {
-        return new MobView(id, 1, "Test villager", "", new Point(x, 64, 0), activity, 0, 0,
+        return mob(id, new Point(x, 64, 0), activity);
+    }
+
+    private static MobView mob(UUID id, Point position, String activity) {
+        return new MobView(id, 1, "Test villager", "", position, activity, 0, 0,
                 false, false, List.of(), List.of(), 0, List.of(), List.of(), "minecraft:villager",
-                "villager", "ground", "", null, 20, 20, null);
+                "villager", "ground", "", null, 20, 20, null, null);
     }
 }

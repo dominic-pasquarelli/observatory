@@ -21,7 +21,7 @@ Use a 64-bit JDK 21 and the project's included Gradle wrapper. Get the source fr
 
 On Windows, use `.\gradlew.bat` instead. These are the configured development tasks; [NEXT](NEXT.md) records which have actually passed. `runServer` requires accepting Minecraft's EULA in its generated run directory before startup. Never turn a normal internet-facing server into an offline-mode test server to work around development authentication; use an isolated development instance.
 
-Find the current `observatory-1.21.1-neoforge-*.jar` under `build/libs`. Follow [bundle packaging and installation](TESTING_AND_UPDATES.md#builds-and-installable-bundles). Install matching alpha.4 builds on the inspecting client and server for protocol 4.
+Find the current `observatory-1.21.1-neoforge-*.jar` under `build/libs`. Follow [bundle packaging and installation](TESTING_AND_UPDATES.md#builds-and-installable-bundles). Install matching alpha.5 builds on the inspecting client and server for protocol 5.
 
 ## Playthrough testing
 
@@ -53,19 +53,19 @@ The client may request a larger radius than the server allows. The same permissi
 
 Observations become stale after 15 seconds without a usable update. Turning off the overlays clears the live display. See [NEXT](NEXT.md) for the visual smoke test status.
 
-Overlay toggles, trace visibility, opacity and observation radius save automatically on panel close to the client profile's `config/observatory-client.properties`. A new profile starts with the defaults. Selections, scans, routes and inspect mode are session state.
+Overlay toggles, route display mode, opacity and observation radius save automatically on panel close to the client profile's `config/observatory-client.properties`. A new profile starts with the defaults. Selections, scans, route recordings and inspect mode are session state.
 
 For a selected villager, **Inspector → Trades** jumps to its level, experience and existing offers. The list shows base costs, output, enchantments when present and remaining stock. See [trade details](VILLAGER_TOOLS.md#trades) for how the prices relate to the merchant screen.
 
 ## Route recording controls
 
-Select a mob, open **Routes** and press **Record**. **Stop** keeps the current recording available for review. **Replace** starts a new recording of the current selection and **Clear** discards the existing recording. Use the **Trace** toggle to reveal or hide the white trail and sample marker in the world.
+Select a mob, open **Routes** and press **Record**. **Stop** keeps the current recording available for review. **Replace** starts a new recording of the current selection and **Clear** discards the existing recording. Cycle the display through **Trail**, **Heatmap**, and **Off**. The trail draws the recorded line and sample marker. The heatmap counts observed positions in each block up to the current timeline position, with separate cells at each height. Stronger colors show more samples. Gaps contribute no cells, and sample counts can differ from elapsed time.
 
 Drag the timeline or use the arrow keys to step through observed positions and activities. The right end follows the latest sample. Lines break when the mob goes out of observation, the sample interval exceeds the continuity limit or the mob jumps a long distance. A recording covers one mob for up to 6,000 ticks, about five minutes at the normal tick rate, and stays in memory for the client session. The **Inspector** schedule slider previews a villager's planned activities independently of the **Routes** timeline.
 
 ## World overlay controls
 
-Open **World**, choose a layer, set the **Y** offset with the slider or the **−** and **+** buttons, then select **Scan area**. The origin is your position when the server starts the scan. **Y 0** samples your feet level. Use **Y −1** to inspect a block lower or **Y +1** for the block above, up to 64 blocks in either direction within the dimension's build height. The overlay covers a horizontal square with up to a 24-block radius, subject to the server and client radius settings. Use **Refresh** to resample after moving, changing lighting or editing terrain. **Clear** removes the world layer.
+Open **World**, choose a layer, then select **Scan area**. Most layers sample a horizontal square of up to 24 blocks in each direction around your starting position, subject to the inspection radius settings. Set the **Y** offset with the slider or the **−** and **+** buttons. **Y 0** samples your feet level. Use **Y −1** to inspect one block lower or **Y +1** for the block above, up to 64 blocks in either direction within the dimension's build height. **Refresh** resamples after moving, changing lighting or editing terrain. **Clear** removes the world layer.
 
 | Layer | How to read it |
 | --- | --- |
@@ -74,8 +74,16 @@ Open **World**, choose a layer, set the **Y** offset with the slider or the **�
 | **Skylight** | Shows stored sky light from 0 to 15 before time and weather darkening. Compare light under a roof with light in an exposed area. Loaded cells in dimensions without skylight report zero. |
 | **Chunk status** | Shows the server's available chunks and their loaded, block-ticking or entity-ticking status. The selected Y determines where the overlay is drawn. Chunk activity applies to the whole chunk column. |
 | **Slime chunks** | Classifies loaded Overworld chunks by the vanilla seed rule. The underground slime chunk route applies to spawn positions below Y 40. Actual spawning also depends on clearance, spawn checks, gamerules and mods. Swamp surface spawning follows a separate rule. The server shares classifications under the permission setting above. |
+| **Iron golem spawn** | Select a villager to outline the vanilla attempt area. Set the feet-height slice up to six blocks above or below the villager's position at scan start. See [terrain and eligibility](VILLAGER_TOOLS.md#bells-villages-and-iron-golems). |
+| **Structure borders** | Outlines nearby generated structures and their available pieces in 3D across **All heights**. See [structure borders](#structure-borders). |
 
-The panel reports the sample's age, center, height and coverage counts. Age starts when the server begins the scan. The scan samples available terrain without loading or generating chunks. A boundary or an unknown tile marks the limits of the sample.
+The panel reports the sample's age, center, coverage, and height when applicable. Age starts when the server begins the scan. Scans read available terrain without loading or generating chunks.
+
+### Structure borders
+
+Choose **Structure borders**, then **Scan area**. This layer uses the observation radius, up to 64 blocks in each horizontal direction if permitted by the server. The panel lists namespaced IDs and counts for any structures it finds. Whole structures and their component pieces use different wireframe colors. The boxes come from saved structure metadata and can include terrain padding or empty space inside the outline.
+
+The search checks loaded chunks and follows references to loaded start chunks. Missing chunks, unavailable starts, and scan limits can leave the result partial. The scan returns up to 96 boxes, with whole structures taking priority over individual pieces. The overlay covers generated structures with recorded bounds. Player-built walls, claims, and current villager behavior each need their own inspection tools.
 
 ## Returning after a break
 

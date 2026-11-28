@@ -1,6 +1,7 @@
 package dev.observatory.server;
 
 import dev.observatory.ObservatoryConfig;
+import dev.observatory.model.InspectionData.BlockBounds;
 import dev.observatory.model.InspectionData.Point;
 import dev.observatory.model.InspectionData.ScanMode;
 import dev.observatory.model.InspectionData.Snapshot;
@@ -14,6 +15,7 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.level.Level;
 import net.neoforged.neoforge.network.PacketDistributor;
 import org.slf4j.Logger;
@@ -106,6 +108,7 @@ public final class SubscriptionService {
             } else if (world.request.layer() == WorldLayer.SLIME_CHUNKS && !mayInspectWorld(player, world.request.layer())) {
                 // Drop the buffered result before a new snapshot if access was revoked mid-scan.
                 world.scan = null;
+                world.unavailable = "Slime chunk classification is restricted by server settings.";
             }
         }
         boolean scanRunning = subscription.scan != null && !subscription.scan.complete();
@@ -116,8 +119,12 @@ public final class SubscriptionService {
             InspectionRequestBuffer.Query query = subscription.rates.poll(clock);
             if (query != null) {
                 int radius = SubscriptionPolicy.boundedRadius(query.radius(), ObservatoryConfig.maxRadius.get());
-                if (!java.util.Objects.equals(subscription.selected, query.selected())
-                        || subscription.radius != radius) subscription.scan = null;
+                if (!java.util.Objects.equals(subscription.selected, query.selected()) || subscription.radius != radius) {
+                    subscription.scan = null;
+                    if (subscription.world != null && subscription.world.request.layer() == WorldLayer.GOLEM_SPAWN) {
+                        subscription.world = null;
+                    }
+                }
                 subscription.radius = radius;
                 subscription.selected = query.selected();
                 subscription.initialized = true;
@@ -162,18 +169,51 @@ public final class SubscriptionService {
     }
 
     private static void applyWorldRequest(Subscription subscription, ServerPlayer player, WorldRequest request) {
-        if (request.layer() == WorldLayer.NONE) {
+        WorldLayer layer = request.layer();
+        if (layer == WorldLayer.NONE) {
             subscription.world = null;
             return;
         }
         var level = player.serverLevel();
         BlockPos feet = player.blockPosition();
-        int y = Math.clamp(feet.getY() + request.yOffset(), level.getMinBuildHeight(), level.getMaxBuildHeight() - 1);
-        BlockPos origin = new BlockPos(feet.getX(), y, feet.getZ());
         int radius = Math.min(subscription.radius, InspectionLimits.MAX_WORLD_RADIUS);
-        WorldAreaScan scan = mayInspectWorld(player, request.layer())
-                ? new WorldAreaScan(level, origin, radius, request.layer()) : null;
-        subscription.world = new WorldInspection(request, origin, radius, level.getGameTime(), scan);
+        if (layer == WorldLayer.GOLEM_SPAWN) {
+            subscription.world = golemInspection(subscription, player, request);
+            return;
+        }
+        BlockPos origin = feet.atY(Math.clamp(feet.getY() + request.yOffset(), level.getMinBuildHeight(),
+                level.getMaxBuildHeight() - 1));
+        if (layer == WorldLayer.STRUCTURES) {
+            int structureRadius = subscription.radius;
+            subscription.world = new WorldInspection(request, feet, structureRadius, level.getGameTime(),
+                    new StructureAreaScan(level, feet, structureRadius), null, "");
+        } else if (mayInspectWorld(player, layer)) {
+            subscription.world = new WorldInspection(request, origin, radius, level.getGameTime(),
+                    new WorldAreaScan(level, origin, radius, layer), null, "");
+        } else {
+            subscription.world = new WorldInspection(request, origin, radius, level.getGameTime(), null,
+                    null, "Slime chunk classification is restricted by server settings.");
+        }
+    }
+
+    private static WorldInspection golemInspection(Subscription subscription, ServerPlayer player, WorldRequest request) {
+        var level = player.serverLevel();
+        BlockPos viewer = player.blockPosition();
+        int radius = InspectionLimits.GOLEM_RADIUS;
+        int vertical = InspectionLimits.GOLEM_VERTICAL_RANGE;
+        var selected = MobInspector.selected(player, subscription.selected, subscription.radius);
+        if (!(selected instanceof Villager villager) || !MobInspector.loaded(level, selected.blockPosition())) {
+            return new WorldInspection(request, viewer, radius, level.getGameTime(), null, null,
+                    "Select a loaded nearby villager to sample its golem attempt area.");
+        }
+        BlockPos anchor = villager.blockPosition();
+        int y = Math.clamp(anchor.getY() + Math.clamp(request.yOffset(), -vertical, vertical),
+                level.getMinBuildHeight(), level.getMaxBuildHeight() - 1);
+        BlockPos origin = anchor.atY(y);
+        var bounds = new BlockBounds(anchor.getX() - radius, anchor.getY() - vertical, anchor.getZ() - radius,
+                anchor.getX() + radius, anchor.getY() + vertical, anchor.getZ() + radius);
+        var scan = new WorldAreaScan(level, origin, radius, request.layer(), anchor.getY(), viewer, subscription.radius);
+        return new WorldInspection(request, origin, radius, level.getGameTime(), scan, bounds, "");
     }
 
     private static void advanceWorld(Subscription subscription, ServerPlayer player, long deadline) {
@@ -258,23 +298,28 @@ public final class SubscriptionService {
         private final int radius;
         private final long started = clock;
         private final long sampledAt;
-        private WorldAreaScan scan;
+        private final BlockBounds attemptBounds;
+        private WorldScan scan;
+        private String unavailable;
 
-        private WorldInspection(WorldRequest request, BlockPos origin, int radius, long sampledAt, WorldAreaScan scan) {
+        private WorldInspection(WorldRequest request, BlockPos origin, int radius, long sampledAt, WorldScan scan,
+                BlockBounds attemptBounds, String unavailable) {
             this.request = request;
             this.origin = origin;
             this.radius = radius;
             this.sampledAt = sampledAt;
             this.scan = scan;
+            this.attemptBounds = attemptBounds;
+            this.unavailable = unavailable;
         }
 
         private boolean running() { return scan != null && !scan.complete(); }
 
         private WorldOverlay snapshot() {
-            if (scan != null) return scan.snapshot().withRequest(request.requestId(), sampledAt);
+            if (scan != null) return scan.snapshot().withRequest(request.requestId(), sampledAt).withAttemptBounds(attemptBounds);
             var point = new Point(origin.getX(), origin.getY(), origin.getZ());
             return new WorldOverlay(request.layer(), point, radius, List.of(), true,
-                    "Slime chunk classification is restricted by server settings.", request.requestId(), sampledAt);
+                    unavailable, request.requestId(), sampledAt);
         }
     }
 }
