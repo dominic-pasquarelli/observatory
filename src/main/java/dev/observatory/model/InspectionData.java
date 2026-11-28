@@ -11,6 +11,21 @@ public final class InspectionData {
     public record Destination(String kind, String dimension, int x, int y, int z) {}
     public record ScheduleEntry(int tick, String activity) {}
     public enum ScanMode { NONE, CURRENT, OPEN_GATES }
+    public enum WorldLayer { NONE, HOSTILE_SPAWN, BLOCK_LIGHT, CHUNKS }
+    /** An explicit refresh or removal of the viewer's world overlay. */
+    public record WorldRequest(WorldLayer layer, int yOffset, int requestId) {}
+    public record WorldTile(int x, int y, int z, int value) {}
+    public record WorldOverlay(WorldLayer layer, Point origin, int radius, List<WorldTile> tiles,
+            boolean complete, String note, int requestId) {
+        public WorldOverlay { tiles = List.copyOf(tiles); }
+        public WorldOverlay(WorldLayer layer, Point origin, int radius, List<WorldTile> tiles,
+                boolean complete, String note) {
+            this(layer, origin, radius, tiles, complete, note, 0);
+        }
+        public WorldOverlay withRequest(int id) {
+            return new WorldOverlay(layer, origin, radius, tiles, complete, note, id);
+        }
+    }
     public record MobView(UUID id, int entityId, String name, String profession,
             Point position, String activity, int age, int inventoryFoodUnits,
             boolean sleeping, boolean canBreed, List<Destination> destinations,
@@ -34,10 +49,17 @@ public final class InspectionData {
     }
     public record Snapshot(long gameTick, long dayTime, String dimension,
             String status, String message, List<MobView> mobs,
-            List<PoiView> pois, AreaScan scan) {
+            List<PoiView> pois, AreaScan scan, WorldOverlay world) {
         public Snapshot {
             mobs = List.copyOf(mobs);
             pois = List.copyOf(pois);
+        }
+        public Snapshot(long gameTick, long dayTime, String dimension, String status, String message,
+                List<MobView> mobs, List<PoiView> pois, AreaScan scan) {
+            this(gameTick, dayTime, dimension, status, message, mobs, pois, scan, null);
+        }
+        public Snapshot withWorld(WorldOverlay overlay) {
+            return new Snapshot(gameTick, dayTime, dimension, status, message, mobs, pois, scan, overlay);
         }
         public static Snapshot message(String status, String message) {
             return new Snapshot(0, 0, "", status, message, List.of(), List.of(), null);

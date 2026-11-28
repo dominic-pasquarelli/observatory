@@ -77,6 +77,59 @@ class InstallerTest(unittest.TestCase):
         self.assertEqual(self.snapshot(), before)
         self.assertFalse((self.profile / "observatory-backups").exists())
 
+    def test_installing_identical_jar_keeps_current_copy(self):
+        installed = self.mods / "current-renamed.jar"
+        shutil.copyfile(self.install_jar, installed)
+        before = self.snapshot()
+        result = self.run_installer()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.snapshot(), before)
+        self.assertFalse((self.profile / "observatory-backups").exists())
+
+    def test_profile_launcher_only_saves_confirmed_curseforge_target(self):
+        updater = self.root / "extracted updater"
+        with ZipFile(self.bundle / "Observatory-Updater.zip") as archive:
+            archive.extractall(updater)
+        launcher = updater / "Update-Observatory-Profile.ps1"
+        arguments = [PWSH, "-NoLogo", "-NoProfile", "-NonInteractive", "-File", str(launcher),
+                     "-ProfilePath", str(self.profile), "-ConfigureOnly"]
+        config = updater / "observatory-profile.json"
+        wrong = subprocess.run(arguments, capture_output=True, text=True, timeout=30)
+        self.assertNotEqual(wrong.returncode, 0)
+        self.assertFalse(config.exists())
+
+        instance = {"minecraftVersion": "1.21.1", "baseModLoader": {"name": "neoforge-21.1.265"}}
+        (self.profile / "minecraftinstance.json").write_text(json.dumps(instance))
+        accepted = subprocess.run(arguments, capture_output=True, text=True, timeout=30)
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+        saved = json.loads(config.read_text(encoding="utf-8-sig"))
+        self.assertEqual(saved, {"schemaVersion": 1, "profilePath": str(self.profile.resolve())})
+
+        repository = "dominic-pasquarelli/observatory"
+        run = {"status": "completed", "conclusion": "success", "headBranch": "main", "headSha": "a" * 40,
+               "event": "push", "workflowName": "Build Observatory", "url": "https://github.com/workflow/run"}
+        details = {"id": 41, "path": ".github/workflows/build.yml", "head_sha": run["headSha"],
+                   "head_repository": {"full_name": repository}}
+        code = f"""$ErrorActionPreference = 'Stop'
+            function global:Get-CimInstance {{ param($ClassName, $Filter) @() }}
+            function global:gh {{
+                $global:LASTEXITCODE = 0
+                if ($args[0] -eq 'api') {{ return {ps_literal(json.dumps(details))} }}
+                if ($args[1] -eq 'list') {{ return '[{{"databaseId": 41}}]' }}
+                if ($args[1] -eq 'view') {{ return {ps_literal(json.dumps(run))} }}
+                if ($args[1] -eq 'download') {{
+                    Copy-Item -Path (Join-Path {ps_literal(self.bundle)} '*') -Destination $args[-1]
+                    return
+                }}
+                throw 'Unexpected GitHub CLI call'
+            }}
+            & {ps_literal(launcher)}
+        """
+        applied = subprocess.run([PWSH, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", code],
+                                 capture_output=True, text=True, timeout=30)
+        self.assertEqual(applied.returncode, 0, applied.stderr)
+        self.assertEqual((self.mods / self.jar.name).read_bytes(), self.jar.read_bytes())
+
     def test_bad_checksum_fails_before_mod_changes(self):
         before = self.snapshot()
         self.install_jar.write_bytes(self.install_jar.read_bytes() + b"modified")

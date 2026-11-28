@@ -114,23 +114,29 @@ function Assert-MinecraftStopped {
 }
 
 function Get-ObservatoryModsDirectory {
-    param([Parameter(Mandatory)][string]$ProfilePath)
+    param([Parameter(Mandatory)][string]$ProfilePath, [switch]$RequireCurseForge)
     $profile = Get-Item -LiteralPath $ProfilePath
     if (!$profile.PSIsContainer) { throw 'ProfilePath must be an existing Minecraft profile directory' }
     $mods = Join-Path $profile.FullName 'mods'
     if (!(Test-Path -LiteralPath $mods -PathType Container)) { throw 'Profile has no existing mods directory' }
     $instance = Join-Path $profile.FullName 'minecraftinstance.json'
     if (!(Test-Path -LiteralPath $instance -PathType Leaf)) { $instance = Join-Path $profile.FullName 'mcinstance.json' }
+    if ($RequireCurseForge -and !(Test-Path -LiteralPath $instance -PathType Leaf)) {
+        throw 'Select a CurseForge profile folder with instance metadata.'
+    }
     if (Test-Path -LiteralPath $instance -PathType Leaf) {
         $data = Get-Content -LiteralPath $instance -Raw | ConvertFrom-Json
         $game = $data.PSObject.Properties['minecraftVersion']
+        if ($RequireCurseForge -and (!$game -or !$game.Value)) { throw 'CurseForge profile does not identify a Minecraft version.' }
         if ($game -and $game.Value -and $game.Value -ne '1.21.1') { throw 'CurseForge profile is not Minecraft 1.21.1' }
         $loader = $data.PSObject.Properties['baseModLoader']
+        $loaderName = $null
         if ($loader -and $loader.Value) {
             $loaderName = $loader.Value.PSObject.Properties['name']
-            if ($loaderName -and $loaderName.Value -and $loaderName.Value -notmatch '^(?i:neoforge)[- ]21\.1\.265$') {
-                throw 'CurseForge profile loader is not NeoForge 21.1.265'
-            }
+        }
+        if ($RequireCurseForge -and (!$loaderName -or !$loaderName.Value)) { throw 'CurseForge profile does not identify a modloader.' }
+        if ($loaderName -and $loaderName.Value -and $loaderName.Value -notmatch '^(?i:neoforge)[- ]21\.1\.265$') {
+            throw 'CurseForge profile loader is not NeoForge 21.1.265'
         }
     }
     return (Get-Item -LiteralPath $mods).FullName

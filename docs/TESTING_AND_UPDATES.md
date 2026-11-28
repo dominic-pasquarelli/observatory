@@ -1,7 +1,7 @@
 ---
 title: Testing and update workflow
 status: living
-updated: 2026-11-27
+updated: 2026-11-28
 ---
 
 # Testing and update workflow
@@ -21,8 +21,10 @@ Develop with a **64-bit JDK 21**. CI should build distributable JARs and record 
 1. Start a minimal NeoForge client and inspect a controlled village and a livestock pen in singleplayer. Verify selection, paths, targets, villager schedules, overlay controls, GUI scaling and reconnect behavior. Follow the [enclosure playtest](MOB_TERRAIN.md) to check gate comparisons and excavation.
 2. Start a dedicated server and connect an inspecting client. Verify client/server class separation, authorization, request bounds, subscription cleanup, and absent/mismatched protocol behavior.
 3. Test the cloned full pack on ordinary terrain. Compare diagnostics against observed behavior, including blocked routes, changed beds/workstations, chunk unloads, and multiple nearby villagers. Record performance with overlays off and on.
-4. Validate spectator selection separately. World-changing actions must require server authorization and explicit UI intent. Schedule preview must not silently change server time.
-5. Treat Create Aeronautics moving structures as a separate compatibility gate. Do not infer moving-structure support from a successful launch or ground-village test.
+4. In Survival, Creative, Adventure and Spectator, open the panel, choose a mob and trigger a World scan with the same authorized player. Try inspect-click in every game mode and check that it leaves the selected mob alone. Repeat on the dedicated server with a non-operator and verify the server setting controls the result. Confirm the schedule preview leaves server time alone.
+5. Under an opaque roof, scan a full-block floor at its standing height on a non-Peaceful difficulty with natural mob spawning enabled. Compare a dark tile, a tile beside a torch and a tile with obstructed headroom. Compare the block-light layer before and after removing the torch. Scan a separate floor with the Y offset and confirm the earlier scan stays anchored when you walk away. Use **Clear** and verify the world layer disappears while mob overlays remain enabled.
+6. Sample chunk activity across a couple of chunk boundaries. Compare the layer and its legend with expected loaded and ticking areas. Check the world layer during a height change, while near an unavailable chunk, and when reconnecting. Try both a standard and a large GUI scale.
+7. Keep Create Aeronautics moving-structure tests separate from ground-based workflows.
 
 Only report checks actually run. Where diagnostics estimate reachability or future behavior, validate their labels and limits as well as their rendering.
 
@@ -54,28 +56,38 @@ From the repository root, with Java 21:
 python3 scripts/package_build.py --output-dir build/distribution
 ```
 
-On Windows use `.\gradlew.bat` and `python` instead. Packaging needs Python 3.11 or later; installing a previously compiled bundle does not need Python or a JDK. The default bundle contains the distributable JAR, `build-metadata.json` and `SHA256SUMS`. Keep those files together. Build and runtime results belong in [NEXT](NEXT.md), not inferred from these commands.
+On Windows use `.\gradlew.bat` and `python` instead. Packaging needs Python 3.11 or later; installing a previously compiled bundle does not need Python or a JDK. The default bundle contains the distributable JAR, `build-metadata.json`, `SHA256SUMS` and the Windows updater ZIP. Keep those files together. See [NEXT](NEXT.md) for verified build and runtime results.
 
-## Install into one CurseForge profile
+## Update a test profile on Windows
+
+Use `Observatory-Updater.zip` from the successful [Build Observatory](https://github.com/dominic-pasquarelli/observatory/actions/workflows/build.yml) artifact. Extract it to a writable folder outside the Minecraft instance. Install GitHub CLI (`gh`) and run `gh auth login` once.
+
+1. Open the cloned test profile in CurseForge and choose **Open Folder** from its menu. Copy the absolute profile path.
+2. Close Minecraft. Double-click `Update-Observatory.cmd` and enter the path when prompted.
+3. For later builds, double-click the same launcher after closing Minecraft. It checks the configured profile and skips replacement when the verified JAR is already installed.
+
+The launcher saves one profile path per extracted folder in `observatory-profile.json`. Delete the configuration file to select another profile, or keep a separate extraction for each profile. The launcher installs only when you open it. Follow the [CurseForge app setup](#curseforge-app-managed-updates) for automatic installation.
+
+## Install from a downloaded bundle
 
 Keep `Install-Observatory.ps1` and `ObservatoryDistribution.psm1` together in the repository's `scripts` folder. In Windows PowerShell 5.1 or later, from the repository root:
 
 ```powershell
 .\scripts\Install-Observatory.ps1 `
-  -JarPath 'C:\Downloads\observatory-bundle\observatory-1.21.1-neoforge-0.1.0-alpha.2.jar' `
+  -JarPath 'C:\Downloads\observatory-bundle\observatory-1.21.1-neoforge-0.1.0-alpha.3.jar' `
   -ProfilePath 'C:\Games\CurseForge\minecraft\Instances\Observatory Test' `
   -WhatIf
 ```
 
 Replace both example paths with the actual bundle and cloned profile. Minecraft must be closed even for this preview. Remove `-WhatIf` to install after reviewing the selected destination. Keep the profile's original game and loader versions.
 
-The installer validates bundle metadata, platform dependency declarations and checksums, stages and rechecks the JAR, and identifies installed Observatory files by mod metadata. It backs up those files to the profile's `observatory-backups` directory and restores them if the transaction fails. It refuses an unrecognized destination-file collision. **It never blanket-deletes the `mods` directory or changes unrelated mods, worlds or configuration.** Restart Minecraft after installation.
+The installer validates bundle metadata, platform dependency declarations and checksums, stages and rechecks the JAR, and identifies installed Observatory files by mod metadata. It backs up those files to the profile's `observatory-backups` directory and restores them if the transaction fails. It preserves other mods, worlds and game configuration and refuses unrecognized destination-file collisions. Restart Minecraft after installation.
 
 To roll back, close Minecraft and reinstall an earlier verified bundle using the same command. Previous Observatory JARs are also retained in the printed backup directory; do not remove other mods during recovery.
 
-## Download a successful GitHub build
+## Script an update from GitHub
 
-The updater uses GitHub CLI (`gh`); install it and run `gh auth login` once on the gaming PC. Do not embed credentials in a script. Once this repository has a successful `main` push build:
+The same GitHub updater can run directly from the repository's `scripts` folder. Use a locally authenticated GitHub CLI.
 
 ```powershell
 .\scripts\Update-Observatory.ps1 `
@@ -86,6 +98,31 @@ The updater uses GitHub CLI (`gh`); install it and run `gh auth login` once on t
 Remove `-WhatIf` to download and install. Optionally add `-RunId 123456789` to select a particular eligible run. The script verifies the workflow identity, successful completion, `main` branch, push event and artifact commit before invoking the installer. A PR build or manual build run is not an eligible updater source. It refuses installation when no eligible artifact exists or the artifact has expired.
 
 The [build workflow](../.github/workflows/build.yml) is configured for `main` pushes, pull requests and manual dispatch, including a real headless GameTest run and a Windows installer-test job. Installable artifacts are retained for 30 days. Downloading Actions artifacts requires GitHub sign-in even though the source repository is public; the updater uses local `gh` authentication. The [release workflow](../.github/workflows/release-draft.yml) is manual: an existing matching version tag is required, and the workflow creates an **unpublished prerelease draft**. It does not publish a release automatically. Workflow files existing is not evidence of a successful hosted run.
+
+## CurseForge app-managed updates
+
+The app can manage updates when Observatory has an approved CurseForge project and at least one published **Release** file. Beta and Alpha files require the corresponding update channel where supported. Observatory's GitHub source and a profile's visibility are independent of its CurseForge mod listing. See [CurseForge project submission](https://support.curseforge.com/support/solutions/articles/9000197241-creating-and-submitting-a-project).
+
+The one-time author setup is to create a **Minecraft Mods** project. The plain `observatory` slug is already used by another mod. A title such as **Observatory: Debug Tools** keeps the listing distinguishable if available. The in-game title is **Observatory**.
+
+1. From the CurseForge author dashboard, get the project's numeric ID and generate an upload token. Save the ID in the GitHub repository's Actions variable `CURSEFORGE_PROJECT_ID` and the token in the Actions secret `CURSEFORGE_UPLOAD_TOKEN`. See [CurseForge Upload API](https://support.curseforge.com/support/solutions/articles/9000197321).
+2. In GitHub Actions, run **Submit CurseForge file for review** on `main`. Enter the successful `main` push build as `run_id`, the mod version as `version`, and choose a `release_type`. Add a `changelog` if desired. The [workflow](../.github/workflows/curseforge-draft.yml) validates the artifact and submits the matching JAR with manual release enabled.
+3. Review the file in CurseForge after moderation and publish it from the author dashboard. Once the mod syncs to the app, add it to the chosen profile through CurseForge.
+4. In the app, check **Settings → Addons → Updates** and Minecraft's **Auto Install Updates** option. See [CurseForge automatic updates](https://support.curseforge.com/support/solutions/articles/9000193488#set-up-automatic-mod-updates).
+
+### Author listing draft
+
+Use the [project icon](assets/observatory-icon.png) with the proposed **Observatory: Debug Tools** listing.
+
+**Summary**
+
+Read-only mob paths, village diagnostics, and world heatmaps for Minecraft Java.
+
+**Description**
+
+Observatory adds an in-game inspector for designing villages, livestock enclosures, and spawn-proof areas. Watch live mob paths and destinations, inspect villagers' schedules and assigned beds, and compare connected terrain with nearby fence gates closed or open. The World tab maps hostile ground-spawn candidates, block light, and chunk activity at a selected height.
+
+This early build targets Minecraft Java 1.21.1 and NeoForge 21.1.265. Press O to open Observatory. It works in every game mode for authorized players. For multiplayer, install the matching version on the server and inspecting client. Spawn and terrain scans are bounded estimates of loaded world data.
 
 ## Distribution test command
 

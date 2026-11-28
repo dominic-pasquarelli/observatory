@@ -2,13 +2,16 @@ package dev.observatory.model;
 
 /** Protocol limits are fixed; configurable server limits may only narrow them. */
 public final class InspectionLimits {
-    public static final int PROTOCOL = 2;
+    public static final int PROTOCOL = 3;
     public static final int MAX_RADIUS = 64;
     public static final int MAX_MOBS = 48;
     public static final int MAX_PATH_NODES = 256;
     public static final int MAX_POIS = 256;
     public static final int MAX_SCAN_RADIUS = 24;
     public static final int MAX_TILES = 4096;
+    public static final int MAX_WORLD_RADIUS = 24;
+    public static final int MAX_WORLD_TILES = (2 * MAX_WORLD_RADIUS + 1) * (2 * MAX_WORLD_RADIUS + 1);
+    public static final int MAX_WORLD_OFFSET = 64;
     public static final int MAX_TEXT = 256;
     public static final int MAX_DESTINATIONS = 8;
     public static final int MAX_SCHEDULE = 64;

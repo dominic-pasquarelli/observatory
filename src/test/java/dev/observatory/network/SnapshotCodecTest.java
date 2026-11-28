@@ -29,7 +29,10 @@ class SnapshotCodecTest {
                 List.of(villager()), List.of(new PoiView("minecraft:home", -12,65,24,0)),
                 new AreaScan(id, new Point(2,65,-3), 12,
                         List.of(new Tile(2,65,-3,0), new Tile(3,65,-3,2), new Tile(4,65,-3,3)),
-                        true, "Scan edge reached", "open_gates", true, true, 1, 1, 1));
+                        true, "Scan edge reached", "open_gates", true, true, 1, 1, 1),
+                new WorldOverlay(WorldLayer.HOSTILE_SPAWN, new Point(2, 65, -3), 24,
+                        List.of(new WorldTile(2, 65, -3, 3), new WorldTile(3, 65, -3, 4)), true,
+                        "Standard hostile ground spawn candidates", 27));
     }
     @Test void preservesIdentityNegativeCoordinatesAgeAndUnknownFrontier() {
         var buf = new FriendlyByteBuf(Unpooled.buffer());
@@ -63,6 +66,15 @@ class SnapshotCodecTest {
             assertEquals(denial,SnapshotCodec.read(buf));
         } finally {buf.release();}
     }
+    @Test void rejectsInvalidWorldTileValue() {
+        var buf = new FriendlyByteBuf(Unpooled.buffer());
+        try {
+            var world = new WorldOverlay(WorldLayer.BLOCK_LIGHT, new Point(0, 64, 0), 12,
+                    List.of(new WorldTile(0, 64, 0, 17)), true, "", 1);
+            SnapshotCodec.write(buf, snapshot().withWorld(world));
+            assertThrows(DecoderException.class, () -> SnapshotCodec.read(buf));
+        } finally {buf.release();}
+    }
     @Test void snapshotsDoNotRetainMutableCollectorLists() {
         var values = new ArrayList<MobView>(); values.add(villager());
         var snapshot = new Snapshot(0,0,"","ok","",values,List.of(),null);
@@ -80,7 +92,10 @@ class SnapshotCodecTest {
                 "minecraft:sheep", "livestock", "ground", "Wandering", new Point(-1, 64, 3), 8, 8);
         var large=new Snapshot(0,0,"minecraft:overworld","ok","",Collections.nCopies(InspectionLimits.MAX_MOBS,max),
                 Collections.nCopies(InspectionLimits.MAX_POIS,new PoiView("minecraft:home",1,2,3,0)),
-                new AreaScan(id,new Point(0,64,0),24,Collections.nCopies(InspectionLimits.MAX_TILES,new Tile(1,64,2,0)),true,"truncated", "current", true, false, InspectionLimits.MAX_TILES, 0, 0));
+                new AreaScan(id,new Point(0,64,0),24,Collections.nCopies(InspectionLimits.MAX_TILES,new Tile(1,64,2,0)),true,"truncated", "current", true, false, InspectionLimits.MAX_TILES, 0, 0),
+                new WorldOverlay(WorldLayer.BLOCK_LIGHT, new Point(0, 64, 0), 24,
+                        Collections.nCopies(InspectionLimits.MAX_WORLD_TILES, new WorldTile(0, 64, 0, 15)),
+                        true, "", 1));
         var buf = new FriendlyByteBuf(Unpooled.buffer());
         try {
             SnapshotCodec.write(buf,large);

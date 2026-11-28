@@ -1,0 +1,60 @@
+name: Submit CurseForge file for review
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Successful main push run ID from Build Observatory
+        required: true
+        type: string
+      version:
+        description: Exact mod version from that run (e.g. 0.1.0-alpha.3)
+        required: true
+        type: string
+      release_type:
+        description: CurseForge file channel
+        type: choice
+        default: alpha
+        options: [alpha, beta, release]
+      changelog:
+        description: Optional Markdown changelog
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: observatory-curseforge-submission
+  cancel-in-progress: false
+
+jobs:
+  submit:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Verify and download the successful main push artifact
+        id: build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BUILD_RUN_ID: ${{ inputs.run_id }}
+        run: |
+          [[ "$BUILD_RUN_ID" =~ ^[1-9][0-9]*$ ]]
+          gh api "repos/$GH_REPO/actions/runs/$BUILD_RUN_ID" > "$RUNNER_TEMP/observatory-run.json"
+          commit=$(python3 scripts/curseforge_upload.py verify-run "$RUNNER_TEMP/observatory-run.json" "$GH_REPO" "$BUILD_RUN_ID")
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          gh run download "$BUILD_RUN_ID" --name observatory-neoforge-1.21.1 --dir "$RUNNER_TEMP/observatory-bundle"
+      - name: Submit verified JAR for review and manual release
+        env:
+          BUILD_COMMIT: ${{ steps.build.outputs.commit }}
+          MOD_VERSION: ${{ inputs.version }}
+          RELEASE_TYPE: ${{ inputs.release_type }}
+          CURSEFORGE_CHANGELOG: ${{ inputs.changelog }}
+          CURSEFORGE_PROJECT_ID: ${{ vars.CURSEFORGE_PROJECT_ID }}
+          CURSEFORGE_UPLOAD_TOKEN: ${{ secrets.CURSEFORGE_UPLOAD_TOKEN }}
+        run: python3 scripts/curseforge_upload.py upload "$RUNNER_TEMP/observatory-bundle" "$BUILD_COMMIT" "$MOD_VERSION" "$RELEASE_TYPE"

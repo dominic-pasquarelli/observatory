@@ -3,8 +3,11 @@ package dev.observatory.server;
 import dev.observatory.ObservatoryConfig;
 import dev.observatory.model.InspectionData.ScanMode;
 import dev.observatory.model.InspectionData.Snapshot;
+import dev.observatory.model.InspectionData.WorldLayer;
+import dev.observatory.model.InspectionData.WorldRequest;
 import dev.observatory.model.InspectionLimits;
 import dev.observatory.network.SnapshotPayload;
+import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -25,12 +28,13 @@ public final class SubscriptionService {
     private static final Map<UUID, InspectionRateState> RATES = new HashMap<>();
     private static final Map<UUID, Long> LAST_DENIAL = new HashMap<>();
     private static final SubscriptionWorkQueue WORK = new SubscriptionWorkQueue();
+    private static final int WORLD_SAMPLE_LIFETIME = 1200;
     private static long clock;
 
     private SubscriptionService() {}
 
     public static void handle(ServerPlayer player, boolean enabled, int radius,
-            UUID selected, ScanMode scan) {
+            UUID selected, ScanMode scan, WorldRequest world) {
         if (!enabled) {
             removeSubscription(player.getUUID());
             return;
@@ -55,7 +59,7 @@ public final class SubscriptionService {
         subscription.renewedAt = clock;
         // Never discard the newest request because a client/server clock differs.
         // Applying state and starting scans happen later under the work budget.
-        subscription.rates.offer(clock, bounded, selected, scan);
+        subscription.rates.offer(clock, bounded, selected, scan, world);
     }
 
     public static void tick(MinecraftServer server) {
@@ -92,8 +96,11 @@ public final class SubscriptionService {
             subscription.radius = currentLimit;
             subscription.scan = null;
         }
+        if (subscription.world != null && (clock - subscription.worldStarted >= WORLD_SAMPLE_LIFETIME
+                || subscription.worldRadius > ObservatoryConfig.maxRadius.get())) subscription.world = null;
         boolean scanRunning = subscription.scan != null && !subscription.scan.complete();
-        if (!subscription.rates.snapshotDue(clock) && !scanRunning
+        boolean worldRunning = subscription.world != null && !subscription.world.complete();
+        if (!subscription.rates.snapshotDue(clock) && !scanRunning && !worldRunning
                 && !subscription.rates.queryReady(clock)) return SubscriptionWorkQueue.Result.IDLE;
         try {
             InspectionRequestBuffer.Query query = subscription.rates.poll(clock);
@@ -104,6 +111,7 @@ public final class SubscriptionService {
                 subscription.radius = radius;
                 subscription.selected = query.selected();
                 subscription.initialized = true;
+                if (query.world() != null) applyWorldRequest(subscription, player, query.world());
             }
             if (!subscription.initialized) return SubscriptionWorkQueue.Result.IDLE;
             Mob selected = MobInspector.selected(player, subscription.selected, subscription.radius);
@@ -118,14 +126,20 @@ public final class SubscriptionService {
                 if (subscription.scan.origin().distSqr(selected.blockPosition()) > 16
                         || player.serverLevel().getGameTime() - subscription.scan.sampledAt() > 600) {
                     subscription.scan = null;
-                } else if (!subscription.scan.complete()) {
-                    subscription.scan.advance(player.serverLevel(), deadline, 64);
                 }
             }
+            // Alternate which scan gets the first share of the viewer's tick budget.
+            if (clock % 2 == 0) advanceWorld(subscription, player, deadline);
+            if (subscription.scan != null && !subscription.scan.complete()) {
+                subscription.scan.advance(player.serverLevel(), deadline, 64);
+            }
+            if (clock % 2 != 0) advanceWorld(subscription, player, deadline);
             if (subscription.rates.snapshotDue(clock)) {
                 send(player, MobInspector.snapshot(player, subscription.radius,
                         ObservatoryConfig.maxMobs.get(), subscription.selected,
-                        subscription.scan == null ? null : subscription.scan.snapshot()));
+                        subscription.scan == null ? null : subscription.scan.snapshot())
+                        .withWorld(subscription.world == null ? null
+                                : subscription.world.snapshot().withRequest(subscription.worldRequestId)));
                 subscription.rates.snapshotSent(clock, ObservatoryConfig.refreshTicks.get());
             }
             return SubscriptionWorkQueue.Result.WORKED;
@@ -135,6 +149,27 @@ public final class SubscriptionService {
             removeSubscription(id);
             send(player, Snapshot.message("error", "Inspection stopped after an unsupported world query; see server log."));
             return SubscriptionWorkQueue.Result.REMOVE;
+        }
+    }
+
+    private static void applyWorldRequest(Subscription subscription, ServerPlayer player, WorldRequest request) {
+        if (request.layer() == WorldLayer.NONE) {
+            subscription.world = null;
+            return;
+        }
+        var level = player.serverLevel();
+        BlockPos feet = player.blockPosition();
+        int y = Math.clamp(feet.getY() + request.yOffset(), level.getMinBuildHeight(), level.getMaxBuildHeight() - 1);
+        BlockPos origin = new BlockPos(feet.getX(), y, feet.getZ());
+        subscription.worldRadius = Math.min(subscription.radius, InspectionLimits.MAX_WORLD_RADIUS);
+        subscription.world = new WorldAreaScan(level, origin, subscription.worldRadius, request.layer());
+        subscription.worldStarted = clock;
+        subscription.worldRequestId = request.requestId();
+    }
+
+    private static void advanceWorld(Subscription subscription, ServerPlayer player, long deadline) {
+        if (subscription.world != null && !subscription.world.complete()) {
+            subscription.world.advance(player.serverLevel(), deadline, 96);
         }
     }
 
@@ -163,6 +198,7 @@ public final class SubscriptionService {
         subscription.dimension = player.level().dimension();
         subscription.rates.pause(clock);
         subscription.scan = null;
+        subscription.world = null;
         subscription.selected = null;
         subscription.initialized = false;
     }
@@ -194,6 +230,10 @@ public final class SubscriptionService {
         private final InspectionRateState rates;
         private boolean initialized;
         private GeometryScan scan;
+        private WorldAreaScan world;
+        private long worldStarted;
+        private int worldRequestId;
+        private int worldRadius;
 
         private Subscription(InspectionRateState rates) { this.rates = rates; }
     }

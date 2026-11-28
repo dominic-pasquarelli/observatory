@@ -3,6 +3,9 @@ package dev.observatory.client;
 import dev.observatory.model.InspectionData.Snapshot;
 import dev.observatory.model.InspectionData.MobView;
 import dev.observatory.model.InspectionData.ScanMode;
+import dev.observatory.model.InspectionData.WorldLayer;
+import dev.observatory.model.InspectionData.WorldRequest;
+import dev.observatory.model.InspectionLimits;
 import dev.observatory.network.ObservatoryNetwork;
 import dev.observatory.network.QueryPayload;
 import java.util.LinkedHashSet;
@@ -13,6 +16,7 @@ import net.minecraft.network.chat.Component;
 
 /** Client-only session state. It never reads or changes an entity's server brain. */
 public final class ClientState {
+    private static final long STALE_AFTER_NANOS = 15_000_000_000L;
     public static boolean enabled;
     public static boolean inspect;
     public static boolean paths = true;
@@ -24,6 +28,8 @@ public final class ClientState {
     public static boolean showAll = true;
     public static float opacity = 0.8F;
     public static int radius = 32;
+    public static WorldLayer worldLayer = WorldLayer.NONE;
+    public static int worldOffset;
     private static Snapshot snapshot = Snapshot.message("waiting", "Open Observatory to begin inspection.");
     private static UUID selected;
     private static final Set<UUID> pinned = new LinkedHashSet<>();
@@ -32,6 +38,9 @@ public final class ClientState {
     private static int lastSentTick = -80;
     private static boolean queryPending;
     private static ScanMode pendingScan = ScanMode.NONE;
+    private static WorldRequest pendingWorld;
+    private static int worldRequestId;
+    private static long worldRequestedNanos;
     private static String scanMode = "current";
     private static String dimension = "";
 
@@ -46,7 +55,7 @@ public final class ClientState {
                 .filter(view -> view.id().equals(selected)).findFirst().orElse(null);
     }
     public static boolean isFresh() {
-        return receivedNanos != 0 && System.nanoTime() - receivedNanos < 15_000_000_000L
+        return receivedNanos != 0 && System.nanoTime() - receivedNanos < STALE_AFTER_NANOS
                 && "ok".equals(snapshot.status());
     }
     public static String statusLabel() {
@@ -54,12 +63,23 @@ public final class ClientState {
         return snapshot.status().toUpperCase(java.util.Locale.ROOT);
     }
     public static boolean scanPending() { return pendingScan != ScanMode.NONE; }
+    public static boolean worldScanPending() {
+        return worldRequestedNanos != 0 && System.nanoTime() - worldRequestedNanos < STALE_AFTER_NANOS;
+    }
     public static String scanMode() { return scanMode; }
     public static long ageMillis() {
         return receivedNanos == 0 ? -1 : Math.max(0, (System.nanoTime() - receivedNanos) / 1_000_000);
     }
     public static void accept(Snapshot incoming) {
-        snapshot = incoming;
+        var world = incoming.world();
+        if (!"ok".equals(incoming.status())) worldRequestedNanos = 0;
+        if (world != null && enabled && world.layer() == worldLayer
+                && world.requestId() == worldRequestId && dimension.equals(incoming.dimension())) {
+            worldRequestedNanos = 0;
+            snapshot = incoming;
+        } else {
+            snapshot = world == null ? incoming : incoming.withWorld(null);
+        }
         receivedNanos = System.nanoTime();
     }
     public static void select(UUID id) {
@@ -79,6 +99,7 @@ public final class ClientState {
         if (!enabled) {
             inspect = false;
             pendingScan = ScanMode.NONE;
+            clearWorld();
         }
         request();
     }
@@ -92,16 +113,33 @@ public final class ClientState {
         scanMode = openGates ? "open_gates" : "current";
         request();
     }
+    public static void requestWorldScan() {
+        if (!enabled) setEnabled(true);
+        worldRequestId = worldRequestId == Integer.MAX_VALUE ? 1 : worldRequestId + 1;
+        int offset = Math.clamp(worldOffset, -InspectionLimits.MAX_WORLD_OFFSET, InspectionLimits.MAX_WORLD_OFFSET);
+        pendingWorld = new WorldRequest(worldLayer, offset, worldRequestId);
+        worldRequestedNanos = worldLayer == WorldLayer.NONE ? 0 : System.nanoTime();
+        snapshot = snapshot.withWorld(null);
+        request();
+    }
+    private static void clearWorld() {
+        worldLayer = WorldLayer.NONE;
+        pendingWorld = null;
+        worldRequestedNanos = 0;
+        snapshot = snapshot.withWorld(null);
+    }
     private static void flushQuery() {
         if (!queryPending || ticks - lastSentTick < 8) return;
         if (ObservatoryNetwork.canQuery()) {
-            ObservatoryNetwork.sendQuery(new QueryPayload(enabled, radius, selected, pendingScan));
+            ObservatoryNetwork.sendQuery(new QueryPayload(enabled, radius, selected, pendingScan, pendingWorld));
         } else if (enabled) {
             snapshot = Snapshot.message("unavailable", "Install the matching Observatory build on this server.");
             receivedNanos = 0;
+            worldRequestedNanos = 0;
         }
         queryPending = false;
         pendingScan = ScanMode.NONE;
+        pendingWorld = null;
         lastSentTick = ticks;
     }
     public static void openScreen() {
@@ -141,6 +179,7 @@ public final class ClientState {
             snapshot = Snapshot.message("waiting", "Waiting for a server snapshot.");
             receivedNanos = 0;
             pendingScan = ScanMode.NONE;
+            clearWorld();
             if (enabled) request();
         }
         ticks++;
@@ -160,5 +199,7 @@ public final class ClientState {
         queryPending = false;
         pendingScan = ScanMode.NONE;
         scanMode = "current";
+        clearWorld();
+        worldOffset = 0;
     }
 }

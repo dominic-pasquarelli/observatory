@@ -1,12 +1,12 @@
 ---
 title: Observatory
 status: living
-updated: 2026-11-27
+updated: 2026-11-28
 ---
 
 # Observatory
 
-A visual Minecraft debugging toolkit for inspecting mob navigation, testing enclosures and designing villages.
+A visual Minecraft debugging toolkit for inspecting mob navigation, testing enclosures, designing villages and mapping spawn conditions.
 
 Observatory is intended to make the world's behavior legible: select an entity, choose an overlay, and see its current state, destinations, and relevant mechanics directly in the world. The interface takes inspiration from management-game heatmaps and the breadth of Carpet's technical tools.
 
@@ -36,15 +36,16 @@ Observatory requires Minecraft and NeoForge only. Mods that alter mob AI, collis
 For the first visual playtest, use these controls.
 
 1. Close Minecraft and install the matching alpha build on the inspecting client and server. Singleplayer uses its integrated server.
-2. Press **O** or enter **`/observatory`** to open the non-pausing panel. Keybinds can be remapped in Controls.
+2. Press **O** or enter **`/observatory`** to open the non-pausing panel in Survival, Creative, Adventure or Spectator. Keybinds can be remapped in Controls.
 3. Choose an animal, villager or other mob from **Nearby**. Use the category filter or search to find it. **I** toggles inspect mode in the world so you can left-click a mob to select it.
 4. Use **Inspector** to see its current route, activity and target, and **Overlays** to control what appears in the world. Pin selections to keep their in-range overlays visible when showing only selected and pinned mobs.
 5. For a ground mob, run a terrain scan or compare the hypothetical open-gate layout. See the [enclosure playtest](docs/MOB_TERRAIN.md) to interpret the results and test paths beside excavated ground.
 6. For villagers, inspect remembered beds, workplaces and meeting points. Use the time slider to preview an hourly sample of their schedule while the world clock continues normally.
+7. Open **World** to scan hostile spawn candidates, block light or chunk activity at a chosen height. See the [World overlay controls](docs/ONBOARDING.md#world-overlay-controls).
 
-Normal observation should leave AI behavior, POI reservations, and the world clock unchanged. Spectator mode provides a useful viewpoint; it does not grant permission to inspect server-only information.
+Inspection availability is governed by server permissions in every game mode. Normal observation leaves AI behavior, POI reservations and the world clock unchanged.
 
-For builds, installation commands, server configuration and a first smoke test, use [onboarding](docs/ONBOARDING.md). Full breeding/housing diagnostics, bell effect regions, golem spawn volumes and recorded-day playback remain future work.
+For a first smoke test and server settings, use [onboarding](docs/ONBOARDING.md). See the [Windows updater and CurseForge setup](docs/TESTING_AND_UPDATES.md#update-a-test-profile-on-windows) for installation. Full breeding and housing diagnostics, bell effect regions, golem spawn volumes and recorded-day playback remain future work.
 
 ## Documents
 

@@ -33,7 +33,10 @@ $run = $runText | ConvertFrom-Json
 $detailsText = & gh api "repos/$Repository/actions/runs/$RunId"
 if ($LASTEXITCODE -ne 0) { throw 'Cannot verify workflow source' }
 $details = $detailsText | ConvertFrom-Json
-if ($details.path -ne '.github/workflows/build.yml') { throw 'The run is not from the Observatory build workflow' }
+if ($details.path -ne '.github/workflows/build.yml' -or $details.head_repository.full_name -ne $Repository -or
+    [string]$details.id -ne $RunId -or $details.head_sha -ne $run.headSha -or $run.headSha -notmatch '^[0-9a-f]{40}$') {
+    throw 'The run is not a verified build from the Observatory repository'
+}
 if ($run.status -ne 'completed' -or $run.conclusion -ne 'success' -or $run.headBranch -ne 'main' -or
     $run.event -ne 'push' -or $run.workflowName -ne 'Build Observatory') {
     throw 'Only successful Observatory main-branch push builds may be installed'

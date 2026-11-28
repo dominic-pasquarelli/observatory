@@ -1,0 +1,223 @@
+package dev.observatory.server;
+
+import dev.observatory.model.InspectionData.Point;
+import dev.observatory.model.InspectionData.WorldLayer;
+import dev.observatory.model.InspectionData.WorldOverlay;
+import dev.observatory.model.InspectionData.WorldTile;
+import dev.observatory.model.InspectionLimits;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.Difficulty;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.SpawnPlacementTypes;
+import net.minecraft.world.entity.SpawnPlacements;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.CollisionGetter;
+import net.minecraft.world.level.GameRules;
+import net.minecraft.world.level.LightLayer;
+import net.minecraft.world.level.NaturalSpawner;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.border.WorldBorder;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.material.FluidState;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.shapes.VoxelShape;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import javax.annotation.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/** Tick-budgeted sampling of a loaded horizontal world slice. */
+final class WorldAreaScan {
+    private static final Logger LOGGER = LoggerFactory.getLogger(WorldAreaScan.class);
+    static final int SPAWN_UNKNOWN = 0;
+    static final int SPAWN_BLOCKED = 1;
+    static final int SPAWN_LIT = 2;
+    static final int SPAWN_CANDIDATE = 3;
+    static final int SPAWN_SUPPRESSED = 4;
+    static final int LIGHT_UNKNOWN = 16;
+    static final int CHUNK_UNAVAILABLE = 0;
+    static final int CHUNK_LOADED = 1;
+    static final int CHUNK_BLOCK_TICKING = 2;
+    static final int CHUNK_ENTITY_TICKING = 3;
+
+    private final BlockPos origin;
+    private final int radius;
+    private final WorldLayer layer;
+    private final int startX;
+    private final int startZ;
+    private final int columns;
+    private final int sampleCount;
+    private final String spawnRestriction;
+    private final List<WorldTile> tiles = new ArrayList<>();
+    private boolean unsupportedTerrain;
+
+    WorldAreaScan(ServerLevel level, BlockPos origin, int radius, WorldLayer layer) {
+        this.origin = origin.immutable();
+        this.radius = Math.clamp(radius, 0, InspectionLimits.MAX_WORLD_RADIUS);
+        this.layer = layer;
+        int coordinateShift = layer == WorldLayer.CHUNKS ? 4 : 0;
+        startX = (origin.getX() - this.radius) >> coordinateShift;
+        startZ = (origin.getZ() - this.radius) >> coordinateShift;
+        columns = ((origin.getX() + this.radius) >> coordinateShift) - startX + 1;
+        int rows = ((origin.getZ() + this.radius) >> coordinateShift) - startZ + 1;
+        sampleCount = layer == WorldLayer.NONE ? 0 : columns * rows;
+        spawnRestriction = layer == WorldLayer.HOSTILE_SPAWN ? spawnRestriction(level) : "";
+    }
+
+    boolean complete() { return tiles.size() == sampleCount; }
+
+    void advance(ServerLevel level, long deadline, int maxSteps) {
+        LoadedTerrain terrain = new LoadedTerrain(level);
+        for (int step = 0; step < maxSteps && !complete() && System.nanoTime() < deadline; step++) {
+            int index = tiles.size();
+            int x = startX + index % columns;
+            int z = startZ + index / columns;
+            if (layer == WorldLayer.CHUNKS) {
+                BlockPos pos = new BlockPos(x << 4, origin.getY(), z << 4);
+                tiles.add(new WorldTile(pos.getX(), pos.getY(), pos.getZ(), chunkStatus(terrain, pos)));
+                continue;
+            }
+            BlockPos pos = new BlockPos(x, origin.getY(), z);
+            LevelChunk chunk = terrain.chunk(x >> 4, z >> 4);
+            int value;
+            try {
+                value = layer == WorldLayer.BLOCK_LIGHT
+                        ? blockLight(level, chunk, pos) : hostileSpawn(terrain, chunk, pos);
+            } catch (RuntimeException exception) {
+                // A custom block can require a live Level in its placement or collision hook.
+                if (!unsupportedTerrain) LOGGER.debug("Unable to sample world overlay at {}", pos, exception);
+                unsupportedTerrain = true;
+                value = layer == WorldLayer.BLOCK_LIGHT ? LIGHT_UNKNOWN : SPAWN_UNKNOWN;
+            }
+            tiles.add(new WorldTile(x, pos.getY(), z, value));
+        }
+    }
+
+    WorldOverlay snapshot() {
+        String note = switch (layer) {
+            case HOSTILE_SPAWN -> "Zombie-sized ground and current lighting estimate. Biome, species, cap, "
+                    + "player distance, random rolls, and mod spawn rules vary. " + spawnRestriction;
+            case BLOCK_LIGHT -> "Block light at this Y level. Unavailable cells have no reliable loaded light data.";
+            case CHUNKS -> "Current server chunk status. Each tile covers one 16 × 16 chunk.";
+            case NONE -> "";
+        };
+        if (unsupportedTerrain) note = note.stripTrailing() + " Some cells could not be sampled safely.";
+        return new WorldOverlay(layer, new Point(origin.getX(), origin.getY(), origin.getZ()),
+                radius, tiles, complete(), InspectionLimits.text(note.stripTrailing()));
+    }
+
+    private static String spawnRestriction(ServerLevel level) {
+        if (level.getDifficulty() == Difficulty.PEACEFUL) return "Peaceful difficulty disables hostile spawning.";
+        if (!level.getGameRules().getBoolean(GameRules.RULE_DOMOBSPAWNING)) {
+            return "Natural spawning is disabled by doMobSpawning.";
+        }
+        if (SpawnPlacements.getPlacementType(EntityType.ZOMBIE) != SpawnPlacementTypes.ON_GROUND) {
+            return "The zombie uses a custom spawn placement.";
+        }
+        return "";
+    }
+
+    private static int chunkStatus(LoadedTerrain terrain, BlockPos pos) {
+        if (terrain.chunk(pos.getX() >> 4, pos.getZ() >> 4) == null) return CHUNK_UNAVAILABLE;
+        if (terrain.level.isPositionEntityTicking(pos)) return CHUNK_ENTITY_TICKING;
+        if (terrain.level.getChunkSource().isPositionTicking(ChunkPos.asLong(pos))) return CHUNK_BLOCK_TICKING;
+        return CHUNK_LOADED;
+    }
+
+    private static int blockLight(ServerLevel level, @Nullable LevelChunk chunk, BlockPos pos) {
+        if (chunk == null || !chunk.isLightCorrect() || level.isOutsideBuildHeight(pos)) return LIGHT_UNKNOWN;
+        return level.getBrightness(LightLayer.BLOCK, pos);
+    }
+
+    private int hostileSpawn(LoadedTerrain terrain, @Nullable LevelChunk chunk, BlockPos pos) {
+        if (chunk == null) return SPAWN_UNKNOWN;
+        BlockPos floor = pos.below();
+        BlockPos head = pos.above();
+        if (terrain.isOutsideBuildHeight(floor) || terrain.isOutsideBuildHeight(head)
+                || !terrain.getWorldBorder().isWithinBounds(pos)) return SPAWN_BLOCKED;
+
+        // Use the ON_GROUND block checks with a loaded-only view. Also check
+        // the body volume, because a partial block can pass the empty-block test.
+        terrain.missing = false;
+        boolean blocked = !terrain.getBlockState(floor).isValidSpawn(terrain, floor, EntityType.ZOMBIE)
+                || !validEmptyBlock(terrain, pos) || !validEmptyBlock(terrain, head)
+                || !terrain.noBlockCollision(null, EntityType.ZOMBIE.getSpawnAABB(
+                        pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5));
+        if (terrain.missing) return SPAWN_UNKNOWN;
+        if (blocked) return SPAWN_BLOCKED;
+
+        ServerLevel level = terrain.level;
+        int blockLight = blockLight(level, chunk, pos);
+        if (blockLight == LIGHT_UNKNOWN) return SPAWN_UNKNOWN;
+        var dimension = level.dimensionType();
+        // Vanilla's sky-light roll always has a possible passing result. The
+        // dimension's maximum roll tells us when raw light makes spawning impossible.
+        int rawLight = level.getLightEngine().getRawBrightness(pos, level.isThundering() ? 10 : level.getSkyDarken());
+        if (blockLight > dimension.monsterSpawnBlockLightLimit()
+                || rawLight > dimension.monsterSpawnLightTest().getMaxValue()) return SPAWN_LIT;
+        return spawnRestriction.isEmpty() ? SPAWN_CANDIDATE : SPAWN_SUPPRESSED;
+    }
+
+    private static boolean validEmptyBlock(LoadedTerrain terrain, BlockPos pos) {
+        BlockState state = terrain.getBlockState(pos);
+        return NaturalSpawner.isValidEmptySpawnBlock(terrain, pos, state, state.getFluidState(), EntityType.ZOMBIE);
+    }
+
+    private static final class LoadedTerrain implements CollisionGetter {
+        private final ServerLevel level;
+        private final Map<Long, LevelChunk> chunks = new HashMap<>();
+        private boolean missing;
+
+        private LoadedTerrain(ServerLevel level) { this.level = level; }
+
+        @Nullable
+        private LevelChunk chunk(int x, int z) {
+            long key = ChunkPos.asLong(x, z);
+            if (!chunks.containsKey(key)) chunks.put(key, level.getChunkSource().getChunkNow(x, z));
+            return chunks.get(key);
+        }
+
+        @Override public WorldBorder getWorldBorder() { return level.getWorldBorder(); }
+        @Override public int getMinBuildHeight() { return level.getMinBuildHeight(); }
+        @Override public int getHeight() { return level.getHeight(); }
+
+        @Nullable
+        @Override
+        public LevelChunk getChunkForCollisions(int x, int z) {
+            LevelChunk chunk = chunk(x, z);
+            if (chunk == null) missing = true;
+            return chunk;
+        }
+
+        @Override
+        public BlockState getBlockState(BlockPos pos) {
+            if (isOutsideBuildHeight(pos)) return Blocks.VOID_AIR.defaultBlockState();
+            LevelChunk chunk = getChunkForCollisions(pos.getX() >> 4, pos.getZ() >> 4);
+            return chunk == null ? Blocks.VOID_AIR.defaultBlockState() : chunk.getBlockState(pos);
+        }
+
+        @Override public FluidState getFluidState(BlockPos pos) { return getBlockState(pos).getFluidState(); }
+
+        @Nullable
+        @Override
+        public BlockEntity getBlockEntity(BlockPos pos) {
+            LevelChunk chunk = getChunkForCollisions(pos.getX() >> 4, pos.getZ() >> 4);
+            if (chunk == null) return null;
+            // Reading the map avoids promoting or creating a pending block entity.
+            BlockEntity blockEntity = chunk.getBlockEntities().get(pos);
+            if (blockEntity == null && chunk.getBlockState(pos).hasBlockEntity()) missing = true;
+            return blockEntity;
+        }
+
+        @Override
+        public List<VoxelShape> getEntityCollisions(@Nullable Entity entity, AABB box) { return List.of(); }
+    }
+}

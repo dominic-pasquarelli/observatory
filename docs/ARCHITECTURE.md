@@ -1,7 +1,7 @@
 ---
 title: Architecture and extension model
 status: living
-updated: 2026-11-27
+updated: 2026-11-28
 ---
 
 # Architecture and extension model
@@ -61,7 +61,7 @@ An initial heatmap may use a documented navigability approximation with engine r
 
 ## Interface
 
-The `/observatory` command and keybind open the same compact screen. A layer list sits on one side, the world remains visible, and a selected villager's details appear in an inspector. Inspection uses a dedicated selection mode so it does not trade with or attack the selected entity. It must work in spectator without depending on ordinary entity interaction events.
+The `/observatory` command and keybind open the same compact screen in any game mode. The world remains visible behind the inspector. Dedicated selection mode intercepts the usual click action to prevent a trade, attack or spectator possession. Server authorization applies regardless of game mode.
 
 The target controls include selected/all-nearby scope, selection pinning, radius, opacity, floor/height slice, labels, through-wall display where authorized, and tall boundary curtains. The initial UI implements a subset; [onboarding](ONBOARDING.md) describes its actual controls. Each layer should have a legend and a plain-language explanation of its meaning. Examples of useful explanations are “bed assigned, route not found within scan” and “schedule preview uses current assignments.”
 
@@ -73,7 +73,7 @@ The time slider has an explicit mode: schedule preview first, recorded-day playb
 
 Keep dimension and coordinate-frame information in models from the beginning. A later Sable adapter must resolve world/structure positions and orientations for paths, selections, POIs, scans, and overlays. Until validated against the owner's exact versions, moving-structure analysis is explicitly unsupported; do not draw apparently authoritative results using unverified transforms.
 
-Possible later modules include mob spawn conditions, hostile detection, loaded/ticking chunks, POI assignment conflicts, redstone state, farm throughput, and measured tick cost. An optional CC:Tweaked or Axon bridge can be considered later without making the debug tool depend on either project.
+Possible later modules include species-specific spawn rules, hostile detection, POI assignment conflicts, redstone state, farm throughput and measured tick cost. An optional CC:Tweaked or Axon bridge can be considered later without making the debug tool depend on either project.
 
 ## Evidence and implementation references
 

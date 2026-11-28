@@ -1,7 +1,7 @@
 ---
 title: Cold-start development and playthrough testing
 status: living
-updated: 2026-11-27
+updated: 2026-11-28
 ---
 
 # Cold-start development and playthrough testing
@@ -21,7 +21,7 @@ Use a 64-bit JDK 21 and the project's included Gradle wrapper. Get the source fr
 
 On Windows, use `.\gradlew.bat` instead. These are the configured development tasks; [NEXT](NEXT.md) records which have actually passed. `runServer` requires accepting Minecraft's EULA in its generated run directory before startup. Never turn a normal internet-facing server into an offline-mode test server to work around development authentication; use an isolated development instance.
 
-Find the current `observatory-1.21.1-neoforge-*.jar` under `build/libs`. Follow [bundle packaging and installation](TESTING_AND_UPDATES.md#builds-and-installable-bundles). Alpha.2 uses a new inspection protocol. Install the matching alpha on the inspecting client and server.
+Find the current `observatory-1.21.1-neoforge-*.jar` under `build/libs`. Follow [bundle packaging and installation](TESTING_AND_UPDATES.md#builds-and-installable-bundles). Install matching alpha.3 builds on the inspecting client and server for protocol 3.
 
 ## Playthrough testing
 
@@ -35,7 +35,7 @@ The [update workflow](TESTING_AND_UPDATES.md) owns installation details and roll
 
 ## Inspector controls and server settings
 
-Press **O** or enter `/observatory` to open the inspector. The panel stays open while singleplayer continues running. Choose a mob from **Nearby** or press **I** in the world and left-click a mob. Press **I** again to restore the usual left-click action.
+Press **O** or enter `/observatory` to open the inspector in any game mode. The panel stays open while singleplayer continues running. Choose a mob from **Nearby** or press **I** in the world and left-click a mob. Press **I** again to restore the usual left-click action.
 
 See [Mob terrain and enclosures](MOB_TERRAIN.md) for scans and gate comparisons. [Villager tools](VILLAGER_TOOLS.md) explains the villager schedule, remembered destinations, food, breeding and assigned points of interest.
 
@@ -43,14 +43,26 @@ The server's `[inspection]` configuration currently declares:
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `allowNonOperators` | `false` | Otherwise inspection requires operator level 2 or the integrated-server owner |
+| `allowNonOperators` | `false` | Grants inspection to connected players when enabled. With the default, inspection requires operator level 2 or the integrated-server owner. |
 | `maxRadius` | `48` | Server cap on the requested observation radius; configurable 8–64 |
 | `maxVillagers` | `32` | Maximum observed mobs per snapshot, configurable 1–48. The key keeps its alpha.1 name so existing settings carry forward. |
 | `refreshTicks` | `20` | Minimum snapshot interval; configurable 10–200 ticks |
 
-The client may request a larger radius than the server allows. Spectator mode does not override authorization. Missing server support, permission denial, stale samples and out-of-range selections are reported rather than treated as empty results.
+The client may request a larger radius than the server allows. The same permission check applies in Survival, Creative, Adventure and Spectator. The inspector reports missing server support, permission denial, stale samples and out-of-range selections.
 
 Observations become stale after 15 seconds without a usable update. Turning off the overlays clears the live display. See [NEXT](NEXT.md) for the visual smoke test status.
+
+## World overlay controls
+
+Open **World**, choose a layer, set the **Y** offset with the slider or the **−** and **+** buttons, then select **Scan area**. The origin is your position when the server starts the scan. **Y 0** samples your feet level. Use **Y −1** to inspect a block lower or **Y +1** for the block above, up to 64 blocks in either direction within the dimension's build height. The overlay covers a horizontal square with up to a 24-block radius, subject to the server and client radius settings. Use **Refresh** to resample after moving, changing lighting or editing terrain. **Clear** removes the world layer.
+
+| Layer | How to read it |
+| --- | --- |
+| **Hostile spawn** | Identifies candidates for a standard ground hostile mob at the sampled feet position, alongside terrain, light, disabled or unsupported rules, and unknown states. The check uses the vanilla zombie placement as a baseline. Natural spawns also depend on factors such as species, biome, player distance, caps and any modded spawn rules. |
+| **Block light** | Shows the block-emitted light level from 0 to 15. Use it to locate gaps in torch or lantern coverage. The hostile spawn layer accounts for other applicable conditions. |
+| **Chunk status** | Shows the server's available chunks and their loaded, block-ticking or entity-ticking status. The selected Y determines where the overlay is drawn. Chunk activity applies to the whole chunk column. |
+
+The scan samples available terrain without loading or generating chunks. A boundary or an unknown tile marks the limits of the sample.
 
 ## Returning after a break
 

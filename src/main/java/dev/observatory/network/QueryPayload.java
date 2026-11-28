@@ -2,6 +2,7 @@ package dev.observatory.network;
 
 import dev.observatory.Observatory;
 import dev.observatory.model.InspectionData.ScanMode;
+import dev.observatory.model.InspectionData.WorldRequest;
 import dev.observatory.model.InspectionLimits;
 import io.netty.handler.codec.DecoderException;
 import net.minecraft.network.RegistryFriendlyByteBuf;
@@ -10,8 +11,8 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
 import java.util.UUID;
 
-public record QueryPayload(boolean enabled, int radius, UUID selected, ScanMode scan) implements CustomPacketPayload {
-    public static final Type<QueryPayload> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(Observatory.MOD_ID, "query_v2"));
+public record QueryPayload(boolean enabled, int radius, UUID selected, ScanMode scan, WorldRequest world) implements CustomPacketPayload {
+    public static final Type<QueryPayload> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(Observatory.MOD_ID, "query_v3"));
     public static final StreamCodec<RegistryFriendlyByteBuf, QueryPayload> CODEC = StreamCodec.of(QueryPayload::write, QueryPayload::read);
     private static void write(RegistryFriendlyByteBuf buf, QueryPayload query) {
         buf.writeBoolean(query.enabled);
@@ -23,6 +24,12 @@ public record QueryPayload(boolean enabled, int radius, UUID selected, ScanMode 
             case CURRENT -> 1;
             case OPEN_GATES -> 2;
         });
+        buf.writeBoolean(query.world != null);
+        if (query.world != null) {
+            SnapshotCodec.writeLayer(buf, query.world.layer());
+            buf.writeVarInt(query.world.yOffset());
+            buf.writeVarInt(query.world.requestId());
+        }
     }
     private static QueryPayload read(RegistryFriendlyByteBuf buf) {
         boolean enabled = buf.readBoolean();
@@ -35,7 +42,16 @@ public record QueryPayload(boolean enabled, int radius, UUID selected, ScanMode 
             case 2 -> ScanMode.OPEN_GATES;
             default -> throw new DecoderException("Invalid terrain scan mode");
         };
-        return new QueryPayload(enabled, radius, selected, scan);
+        WorldRequest world = null;
+        if (buf.readBoolean()) {
+            var layer = SnapshotCodec.readLayer(buf);
+            int offset = buf.readVarInt();
+            if (offset < -InspectionLimits.MAX_WORLD_OFFSET || offset > InspectionLimits.MAX_WORLD_OFFSET) {
+                throw new DecoderException("Invalid world scan height offset");
+            }
+            world = new WorldRequest(layer, offset, SnapshotCodec.readRequestId(buf));
+        }
+        return new QueryPayload(enabled, radius, selected, scan, world);
     }
     @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
 }

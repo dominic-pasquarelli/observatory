@@ -36,6 +36,8 @@ public final class SnapshotCodec {
             b.writeVarInt(scan.additional());
             b.writeVarInt(scan.gates());
         }
+        b.writeBoolean(s.world() != null);
+        if (s.world() != null) writeWorld(b, s.world());
     }
     public static Snapshot read(FriendlyByteBuf b) {
         long tick = b.readLong(), day = b.readLong();
@@ -59,7 +61,65 @@ public final class SnapshotCodec {
             scan = new AreaScan(id, origin, radius, tiles, truncated, note,
                     mode, complete, comparisonAvailable, connected, additional, gates);
         }
-        return new Snapshot(tick, day, dimension, status, message, mobs, pois, scan);
+        WorldOverlay world = b.readBoolean() ? readWorld(b) : null;
+        return new Snapshot(tick, day, dimension, status, message, mobs, pois, scan, world);
+    }
+    private static void writeWorld(FriendlyByteBuf b, WorldOverlay world) {
+        writeLayer(b, world.layer());
+        b.writeVarInt(world.requestId());
+        point(b, world.origin());
+        b.writeVarInt(world.radius());
+        b.writeBoolean(world.complete());
+        text(b, world.note());
+        list(b, world.tiles(), InspectionLimits.MAX_WORLD_TILES, (buf, tile) -> {
+            pos(buf, tile.x(), tile.y(), tile.z());
+            buf.writeByte(tile.value());
+        });
+    }
+    private static WorldOverlay readWorld(FriendlyByteBuf b) {
+        WorldLayer layer = readLayer(b);
+        int maximum = switch (layer) {
+            case HOSTILE_SPAWN -> 4;
+            case BLOCK_LIGHT -> 16;
+            case CHUNKS -> 3;
+            case NONE -> throw new DecoderException("Missing world overlay layer");
+        };
+        int requestId = readRequestId(b);
+        Point origin = point(b);
+        int radius = b.readVarInt();
+        if (radius < 0 || radius > InspectionLimits.MAX_WORLD_RADIUS) {
+            throw new DecoderException("Invalid world overlay radius");
+        }
+        boolean complete = b.readBoolean();
+        String note = text(b);
+        var tiles = list(b, InspectionLimits.MAX_WORLD_TILES, buf -> {
+            int x = buf.readInt(), y = buf.readInt(), z = buf.readInt(), value = buf.readUnsignedByte();
+            if (value > maximum) throw new DecoderException("Invalid world tile value");
+            return new WorldTile(x, y, z, value);
+        });
+        return new WorldOverlay(layer, origin, radius, tiles, complete, note, requestId);
+    }
+    static void writeLayer(FriendlyByteBuf b, WorldLayer layer) {
+        b.writeByte(switch (layer) {
+            case NONE -> 0;
+            case HOSTILE_SPAWN -> 1;
+            case BLOCK_LIGHT -> 2;
+            case CHUNKS -> 3;
+        });
+    }
+    static WorldLayer readLayer(FriendlyByteBuf b) {
+        return switch (b.readUnsignedByte()) {
+            case 0 -> WorldLayer.NONE;
+            case 1 -> WorldLayer.HOSTILE_SPAWN;
+            case 2 -> WorldLayer.BLOCK_LIGHT;
+            case 3 -> WorldLayer.CHUNKS;
+            default -> throw new DecoderException("Invalid world overlay layer");
+        };
+    }
+    static int readRequestId(FriendlyByteBuf b) {
+        int id = b.readVarInt();
+        if (id < 0) throw new DecoderException("Invalid world request ID");
+        return id;
     }
     private static int tileCount(FriendlyByteBuf b) {
         int count = b.readVarInt();

@@ -15,6 +15,10 @@ from zipfile import BadZipFile, ZipFile
 MOD_ID = "observatory_debug"
 MINECRAFT = "1.21.1"
 NEOFORGE = "21.1.265"
+UPDATER_FILES = (
+    "Install-Observatory.ps1", "ObservatoryDistribution.psm1", "Update-Observatory.ps1",
+    "Update-Observatory-Profile.ps1", "Update-Observatory.cmd", "Updater-README.txt",
+)
 
 
 def digest(path: Path) -> str:
@@ -95,8 +99,16 @@ def package(jar: Path, output: Path, commit: str | None = None) -> dict:
                 "sha256": digest(target), "commit": commit.lower() if commit else None}
     metadata_file = output / "build-metadata.json"
     metadata_file.write_text(json.dumps(metadata, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    updater = output / "Observatory-Updater.zip"
+    with ZipFile(updater, "w") as archive:
+        for name in UPDATER_FILES:
+            if name.endswith(".cmd"):
+                source = Path(__file__).with_name(name).read_text(encoding="ascii")
+                archive.writestr(name, source.replace("\n", "\r\n"))
+            else:
+                archive.write(Path(__file__).with_name(name), name)
     (output / "SHA256SUMS").write_text(
-        f"{digest(target)}  {target.name}\n{digest(metadata_file)}  build-metadata.json\n", encoding="ascii")
+        "".join(f"{digest(path)}  {path.name}\n" for path in (target, metadata_file, updater)), encoding="ascii")
     return metadata
 
 

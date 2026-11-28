@@ -1,12 +1,20 @@
 ---
 title: Validation and audit evidence
 status: living
-updated: 2026-11-27
+updated: 2026-11-28
 ---
 
 # Validation and audit evidence
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
+
+## 2026-11-28 — Alpha.3 world overlays and distribution
+
+The Java 21 build passed `./gradlew check build runGameTestServer` on Minecraft 1.21.1 and NeoForge 21.1.265. All 24 JUnit tests passed, including world snapshot bounds, same-request round trips, and world scan request coalescing. All nine required server GameTests passed. New fixtures cover dark and lit floor cells, blocked headroom, missing support, gamerule suppression, scan budgets, chunk alignment, and preserving unloaded chunks.
+
+All 20 distribution tests passed with Python and PowerShell on Linux. They cover installer rollback, profile selection, current-build detection, validated downloads, artifact provenance, and the mocked CurseForge upload and manual-release contract. The public GitHub source and an installable test artifact are independent of a CurseForge listing.
+
+The virtual display could not connect on this host. Rendering and game mode controls still need the in-game playtest. The actual Windows profile, CurseForge author submission, app updates, and Create/Aeronautics pack still need their respective checks.
 
 ## 2026-11-27 — Alpha.2 livestock and terrain comparisons
 

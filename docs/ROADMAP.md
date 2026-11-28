@@ -1,7 +1,7 @@
 ---
 title: Implementation milestones
 status: living
-updated: 2026-11-27
+updated: 2026-11-28
 ---
 
 # Observatory roadmap
@@ -14,7 +14,7 @@ The first deliverable is a useful village inspector for Minecraft Java 1.21.1 / 
 
 Create the NeoForge client/server foundation, command, keybind and minimal panel. Add protocol version negotiation, permission checks, bounded subscriptions and dedicated-server-safe separation of rendering code.
 
-Acceptance: build a distributable JAR; launch a clean target-version client and dedicated server; connect without client-class crashes; open the panel in spectator; reject unauthorized data requests; show an explicit reduced-capability state when the server companion is absent.
+Acceptance requires a distributable JAR and a clean client connection to a target-version dedicated server. Authorized players can open the panel and use the overlays in every game mode. The server rejects unauthorized data requests. The client shows reduced capability when the server companion is absent.
 
 ## 2. First useful village inspector
 

@@ -1,7 +1,7 @@
 ---
 title: Compatibility targets and support policy
 status: living
-updated: 2026-11-27
+updated: 2026-11-28
 ---
 
 # Compatibility targets and support policy
@@ -29,9 +29,9 @@ This boundary does not make the mod immune to other mods. Changed entity brains,
 
 ## Client and server roles
 
-The client would provide selection, the command-opened GUI, and world overlays. The logical server would collect authoritative entity state and answer bounded diagnostic requests. Singleplayer includes a logical server, so it should use the same request/response protocol as multiplayer.
+The client provides selection, the command-opened GUI and world overlays. The logical server collects authoritative state and answers bounded diagnostic requests. The integrated server in singleplayer uses the same request/response protocol as a dedicated server.
 
-Full-fidelity villager diagnostics would require Observatory on both the inspecting client and the server. Server operators would control permission to inspect entities and use world-changing tools; spectator mode alone would not grant those permissions. A dedicated server must start without loading client rendering classes.
+Full diagnostics require matching Observatory versions on the inspecting client and server. Server permissions govern inspection in Survival, Creative, Adventure and Spectator. See [server settings](ONBOARDING.md#inspector-controls-and-server-settings) for the defaults. A dedicated server must start without loading client rendering classes.
 
 The intended connection behavior is capability negotiation: the GUI identifies which features the current server actually supplies. Unknown, unavailable, or stale data must be displayed as such. Do not present a client estimate as a server observation.
 

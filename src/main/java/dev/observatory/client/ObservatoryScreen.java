@@ -6,6 +6,9 @@ import dev.observatory.model.InspectionData.MobView;
 import dev.observatory.model.InspectionData.Point;
 import dev.observatory.model.InspectionData.ScheduleEntry;
 import dev.observatory.model.InspectionData.Snapshot;
+import dev.observatory.model.InspectionData.WorldLayer;
+import dev.observatory.model.InspectionData.WorldOverlay;
+import dev.observatory.model.InspectionLimits;
 import dev.observatory.network.ObservatoryNetwork;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -51,12 +54,18 @@ public final class ObservatoryScreen extends Screen {
     private String search = "";
     private int previewTick = 6000;
     private int left, top, panelWidth, bottom, contentTop, footer;
+    private WorldLayer worldDraft = ClientState.worldLayer == WorldLayer.NONE
+            ? WorldLayer.HOSTILE_SPAWN : ClientState.worldLayer;
+    private int worldDraftOffset = ClientState.worldOffset;
     private Snapshot displayed;
     private MobList nearby;
     private DetailPane details;
+    private DetailPane worldDetails;
     private OverlayList overlays;
     private PreviewSlider preview;
     private Button inspectButton, pinButton, terrainButton, gatesButton;
+    private Button worldScanButton, worldClearButton;
+    private boolean displayedWorldPending, displayedWorldFresh;
     private final List<ToggleBinding> toggles = new ArrayList<>();
 
     public ObservatoryScreen() {
@@ -77,15 +86,19 @@ public final class ObservatoryScreen extends Screen {
         footer = bottom - 26;
         nearby = null;
         details = null;
+        worldDetails = null;
         overlays = null;
         preview = null;
         pinButton = null;
         inspectButton = null;
         displayed = null;
+        worldScanButton = null;
+        worldClearButton = null;
         toggles.clear();
 
-        int segment = (innerWidth() - 2 * GAP) / 3;
-        for (Tab value : Tab.values()) {
+        Tab[] tabs = Tab.values();
+        int segment = (innerWidth() - (tabs.length - 1) * GAP) / tabs.length;
+        for (Tab value : tabs) {
             int x = innerLeft() + value.ordinal() * (segment + GAP);
             Button button = addRenderableWidget(button(lowerTitle(value), x, top + 23, segment,
                     () -> nextTab = value));
@@ -96,6 +109,7 @@ public final class ObservatoryScreen extends Screen {
             case NEARBY -> initNearby();
             case INSPECTOR -> initInspector();
             case OVERLAYS -> initOverlays();
+            case WORLD -> initWorld();
         }
         addRenderableWidget(Button.builder(Component.translatable("gui.done"), button -> onClose())
                 .bounds(innerRight() - 72, footer, 72, BUTTON_HEIGHT).build());
@@ -122,7 +136,7 @@ public final class ObservatoryScreen extends Screen {
 
     private void initInspector() {
         int detailTop = contentTop + 24;
-        details = addRenderableWidget(new DetailPane(detailTop));
+        details = addRenderableWidget(new DetailPane(detailTop, "Mob details"));
         preview = addRenderableWidget(new PreviewSlider(innerLeft(), footer - 46, innerWidth()));
         int half = (innerWidth() - GAP) / 2;
         terrainButton = addRenderableWidget(button("Scan terrain", innerLeft(), footer - 23, half,
@@ -162,6 +176,137 @@ public final class ObservatoryScreen extends Screen {
         extent.setTooltip(Tooltip.create(Component.literal("Blue vertical lines mark the scan limit.")));
         overlays.add(terrain, extent);
         overlays.add(new OpacitySlider(overlays.getRowWidth()));
+    }
+
+    private void initWorld() {
+        int stepWidth = 20;
+        int controlWidth = innerWidth() - 3 * GAP - 2 * stepWidth;
+        int layerWidth = controlWidth / 2;
+        var layer = addRenderableWidget(CycleButton.builder(ObservatoryScreen::worldLayerLabel)
+                .withValues(WorldLayer.HOSTILE_SPAWN, WorldLayer.BLOCK_LIGHT, WorldLayer.CHUNKS)
+                .withInitialValue(worldDraft).displayOnlyValue()
+                .create(innerLeft(), contentTop, layerWidth, BUTTON_HEIGHT, Component.literal("Heatmap layer"),
+                        (button, value) -> { worldDraft = value; updateWorldDetails(); }));
+        layer.setTooltip(Tooltip.create(Component.literal("Choose a layer, then scan the area around you.")));
+        int stepX = innerLeft() + layerWidth + GAP;
+        WorldHeightSlider height = new WorldHeightSlider(stepX + stepWidth + GAP,
+                contentTop, controlWidth - layerWidth);
+        var lower = addRenderableWidget(button("−", stepX, contentTop, stepWidth, () -> height.adjust(-1)));
+        lower.setTooltip(Tooltip.create(Component.literal("Lower the sample by one block.")));
+        addRenderableWidget(height);
+        var raise = addRenderableWidget(button("+", innerRight() - stepWidth, contentTop, stepWidth, () -> height.adjust(1)));
+        raise.setTooltip(Tooltip.create(Component.literal("Raise the sample by one block.")));
+
+        int detailTop = contentTop + 24;
+        worldDetails = addRenderableWidget(new DetailPane(detailTop, "Heatmap details"));
+        worldDetails.setHeight(Math.max(1, footer - detailTop - GAP));
+
+        int actionWidth = (innerWidth() - 2 * GAP - 72) / 2;
+        worldScanButton = addRenderableWidget(button("Scan area", innerLeft(), footer, actionWidth, this::scanWorld));
+        worldScanButton.setTooltip(Tooltip.create(Component.literal("Sample this layer around your current position.")));
+        worldClearButton = addRenderableWidget(button("Clear", innerLeft() + actionWidth + GAP, footer,
+                actionWidth, this::clearWorldScan));
+        worldClearButton.setTooltip(Tooltip.create(Component.literal("Hide the world heatmap.")));
+    }
+
+    private void scanWorld() {
+        if (!ClientState.enabled) ClientState.setEnabled(true);
+        ClientState.worldLayer = worldDraft;
+        ClientState.worldOffset = worldDraftOffset;
+        ClientState.requestWorldScan();
+        worldDetails.scrollToTop();
+        updateWorldDetails();
+    }
+
+    private void clearWorldScan() {
+        ClientState.worldLayer = WorldLayer.NONE;
+        ClientState.requestWorldScan();
+        worldDetails.scrollToTop();
+        updateWorldDetails();
+    }
+
+    private void updateWorldDetails() {
+        displayedWorldPending = ClientState.worldScanPending();
+        displayedWorldFresh = ClientState.isFresh();
+        WorldOverlay world = displayed == null ? null : displayed.world();
+        if (world != null && world.layer() != ClientState.worldLayer) world = null;
+        boolean changes = worldDraft != ClientState.worldLayer || worldDraftOffset != ClientState.worldOffset;
+
+        List<Component> lines = new ArrayList<>();
+        if (!ObservatoryNetwork.canQuery()) {
+            lines.add(Component.literal("The server needs the matching Observatory build.").withColor(WARNING));
+        } else if (displayed != null && !"ok".equals(displayed.status()) && !"waiting".equals(displayed.status())
+                && !displayed.message().isBlank()) {
+            lines.add(Component.literal(displayed.message()).withColor(WARNING));
+        } else if (displayedWorldPending && ClientState.worldLayer != WorldLayer.NONE) {
+            lines.add(Component.literal("Scanning " + worldLayerLabel(ClientState.worldLayer).getString()
+                    + " around your position…").withColor(WARNING));
+        } else if (world != null && displayedWorldFresh) {
+            Point origin = world.origin();
+            lines.add(Component.literal("Sample Y " + (int) Math.floor(origin.y()) + " · " + world.radius()
+                    + "-block radius · Center X " + (int) Math.floor(origin.x()) + ", Z " + (int) Math.floor(origin.z())));
+            if (!world.complete()) lines.add(Component.literal("Scanning…").withColor(WARNING));
+            if (changes) lines.add(Component.literal("Scan again to apply the selected layer or Y offset.").withColor(MUTED));
+        } else if (ClientState.worldLayer != WorldLayer.NONE) {
+            lines.add(Component.literal("Sample unavailable. Scan again from your current position.").withColor(WARNING));
+        } else {
+            lines.add(Component.literal("Scans use your current position. Y offset is relative to your feet.").withColor(MUTED));
+        }
+        lines.add(Component.empty());
+
+        WorldLayer legend = world != null || (displayedWorldPending && ClientState.worldLayer != WorldLayer.NONE)
+                ? ClientState.worldLayer : worldDraft;
+        heading(lines, worldLayerLabel(legend).getString());
+        switch (legend) {
+            case HOSTILE_SPAWN -> {
+                worldLegend(lines, legend, 3, "Candidate");
+                worldLegend(lines, legend, 2, "Too bright");
+                worldLegend(lines, legend, 1, "Blocked terrain");
+                worldLegend(lines, legend, 4, "Spawn rules suppressed or unavailable");
+                worldLegend(lines, legend, 0, "Unknown");
+                if (world == null) {
+                    lines.add(Component.literal("Checks placement and light for a standard ground hostile.")
+                            .withColor(MUTED));
+                }
+            }
+            case BLOCK_LIGHT -> {
+                worldLegend(lines, legend, 0, "0 · Dark");
+                worldLegend(lines, legend, 8, "8 · Medium");
+                worldLegend(lines, legend, 15, "15 · Bright");
+                worldLegend(lines, legend, 16, "Unknown");
+                if (world == null) {
+                    lines.add(Component.literal("Shows light from blocks at the sampled height.").withColor(MUTED));
+                }
+            }
+            case CHUNKS -> {
+                worldLegend(lines, legend, 3, "Entity ticking");
+                worldLegend(lines, legend, 2, "Block ticking");
+                worldLegend(lines, legend, 1, "Loaded");
+                worldLegend(lines, legend, 0, "Unavailable");
+                if (world == null) {
+                    lines.add(Component.literal("Y offset sets the height of the chunk map.").withColor(MUTED));
+                }
+            }
+            case NONE -> { }
+        }
+        if (world != null && displayedWorldFresh && !world.note().isBlank()) {
+            lines.add(Component.literal(world.note()).withColor(MUTED));
+        }
+        worldDetails.setLines(lines);
+    }
+
+    private void worldLegend(List<Component> lines, WorldLayer layer, int value, String label) {
+        lines.add(Component.literal("■ ").withColor(OverlayRenderer.worldColor(layer, value))
+                .append(Component.literal(label).withColor(WHITE)));
+    }
+
+    private static Component worldLayerLabel(WorldLayer layer) {
+        return Component.literal(switch (layer) {
+            case HOSTILE_SPAWN -> "Hostile spawn";
+            case BLOCK_LIGHT -> "Block light";
+            case CHUNKS -> "Chunk status";
+            case NONE -> "Off";
+        });
     }
 
     private CycleButton<Boolean> toggle(String name, BooleanSupplier getter, Consumer<Boolean> setter, int width) {
@@ -204,6 +349,7 @@ public final class ObservatoryScreen extends Screen {
             displayed = snapshot;
             if (nearby != null) updateNearby(false);
             if (details != null) updateDetails();
+            if (worldDetails != null) updateWorldDetails();
         }
         if (inspectButton != null) inspectButton.active = nearby.getSelected() != null && ClientState.isFresh();
         if (details != null) {
@@ -216,6 +362,15 @@ public final class ObservatoryScreen extends Screen {
                     && ObservatoryNetwork.canQuery() && ClientState.isFresh();
             terrainButton.active = canScan;
             gatesButton.active = canScan;
+        }
+        if (worldDetails != null) {
+            if (ClientState.worldScanPending() != displayedWorldPending || ClientState.isFresh() != displayedWorldFresh) {
+                updateWorldDetails();
+            }
+            worldScanButton.active = ObservatoryNetwork.canQuery() && !"denied".equals(snapshot.status());
+            boolean sameLayer = ClientState.worldLayer == worldDraft && ClientState.worldOffset == worldDraftOffset;
+            worldScanButton.setMessage(Component.literal(sameLayer ? "Refresh" : "Scan area"));
+            worldClearButton.active = ClientState.worldLayer != WorldLayer.NONE;
         }
         for (ToggleBinding toggle : toggles) {
             boolean value = toggle.getter.getAsBoolean();
@@ -453,7 +608,7 @@ public final class ObservatoryScreen extends Screen {
         return age < 1000 ? "just now" : age / 1000 + "s ago";
     }
 
-    private enum Tab { NEARBY, INSPECTOR, OVERLAYS }
+    private enum Tab { NEARBY, INSPECTOR, OVERLAYS, WORLD }
 
     private enum Category {
         ALL("all", "All mobs"), VILLAGER("villager", "Villagers"), LIVESTOCK("livestock", "Livestock"),
@@ -583,7 +738,8 @@ public final class ObservatoryScreen extends Screen {
     private final class DetailPane extends AbstractScrollWidget {
         private List<FormattedCharSequence> lines = List.of();
         private Component narration = Component.empty();
-        DetailPane(int y) { super(innerLeft(), y, innerWidth() - 8, 30, Component.literal("Mob details")); }
+        DetailPane(int y, String narration) { super(innerLeft(), y, innerWidth() - 8, 30, Component.literal(narration)); }
+        void scrollToTop() { setScrollAmount(0); }
         void setLines(List<Component> content) {
             List<FormattedCharSequence> formatted = new ArrayList<>();
             for (Component line : content) {
@@ -608,6 +764,32 @@ public final class ObservatoryScreen extends Screen {
         @Override protected void updateWidgetNarration(NarrationElementOutput output) {
             defaultButtonNarrationText(output);
             output.add(NarratedElementType.HINT, narration);
+        }
+    }
+
+    private final class WorldHeightSlider extends AbstractSliderButton {
+        private static final int LIMIT = InspectionLimits.MAX_WORLD_OFFSET;
+
+        WorldHeightSlider(int x, int y, int width) {
+            super(x, y, width, BUTTON_HEIGHT, Component.empty(), (worldDraftOffset + LIMIT) / (2.0 * LIMIT));
+            updateMessage();
+            setTooltip(Tooltip.create(Component.literal("Vertical offset in blocks from your feet when you scan.")));
+        }
+        void adjust(int blocks) {
+            int offset = Math.clamp(worldDraftOffset + blocks, -LIMIT, LIMIT);
+            this.value = (offset + LIMIT) / (2.0 * LIMIT);
+            this.applyValue();
+            this.updateMessage();
+        }
+        @Override protected void updateMessage() {
+            setMessage(Component.literal("Y " + (worldDraftOffset > 0 ? "+" : "") + worldDraftOffset));
+        }
+        @Override protected void applyValue() {
+            int offset = (int) Math.round(value * 2 * LIMIT) - LIMIT;
+            if (offset != worldDraftOffset) {
+                worldDraftOffset = offset;
+                updateWorldDetails();
+            }
         }
     }
 

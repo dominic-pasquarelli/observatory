@@ -1,0 +1,142 @@
+package dev.observatory.server;
+
+import dev.observatory.model.InspectionData.WorldLayer;
+import dev.observatory.model.InspectionData.WorldOverlay;
+import dev.observatory.model.InspectionLimits;
+import net.minecraft.core.BlockPos;
+import net.minecraft.gametest.framework.GameTest;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.GameRules;
+import net.minecraft.world.level.LightLayer;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.SlabBlock;
+import net.minecraft.world.level.block.state.properties.SlabType;
+import net.neoforged.neoforge.gametest.GameTestHolder;
+import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
+
+import java.util.stream.Collectors;
+import java.util.stream.StreamSupport;
+
+@GameTestHolder("observatory_debug")
+@PrefixGameTestTemplate(false)
+public final class WorldAreaGameTests {
+    @GameTest(template = "empty", timeoutTicks = 200)
+    public static void hostileSliceDistinguishesDarkShelterLightAndBlockedHeadroom(GameTestHelper helper) {
+        for (int x = 3; x <= 12; x++) {
+            for (int z = 3; z <= 12; z++) {
+                helper.setBlock(x, 2, z, Blocks.STONE);
+                helper.setBlock(x, 5, z, Blocks.STONE);
+                if (x == 3 || x == 8 || x == 12 || z == 3 || z == 12) {
+                    helper.setBlock(x, 3, z, Blocks.STONE);
+                    helper.setBlock(x, 4, z, Blocks.STONE);
+                }
+            }
+        }
+        helper.setBlock(11, 3, 6, Blocks.SEA_LANTERN);
+        helper.setBlock(6, 4, 7, Blocks.STONE);
+        helper.setBlock(new BlockPos(5, 4, 6), Blocks.STONE_SLAB.defaultBlockState()
+                .setValue(SlabBlock.TYPE, SlabType.TOP));
+        helper.setBlock(2, 2, 6, Blocks.AIR);
+
+        BlockPos dark = helper.absolutePos(new BlockPos(6, 3, 6));
+        BlockPos lit = helper.absolutePos(new BlockPos(10, 3, 6));
+        BlockPos obstruction = helper.absolutePos(new BlockPos(6, 3, 7));
+        BlockPos slab = helper.absolutePos(new BlockPos(5, 3, 6));
+        BlockPos unsupported = helper.absolutePos(new BlockPos(2, 3, 6));
+        ServerLevel level = helper.getLevel();
+        helper.succeedWhen(() -> {
+            var light = finish(helper, new WorldAreaScan(level, dark, 4, WorldLayer.BLOCK_LIGHT));
+            helper.assertTrue(valueAt(light, dark) == 0 && level.getBrightness(LightLayer.SKY, dark) == 0,
+                    "Enclosed room should report zero block and sky light");
+            helper.assertTrue(valueAt(light, lit) == 14, "Block light should report the adjacent sea lantern's level");
+
+            var rule = level.getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING);
+            boolean initialRule = rule.get();
+            long gameTime = level.getGameTime();
+            long dayTime = level.getDayTime();
+            var entities = StreamSupport.stream(level.getAllEntities().spliterator(), false)
+                    .map(entity -> entity.getUUID()).collect(Collectors.toSet());
+            try {
+                rule.set(true, null);
+                var spawn = finish(helper, new WorldAreaScan(level, dark, 4, WorldLayer.HOSTILE_SPAWN));
+                helper.assertTrue(valueAt(spawn, dark) == WorldAreaScan.SPAWN_CANDIDATE,
+                        "Dark shelter with a solid floor should qualify as a local candidate");
+                helper.assertTrue(valueAt(spawn, lit) == WorldAreaScan.SPAWN_LIT,
+                        "Block-lit cell should be classified as too bright");
+                helper.assertTrue(valueAt(spawn, obstruction) == WorldAreaScan.SPAWN_BLOCKED,
+                        "A full obstruction in the head cell should block spawning");
+                helper.assertTrue(valueAt(spawn, slab) == WorldAreaScan.SPAWN_BLOCKED,
+                        "A partial head obstruction within the zombie body should block spawning");
+                helper.assertTrue(valueAt(spawn, unsupported) == WorldAreaScan.SPAWN_BLOCKED,
+                        "A cell without valid floor support should block spawning");
+                helper.assertTrue(rule.get(), "Inspection should preserve the active game rule");
+
+                rule.set(false, null);
+                var suppressed = finish(helper, new WorldAreaScan(level, dark, 0, WorldLayer.HOSTILE_SPAWN));
+                helper.assertTrue(valueAt(suppressed, dark) == WorldAreaScan.SPAWN_SUPPRESSED,
+                        "An otherwise eligible cell should report spawning disabled by game rules");
+                helper.assertTrue(!rule.get(), "Inspection should preserve the disabled game rule");
+            } finally {
+                rule.set(initialRule, null);
+            }
+            helper.assertTrue(level.getGameTime() == gameTime && level.getDayTime() == dayTime,
+                    "Inspection should preserve game and day time");
+            helper.assertTrue(entities.equals(StreamSupport.stream(level.getAllEntities().spliterator(), false)
+                    .map(entity -> entity.getUUID()).collect(Collectors.toSet())),
+                    "Inspection should preserve the world's entity IDs");
+        });
+    }
+
+    @GameTest(template = "empty")
+    public static void scansStayBoundedAndLeaveMissingChunksUnloaded(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos loaded = helper.absolutePos(new BlockPos(7, 3, 7));
+        var chunks = finish(helper, new WorldAreaScan(level, loaded, 24, WorldLayer.CHUNKS));
+        var center = new ChunkPos(loaded);
+        var corner = new BlockPos(center.getMinBlockX(), loaded.getY(), center.getMinBlockZ());
+        helper.assertTrue(valueAt(chunks, corner) >= WorldAreaScan.CHUNK_LOADED,
+                "Loaded fixture chunk should be present at its aligned block coordinates");
+        helper.assertTrue(chunks.tiles().stream().allMatch(tile -> (tile.x() & 15) == 0
+                && (tile.z() & 15) == 0 && tile.y() == loaded.getY()),
+                "Chunk samples should align to whole chunks on the selected plane");
+
+        BlockPos missing = new BlockPos(-20_000_000, loaded.getY(), 20_000_000);
+        var missingChunk = new ChunkPos(missing);
+        helper.assertTrue(level.getChunkSource().getChunkNow(missingChunk.x, missingChunk.z) == null,
+                "Remote fixture location should begin unloaded");
+        var area = new WorldAreaScan(level, missing, 64, WorldLayer.BLOCK_LIGHT);
+        area.advance(level, Long.MAX_VALUE, 1);
+        var partial = area.snapshot();
+        helper.assertTrue(partial.tiles().size() == 1 && !partial.complete(),
+                "A one-step budget should return one cell and a partial result");
+        var light = finish(helper, area);
+        helper.assertTrue(light.tiles().size() == InspectionLimits.MAX_WORLD_TILES && partial.tiles().size() == 1,
+                "Scan radius should clamp and prior snapshots should stay immutable");
+        helper.assertTrue(light.tiles().stream().allMatch(tile -> tile.value() == WorldAreaScan.LIGHT_UNKNOWN),
+                "Unloaded block light should report unknown");
+        var spawn = finish(helper, new WorldAreaScan(level, missing, 0, WorldLayer.HOSTILE_SPAWN));
+        helper.assertTrue(valueAt(spawn, missing) == WorldAreaScan.SPAWN_UNKNOWN,
+                "Unloaded spawn geometry should report unknown");
+        var remote = finish(helper, new WorldAreaScan(level, missing, 0, WorldLayer.CHUNKS));
+        helper.assertTrue(valueAt(remote, missing) == WorldAreaScan.CHUNK_UNAVAILABLE,
+                "Unloaded chunks should report unavailable");
+        helper.assertTrue(level.getChunkSource().getChunkNow(missingChunk.x, missingChunk.z) == null,
+                "World scans should leave a previously unloaded chunk untouched");
+        helper.succeed();
+    }
+
+    private static WorldOverlay finish(GameTestHelper helper, WorldAreaScan scan) {
+        for (int batch = 0; batch < 40 && !scan.complete(); batch++) {
+            scan.advance(helper.getLevel(), Long.MAX_VALUE, 64);
+        }
+        helper.assertTrue(scan.complete(), "The bounded fixture scan should finish");
+        return scan.snapshot();
+    }
+
+    private static int valueAt(WorldOverlay overlay, BlockPos pos) {
+        return overlay.tiles().stream().filter(tile -> tile.x() == pos.getX() && tile.y() == pos.getY()
+                && tile.z() == pos.getZ()).findFirst().orElseThrow().value();
+    }
+}

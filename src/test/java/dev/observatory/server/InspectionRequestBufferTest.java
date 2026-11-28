@@ -1,5 +1,7 @@
 package dev.observatory.server;
 
+import dev.observatory.model.InspectionData.WorldRequest;
+import dev.observatory.model.InspectionData.WorldLayer;
 import org.junit.jupiter.api.Test;
 
 import static dev.observatory.model.InspectionData.ScanMode.*;
@@ -12,6 +14,36 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class InspectionRequestBufferTest {
+    @Test
+    void worldIntentSurvivesKeepalivesAndCanRunWithMobScan() {
+        var buffer = new InspectionRequestBuffer();
+        UUID selected = new UUID(0, 1);
+        var spawn = new WorldRequest(WorldLayer.HOSTILE_SPAWN, -3, 7);
+        buffer.offer(16, selected, CURRENT);
+        buffer.poll(0);
+        buffer.offer(16, selected, OPEN_GATES, spawn);
+        buffer.offer(16, selected, NONE);
+        assertNull(buffer.poll(19));
+        var both = buffer.poll(20);
+        assertEquals(OPEN_GATES, both.scan());
+        assertEquals(spawn, both.world());
+        assertNull(buffer.poll(40));
+    }
+
+    @Test
+    void clearSupersedesDeferredWorldIntentWithoutConsumingScanCooldown() {
+        var buffer = new InspectionRequestBuffer();
+        var light = new WorldRequest(WorldLayer.BLOCK_LIGHT, 0, 7);
+        var clear = new WorldRequest(WorldLayer.NONE, 0, 9);
+        buffer.offer(16, null, NONE, light);
+        buffer.poll(0);
+        buffer.offer(16, null, NONE, new WorldRequest(WorldLayer.CHUNKS, 0, 8));
+        buffer.offer(16, null, NONE, clear);
+        assertEquals(clear, buffer.poll(5).world());
+        assertNull(buffer.poll(20));
+        buffer.offer(16, null, NONE, light);
+        assertEquals(light, buffer.poll(20).world());
+    }
     @Test
     void requestArrivingAtFourServerTicksSurvivesUntilTheFiveTickApplyBoundary() {
         var buffer = new InspectionRequestBuffer();

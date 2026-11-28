@@ -9,12 +9,16 @@ import dev.observatory.model.InspectionData.Point;
 import dev.observatory.model.InspectionData.Snapshot;
 import dev.observatory.model.InspectionData.Tile;
 import dev.observatory.model.InspectionData.MobView;
+import dev.observatory.model.InspectionData.WorldLayer;
+import dev.observatory.model.InspectionData.WorldOverlay;
+import dev.observatory.model.InspectionData.WorldTile;
 import java.util.List;
 import java.util.UUID;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
+import net.minecraft.util.FastColor;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -34,6 +38,9 @@ public final class OverlayRenderer {
     private static final float[] FREE_POI_COLOR = {0.25F, 0.9F, 0.95F};
     private static final float[] RESERVED_POI_COLOR = {0.85F, 0.45F, 0.95F};
     private static final float[] CURTAIN_COLOR = {0.35F, 0.65F, 1F};
+    private static final int UNKNOWN_WORLD = 0xF4B14C;
+    private static final int BLOCK_LIGHT_DARK = 0x6244AF;
+    private static final int BLOCK_LIGHT_BRIGHT = 0xFFE47B;
     private static ByteBufferBuilder allocation;
     private static MultiBufferSource.BufferSource buffers;
 
@@ -55,13 +62,18 @@ public final class OverlayRenderer {
         }
         PoseStack pose = event.getPoseStack();
         Vec3 camera = event.getCamera().getPosition();
-        VertexConsumer lines = buffers.getBuffer(RenderType.lines());
         float alpha = Math.clamp(ClientState.opacity, 0.1F, 1.0F);
 
         // Coordinates are made camera-relative in double precision before conversion
         // to vertices, so overlays also remain usable far from the world origin.
         pose.pushPose();
         try {
+            WorldOverlay world = snapshot.world();
+            if (world != null && world.layer() != WorldLayer.NONE && world.layer() == ClientState.worldLayer
+                    && !ClientState.worldScanPending()) {
+                drawWorld(pose, camera, world, alpha);
+            }
+            VertexConsumer lines = buffers.getBuffer(RenderType.lines());
             for (MobView mob : snapshot.mobs()) {
                 if (!ClientState.visible(mob.id())) continue;
                 boolean selected = mob.id().equals(ClientState.selected());
@@ -177,6 +189,54 @@ public final class OverlayRenderer {
             line(pose, lines, camera, x + 0.92, y, z + 0.92, x, y, z + 0.92, color, alpha * 0.65F);
             line(pose, lines, camera, x, y, z + 0.92, x, y, z, color, alpha * 0.65F);
         }
+    }
+
+    private static void drawWorld(PoseStack pose, Vec3 camera, WorldOverlay world, float alpha) {
+        if (world.tiles().isEmpty()) return;
+        RenderType renderType = RenderType.debugQuads();
+        VertexConsumer quads = buffers.getBuffer(renderType);
+        boolean chunks = world.layer() == WorldLayer.CHUNKS;
+        double size = chunks ? 16.0 : 1.0;
+        double padding = chunks ? 0.15 : 0.033;
+        try {
+            for (WorldTile tile : world.tiles()) {
+                int rgb = worldColor(world.layer(), tile.value());
+                boolean subdued = chunks || (world.layer() == WorldLayer.HOSTILE_SPAWN && tile.value() == 1);
+                int argb = FastColor.ARGB32.color(Math.round(alpha * (subdued ? 90 : 158)), rgb);
+                float x0 = (float) (tile.x() + padding - camera.x);
+                float z0 = (float) (tile.z() + padding - camera.z);
+                float x1 = (float) (tile.x() + size - padding - camera.x);
+                float z1 = (float) (tile.z() + size - padding - camera.z);
+                float y = (float) (tile.y() + 0.018 - camera.y);
+                quads.addVertex(pose.last(), x0, y, z0).setColor(argb);
+                quads.addVertex(pose.last(), x0, y, z1).setColor(argb);
+                quads.addVertex(pose.last(), x1, y, z1).setColor(argb);
+                quads.addVertex(pose.last(), x1, y, z0).setColor(argb);
+            }
+        } finally {
+            buffers.endBatch(renderType);
+        }
+    }
+
+    static int worldColor(WorldLayer layer, int value) {
+        return switch (layer) {
+            case HOSTILE_SPAWN -> switch (value) {
+                case 1 -> 0x79869A;
+                case 2 -> 0x63D2EC;
+                case 3 -> 0xF76C63;
+                case 4 -> 0xBB97FC;
+                default -> UNKNOWN_WORLD;
+            };
+            case BLOCK_LIGHT -> value < 0 || value > 15 ? 0xB9C2CF
+                    : FastColor.ARGB32.lerp(value / 15F, BLOCK_LIGHT_DARK, BLOCK_LIGHT_BRIGHT);
+            case CHUNKS -> switch (value) {
+                case 1 -> 0x67A2FA;
+                case 2 -> 0x5EDBE6;
+                case 3 -> 0x64DE8D;
+                default -> UNKNOWN_WORLD;
+            };
+            case NONE -> UNKNOWN_WORLD;
+        };
     }
 
     private static void drawCurtains(PoseStack pose, VertexConsumer lines, Vec3 camera,

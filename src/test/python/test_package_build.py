@@ -61,6 +61,15 @@ class PackageTest(unittest.TestCase):
             checksum, name = line.split("  ")
             self.assertEqual(checksum, package_build.digest(output / name))
 
+    def test_bundle_includes_complete_windows_updater(self):
+        output = self.root / "bundle"
+        package_build.package(self.fixture(), output)
+        with ZipFile(output / "Observatory-Updater.zip") as updater:
+            self.assertCountEqual(updater.namelist(), package_build.UPDATER_FILES)
+            command = updater.read("Update-Observatory.cmd")
+            self.assertIn(b"Update-Observatory-Profile.ps1", command)
+            self.assertIn(b"\r\n", command)
+
     def test_rejects_additional_runtime_mod(self):
         jar = self.fixture(toml=TOML + '''\n[[dependencies.observatory_debug]]
 modId="create"

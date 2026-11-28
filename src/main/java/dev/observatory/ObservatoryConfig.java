@@ -11,9 +11,9 @@ public final class ObservatoryConfig {
 
     static {
         var builder = new ModConfigSpec.Builder();
-        builder.comment("Read-only diagnostics; spectator mode alone does not grant server permission.")
+        builder.comment("Read-only diagnostics are available in every game mode with server permission.")
                 .push("inspection");
-        allowNonOperators = builder.comment("Allow all connected players to inspect loaded nearby mobs.")
+        allowNonOperators = builder.comment("Allow all connected players to inspect nearby loaded mobs and world data.")
                 .define("allowNonOperators", false);
         maxRadius = builder.defineInRange("maxRadius", 48, 8, 64);
         maxMobs = builder.comment("Maximum nearby mobs per snapshot. Retains the alpha.1 configuration key.")

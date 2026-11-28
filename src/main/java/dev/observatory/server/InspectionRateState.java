@@ -1,6 +1,7 @@
 package dev.observatory.server;
 
 import dev.observatory.model.InspectionData.ScanMode;
+import dev.observatory.model.InspectionData.WorldRequest;
 import java.util.UUID;
 
 /** Per-viewer cooldowns outlive a paused subscription; intents do not. */
@@ -10,8 +11,12 @@ final class InspectionRateState {
     private long touched;
 
     void offer(long tick, int radius, UUID selected, ScanMode scan) {
+        offer(tick, radius, selected, scan, null);
+    }
+
+    void offer(long tick, int radius, UUID selected, ScanMode scan, WorldRequest world) {
         touched = tick;
-        requests.offer(radius, selected, scan);
+        requests.offer(radius, selected, scan, world);
     }
 
     void pause(long tick) {

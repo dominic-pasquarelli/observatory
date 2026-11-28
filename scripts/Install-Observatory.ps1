@@ -28,6 +28,10 @@ $destination = Join-Path $mods $bundle.Jar.Name
 if ((Test-Path -LiteralPath $destination) -and $destination -notin @($existing | ForEach-Object FullName)) {
     throw 'Destination filename belongs to an unrecognized JAR; refusing replacement'
 }
+if ($existing.Count -eq 1 -and (Get-FileHash -LiteralPath $existing[0].FullName -Algorithm SHA256).Hash -eq $bundle.Metadata.sha256) {
+    Write-Host "Observatory $($bundle.Metadata.modVersion) is already installed."
+    return
+}
 if (!$PSCmdlet.ShouldProcess($mods, "Install Observatory $($bundle.Metadata.modVersion); back up $($existing.Count) previous Observatory JAR(s)")) { return }
 
 $profile = (Get-Item -LiteralPath $ProfilePath).FullName
