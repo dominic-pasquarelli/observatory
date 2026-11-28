@@ -14,7 +14,9 @@ The Java 21 run of `./gradlew check build runGameTestServer` passed on Minecraft
 
 All 20 distribution tests passed with Python and PowerShell. The standalone JAR contains its access transformer declarations and excludes the development fixture classes and bundled JARs. Local checks validated links and workflow syntax.
 
-The graphical smoke workflow is configured to launch a disposable integrated Survival world and exercise the panel and hostile-spawn heatmap under Xvfb. Hosted results require a workflow run. The separate dedicated-client connection, remaining in-game controls, actual Windows profile, CurseForge publishing and Create/Aeronautics pack still need their respective checks.
+For commit `79d4fb7`, the [hosted build](https://github.com/dominic-pasquarelli/observatory/actions/runs/46113615502) passed the Linux and Windows jobs. The [graphical smoke](https://github.com/dominic-pasquarelli/observatory/actions/runs/46113615434) launched a disposable Survival world under Xvfb, opened Observatory using its keybind, received live integrated-server data and finished a hostile-spawn scan. The captured screenshots show the World controls, sample counts and visible heatmap in the world.
+
+The separate dedicated-client connection, visual review of the trade and route controls, actual Windows profile, CurseForge publishing and Create/Aeronautics pack still need their respective checks.
 
 ## 2026-11-28 — Alpha.3 world overlays and distribution
 

@@ -15,7 +15,7 @@ Verify alpha.4 using Minecraft 1.21.1, NeoForge 21.1.265 and Java 21. It adds [m
 | Area | State |
 | --- | --- |
 | Alpha.4 local verification | 34 Java unit tests, 12 dedicated-server GameTests and 20 distribution tests passed. See the [audit log](audit-log.md). |
-| Alpha.4 hosted verification | Check [build and client smoke runs](https://github.com/dominic-pasquarelli/observatory/actions). |
+| Alpha.4 hosted verification | Linux target build, server GameTests, packaging and Windows installer passed. The integrated Survival client rendered the panel and a completed hostile-spawn heatmap. [Build](https://github.com/dominic-pasquarelli/observatory/actions/runs/46113615502) · [Client smoke and screenshots](https://github.com/dominic-pasquarelli/observatory/actions/runs/46113615434) |
 | Alpha.3 baseline | Linux exact-target build, nine Minecraft server GameTests, packaging and Windows installer tests passed. [Build run](https://github.com/dominic-pasquarelli/observatory/actions/runs/46111331322) |
 | Connection to a dedicated server | Awaiting an in-game session |
 | CurseForge and full Create/Aeronautics pack | Awaiting the cloned-profile playtest |
