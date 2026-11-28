@@ -108,6 +108,7 @@ public final class ObservatoryScreen extends Screen {
     private boolean displayedRouteFresh;
     private EnclosureList enclosureList;
     private Button enclosureScanButton, enclosureClearButton, highlightPairButton, enclosureInspectButton;
+    private IconButton enclosureLocateButton;
     private final List<Button> pairingGoalButtons = new ArrayList<>();
     private HorsePairing.Goal pairingGoal = HorsePairing.Goal.BALANCED;
     private HorsePairing.Pair recommendedPair;
@@ -375,13 +376,18 @@ public final class ObservatoryScreen extends Screen {
 
         int listTop = contentTop + 64;
         enclosureList = addRenderableWidget(new EnclosureList(listTop, footer - listTop - 4));
+        int actionWidth = (innerWidth() - 72 - 4 * GAP) / 4;
+        int actionStep = actionWidth + GAP;
         enclosureScanButton = addRenderableWidget(new IconButton("Pick fence", Items.OAK_FENCE,
-                innerLeft(), footer, 91, this::scanEnclosure, false));
-        enclosureClearButton = addRenderableWidget(button("Clear", innerLeft() + 91 + GAP,
-                footer, 51, ClientState::clearEnclosure));
-        enclosureClearButton.setTooltip(Tooltip.create(Component.literal("Hide the enclosure and highlighted horses")));
-        enclosureInspectButton = addRenderableWidget(button("Inspect", innerRight() - 72 - GAP - 59,
-                footer, 59, this::inspectEnclosureAnimal));
+                innerLeft(), footer, actionWidth, this::scanEnclosure, false));
+        enclosureClearButton = addRenderableWidget(button("Clear", innerLeft() + actionStep,
+                footer, actionWidth, ClientState::clearEnclosure));
+        enclosureClearButton.setTooltip(Tooltip.create(Component.literal("Hide the enclosure and its markers")));
+        enclosureLocateButton = addRenderableWidget(new IconButton("Locate", Items.SPYGLASS,
+                innerLeft() + 2 * actionStep, footer, actionWidth, this::toggleEnclosureLocation, false));
+        enclosureLocateButton.setTooltip(Tooltip.create(Component.literal("Show or hide the selected animal's marker")));
+        enclosureInspectButton = addRenderableWidget(button("Inspect", innerLeft() + 3 * actionStep,
+                footer, actionWidth, this::inspectEnclosureAnimal));
         enclosureInspectButton.setTooltip(Tooltip.create(Component.literal("Inspect the selected animal")));
     }
 
@@ -420,6 +426,19 @@ public final class ObservatoryScreen extends Screen {
         openTab(Tab.INSPECTOR);
     }
 
+    private void toggleEnclosureLocation() {
+        EnclosureRow selected = enclosureList.getSelected();
+        if (selected == null) return;
+        UUID id = selected.animal.id();
+        if (id.equals(ClientState.locatedEnclosureAnimal())) {
+            ClientState.clearLocatedEnclosureAnimal();
+            updateEnclosureActions();
+        } else if (ClientState.locateEnclosureAnimal(id)) {
+            ClientState.setInspect(false);
+            closePanel();
+        }
+    }
+
     private void updateEnclosure() {
         EnclosureView enclosure = ClientState.snapshot().enclosure();
         boolean pending = ClientState.enclosurePending();
@@ -456,6 +475,13 @@ public final class ObservatoryScreen extends Screen {
                 : ClientState.hasEnclosureAnchor() ? "Scan this enclosure again" : "Return to the world to click a fence")));
         enclosureClearButton.active = ClientState.hasEnclosureAnchor();
         enclosureInspectButton.active = closed && fresh && enclosureList.getSelected() != null;
+        enclosureLocateButton.active = available && enclosureInspectButton.active;
+        EnclosureRow selected = enclosureList.getSelected();
+        boolean located = selected != null && selected.animal.id().equals(ClientState.locatedEnclosureAnimal());
+        String markerLabel = font.width("Hide marker") + IconButton.LABEL_PADDING <= enclosureLocateButton.getWidth()
+                ? "Hide marker" : "Hide";
+        enclosureLocateButton.setMessage(Component.literal(located ? markerLabel : "Locate"));
+        enclosureLocateButton.marked = located;
     }
 
     private void initRoutes() {
@@ -1653,6 +1679,7 @@ public final class ObservatoryScreen extends Screen {
             Map<UUID, EnclosureRow> previous = new HashMap<>();
             for (EnclosureRow row : children()) previous.put(row.animal.id(), row);
             EnclosureRow previousSelection = getSelected();
+            UUID selectedId = previousSelection == null ? ClientState.locatedEnclosureAnimal() : previousSelection.animal.id();
             List<EnclosureRow> next = new ArrayList<>(animals.size());
             for (EnclosureAnimal animal : animals) {
                 EnclosureRow row = previous.get(animal.id());
@@ -1662,7 +1689,7 @@ public final class ObservatoryScreen extends Screen {
             }
             if (getFocused() != null && !next.contains(getFocused())) setFocused(null);
             replaceEntries(next);
-            setSelected(next.contains(previousSelection) ? previousSelection : null);
+            setSelected(next.stream().filter(row -> row.animal.id().equals(selectedId)).findFirst().orElse(null));
             clampScrollAmount();
         }
 
@@ -1711,9 +1738,10 @@ public final class ObservatoryScreen extends Screen {
                 int mouseX, int mouseY, boolean hovered, float partialTick) {
             if (hovered && enclosureList.getSelected() != this) graphics.fill(x, y, x + width - 3, y + height, 0x32FFFFFF);
             graphics.renderItem(icon, x + 1, y + 3);
-            boolean highlighted = ClientState.isPairHighlighted(animal.id());
-            int color = highlighted ? OverlayRenderer.PAIR_HIGHLIGHT_COLOR : WHITE;
-            String label = animal.name() + (highlighted ? " · Highlighted" : "");
+            boolean pair = ClientState.isPairHighlighted(animal.id());
+            boolean located = animal.id().equals(ClientState.locatedEnclosureAnimal());
+            int color = located ? OverlayRenderer.ENCLOSURE_LOCATE_COLOR : pair ? OverlayRenderer.PAIR_HIGHLIGHT_COLOR : WHITE;
+            String label = animal.name() + (pair ? " · Pair" : "") + (located ? " · Located" : "");
             graphics.drawString(font, fit(label, width - 24), x + 22, y + 2, color);
             String state = typeName(animal.type());
             HorseView horse = animal.horse();

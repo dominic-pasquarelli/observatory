@@ -1,4 +1,4 @@
-name: Submit CurseForge file for review
+name: Preview or submit a CurseForge file
 
 on:
   workflow_dispatch:
@@ -11,6 +11,10 @@ on:
         description: Exact mod version from the selected build
         required: true
         type: string
+      submit_for_review:
+        description: Submit to CurseForge for moderation and manual release
+        type: boolean
+        default: false
       release_type:
         description: CurseForge file channel
         type: choice
@@ -49,7 +53,15 @@ jobs:
           commit=$(python3 scripts/curseforge_upload.py verify-run "$RUNNER_TEMP/observatory-run.json" "$GH_REPO" "$BUILD_RUN_ID")
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
           gh run download "$BUILD_RUN_ID" --name observatory-neoforge-1.21.1 --dir "$RUNNER_TEMP/observatory-bundle"
+      - name: Preview verified CurseForge file
+        env:
+          BUILD_COMMIT: ${{ steps.build.outputs.commit }}
+          MOD_VERSION: ${{ inputs.version }}
+          RELEASE_TYPE: ${{ inputs.release_type }}
+          CURSEFORGE_CHANGELOG: ${{ inputs.changelog }}
+        run: python3 scripts/curseforge_upload.py preview "$RUNNER_TEMP/observatory-bundle" "$BUILD_COMMIT" "$MOD_VERSION" "$RELEASE_TYPE"
       - name: Submit verified JAR for review and manual release
+        if: inputs.submit_for_review
         env:
           BUILD_COMMIT: ${{ steps.build.outputs.commit }}
           MOD_VERSION: ${{ inputs.version }}

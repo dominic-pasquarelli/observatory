@@ -8,12 +8,13 @@ updated: 2026-11-28
 
 ## Active focus
 
-Verify alpha.7 using Minecraft 1.21.1, NeoForge 21.1.265 and Java 21. Check the icon tabs, direct World layer picker, [click-to-inspect enclosure](MOB_TERRAIN.md#inspect-a-pen), horse pair highlights, and [Client view fallback](COMPATIBILITY.md#session-capabilities). Install matching alpha.7 versions on the inspecting client and server for protocol 7.
+Install alpha.8 in a cloned CurseForge profile using the [offline Windows bundle](TESTING_AND_UPDATES.md#install-from-a-downloaded-bundle). Keep Minecraft 1.21.1 and NeoForge 21.1.265. In a copied world, [click a fence, locate an animal, and highlight a horse pair](MOB_TERRAIN.md#inspect-a-pen). Install the same build on the inspecting client and server when testing full server diagnostics.
 
 ## Current evidence
 
 | Area | State |
 | --- | --- |
+| Alpha.8 local verification | 48 Java unit tests, 25 dedicated-server GameTests and 23 distribution tests passed. |
 | Alpha.7 local verification | 48 Java unit tests, 25 dedicated-server GameTests and 20 distribution tests passed. See the [audit log](audit-log.md). |
 | Alpha.7 hosted verification | Linux build, server GameTests, Windows installer and integrated Survival graphical checks passed. The client inspected a pen with a fence click, highlighted a horse pair and exercised Client view with the companion channel disabled for the test. [Build](https://github.com/dominic-pasquarelli/observatory/actions/runs/46117603663) · [Client smoke and screenshots](https://github.com/dominic-pasquarelli/observatory/actions/runs/46117603634) |
 | Alpha.6 local verification | 42 Java unit tests, 22 dedicated-server GameTests and 20 distribution tests passed. See the [audit log](audit-log.md). |
@@ -23,7 +24,7 @@ Verify alpha.7 using Minecraft 1.21.1, NeoForge 21.1.265 and Java 21. Check the 
 | Alpha.4 local verification | 34 Java unit tests, 12 dedicated-server GameTests and 20 distribution tests passed. See the [audit log](audit-log.md). |
 | Alpha.4 hosted verification | Linux target build, server GameTests, packaging and Windows installer passed. The integrated Survival client rendered the panel and a completed hostile-spawn heatmap. [Build](https://github.com/dominic-pasquarelli/observatory/actions/runs/46113615502) · [Client smoke and screenshots](https://github.com/dominic-pasquarelli/observatory/actions/runs/46113615434) |
 | Alpha.3 baseline | Linux exact-target build, nine Minecraft server GameTests, packaging and Windows installer tests passed. [Build run](https://github.com/dominic-pasquarelli/observatory/actions/runs/46111331322) |
-| Connection to a dedicated server | Awaiting an in-game session |
+| Connection to a dedicated server | The [multiplayer smoke](../.github/workflows/multiplayer-smoke.yml) exercises permission denial, authorized World scans and fallback on a separate vanilla server. Check the [audit log](audit-log.md) for observed results. |
 | CurseForge and full Create/Aeronautics pack | Awaiting the cloned-profile playtest |
 | Native CurseForge automatic updates | Awaiting an author project with an approved Release file. The [Windows updater](TESTING_AND_UPDATES.md#update-a-test-profile-on-windows) delivers verified GitHub builds to a selected profile. |
 | Moving structures, other loaders and future Minecraft versions | Outside this alpha's validation scope |
@@ -31,7 +32,7 @@ Verify alpha.7 using Minecraft 1.21.1, NeoForge 21.1.265 and Java 21. Check the 
 ## Resume in order
 
 1. Read the latest [audit entry](audit-log.md) and inspect the current source before changing anything.
-2. Run the [visual and connected-server checks](TESTING_AND_UPDATES.md#validation-gates). Include a closed pen with two eligible horses, an open gate followed by a rescan, and a client without an authorized Observatory channel.
+2. Review the [visual and connected-server checks](TESTING_AND_UPDATES.md#validation-gates). Include a closed pen with two eligible horses, an open gate followed by a rescan, and a client without an authorized Observatory channel.
 3. Repeat in a cloned CurseForge profile with the current pack. Use the [enclosure playtest](MOB_TERRAIN.md) to check a gate and a trench on stationary terrain before investigating moving structures.
 
 Build and install commands are in [onboarding](ONBOARDING.md) and [testing and updates](TESTING_AND_UPDATES.md). The [audit log](audit-log.md) records which version and environment each check covered.

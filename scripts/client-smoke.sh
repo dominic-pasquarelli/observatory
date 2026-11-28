@@ -134,6 +134,18 @@ wait_for_marker ENCLOSURE_PAIR_HIGHLIGHTED 45
 xdotool key --clearmodifiers Escape
 wait_for_marker ENCLOSURE_OVERLAY_RENDERED 45
 import -window "$window" "$output/enclosure-highlight.png"
+xdotool key --clearmodifiers o
+wait_for_marker ENCLOSURE_LOCATE_ROW 45
+click_marker ENCLOSURE_LOCATE_ROW
+wait_for_marker ENCLOSURE_LOCATE_BUTTON 45
+click_marker ENCLOSURE_LOCATE_BUTTON
+wait_for_marker ENCLOSURE_LOCATE_RENDERED 45
+import -window "$window" "$output/enclosure-locate.png"
+xdotool key --clearmodifiers o
+wait_for_marker ENCLOSURE_HIDE_BUTTON 45
+click_marker ENCLOSURE_HIDE_BUTTON
+wait_for_marker ENCLOSURE_LOCATE_HIDDEN 45
+xdotool key --clearmodifiers Escape
 xdotool key --clearmodifiers F8
 wait_for_marker CLIENT_VIEW_READY 45
 xdotool key --clearmodifiers o
@@ -147,4 +159,4 @@ wait_for_marker CLIENT_VIEW_WORLD_TAB 45
 click_marker CLIENT_VIEW_WORLD_TAB
 wait_for_marker CLIENT_VIEW_WORLD_LOCKED 45
 import -window "$window" "$output/client-view-locked.png"
-echo "Survival overlays, fence click, horse pairing, and client-only fallback verified. Evidence: $output"
+echo "Survival overlays, fence click, horse pairing, locating livestock, and client-only fallback verified. Evidence: $output"

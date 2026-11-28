@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Submit an independently verified Observatory build to CurseForge for manual release."""
+"""Preview or submit a verified Observatory build to CurseForge for manual release."""
 from __future__ import annotations
 
 import argparse
@@ -71,11 +71,14 @@ def upload_metadata(game_versions, version: str, release_type: str, changelog: s
         if len(matches) != 1 or type(matches[0]) is not int or matches[0] <= 0:
             raise ValueError(f"CurseForge did not provide one game version ID for {name}")
         game_version_ids.append(matches[0])
+    return {**release_metadata(version, release_type, changelog, commit), "gameVersions": game_version_ids}
+
+
+def release_metadata(version: str, release_type: str, changelog: str, commit: str) -> dict:
     return {
         "displayName": f"Observatory {version} for NeoForge {MINECRAFT}",
         "changelog": changelog.strip() or f"Observatory {version}. Built from `{commit}`.",
         "changelogType": "markdown",
-        "gameVersions": game_version_ids,
         "releaseType": release_type,
         "isMarkedForManualRelease": True,
     }
@@ -122,23 +125,34 @@ def main() -> int:
     verify.add_argument("run_json", type=Path)
     verify.add_argument("repository")
     verify.add_argument("run_id", type=int)
-    upload = commands.add_parser("upload")
-    upload.add_argument("bundle", type=Path)
-    upload.add_argument("commit")
-    upload.add_argument("version")
-    upload.add_argument("release_type", choices=RELEASE_TYPES)
+    for name in ("preview", "upload"):
+        prepare = commands.add_parser(name)
+        prepare.add_argument("bundle", type=Path)
+        prepare.add_argument("commit")
+        prepare.add_argument("version")
+        prepare.add_argument("release_type", choices=RELEASE_TYPES)
     args = parser.parse_args()
     try:
         if args.command == "verify-run":
             print(verify_run(json.loads(args.run_json.read_text(encoding="utf-8")), args.repository, args.run_id))
         else:
             jar = verified_jar(args.bundle, args.commit, args.version)
+            changelog = os.environ.get("CURSEFORGE_CHANGELOG", "")
+            if args.command == "preview":
+                print(json.dumps({
+                    "jar": jar.name,
+                    "sha256": digest(jar),
+                    "commit": args.commit,
+                    "gameVersionNames": GAME_VERSION_NAMES,
+                    **release_metadata(args.version, args.release_type, changelog, args.commit),
+                }, indent=2))
+                return 0
             project_id = os.environ.get("CURSEFORGE_PROJECT_ID", "")
             token = os.environ.get("CURSEFORGE_UPLOAD_TOKEN", "").strip()
             if not re.fullmatch(r"[1-9][0-9]{0,9}", project_id) or not token:
                 raise ValueError("Set CURSEFORGE_PROJECT_ID and CURSEFORGE_UPLOAD_TOKEN in GitHub Actions")
             metadata = upload_metadata(request_json("/game/versions", token), args.version,
-                                       args.release_type, os.environ.get("CURSEFORGE_CHANGELOG", ""), args.commit)
+                                       args.release_type, changelog, args.commit)
             file_id = submit(jar, project_id, token, metadata)
             print(f"CurseForge file {file_id} submitted to project {project_id} for review and manual release.")
         return 0

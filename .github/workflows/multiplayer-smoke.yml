@@ -1,0 +1,52 @@
+name: Multiplayer client smoke
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'gradle/**'
+      - 'gradlew'
+      - '*.gradle'
+      - 'gradle.properties'
+      - 'scripts/multiplayer-smoke.sh'
+      - '.github/workflows/multiplayer-smoke.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: observatory-multiplayer-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dedicated-and-vanilla:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 24
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - name: Install virtual display and software OpenGL
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth xdotool libgl1-mesa-dri libglx-mesa0 imagemagick
+      - name: Join a dedicated Observatory server and a vanilla server
+        run: xvfb-run -a -s '-screen 0 1280x960x24' bash scripts/multiplayer-smoke.sh
+      - name: Upload multiplayer smoke evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: observatory-multiplayer-smoke
+          path: |
+            build/multiplayer-smoke/session.*/*/*.log
+            build/multiplayer-smoke/session.*/*/*.png
+            build/multiplayer-smoke/session.*/*/*/crash-reports
+          if-no-files-found: ignore
+          retention-days: 14

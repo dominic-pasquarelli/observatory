@@ -6,16 +6,17 @@ updated: 2026-11-28
 
 # Mob inspection and enclosure playtest
 
-Use **Enclosure** for a pen roster and horse pairing. Use an individual animal's **Inspector** for what that animal is trying to do and where it could walk if the gates opened. See [NEXT](NEXT.md) for the latest validation and [onboarding](ONBOARDING.md) for installation.
+Use **Enclosure** to find animals in a pen and compare horse pairs. Use an individual animal's **Inspector** for what that animal is trying to do and where it could walk if the gates opened. See [NEXT](NEXT.md) for the latest validation and [onboarding](ONBOARDING.md) for installation.
 
 ## Inspect a pen
 
 1. Press **I** and left-click a fence, wall, or closed fence gate. You can also open **Enclosure** and use **Pick fence**. Either side works when the boundary adjoins one closed pen.
 2. Check the outlined enclosure and its animal roster. For a shared fence between two closed pens, click the face adjoining the intended pen. Click an edge from inside that pen if both sides are possible and the top face is ambiguous.
-3. Double-click an animal or select it and press **Inspect**. With eligible horses in the pen, choose **Balanced**, **Health**, **Speed**, or **Jump**, then use **Highlight pair** to outline the suggested horses. The recommendation shows whether to feed one or both horses. Use **Hide pair** to remove the marks.
-4. Use **Rescan** after changing a gate, moving animals, or feeding horses. **Clear** hides the enclosure and pair marks.
+3. Select an animal and press **Locate** to return to the world with a gold marker that follows the animal while it is visible to the client. Reopen **Enclosure** and press **Hide marker** to remove it. Double-click a roster row or use **Inspect** to see that animal's details.
+4. With eligible horses in the pen, choose **Balanced**, **Health**, **Speed**, or **Jump**, then use **Highlight pair** to outline the suggested horses in pink. The recommendation shows whether to feed one or both horses. **Hide pair** removes the pink markers and leaves the individually located animal marked.
+5. Use **Rescan** after changing a gate, moving animals, or feeding horses. **Clear** hides the enclosure and all its markers.
 
-**Enclosure** puts the pen and pair in view. Reopen **World** to see the previous world layer while its sample is still current.
+**Enclosure** puts the pen and its markers in view. Reopen **World** to see the previous world layer while its sample is still current.
 
 **Enclosure** reads a bounded horizontal sample in loaded terrain. It recognizes fences, walls, closed gates and full collision blocks as barriers. Open gates are passable. It lists animals standing on the sampled level when the scan finishes. The roster holds up to 96 animals. A scan can report an open boundary, unavailable terrain, or multiple enclosed sides. Large pens, multiple floors, and gaps outside the inspection range can limit what the scan establishes.
 

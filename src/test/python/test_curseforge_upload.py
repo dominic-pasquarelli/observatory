@@ -1,7 +1,12 @@
 """Validate author submission inputs and request shape without a CurseForge account."""
 import importlib.util
+import io
+import json
+import os
+import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 from zipfile import ZipFile
@@ -59,6 +64,21 @@ class CurseForgeUploadTest(unittest.TestCase):
         self.jar.write_bytes(self.jar.read_bytes() + b"x")
         with self.assertRaisesRegex(ValueError, "checksum"):
             curseforge.verified_jar(self.bundle, COMMIT, VERSION)
+
+    def test_preview_verifies_bundle_without_credentials_or_network(self):
+        command = ["curseforge_upload.py", "preview", str(self.bundle), COMMIT, VERSION, "alpha"]
+        output = io.StringIO()
+        with (patch.object(sys, "argv", command), patch.dict(os.environ, {}, clear=True),
+              patch.object(curseforge, "request_json") as request, redirect_stdout(output)):
+            self.assertEqual(curseforge.main(), 0)
+        request.assert_not_called()
+        preview = json.loads(output.getvalue())
+        self.assertEqual(preview["jar"], self.jar.name)
+        self.assertEqual(preview["sha256"], package_build.digest(self.jar))
+        self.assertEqual(preview["commit"], COMMIT)
+        self.assertEqual(preview["gameVersionNames"], ["1.21.1", "NeoForge", "Client", "Server"])
+        self.assertEqual(preview["releaseType"], "alpha")
+        self.assertIs(preview["isMarkedForManualRelease"], True)
 
     def test_marks_all_channels_for_manual_release_and_sends_mod_jar_only(self):
         game_versions = [{"name": name, "id": index} for index, name in

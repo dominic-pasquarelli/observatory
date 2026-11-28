@@ -21,14 +21,14 @@ Use a 64-bit JDK 21 and the project's included Gradle wrapper. Get the source fr
 
 On Windows, use `.\gradlew.bat` instead. These are the configured development tasks; [NEXT](NEXT.md) records which have actually passed. `runServer` requires accepting Minecraft's EULA in its generated run directory before startup. Never turn a normal internet-facing server into an offline-mode test server to work around development authentication; use an isolated development instance.
 
-Find the current `observatory-1.21.1-neoforge-*.jar` under `build/libs`. Install matching alpha.7 builds on the inspecting client and server for protocol 7. [Bundle packaging and installation](TESTING_AND_UPDATES.md#builds-and-installable-bundles)
+Find the current `observatory-1.21.1-neoforge-*.jar` under `build/libs`. Install the same alpha.8 build on the inspecting client and server. This build uses protocol 7. [Bundle packaging and installation](TESTING_AND_UPDATES.md#builds-and-installable-bundles)
 
 ## Playthrough testing
 
 1. Clone the CurseForge profile, retaining its game and loader versions.
 2. Back up the world independently and use a copied world in the testing instance.
 3. Record the actual pack manifest, manually installed mods and configuration overrides.
-4. Install only Observatory's matching artifact, with Minecraft closed.
+4. Close Minecraft. Extract the Windows install bundle, run **Install-Observatory.cmd**, and confirm the cloned profile path. [Install from a downloaded bundle](TESTING_AND_UPDATES.md#install-from-a-downloaded-bundle)
 5. Run the short integrated and dedicated-server checks before attempting the full pack pass.
 
 The [update workflow](TESTING_AND_UPDATES.md) owns installation details and rollback requirements. The entire pack need not become public, and users should not need a Java development environment merely to install a compiled build.

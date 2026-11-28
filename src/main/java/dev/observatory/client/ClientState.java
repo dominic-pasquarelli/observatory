@@ -60,6 +60,7 @@ public final class ClientState {
     private static long enclosureRequestedNanos;
     private static boolean enclosureFocus;
     private static Set<UUID> highlightedPair = Set.of();
+    private static UUID locatedEnclosureAnimal;
     private static String scanMode = "current";
     private static String dimension = "";
 
@@ -81,6 +82,18 @@ public final class ClientState {
     public static void setEnclosureFocus(boolean enabled) { enclosureFocus = enabled; }
     public static boolean enclosurePending() {
         return enclosureRequestedNanos != 0 && System.nanoTime() - enclosureRequestedNanos < STALE_AFTER_NANOS;
+    }
+    public static UUID locatedEnclosureAnimal() { return locatedEnclosureAnimal; }
+    public static boolean locateEnclosureAnimal(UUID id) {
+        if (!isFresh() || enclosurePending() || !hasEnclosureAnimal(id)) return false;
+        locatedEnclosureAnimal = id;
+        return true;
+    }
+    public static void clearLocatedEnclosureAnimal() { locatedEnclosureAnimal = null; }
+    private static boolean hasEnclosureAnimal(UUID id) {
+        var view = snapshot.enclosure();
+        return id != null && view != null && view.status() == EnclosureStatus.CLOSED
+                && view.animals().stream().anyMatch(animal -> id.equals(animal.id()));
     }
     public static boolean isPairHighlighted(UUID id) { return highlightedPair.contains(id); }
     public static boolean pairHighlighted(UUID first, UUID second) {
@@ -156,12 +169,14 @@ public final class ClientState {
         }
         if (enclosure != null && enclosure.status() != EnclosureStatus.SCANNING) {
             enclosureRequestedNanos = 0;
+            if (!hasEnclosureAnimal(locatedEnclosureAnimal)) clearLocatedEnclosureAnimal();
             if (highlightedPair.size() == 2) {
                 var ids = highlightedPair.iterator();
                 if (!hasPairMembers(ids.next(), ids.next())) highlightedPair = Set.of();
             }
         } else if (enclosure == null && !enclosurePending()) {
             highlightedPair = Set.of();
+            clearLocatedEnclosureAnimal();
         }
         receivedNanos = System.nanoTime();
     }
@@ -243,7 +258,10 @@ public final class ClientState {
             game.player.displayClientMessage(Component.literal("Enclosures need Observatory server data."), true);
             return;
         }
-        if (!anchor.equals(enclosureAnchor)) highlightedPair = Set.of();
+        if (!anchor.equals(enclosureAnchor) || face != enclosureFace) {
+            highlightedPair = Set.of();
+            clearLocatedEnclosureAnimal();
+        }
         enclosureAnchor = anchor.immutable();
         enclosureFace = face;
         setEnclosureFocus(true);
@@ -277,6 +295,7 @@ public final class ClientState {
         enclosureRequestedNanos = 0;
         setEnclosureFocus(false);
         highlightedPair = Set.of();
+        clearLocatedEnclosureAnimal();
         snapshot = snapshot.withEnclosure(null);
     }
     private static void flushQuery() {

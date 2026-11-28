@@ -70,6 +70,20 @@ class PackageTest(unittest.TestCase):
             self.assertIn(b"Update-Observatory-Profile.ps1", command)
             self.assertIn(b"\r\n", command)
 
+    def test_windows_install_includes_verified_jar_and_local_launcher(self):
+        jar = self.fixture()
+        output = self.root / "bundle"
+        package_build.package(jar, output)
+        with ZipFile(output / package_build.INSTALLER_ZIP) as installer:
+            self.assertCountEqual(installer.namelist(),
+                                  (*package_build.INSTALLER_FILES, jar.name, "build-metadata.json", "SHA256SUMS"))
+            self.assertEqual(installer.read(jar.name), jar.read_bytes())
+            self.assertEqual(installer.read("build-metadata.json"), (output / "build-metadata.json").read_bytes())
+            for line in installer.read("SHA256SUMS").decode("ascii").splitlines():
+                checksum, name = line.split("  ")
+                self.assertEqual(checksum, package_build.digest(output / name))
+            self.assertIn(b'Install-Observatory-Bundle.ps1" -Confirm\r\n', installer.read("Install-Observatory.cmd"))
+
     def test_rejects_additional_runtime_mod(self):
         jar = self.fixture(toml=TOML + '''\n[[dependencies.observatory_debug]]
 modId="create"

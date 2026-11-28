@@ -10,14 +10,15 @@ param(
     [Parameter(Mandatory)][string]$JarPath,
     [Parameter(Mandatory)][string]$ProfilePath,
     [string]$MetadataPath,
-    [string]$ChecksumPath
+    [string]$ChecksumPath,
+    [switch]$RequireCurseForge
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'ObservatoryDistribution.psm1') -Force
 
 $bundle = Test-ObservatoryBundle -JarPath $JarPath -MetadataPath $MetadataPath -ChecksumPath $ChecksumPath
-$mods = Get-ObservatoryModsDirectory -ProfilePath $ProfilePath
+$mods = Get-ObservatoryModsDirectory -ProfilePath $ProfilePath -RequireCurseForge:$RequireCurseForge
 Assert-MinecraftStopped
 $existing = @()
 foreach ($file in (Get-ChildItem -LiteralPath $mods -File -Filter '*.jar')) {

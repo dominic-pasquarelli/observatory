@@ -10,7 +10,7 @@ import shutil
 import sys
 import tomllib
 from pathlib import Path
-from zipfile import BadZipFile, ZipFile
+from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
 
 MOD_ID = "observatory_debug"
 MINECRAFT = "1.21.1"
@@ -19,6 +19,11 @@ UPDATER_FILES = (
     "Install-Observatory.ps1", "ObservatoryDistribution.psm1", "Update-Observatory.ps1",
     "Update-Observatory-Profile.ps1", "Update-Observatory.cmd", "Updater-README.txt",
 )
+INSTALLER_FILES = (
+    "Install-Observatory.ps1", "ObservatoryDistribution.psm1", "Install-Observatory-Bundle.ps1",
+    "Install-Observatory.cmd", "Install-README.txt",
+)
+INSTALLER_ZIP = "Observatory-Windows-Install.zip"
 
 
 def digest(path: Path) -> str:
@@ -85,6 +90,15 @@ def verify_jar(jar: Path) -> dict[str, str]:
             "loader": "neoforge", "neoForgeVersion": NEOFORGE}
 
 
+def write_windows_scripts(archive: ZipFile, names: tuple[str, ...]) -> None:
+    for name in names:
+        source = Path(__file__).with_name(name)
+        if name.endswith(".cmd"):
+            archive.writestr(name, source.read_text(encoding="ascii").replace("\n", "\r\n"))
+        else:
+            archive.write(source, name)
+
+
 def package(jar: Path, output: Path, commit: str | None = None) -> dict:
     details = verify_jar(jar)
     if commit is not None and not re.fullmatch(r"[0-9a-fA-F]{40}", commit):
@@ -99,16 +113,19 @@ def package(jar: Path, output: Path, commit: str | None = None) -> dict:
                 "sha256": digest(target), "commit": commit.lower() if commit else None}
     metadata_file = output / "build-metadata.json"
     metadata_file.write_text(json.dumps(metadata, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    bundle_hashes = f"{metadata['sha256']}  {target.name}\n{digest(metadata_file)}  {metadata_file.name}\n"
+
     updater = output / "Observatory-Updater.zip"
-    with ZipFile(updater, "w") as archive:
-        for name in UPDATER_FILES:
-            if name.endswith(".cmd"):
-                source = Path(__file__).with_name(name).read_text(encoding="ascii")
-                archive.writestr(name, source.replace("\n", "\r\n"))
-            else:
-                archive.write(Path(__file__).with_name(name), name)
+    with ZipFile(updater, "w", compression=ZIP_DEFLATED) as archive:
+        write_windows_scripts(archive, UPDATER_FILES)
+    installer = output / INSTALLER_ZIP
+    with ZipFile(installer, "w", compression=ZIP_DEFLATED) as archive:
+        write_windows_scripts(archive, INSTALLER_FILES)
+        archive.write(target, target.name)
+        archive.write(metadata_file, metadata_file.name)
+        archive.writestr("SHA256SUMS", bundle_hashes)
     (output / "SHA256SUMS").write_text(
-        "".join(f"{digest(path)}  {path.name}\n" for path in (target, metadata_file, updater)), encoding="ascii")
+        bundle_hashes + "".join(f"{digest(path)}  {path.name}\n" for path in (updater, installer)), encoding="ascii")
     return metadata
 
 

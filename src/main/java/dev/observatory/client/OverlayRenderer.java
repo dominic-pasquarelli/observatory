@@ -49,6 +49,7 @@ public final class OverlayRenderer {
     static final int SPAWNER_ACTIVATION_COLOR = 0xCEA4F3;
     static final int ENCLOSURE_BORDER_COLOR = 0x85F3C8;
     static final int PAIR_HIGHLIGHT_COLOR = 0xFFB6F2;
+    static final int ENCLOSURE_LOCATE_COLOR = 0xFFE178;
     private static final float[] RECORDED_COLOR = {0.95F, 0.96F, 1.0F};
     private static final float[] GOLEM_BOUNDS_EDGE = rgb(GOLEM_BOUNDS_COLOR);
     private static final float[] STRUCTURE_EDGE = rgb(STRUCTURE_COLOR);
@@ -58,6 +59,7 @@ public final class OverlayRenderer {
     private static final float[] SPAWNER_ACTIVATION_EDGE = rgb(SPAWNER_ACTIVATION_COLOR);
     private static final float[] ENCLOSURE_BORDER = rgb(ENCLOSURE_BORDER_COLOR);
     private static final float[] PAIR_HIGHLIGHT = rgb(PAIR_HIGHLIGHT_COLOR);
+    private static final float[] ENCLOSURE_LOCATE = rgb(ENCLOSURE_LOCATE_COLOR);
     private static final float[] BELL_EDGE = rgb(0xDB97FB);
     private static final double ROUTE_HEIGHT = 0.24;
     private static final float[] SELECTED_COLOR = {1F, 0.85F, 0.25F};
@@ -125,7 +127,7 @@ public final class OverlayRenderer {
             EnclosureView enclosure = snapshot.enclosure();
             if (enclosure != null && enclosure.status() == EnclosureStatus.CLOSED && !ClientState.enclosurePending()) {
                 if (enclosureFocused) drawEnclosureBorder(pose, lines, camera, enclosure.cells(), alpha);
-                drawPairHighlights(pose, lines, camera, minecraft.level, enclosure,
+                drawEnclosureHighlights(pose, lines, camera, minecraft.level, enclosure,
                         event.getPartialTick().getGameTimeDeltaPartialTick(false), alpha);
             }
             for (MobView mob : snapshot.mobs()) {
@@ -239,30 +241,44 @@ public final class OverlayRenderer {
         return List.copyOf(edges);
     }
 
-    private static void drawPairHighlights(PoseStack pose, VertexConsumer lines, Vec3 camera, ClientLevel level,
+    private static void drawEnclosureHighlights(PoseStack pose, VertexConsumer lines, Vec3 camera, ClientLevel level,
             EnclosureView enclosure, float partialTick, float alpha) {
+        UUID locatedAnimal = ClientState.locatedEnclosureAnimal();
         for (var animal : enclosure.animals()) {
-            if (!ClientState.isPairHighlighted(animal.id())) continue;
+            boolean pair = ClientState.isPairHighlighted(animal.id());
+            boolean located = animal.id().equals(locatedAnimal);
+            if (!pair && !located) continue;
             Entity entity = level.getEntity(animal.entityId());
             if (entity == null || !entity.isAlive() || !entity.getUUID().equals(animal.id())) continue;
             var bounds = entity.getBoundingBox().move(entity.getPosition(partialTick).subtract(entity.position()));
-            box(pose, lines, camera, bounds.inflate(0.10), PAIR_HIGHLIGHT, alpha);
+            box(pose, lines, camera, bounds.inflate(0.10), located ? ENCLOSURE_LOCATE : PAIR_HIGHLIGHT, alpha);
 
-            // A camera-facing diamond distinguishes the chosen pair from ordinary selection boxes.
+            // Camera-facing diamonds mark a pair. A downward triangle points out one located animal.
             Vec3 center = bounds.getCenter();
             double dx = camera.x - center.x, dz = camera.z - center.z;
             double distance = Math.hypot(dx, dz);
             double wingX = distance < 0.001 ? 0.24 : 0.24 * dz / distance;
             double wingZ = distance < 0.001 ? 0 : -0.24 * dx / distance;
             double y = bounds.maxY + 0.40;
-            Point top = new Point(center.x, y + 0.24, center.z);
-            Point right = new Point(center.x + wingX, y, center.z + wingZ);
-            Point bottom = new Point(center.x, y - 0.24, center.z);
-            Point left = new Point(center.x - wingX, y, center.z - wingZ);
-            line(pose, lines, camera, top, right, PAIR_HIGHLIGHT, alpha);
-            line(pose, lines, camera, right, bottom, PAIR_HIGHLIGHT, alpha);
-            line(pose, lines, camera, bottom, left, PAIR_HIGHLIGHT, alpha);
-            line(pose, lines, camera, left, top, PAIR_HIGHLIGHT, alpha);
+            if (pair) {
+                Point top = new Point(center.x, y + 0.24, center.z);
+                Point right = new Point(center.x + wingX, y, center.z + wingZ);
+                Point bottom = new Point(center.x, y - 0.24, center.z);
+                Point left = new Point(center.x - wingX, y, center.z - wingZ);
+                line(pose, lines, camera, top, right, PAIR_HIGHLIGHT, alpha);
+                line(pose, lines, camera, right, bottom, PAIR_HIGHLIGHT, alpha);
+                line(pose, lines, camera, bottom, left, PAIR_HIGHLIGHT, alpha);
+                line(pose, lines, camera, left, top, PAIR_HIGHLIGHT, alpha);
+                y += 0.48;
+            }
+            if (located) {
+                Point left = new Point(center.x - wingX, y + 0.15, center.z - wingZ);
+                Point right = new Point(center.x + wingX, y + 0.15, center.z + wingZ);
+                Point bottom = new Point(center.x, y - 0.15, center.z);
+                line(pose, lines, camera, left, right, ENCLOSURE_LOCATE, alpha);
+                line(pose, lines, camera, right, bottom, ENCLOSURE_LOCATE, alpha);
+                line(pose, lines, camera, bottom, left, ENCLOSURE_LOCATE, alpha);
+            }
         }
     }
 

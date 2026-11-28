@@ -65,7 +65,7 @@ From the repository root, with Java 21:
 python3 scripts/package_build.py --output-dir build/distribution
 ```
 
-On Windows use `.\gradlew.bat` and `python` instead. Packaging needs Python 3.11 or later; installing a previously compiled bundle does not need Python or a JDK. The default bundle contains the distributable JAR, `build-metadata.json`, `SHA256SUMS` and the Windows updater ZIP. Keep those files together. See [NEXT](NEXT.md) for verified build and runtime results.
+On Windows use `.\gradlew.bat` and `python` instead. Packaging needs Python 3.11 or later. The distribution contains the JAR, `build-metadata.json`, `SHA256SUMS`, the Windows install ZIP and the separate GitHub updater ZIP. See [NEXT](NEXT.md) for verified build and runtime results.
 
 ## Update a test profile on Windows
 
@@ -79,11 +79,19 @@ The launcher saves one profile path per extracted folder in `observatory-profile
 
 ## Install from a downloaded bundle
 
-Keep `Install-Observatory.ps1` and `ObservatoryDistribution.psm1` together in the repository's `scripts` folder. In Windows PowerShell 5.1 or later, from the repository root:
+Use `Observatory-Windows-Install.zip` from the [build artifact](https://github.com/dominic-pasquarelli/observatory/actions/workflows/build.yml) or the versioned Windows installer provided with the build. Install from the downloaded JAR without installing GitHub CLI, a JDK or Python.
+
+1. Extract the whole ZIP outside the Minecraft instance.
+2. In CurseForge, choose **Open Folder** from the cloned test profile's menu and copy the folder path. Close Minecraft.
+3. Double-click **Install-Observatory.cmd**, paste the full profile path, and confirm the version and destination shown.
+
+To preview a bundle in PowerShell without installing, run `.\Install-Observatory-Bundle.ps1 -WhatIf` and enter the same path. A profile missing CurseForge metadata or using a different game or loader version is rejected.
+
+To use the raw JAR and its metadata instead, keep `Install-Observatory.ps1` and `ObservatoryDistribution.psm1` together in the repository's `scripts` folder. In Windows PowerShell 5.1 or later, from the repository root:
 
 ```powershell
 .\scripts\Install-Observatory.ps1 `
-  -JarPath 'C:\Downloads\observatory-bundle\observatory-1.21.1-neoforge-0.1.0-alpha.7.jar' `
+  -JarPath 'C:\Downloads\observatory-bundle\observatory-1.21.1-neoforge-0.1.0-alpha.8.jar' `
   -ProfilePath 'C:\Games\CurseForge\minecraft\Instances\Observatory Test' `
   -WhatIf
 ```
@@ -108,18 +116,30 @@ Remove `-WhatIf` to download and install. Optionally add `-RunId 123456789` to s
 
 The [build workflow](../.github/workflows/build.yml) is configured for `main` pushes, pull requests and manual dispatch, including a real headless GameTest run and a Windows installer-test job. Installable artifacts are retained for 30 days. Downloading Actions artifacts requires GitHub sign-in even though the source repository is public; the updater uses local `gh` authentication. The [release workflow](../.github/workflows/release-draft.yml) is manual: an existing matching version tag is required, and the workflow creates an **unpublished prerelease draft**. It does not publish a release automatically. Workflow files existing is not evidence of a successful hosted run.
 
-The [graphical smoke workflow](../.github/workflows/client-smoke.yml) is configured to launch a disposable integrated Survival world under a virtual display, press **O**, and collect render evidence. See [NEXT](NEXT.md) for run results and remaining playtests.
+The [graphical smoke workflow](../.github/workflows/client-smoke.yml) opens Observatory in a disposable integrated Survival world and saves screenshots. The [multiplayer smoke](../.github/workflows/multiplayer-smoke.yml) uses real loopback TCP connections to separate NeoForge and vanilla servers. It checks denied and authorized inspector access and a connection without an Observatory channel. See [NEXT](NEXT.md) for run results and remaining playtests.
 
 ## CurseForge app-managed updates
 
-The app can manage updates when Observatory has an approved CurseForge project and at least one published **Release** file. Beta and Alpha files require the corresponding update channel where supported. Observatory's GitHub source and a profile's visibility are independent of its CurseForge mod listing. See [CurseForge project submission](https://support.curseforge.com/support/solutions/articles/9000197241-creating-and-submitting-a-project).
+The app's default channel picks up approved, published **Release** files. CurseForge also documents opt-in Beta and Alpha channels. For a new project, plan for a published Release for default discovery. A published Beta may appear to users who opt in, and an Alpha-only listing can't bootstrap app discovery. Check the chosen channel in the app after approval. Observatory is the listing to publish. Your All of Create profile and world can stay private. See [CurseForge file channels](https://support.curseforge.com/support/solutions/articles/9000197242) and [project submission](https://support.curseforge.com/support/solutions/articles/9000197241-creating-and-submitting-a-project).
+
+### Preview a file now
+
+In GitHub Actions, run **Preview or submit a CurseForge file** on `main`. Enter the successful `main` push build as `run_id`, its exact mod `version`, and the intended `release_type`. Keep **Submit to CurseForge for moderation and manual release** off. The [workflow](../.github/workflows/curseforge-draft.yml) downloads and verifies the bundle and shows the JAR, commit, SHA-256, game and loader tags, and release channel in its log. It works before a CurseForge project or author token exists.
+
+The same preview works on a locally downloaded, extracted bundle with Python 3.11 or later. Replace `<commit>` with the `commit` from `build-metadata.json`, and use the bundle's `modVersion` as the next argument.
+
+```sh
+python3 scripts/curseforge_upload.py preview /path/to/bundle '<commit>' 0.1.0-alpha.8 alpha
+```
+
+### Enable publishing after the playtest
 
 The one-time author setup is to create a **Minecraft Mods** project. The plain `observatory` slug is already used by another mod. A title such as **Observatory: Debug Tools** keeps the listing distinguishable if available. The in-game title is **Observatory**.
 
 1. From the CurseForge author dashboard, get the project's numeric ID and generate an upload token. Save the ID in the GitHub repository's Actions variable `CURSEFORGE_PROJECT_ID` and the token in the Actions secret `CURSEFORGE_UPLOAD_TOKEN`. See [CurseForge Upload API](https://support.curseforge.com/support/solutions/articles/9000197321).
-2. In GitHub Actions, run **Submit CurseForge file for review** on `main`. Enter the successful `main` push build as `run_id`, the mod version as `version`, and choose a `release_type`. Add a `changelog` if desired. The [workflow](../.github/workflows/curseforge-draft.yml) validates the artifact and submits the matching JAR with manual release enabled.
-3. Review the file in CurseForge after moderation and publish it from the author dashboard. Once the mod syncs to the app, add it to the chosen profile through CurseForge.
-4. In the app, check **Settings → Addons → Updates** and Minecraft's **Auto Install Updates** option. See [CurseForge automatic updates](https://support.curseforge.com/support/solutions/articles/9000193488#set-up-automatic-mod-updates).
+2. Run the same workflow with **Submit to CurseForge for moderation and manual release** on. Set the tested version and choose the desired CurseForge channel. The workflow submits the verified JAR with manual release enabled.
+3. Review the file after moderation and publish it from the author dashboard. Once the listing syncs, install it through CurseForge into the chosen profile. If the profile already has a test copy, close Minecraft and remove the old Observatory JAR before adding the app-managed copy.
+4. In the app, set the update check frequency under **Settings → Addons → Updates** and switch on **Auto Install Updates** under CurseForge's Minecraft settings. For a dedicated server, coordinate the Observatory update with the server operator so inspecting clients keep the same protocol version. See [CurseForge automatic updates](https://support.curseforge.com/support/solutions/articles/9000193488#set-up-automatic-mod-updates).
 
 ### Author listing draft
 

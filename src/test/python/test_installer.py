@@ -130,6 +130,41 @@ class InstallerTest(unittest.TestCase):
         self.assertEqual(applied.returncode, 0, applied.stderr)
         self.assertEqual((self.mods / self.jar.name).read_bytes(), self.jar.read_bytes())
 
+    def test_offline_bundle_prompts_and_installs_only_in_matching_curseforge_profile(self):
+        installer = self.root / "extracted installer"
+        with ZipFile(self.bundle / fixture.package_build.INSTALLER_ZIP) as archive:
+            archive.extractall(installer)
+        launcher = installer / "Install-Observatory-Bundle.ps1"
+        instance_path = self.profile / "minecraftinstance.json"
+        code = f"""$ErrorActionPreference = 'Stop'
+            function global:Get-CimInstance {{ param($ClassName, $Filter) @() }}
+            function global:gh {{ throw 'The local bundle must not need GitHub' }}
+            function global:Read-Host {{ return {ps_literal('"' + str(self.profile.resolve()) + '"')} }}
+            & {ps_literal(launcher)}
+        """
+
+        def run(options=""):
+            return subprocess.run([PWSH, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+                                   code.rstrip() + " " + options], capture_output=True, text=True, timeout=30)
+
+        rejected = run()
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertIn("CurseForge profile folder with instance metadata", rejected.stderr)
+        self.assertFalse((self.mods / self.jar.name).exists())
+
+        instance_path.write_text(json.dumps({"minecraftVersion": "1.21.1",
+                                            "baseModLoader": {"name": "neoforge-21.1.265"}}))
+        before = self.snapshot()
+        preview = run("-WhatIf")
+        self.assertEqual(preview.returncode, 0, preview.stderr)
+        self.assertIn("What if:", preview.stdout)
+        self.assertEqual(self.snapshot(), before)
+
+        installed = run()
+        self.assertEqual(installed.returncode, 0, installed.stderr)
+        self.assertEqual((self.mods / self.jar.name).read_bytes(), self.jar.read_bytes())
+        self.assertEqual(self.foreign.read_bytes(), before["mods/other-mod.jar"])
+
     def test_bad_checksum_fails_before_mod_changes(self):
         before = self.snapshot()
         self.install_jar.write_bytes(self.install_jar.read_bytes() + b"modified")

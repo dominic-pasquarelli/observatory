@@ -1,0 +1,80 @@
+package dev.observatory.client;
+
+import dev.observatory.model.InspectionData.WorldLayer;
+import dev.observatory.network.ObservatoryNetwork;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.DisconnectedScreen;
+import net.minecraft.world.level.GameType;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.ScreenEvent;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/** Checks the real network transport, permission replies, and panel state on a remote connection. */
+@EventBusSubscriber(modid = "observatory_debug", value = Dist.CLIENT)
+public final class MultiplayerSmoke {
+    private static final String SESSION = System.getProperty("observatory.multiplayerSmoke", "");
+    private static final String HORSE = "NetworkStable";
+    private static final Logger LOGGER = LoggerFactory.getLogger(MultiplayerSmoke.class);
+    private static Stage stage = Stage.CONNECTING;
+
+    private MultiplayerSmoke() {}
+
+    @SubscribeEvent
+    public static void tick(ClientTickEvent.Post event) {
+        if (SESSION.isEmpty() || stage != Stage.CONNECTING) return;
+        Minecraft game = Minecraft.getInstance();
+        if (game.screen instanceof DisconnectedScreen) {
+            throw new AssertionError("The Observatory smoke client was disconnected during login");
+        }
+        if (game.screen != null || game.player == null || game.gameMode == null || game.getConnection() == null) return;
+        if (game.getSingleplayerServer() != null || game.getConnection().getConnection().isMemoryConnection()
+                || game.gameMode.getPlayerMode() != GameType.SURVIVAL) {
+            throw new AssertionError("Expected a remote TCP connection in Survival");
+        }
+        if (ObservatoryNetwork.canQuery() != SESSION.equals("companion")) {
+            throw new AssertionError("Unexpected Observatory channel on the " + SESSION + " connection");
+        }
+        stage = Stage.LOCAL_ROSTER;
+        LOGGER.info("Observatory smoke REMOTE_CONNECTED");
+    }
+
+    @SubscribeEvent
+    public static void render(ScreenEvent.Render.Post event) {
+        if (SESSION.isEmpty() || !(event.getScreen() instanceof ObservatoryScreen screen) || !ClientState.isFresh()) return;
+        var snapshot = ClientState.snapshot();
+        boolean clientRoster = ClientState.clientOnly() && "Client view".equals(ClientState.sessionLabel())
+                && snapshot.world() == null && snapshot.enclosure() == null
+                && snapshot.mobs().stream().anyMatch(mob -> mob.name().equals(HORSE) && mob.horse() == null);
+        switch (stage) {
+            case LOCAL_ROSTER -> {
+                if (clientRoster && ClientSmoke.locate(screen, "World", "REMOTE_WORLD_TAB")) stage = Stage.LOCAL_WORLD;
+            }
+            case LOCAL_WORLD -> {
+                if (clientRoster && ClientSmoke.hasInactiveWidget(screen, "Scan area")) {
+                    stage = SESSION.equals("companion") ? Stage.AUTHORIZED : Stage.COMPLETE;
+                    LOGGER.info("Observatory smoke REMOTE_WORLD_LOCKED");
+                }
+            }
+            case AUTHORIZED -> {
+                boolean serverRoster = ClientState.serverToolsAvailable() && "Server data".equals(ClientState.sessionLabel())
+                        && snapshot.mobs().stream().anyMatch(mob -> mob.name().equals(HORSE) && mob.horse() != null);
+                if (serverRoster && ClientSmoke.locate(screen, "Scan area", "REMOTE_SCAN_BUTTON")) stage = Stage.SCAN;
+            }
+            case SCAN -> {
+                var overlay = snapshot.world();
+                if (overlay != null && overlay.layer() == WorldLayer.HOSTILE_SPAWN
+                        && overlay.complete() && !overlay.tiles().isEmpty()) {
+                    stage = Stage.COMPLETE;
+                    LOGGER.info("Observatory smoke REMOTE_SCAN_RENDERED");
+                }
+            }
+            default -> { }
+        }
+    }
+
+    private enum Stage { CONNECTING, LOCAL_ROSTER, LOCAL_WORLD, AUTHORIZED, SCAN, COMPLETE }
+}

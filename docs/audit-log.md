@@ -8,6 +8,12 @@ updated: 2026-11-28
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
 
+## 2026-11-28 — Alpha.8 livestock markers and installation
+
+The Java 21 run of `./gradlew check build runGameTestServer` passed for Minecraft 1.21.1 and NeoForge 21.1.265. All 48 Java unit tests and 25 required server GameTests passed.
+
+All 23 Python and PowerShell distribution tests passed. The offline install tests exercised a pasted profile path, rejection of a profile without CurseForge metadata, read-only preview, and installation preserving the other mod JAR. The uploader preview verified the JAR without credentials or a network call. The Linux host used PowerShell with mocked Windows process discovery.
+
 ## 2026-11-28 — Alpha.7 enclosure inspection and session-aware navigation
 
 The Java 21 run of `./gradlew check build runGameTestServer` passed for Minecraft 1.21.1 and NeoForge 21.1.265. All 48 JUnit tests and 25 required server GameTests passed. Added coverage for enclosure intent across keepalives and scan cooldown, payload bounds, closed and open pens, shared fences, unloaded terrain, and goal-based horse ranking.

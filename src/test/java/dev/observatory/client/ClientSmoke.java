@@ -5,6 +5,7 @@ import dev.observatory.model.InspectionData.WorldLayer;
 import dev.observatory.network.ObservatoryNetwork;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.AbstractWidget;
+import net.minecraft.client.gui.components.ObjectSelectionList;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.core.BlockPos;
@@ -52,6 +53,7 @@ public final class ClientSmoke {
     private static final boolean ENABLED = Boolean.getBoolean("observatory.clientSmoke");
     private static final String FIRST_HORSE = "Juniper";
     private static final String SECOND_HORSE = "Bramble";
+    private static final String PEN_COW = "Clover";
     private static final Logger LOGGER = LoggerFactory.getLogger(ClientSmoke.class);
     private static Stage stage = Stage.TITLE;
     private static CompletableFuture<Boolean> worldFixture;
@@ -185,6 +187,21 @@ public final class ClientSmoke {
                     LOGGER.info("Observatory smoke ENCLOSURE_PAIR_HIGHLIGHTED");
                 }
             }
+            case ENCLOSURE_LOCATE_ROW -> {
+                if (locateCowRow(event.getScreen())) stage = Stage.ENCLOSURE_LOCATE_BUTTON;
+            }
+            case ENCLOSURE_LOCATE_BUTTON -> {
+                if (locate(event.getScreen(), "Locate", "ENCLOSURE_LOCATE_BUTTON")) stage = Stage.ENCLOSURE_LOCATE_OVERLAY;
+            }
+            case ENCLOSURE_HIDE_BUTTON -> {
+                if (locate(event.getScreen(), "Hide marker", "ENCLOSURE_HIDE_BUTTON")) stage = Stage.ENCLOSURE_HIDE_COMPLETE;
+            }
+            case ENCLOSURE_HIDE_COMPLETE -> {
+                if (ClientState.locatedEnclosureAnimal() == null && pairHighlighted()) {
+                    stage = Stage.CLIENT_VIEW_ENABLE;
+                    LOGGER.info("Observatory smoke ENCLOSURE_LOCATE_HIDDEN");
+                }
+            }
             case CLIENT_VIEW_PANEL -> {
                 if (clientViewReady() && hasInactiveWidget(event.getScreen(), "Nearby")) {
                     stage = Stage.CLIENT_VIEW_WORLD_OPEN;
@@ -219,8 +236,11 @@ public final class ClientSmoke {
             stage = Stage.ENCLOSURE_OPEN;
             LOGGER.info("Observatory smoke SPAWNER_OVERLAY_RENDERED");
         } else if (stage == Stage.ENCLOSURE_OVERLAY && ClientState.enclosureFocused() && pairHighlighted()) {
-            stage = Stage.CLIENT_VIEW_ENABLE;
+            stage = Stage.ENCLOSURE_LOCATE_ROW;
             LOGGER.info("Observatory smoke ENCLOSURE_OVERLAY_RENDERED");
+        } else if (stage == Stage.ENCLOSURE_LOCATE_OVERLAY && !ClientState.inspect && pairHighlighted() && locatedCow()) {
+            stage = Stage.ENCLOSURE_HIDE_BUTTON;
+            LOGGER.info("Observatory smoke ENCLOSURE_LOCATE_RENDERED");
         }
     }
 
@@ -247,14 +267,20 @@ public final class ClientSmoke {
     private static boolean enclosureReady() {
         var enclosure = ClientState.snapshot().enclosure();
         return ClientState.isFresh() && enclosure != null && enclosure.status() == EnclosureStatus.CLOSED
-                && !enclosure.cells().isEmpty() && enclosure.totalAnimals() == 2
+                && !enclosure.cells().isEmpty() && enclosure.totalAnimals() == 3
+                && enclosure.animals().stream().anyMatch(member -> PEN_COW.equals(member.name()) && member.horse() == null)
                 && enclosure.animals().stream().anyMatch(member -> FIRST_HORSE.equals(member.name()) && member.horse() != null)
                 && enclosure.animals().stream().anyMatch(member -> SECOND_HORSE.equals(member.name()) && member.horse() != null);
     }
 
     private static boolean pairHighlighted() {
         return enclosureReady() && ClientState.snapshot().enclosure().animals().stream()
-                .allMatch(member -> ClientState.isPairHighlighted(member.id()));
+                .allMatch(member -> ClientState.isPairHighlighted(member.id()) == (member.horse() != null));
+    }
+
+    private static boolean locatedCow() {
+        return ClientState.snapshot().enclosure().animals().stream().anyMatch(member ->
+                PEN_COW.equals(member.name()) && member.id().equals(ClientState.locatedEnclosureAnimal()));
     }
 
     private static boolean clientViewReady() {
@@ -328,6 +354,12 @@ public final class ClientSmoke {
             horse.moveTo(origin.getX() + (i == 0 ? -1.0 : 2.0), origin.getY(), origin.getZ() + 7.0, 180F, 0F);
             if (!level.addFreshEntity(horse)) throw new IllegalStateException("Could not add Observatory smoke horse");
         }
+        var cow = EntityType.COW.create(level);
+        if (cow == null) throw new IllegalStateException("Could not create Observatory smoke cow");
+        cow.setNoAi(true);
+        cow.setCustomName(Component.literal(PEN_COW));
+        cow.moveTo(origin.getX() + 0.5, origin.getY(), origin.getZ() + 5.4, 180F, 0F);
+        if (!level.addFreshEntity(cow)) throw new IllegalStateException("Could not add Observatory smoke cow");
         player.connection.teleport(origin.getX() + 0.5, origin.getY(), origin.getZ() + 0.5, 0F, 14F);
         return origin.south(3);
     }
@@ -336,7 +368,7 @@ public final class ClientSmoke {
         return screen.children().stream().anyMatch(child -> child instanceof AbstractWidget widget && matches(widget, label));
     }
 
-    private static boolean hasInactiveWidget(Screen screen, String label) {
+    static boolean hasInactiveWidget(Screen screen, String label) {
         return screen.children().stream().anyMatch(child -> child instanceof AbstractWidget widget && !widget.active
                 && widget.visible && widget.getMessage().getString().equals(label));
     }
@@ -345,17 +377,32 @@ public final class ClientSmoke {
         return widget.active && widget.visible && widget.getMessage().getString().equals(label);
     }
 
-    private static boolean locate(Screen screen, String label, String marker) {
-        var window = Minecraft.getInstance().getWindow();
+    static boolean locate(Screen screen, String label, String marker) {
         for (var child : screen.children()) {
             if (child instanceof AbstractWidget widget && matches(widget, label)) {
-                int x = (int) ((widget.getX() + widget.getWidth() / 2.0) * window.getScreenWidth() / window.getGuiScaledWidth());
-                int y = (int) ((widget.getY() + widget.getHeight() / 2.0) * window.getScreenHeight() / window.getGuiScaledHeight());
-                LOGGER.info("Observatory smoke {} {} {}", marker, x, y);
+                markScreenPoint(marker, widget.getX() + widget.getWidth() / 2.0, widget.getY() + widget.getHeight() / 2.0);
                 return true;
             }
         }
         return false;
+    }
+
+    private static boolean locateCowRow(Screen screen) {
+        for (var child : screen.children()) {
+            if (child instanceof ObjectSelectionList<?> list && !list.children().isEmpty()
+                    && list.children().getFirst().getNarration().getString().startsWith(PEN_COW + ", ")) {
+                markScreenPoint("ENCLOSURE_LOCATE_ROW", list.getX() + list.getWidth() / 2.0, list.getY() + 12);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void markScreenPoint(String marker, double x, double y) {
+        var window = Minecraft.getInstance().getWindow();
+        int screenX = (int) (x * window.getScreenWidth() / window.getGuiScaledWidth());
+        int screenY = (int) (y * window.getScreenHeight() / window.getGuiScaledHeight());
+        LOGGER.info("Observatory smoke {} {} {}", marker, screenX, screenY);
     }
 
     private enum Stage {
@@ -363,6 +410,8 @@ public final class ClientSmoke {
         STRUCTURE_OPEN, STRUCTURE_LAYER, STRUCTURE_CHOICE, STRUCTURE_TAB, STRUCTURE_SCAN, STRUCTURE_OVERLAY,
         SPAWNER_OPEN, SPAWNER_LAYER, SPAWNER_CHOICE, SPAWNER_TAB, SPAWNER_SCAN, SPAWNER_OVERLAY,
         ENCLOSURE_OPEN, ENCLOSURE_FIXTURE, ENCLOSURE_PAIR, ENCLOSURE_HIGHLIGHT, ENCLOSURE_OVERLAY,
+        ENCLOSURE_LOCATE_ROW, ENCLOSURE_LOCATE_BUTTON, ENCLOSURE_LOCATE_OVERLAY, ENCLOSURE_HIDE_BUTTON,
+        ENCLOSURE_HIDE_COMPLETE,
         CLIENT_VIEW_ENABLE, CLIENT_VIEW_READY, CLIENT_VIEW_PANEL, CLIENT_VIEW_WORLD_OPEN, CLIENT_VIEW_WORLD, COMPLETE
     }
 }

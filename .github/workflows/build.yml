@@ -41,6 +41,12 @@ jobs:
         env:
           BUILD_COMMIT: ${{ github.sha }}
         run: python3 scripts/package_build.py --output-dir build/distribution --commit "$BUILD_COMMIT"
+      - name: Verify CurseForge preview against the packaged JAR
+        env:
+          BUILD_COMMIT: ${{ github.sha }}
+        run: |
+          version="$(python3 -c 'import json; print(json.load(open("build/distribution/build-metadata.json"))["modVersion"])')"
+          python3 scripts/curseforge_upload.py preview build/distribution "$BUILD_COMMIT" "$version" alpha
       - name: Upload installable bundle
         uses: actions/upload-artifact@v4
         with:
