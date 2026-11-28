@@ -1,15 +1,20 @@
 package dev.observatory.server;
 
 import com.mojang.authlib.GameProfile;
+import dev.observatory.model.InspectionData.BlockPoint;
 import dev.observatory.model.InspectionData.MobView;
 import dev.observatory.model.InspectionData.Point;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.ai.goal.RandomStrollGoal;
+import net.minecraft.world.entity.ai.memory.MemoryModuleType;
+import net.minecraft.world.entity.ai.memory.WalkTarget;
+import net.minecraft.world.entity.monster.warden.AngerLevel;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.pathfinder.Node;
 import net.minecraft.world.level.pathfinder.Path;
@@ -84,11 +89,93 @@ public final class MobInspectorGameTests {
                 "Inspector should identify the running wander goal and the incomplete route");
         helper.assertTrue(new Point(requested.getX() + 0.5, requested.getY(), requested.getZ() + 0.5).equals(view.target()),
                 "Requested destination should remain separate from the route endpoint");
+        helper.assertTrue(new BlockPoint(requested.getX(), requested.getY(), requested.getZ()).equals(view.targetBlock()),
+                "Requested block should still be visible when the active path stops short");
         helper.assertTrue(view.path().size() == 2 && view.pathIndex() == 1 && view.canBreed(),
                 "Observation should include active path progress and livestock love mode");
         helper.assertTrue(eligibilityChecks.get() == 0 && running.isRunning()
                 && cow.getNavigation().getPath() == partial && partial.getNextNodeIndex() == 1
                 && cow.getInLoveTime() == 80, "Inspection must leave goal, path and love state unchanged");
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty")
+    public static void exposesAnOrdinaryMobConfrontationWithoutInventingAWalkBlock(GameTestHelper helper) {
+        var zombie = helper.spawn(EntityType.ZOMBIE, new BlockPos(4, 1, 4));
+        var cow = helper.spawn(EntityType.COW, new BlockPos(7, 1, 4));
+        cow.setCustomName(Component.literal("Clover"));
+        zombie.setTarget(cow);
+        ServerPlayer viewer = viewer(helper, new BlockPos(4, 1, 3));
+
+        MobView observed = get(MobInspector.snapshot(viewer, 10, 8, null, null).mobs(), zombie.getUUID());
+        var attack = observed.attackTarget();
+        helper.assertTrue(attack != null && attack.name().equals("Clover") && attack.type().equals("minecraft:cow")
+                        && attack.position().equals(new Point(cow.getX(), cow.getY(), cow.getZ())),
+                "An unselected nearby hostile should report the entity it currently targets");
+        helper.assertTrue(observed.target() == null && observed.targetBlock() == null,
+                "An attack entity must not be mistaken for a requested navigation block");
+
+        zombie.setNoAi(true);
+        MobView disabled = get(MobInspector.snapshot(viewer, 10, 8, null, null).mobs(), zombie.getUUID());
+        helper.assertTrue(disabled.attackTarget() == null && disabled.intent().equals("AI disabled"),
+                "A frozen AI target must not be displayed as an active confrontation");
+        zombie.setNoAi(false);
+
+        cow.discard();
+        MobView removed = get(MobInspector.snapshot(viewer, 10, 8, null, null).mobs(), zombie.getUUID());
+        helper.assertTrue(removed.attackTarget() == null,
+                "A removed entity must not be displayed as an active combat target");
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty")
+    public static void separatesWardenAngerSuspectAttackAndWalkMemories(GameTestHelper helper) {
+        var warden = helper.spawn(EntityType.WARDEN, new BlockPos(4, 1, 4));
+        var suspect = helper.spawn(EntityType.COW, new BlockPos(6, 1, 4));
+        var victim = helper.spawn(EntityType.PIG, new BlockPos(7, 1, 4));
+        suspect.setCustomName(Component.literal("Noise source"));
+        victim.setCustomName(Component.literal("Combat target"));
+        var brain = warden.getBrain();
+        var manager = warden.getAngerManagement();
+        int threshold = AngerLevel.ANGRY.getMinimumAnger();
+        int agitated = threshold - 1;
+        manager.increaseAnger(suspect, agitated);
+        BlockPos disturbance = helper.absolutePos(new BlockPos(8, 1, 6));
+        brain.setMemory(MemoryModuleType.DISTURBANCE_LOCATION, disturbance);
+        ServerPlayer viewer = viewer(helper, new BlockPos(4, 1, 3));
+
+        MobView before = get(MobInspector.snapshot(viewer, 10, 8, null, null).mobs(), warden.getUUID());
+        var listening = before.warden();
+        helper.assertTrue(listening != null && listening.anger() == agitated && listening.angryThreshold() == threshold
+                        && listening.state().equals("agitated") && listening.suspect() != null
+                        && listening.suspect().name().equals("Noise source") && before.attackTarget() == null,
+                "An agitated Warden should reveal its suspect before it commits to an attack");
+        helper.assertTrue(new BlockPoint(disturbance.getX(), disturbance.getY(), disturbance.getZ())
+                        .equals(listening.disturbance()),
+                "The disturbance should be captured as its own remembered block");
+
+        int attackAnger = threshold + 6;
+        manager.increaseAnger(victim, attackAnger);
+        manager.increaseAnger(suspect, 18);
+        brain.setMemory(MemoryModuleType.ATTACK_TARGET, victim);
+        BlockPos walkBlock = helper.absolutePos(new BlockPos(5, 1, 6));
+        var walk = new WalkTarget(walkBlock, 1.0F, 0);
+        brain.setMemory(MemoryModuleType.WALK_TARGET, walk);
+
+        MobView after = get(MobInspector.snapshot(viewer, 10, 8, null, null).mobs(), warden.getUUID());
+        var engaged = after.warden();
+        helper.assertTrue(engaged.anger() == attackAnger && engaged.state().equals("angry")
+                        && engaged.suspect().name().equals("Noise source")
+                        && after.attackTarget() != null && after.attackTarget().name().equals("Combat target"),
+                "Warden's active anger and combat target can differ from its leading suspect");
+        helper.assertTrue(new BlockPoint(walkBlock.getX(), walkBlock.getY(), walkBlock.getZ()).equals(after.targetBlock())
+                        && after.intent().equals("Remembered walk target"),
+                "The same snapshot should retain the Warden's separate movement intent");
+        helper.assertTrue(warden.getTarget() == victim && manager.getActiveAnger(victim) == attackAnger
+                        && manager.getActiveEntity().orElseThrow() == suspect
+                        && brain.getMemory(MemoryModuleType.WALK_TARGET).orElseThrow() == walk
+                        && brain.getMemory(MemoryModuleType.DISTURBANCE_LOCATION).orElseThrow().equals(disturbance),
+                "Inspection must leave combat memory, anger, movement memory and disturbance untouched");
         helper.succeed();
     }
 

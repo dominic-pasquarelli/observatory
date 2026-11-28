@@ -21,7 +21,7 @@ Use a 64-bit JDK 21 and the project's included Gradle wrapper. Get the source fr
 
 On Windows, use `.\gradlew.bat` instead. These are the configured development tasks; [NEXT](NEXT.md) records which have actually passed. `runServer` requires accepting Minecraft's EULA in its generated run directory before startup. Never turn a normal internet-facing server into an offline-mode test server to work around development authentication; use an isolated development instance.
 
-Find the current `observatory-1.21.1-neoforge-*.jar` under `build/libs`. Install the same alpha.8 build on the inspecting client and server. This build uses protocol 7. [Bundle packaging and installation](TESTING_AND_UPDATES.md#builds-and-installable-bundles)
+Find the current `observatory-1.21.1-neoforge-*.jar` under `build/libs`. Install the same alpha.9 build on the inspecting client and server. This build uses protocol 8. [Bundle packaging and installation](TESTING_AND_UPDATES.md#builds-and-installable-bundles)
 
 ## Playthrough testing
 
@@ -39,7 +39,7 @@ Press **O** or enter `/observatory` to open the inspector in any game mode. The 
 
 In the world, **I** toggles inspect mode. Left-click a mob to select it or a fence, wall, or closed gate to open **Enclosure**. Press **I** again to restore the usual left-click action. [Enclosure controls](MOB_TERRAIN.md#inspect-a-pen)
 
-See [Mob terrain and enclosures](MOB_TERRAIN.md) for scans and gate comparisons, [Villager tools](VILLAGER_TOOLS.md) for village behavior, and [Farm diagnostics](FARM_DIAGNOSTICS.md) for horse breeding and allay duplication.
+See [Mob terrain and enclosures](MOB_TERRAIN.md) for movement and attack targets, Warden anger, and gate comparisons. See [Villager tools](VILLAGER_TOOLS.md) for village behavior and [Farm diagnostics](FARM_DIAGNOSTICS.md) for horse breeding and allay duplication.
 
 The server's `[inspection]` configuration currently declares:
 

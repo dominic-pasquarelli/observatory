@@ -6,6 +6,7 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 import dev.observatory.model.InspectionData.AreaScan;
 import dev.observatory.model.InspectionData.BellView;
 import dev.observatory.model.InspectionData.BlockBounds;
+import dev.observatory.model.InspectionData.BlockPoint;
 import dev.observatory.model.InspectionData.Destination;
 import dev.observatory.model.InspectionData.EnclosureCell;
 import dev.observatory.model.InspectionData.EnclosureStatus;
@@ -50,6 +51,8 @@ public final class OverlayRenderer {
     static final int ENCLOSURE_BORDER_COLOR = 0x85F3C8;
     static final int PAIR_HIGHLIGHT_COLOR = 0xFFB6F2;
     static final int ENCLOSURE_LOCATE_COLOR = 0xFFE178;
+    static final int MOVE_TARGET_COLOR = 0xFF66D9;
+    static final int ATTACK_TARGET_COLOR = 0xFF7554;
     private static final float[] RECORDED_COLOR = {0.95F, 0.96F, 1.0F};
     private static final float[] GOLEM_BOUNDS_EDGE = rgb(GOLEM_BOUNDS_COLOR);
     private static final float[] STRUCTURE_EDGE = rgb(STRUCTURE_COLOR);
@@ -65,7 +68,8 @@ public final class OverlayRenderer {
     private static final float[] SELECTED_COLOR = {1F, 0.85F, 0.25F};
     private static final float[] REACHABLE_COLOR = {0.15F, 0.95F, 0.6F};
     private static final float[] GATE_ACCESS_COLOR = {0.1F, 0.85F, 1F};
-    private static final float[] TARGET_COLOR = {1F, 0.4F, 0.85F};
+    private static final float[] MOVE_TARGET = rgb(MOVE_TARGET_COLOR);
+    private static final float[] ATTACK_TARGET = rgb(ATTACK_TARGET_COLOR);
     private static final float[] BLOCKED_COLOR = {1F, 0.3F, 0.25F};
     private static final float[] UNKNOWN_COLOR = {1F, 0.75F, 0.2F};
     private static final float[] HOME_COLOR = {0.3F, 0.6F, 1F};
@@ -130,13 +134,18 @@ public final class OverlayRenderer {
                 drawEnclosureHighlights(pose, lines, camera, minecraft.level, enclosure,
                         event.getPartialTick().getGameTimeDeltaPartialTick(false), alpha);
             }
+            boolean serverTools = ClientState.serverToolsAvailable();
             for (MobView mob : snapshot.mobs()) {
                 if (!ClientState.visible(mob.id())) continue;
                 boolean selected = mob.id().equals(ClientState.selected());
                 float[] color = selected ? SELECTED_COLOR : entityColor(mob.id());
                 if (ClientState.paths) drawPath(pose, lines, camera, mob, color, alpha);
-                if (selected && ClientState.intents && mob.target() != null) {
-                    drawTarget(pose, lines, camera, mob.position(), mob.target(), alpha);
+                float targetAlpha = selected ? alpha : alpha * 0.65F;
+                if (serverTools && ClientState.intents && mob.target() != null) {
+                    drawMoveTarget(pose, lines, camera, mob.position(), mob.target(), mob.targetBlock(), targetAlpha);
+                }
+                if (serverTools && ClientState.attackTargets && mob.attackTarget() != null) {
+                    drawAttackTarget(pose, lines, camera, mob.position(), mob.attackTarget().position(), targetAlpha);
                 }
                 if (ClientState.destinations) {
                     for (Destination destination : mob.destinations()) {
@@ -188,17 +197,28 @@ public final class OverlayRenderer {
         }
     }
 
-    private static void drawTarget(PoseStack pose, VertexConsumer lines, Vec3 camera,
-            Point position, Point target, float alpha) {
+    private static void drawMoveTarget(PoseStack pose, VertexConsumer lines, Vec3 camera,
+            Point position, Point target, BlockPoint block, float alpha) {
         Vec3 start = new Vec3(position.x(), position.y() + 0.45, position.z());
         Vec3 end = new Vec3(target.x(), target.y() + 0.35, target.z());
         int dashes = Math.clamp((int) Math.ceil(start.distanceTo(end)), 1, 48);
         for (int i = 0; i < dashes; i++) {
             Vec3 a = start.lerp(end, (double) i / dashes);
             Vec3 b = start.lerp(end, (i + 0.55) / dashes);
-            line(pose, lines, camera, a.x, a.y, a.z, b.x, b.y, b.z, TARGET_COLOR, alpha * 0.8F);
+            line(pose, lines, camera, a.x, a.y, a.z, b.x, b.y, b.z, MOVE_TARGET, alpha * 0.8F);
         }
-        box(pose, lines, camera, AABB.ofSize(end, 0.5, 0.5, 0.5), TARGET_COLOR, alpha);
+        AABB bounds = block == null ? AABB.ofSize(end, 0.5, 0.5, 0.5)
+                : new AABB(block.x() + 0.03, block.y() + 0.03, block.z() + 0.03,
+                        block.x() + 0.97, block.y() + 0.97, block.z() + 0.97);
+        box(pose, lines, camera, bounds, MOVE_TARGET, alpha);
+    }
+
+    private static void drawAttackTarget(PoseStack pose, VertexConsumer lines, Vec3 camera,
+            Point position, Point target, float alpha) {
+        Point end = above(target, 0.85);
+        line(pose, lines, camera, above(position, 0.85), end, ATTACK_TARGET, alpha);
+        box(pose, lines, camera, AABB.ofSize(new Vec3(end.x(), end.y(), end.z()), 0.70, 1.60, 0.70),
+                ATTACK_TARGET, alpha);
     }
 
     /** Release the native vertex allocation on client disconnect or shutdown. */

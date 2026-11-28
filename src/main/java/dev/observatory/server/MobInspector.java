@@ -2,7 +2,9 @@ package dev.observatory.server;
 
 import dev.observatory.model.InspectionData;
 import dev.observatory.model.InspectionData.BellView;
+import dev.observatory.model.InspectionData.BlockPoint;
 import dev.observatory.model.InspectionData.Destination;
+import dev.observatory.model.InspectionData.EntityTarget;
 import dev.observatory.model.InspectionData.MobView;
 import dev.observatory.model.InspectionData.Point;
 import dev.observatory.model.InspectionData.PoiView;
@@ -11,6 +13,7 @@ import dev.observatory.model.InspectionData.Snapshot;
 import dev.observatory.model.InspectionData.TradeItem;
 import dev.observatory.model.InspectionData.TradeListing;
 import dev.observatory.model.InspectionData.TradeOffer;
+import dev.observatory.model.InspectionData.WardenView;
 import dev.observatory.model.InspectionLimits;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.GlobalPos;
@@ -20,6 +23,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.AgeableMob;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.entity.PathfinderMob;
@@ -41,6 +45,8 @@ import net.minecraft.world.entity.ai.village.poi.PoiTypes;
 import net.minecraft.world.entity.animal.allay.Allay;
 import net.minecraft.world.entity.animal.Animal;
 import net.minecraft.world.entity.monster.Enemy;
+import net.minecraft.world.entity.monster.warden.AngerLevel;
+import net.minecraft.world.entity.monster.warden.Warden;
 import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.enchantment.Enchantment;
@@ -57,6 +63,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -156,7 +163,7 @@ public final class MobInspector {
         Brain<?> brain = mob.getBrain();
         var navigation = mob.getNavigation();
         Path path = navigation == null ? null : navigation.getPath();
-        Path activePath = path != null && !path.isDone() ? path : null;
+        Path activePath = !mob.isNoAi() && path != null && !path.isDone() ? path : null;
         List<Point> points = new ArrayList<>();
         int pathIndex = 0;
         List<String> notes = new ArrayList<>();
@@ -237,7 +244,8 @@ public final class MobInspector {
                 InspectionLimits.text(BuiltInRegistries.ENTITY_TYPE.getKey(mob.getType()).toString()),
                 category(mob, ground), ground ? "ground" : "other",
                 InspectionLimits.text(movement.label()), movement.target(), mob.getHealth(), mob.getMaxHealth(), trades, bell,
-                HorseInspector.sample(mob), detailed && mob instanceof Allay allay ? AllayInspector.inspect(allay) : null);
+                HorseInspector.sample(mob), detailed && mob instanceof Allay allay ? AllayInspector.inspect(allay) : null,
+                movement.block(), attackTarget(mob, brain), mob instanceof Warden warden ? wardenView(warden) : null);
     }
 
     private static TradeListing trades(Villager villager) {
@@ -447,29 +455,59 @@ public final class MobInspector {
     }
 
     private static Movement movement(Mob mob, Brain<?> brain, Path activePath, String goal) {
-        if (!mob.isNoAi() && brain.getMemories().containsKey(MemoryModuleType.WALK_TARGET)) {
-            var walk = brain.getMemory(MemoryModuleType.WALK_TARGET);
-            if (walk.isPresent()) {
-                var tracker = walk.get().getTarget();
-                if (!(tracker instanceof EntityTracker entity) || entity.getEntity().level() == mob.level()) {
-                    Vec3 target = tracker.currentPosition();
-                    if (Double.isFinite(target.x) && Double.isFinite(target.y) && Double.isFinite(target.z)) {
-                        return new Movement("Remembered walk target", point(target));
-                    }
+        if (mob.isNoAi()) return new Movement("AI disabled", null, null);
+        var walk = memory(brain, MemoryModuleType.WALK_TARGET);
+        if (walk.isPresent()) {
+            var tracker = walk.get().getTarget();
+            if (!(tracker instanceof EntityTracker entity) || validTarget(mob, entity.getEntity())) {
+                Vec3 target = tracker.currentPosition();
+                if (finite(target)) {
+                    return new Movement("Remembered walk target", point(target), blockPoint(tracker.currentBlockPosition()));
                 }
             }
         }
         if (activePath != null && activePath.getTarget() != null) {
             String label = activePath.canReach() ? "Path destination" : "Requested destination (partial path)";
             if (!goal.isEmpty()) label = goal + " · " + label;
-            return new Movement(label, point(Vec3.atBottomCenterOf(activePath.getTarget())));
+            BlockPos target = activePath.getTarget();
+            return new Movement(label, point(Vec3.atBottomCenterOf(target)), blockPoint(target));
         }
-        var target = mob.isNoAi() ? null : mob.getTarget();
-        if (target != null && target.isAlive() && target.level() == mob.level()) {
-            return new Movement("Attack target", point(target.position()));
-        }
-        if (mob.isNoAi()) return new Movement("AI disabled", null);
-        return new Movement(goal.isEmpty() ? "No observed movement target" : goal, null);
+        return new Movement(goal.isEmpty() ? "No observed movement target" : goal, null, null);
+    }
+
+    private static EntityTarget attackTarget(Mob mob, Brain<?> brain) {
+        if (mob.isNoAi()) return null;
+        var target = mob.getTarget();
+        if (!validTarget(mob, target)) target = memory(brain, MemoryModuleType.ATTACK_TARGET).orElse(null);
+        return describeTarget(mob, target);
+    }
+
+    private static WardenView wardenView(Warden warden) {
+        var anger = warden.getAngerManagement();
+        var suspect = anger.getActiveEntity().orElse(null);
+        return new WardenView(anger.getActiveAnger(warden.getTarget()), AngerLevel.ANGRY.getMinimumAnger(),
+                warden.getAngerLevel().name().toLowerCase(Locale.ROOT), describeTarget(warden, suspect),
+                memory(warden.getBrain(), MemoryModuleType.DISTURBANCE_LOCATION)
+                        .map(MobInspector::blockPoint).orElse(null));
+    }
+
+    private static EntityTarget describeTarget(Mob mob, Entity target) {
+        if (!validTarget(mob, target)) return null;
+        String type = BuiltInRegistries.ENTITY_TYPE.getKey(target.getType()).toString();
+        return new EntityTarget(InspectionLimits.text(target.getName().getString()), InspectionLimits.text(type),
+                point(target.position()));
+    }
+
+    private static boolean validTarget(Mob mob, Entity target) {
+        return target != null && target.isAlive() && target.level() == mob.level() && finite(target.position());
+    }
+
+    private static boolean finite(Vec3 vector) {
+        return Double.isFinite(vector.x) && Double.isFinite(vector.y) && Double.isFinite(vector.z);
+    }
+
+    private static BlockPoint blockPoint(BlockPos position) {
+        return new BlockPoint(position.getX(), position.getY(), position.getZ());
     }
 
     private static Point point(Vec3 vector) {
@@ -487,6 +525,6 @@ public final class MobInspector {
         return brain.getMemories().containsKey(type) ? brain.getMemory(type) : Optional.empty();
     }
 
-    private record Movement(String label, Point target) {}
+    private record Movement(String label, Point target, BlockPoint block) {}
     private record BellObservation(BellView view, String note) {}
 }

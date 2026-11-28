@@ -22,10 +22,18 @@ Use **Enclosure** to find animals in a pen and compare horse pairs. Use an indiv
 
 The suggested pair comes from reported vanilla adult horses that are tamed, healthy, unmounted and off cooldown. The goal ranks expected foal attributes. **Balanced** gives equal weight to health, speed and jump strength on their respective vanilla scales. The marks help locate the animals while you handle breeding in the world. [Horse breeding estimates](FARM_DIAGNOSTICS.md#horse-breeding)
 
+## Track movement and attack targets
+
+Open **Overlays** and choose **All nearby** to show targets for mobs within the configured inspection radius. Lower **Radius** or choose **Selected + pinned** to focus on a few mobs. **Move targets** draws magenta markers. **Attack targets** draws orange links to entities a mob has chosen to attack. Each overlay can be switched independently.
+
+**Inspector → Movement** shows the exact block of the mob's remembered walk goal or current navigation request when available. The live path can stop short of that block. The combat target can be present at the same time and appears in a separate row.
+
+Wardens report their anger score and stage in **Nearby** and **Inspector**. With server data, the Inspector also shows the active attack target, highest tracked suspect, and remembered disturbance coordinates when available. A Warden can have a suspect before it chooses an attack target. **Client view** can show the anger already synchronized by Minecraft for tracked Wardens.
+
 ## Compare gate access and path design
 
 1. Press **O** or enter `/observatory`. Choose **Livestock** in **Nearby**, select the animal and press **Inspect** or Enter. You can also press **I** in the world and left-click a mob to select it.
-2. Look at the live path, movement goal and target in **Inspector**. Enable **Move targets** in **Overlays** to see the selected mob's target in the world. Let the animal move for a while to observe several choices.
+2. Look at the live path and movement goal in **Inspector**. Enable **Move targets** in **Overlays** to see the goal block in the world. Let the animal move for a while to observe several choices.
 3. Keep the gates closed and run **Scan terrain**. Check whether the estimated connected area already extends beyond the pen. Look for gaps beside the gate, short drops and paths around the end of a barrier.
 4. Run **Compare open gates** on the same animal. The scan compares current collision geometry with a hypothetical version of the loaded area in which fence gates are open. Cyan tiles mark additional connected surfaces found in that comparison. Check whether they lead onto the route you want the animal to use or into a wider area you meant to keep closed.
 5. If you leave a raised path and excavate beside it, scan again from inside the pen and from other parts of the path. Check where the colored area extends down into a shallow cut or around either end. Keep live paths visible while you watch the animal use the changed terrain.
@@ -35,7 +43,8 @@ The suggested pair comes from reported vanilla adult horses that are tamed, heal
 | Display | Meaning |
 | --- | --- |
 | Live path | The active navigation route reported by Minecraft. The route may end short of the requested target. |
-| Magenta target | A remembered walk target, the active navigation request's destination or a current attack target. An idle mob may have no target. |
+| Magenta block | A remembered walk goal or the active navigation request's destination. An idle mob may have no goal. |
+| Orange link | An active attack target reported by the mob. |
 | Green | Surfaces that connect under the current collision estimate. |
 | Cyan | Additional surfaces that connect in the hypothetical open-gate pass. |
 | Red or amber | Blocked frontiers or areas the scan could not resolve. |

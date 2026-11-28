@@ -26,6 +26,7 @@ public final class ClientState {
     public static boolean inspect;
     public static boolean paths = true;
     public static boolean intents = true;
+    public static boolean attackTargets;
     public static boolean destinations = true;
     public static boolean pois;
     public static boolean terrain = true;

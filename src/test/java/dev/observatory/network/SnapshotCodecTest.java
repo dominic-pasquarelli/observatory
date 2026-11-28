@@ -28,7 +28,7 @@ class SnapshotCodecTest {
                                 new TradeItem("minecraft:enchanted_book", 1, "Mending"), 12, 12),
                         new TradeOffer(new TradeItem("minecraft:paper", 24, ""), null,
                                 new TradeItem("minecraft:emerald", 1, ""), 0, 16))),
-                new BellView(new Point(8.5, 67.5, -9.5), 32), null, null);
+                new BellView(new Point(8.5, 67.5, -9.5), 32), null, null, new BlockPoint(-2, 65, -10), null, null);
     }
     private Snapshot snapshot() {
         return new Snapshot(123456, 6000, "minecraft:overworld", "ok", "Live observation",
@@ -134,10 +134,10 @@ class SnapshotCodecTest {
                         false, false, true));
         var horse = new MobView(new UUID(0, 2), 2, "Horse", "", origin, "idle", -200, 0, false, false,
                 List.of(), List.of(), 0, List.of(), List.of(), "minecraft:horse", "livestock", "ground", "", null,
-                22, 26, null, null, new HorseView(26, 0.23, 0.61, true, false, 0, false), null);
+                22, 26, null, null, new HorseView(26, 0.23, 0.61, true, false, 0, false), null, null, null, null);
         var allay = new MobView(new UUID(0, 3), 3, "Allay", "", origin, "idle", 0, 0, false, false,
                 List.of(), List.of(), 0, List.of(), List.of(), "minecraft:allay", "other", "other", "", null,
-                20, 20, null, null, null, new AllayView(true, false, 1234));
+                20, 20, null, null, null, new AllayView(true, false, 1234), null, null, null);
         var expected = new Snapshot(2400, 2400, "minecraft:overworld", "ok", "", List.of(horse, allay),
                 List.of(), null, spawner);
         var buf = new FriendlyByteBuf(Unpooled.buffer());
@@ -147,21 +147,42 @@ class SnapshotCodecTest {
             assertEquals(0, buf.readableBytes());
         } finally {buf.release();}
     }
+    @Test void keepsWalkBlockCombatTargetAndWardenSuspectSeparate() {
+        var origin = new Point(-5.5, 52, 4.5);
+        var walkBlock = new BlockPoint(-9, 51, 8);
+        var combatTarget = new EntityTarget("Target", "minecraft:zombie", new Point(-1.5, 50, 6));
+        var suspect = new EntityTarget("Suspect", "minecraft:player", new Point(-16.5, 51, 11));
+        var warden = new MobView(new UUID(0, 4), 4, "Warden", "", origin, "", 0, 0, false, false,
+                List.of(), List.of(), 0, List.of(), List.of(), "minecraft:warden", "hostile", "ground",
+                "Remembered walk target", new Point(-8.5, 51, 8.5), 500, 500, null, null, null, null,
+                walkBlock, combatTarget, new WardenView(126, 80, "angry", suspect, new BlockPoint(-17, 51, 10)));
+        var expected = new Snapshot(200, 200, "minecraft:overworld", "ok", "", List.of(warden), List.of(), null);
+        var buf = new FriendlyByteBuf(Unpooled.buffer());
+        try {
+            SnapshotCodec.write(buf, expected);
+            assertEquals(expected, SnapshotCodec.read(buf));
+            assertEquals(0, buf.readableBytes());
+        } finally {buf.release();}
+    }
     @Test void worstCaseAllowedGeometryFitsClientPayloadBudget() {
         var base=villager();
+        var target = new EntityTarget("t".repeat(256), "m:" + "a".repeat(254), new Point(5, 65, 12));
+        var block = new BlockPoint(-1, 64, 3);
         var max=new MobView(id,42,"x".repeat(256),"p".repeat(256),base.position(),"a".repeat(256),0,0,false,true,
                 Collections.nCopies(InspectionLimits.MAX_DESTINATIONS,new Destination("home","minecraft:overworld",1,2,3)),
                 Collections.nCopies(InspectionLimits.MAX_PATH_NODES,new Point(1,2,3)),0,
                 Collections.nCopies(InspectionLimits.MAX_SCHEDULE,new ScheduleEntry(0,"minecraft:idle")),
                 Collections.nCopies(InspectionLimits.MAX_NOTES,"n".repeat(256)),
-                "minecraft:sheep", "livestock", "ground", "Wandering", new Point(-1, 64, 3), 8, 8, null, null, null, null);
+                "minecraft:warden", "hostile", "ground", "Wandering", new Point(-1, 64, 3), 500, 500,
+                null, null, null, null, block, target, new WardenView(150, 80, "angry", target, block));
         var item = new TradeItem("m:" + "a".repeat(254), 64, "d".repeat(256));
         var listing = new TradeListing(5, 999, true, true,
                 Collections.nCopies(InspectionLimits.MAX_TRADE_OFFERS, new TradeOffer(item, item, item, 12, 12)));
         var mobs = new ArrayList<>(Collections.nCopies(InspectionLimits.MAX_MOBS, max));
         mobs.set(0, new MobView(id, 43, max.name(), max.profession(), max.position(), max.activity(), 0, 0,
                 false, true, max.destinations(), max.path(), max.pathIndex(), max.schedule(), max.notes(),
-                "minecraft:villager", "villager", "ground", max.intent(), max.target(), 20, 20, listing, base.bell(), null, null));
+                "minecraft:villager", "villager", "ground", max.intent(), max.target(), 20, 20, listing, base.bell(),
+                null, null, block, null, null));
         var horse = new EnclosureAnimal(new UUID(0, 222), 222, "h".repeat(256), "minecraft:horse",
                 new Point(-2.5, 64, 3.5), 0, new HorseView(22, 0.26, 0.72, true, true, 300, false));
         var enclosure = new EnclosureView(EnclosureStatus.CLOSED, new Point(-2.5, 64, 2.5),

@@ -34,6 +34,7 @@ Develop with a **64-bit JDK 21**. CI should build distributable JARs and record 
 14. Select a horse, compare it with another adult through **Choose mate**, and verify readiness and per-trait ranges and percentages. Inspect an idle allay and a dancing allay on cooldown, then run **Structure borders** near a known allay cage or mansion room to verify the source piece marker.
 15. In **World**, open the direct layer picker and select a layer by name. Verify the icon tabs, selection flow, and labels at normal and large GUI scales. In Survival, use **I** and click a loaded fence from each side of a closed pen. Check the roster and horse goal controls, then use **Highlight pair** and verify the outlined identities as they move. Follow with an open gate and **Rescan**, and try an outer face on a shared fence.
 16. Confirm the **Local world**, **Server data**, and **Client view** labels in their respective setups. In Client view, choose a tracked mob and record a route, then verify the server-only actions stay disabled. Test recovery when a matching server grants permission again. Record whether the no-channel check was simulated inside the graphical fixture or tested against a separate server.
+17. Enable **Move targets** and **Attack targets**, then switch between **All nearby** and **Selected + pinned**. Check a mob with a path request and an attack target at the same time. Compare the magenta block and orange entity marker with the Inspector coordinates. For a Warden, check its anger score and stage, and distinguish a tracked suspect, an active attack target, and a remembered disturbance. Confirm Client view still shows synchronized anger with server-only targets disabled.
 
 Only report checks actually run. Where diagnostics estimate reachability or future behavior, validate their labels and limits as well as their rendering.
 
@@ -91,7 +92,7 @@ To use the raw JAR and its metadata instead, keep `Install-Observatory.ps1` and 
 
 ```powershell
 .\scripts\Install-Observatory.ps1 `
-  -JarPath 'C:\Downloads\observatory-bundle\observatory-1.21.1-neoforge-0.1.0-alpha.8.jar' `
+  -JarPath 'C:\Downloads\observatory-bundle\observatory-1.21.1-neoforge-0.1.0-alpha.9.jar' `
   -ProfilePath 'C:\Games\CurseForge\minecraft\Instances\Observatory Test' `
   -WhatIf
 ```
@@ -129,7 +130,7 @@ In GitHub Actions, run **Preview or submit a CurseForge file** on `main`. Enter 
 The same preview works on a locally downloaded, extracted bundle with Python 3.11 or later. Replace `<commit>` with the `commit` from `build-metadata.json`, and use the bundle's `modVersion` as the next argument.
 
 ```sh
-python3 scripts/curseforge_upload.py preview /path/to/bundle '<commit>' 0.1.0-alpha.8 alpha
+python3 scripts/curseforge_upload.py preview /path/to/bundle '<commit>' 0.1.0-alpha.9 alpha
 ```
 
 ### Enable publishing after the playtest

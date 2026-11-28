@@ -6,6 +6,9 @@ import dev.observatory.network.ObservatoryNetwork;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.ObjectSelectionList;
+import net.minecraft.client.gui.narration.NarratedElementType;
+import net.minecraft.client.gui.narration.NarrationElementOutput;
+import net.minecraft.client.gui.narration.NarrationThunk;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.core.BlockPos;
@@ -18,6 +21,8 @@ import net.minecraft.util.RandomSource;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.ai.memory.MemoryModuleType;
+import net.minecraft.world.entity.ai.memory.WalkTarget;
 import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.LevelSettings;
@@ -32,6 +37,7 @@ import net.minecraft.world.level.levelgen.structure.StructureStart;
 import net.minecraft.world.level.levelgen.structure.pieces.PiecesContainer;
 import net.minecraft.world.level.levelgen.structure.structures.SwampHutPiece;
 import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -55,11 +61,14 @@ public final class ClientSmoke {
     private static final String FIRST_HORSE = "Juniper";
     private static final String SECOND_HORSE = "Bramble";
     private static final String PEN_COW = "Clover";
+    private static final String WARDEN = "Smoke Warden";
+    private static final String WARDEN_TARGET = "Smoke Target";
     private static final Logger LOGGER = LoggerFactory.getLogger(ClientSmoke.class);
     private static float penYaw, penPitch;
     private static Stage stage = Stage.TITLE;
     private static CompletableFuture<Boolean> worldFixture;
     private static CompletableFuture<BlockPos> penFixture;
+    private static CompletableFuture<CombatFixture> combatFixture;
 
     private ClientSmoke() {}
 
@@ -103,6 +112,15 @@ public final class ClientSmoke {
                 stage = Stage.ENCLOSURE_PAIR;
                 LOGGER.info("Observatory smoke ENCLOSURE_FENCE_AIMED");
             }
+        } else if (stage == Stage.TARGETS_START && game.screen == null) {
+            stage = Stage.TARGETS_FIXTURE;
+            var server = game.getSingleplayerServer();
+            UUID playerId = game.player.getUUID();
+            combatFixture = server.submit(() -> installCombatFixture(server, playerId));
+        } else if (stage == Stage.WARDEN_PICK && ClientState.inspect && game.hitResult instanceof EntityHitResult hit
+                && hit.getEntity().getUUID().equals(combatFixture.join().warden())) {
+            stage = Stage.WARDEN_INSPECT;
+            LOGGER.info("Observatory smoke WARDEN_AIMED");
         } else if (stage == Stage.CLIENT_VIEW_READY && clientViewReady()) {
             stage = Stage.CLIENT_VIEW_PANEL;
             LOGGER.info("Observatory smoke CLIENT_VIEW_READY");
@@ -205,8 +223,15 @@ public final class ClientSmoke {
             }
             case ENCLOSURE_HIDE_COMPLETE -> {
                 if (ClientState.locatedEnclosureAnimal() == null && pairHighlighted()) {
-                    stage = Stage.CLIENT_VIEW_ENABLE;
+                    stage = Stage.TARGETS_START;
                     LOGGER.info("Observatory smoke ENCLOSURE_LOCATE_HIDDEN");
+                }
+            }
+            case WARDEN_INSPECT -> {
+                if (ClientState.selectedView() != null && WARDEN.equals(ClientState.selectedView().name())
+                        && inspectorNarrationMatches(event.getScreen(), combatFixture.join())) {
+                    stage = Stage.CLIENT_VIEW_ENABLE;
+                    LOGGER.info("Observatory smoke WARDEN_INSPECTOR_RENDERED");
                 }
             }
             case CLIENT_VIEW_PANEL -> {
@@ -253,6 +278,15 @@ public final class ClientSmoke {
             }
             stage = Stage.ENCLOSURE_HIDE_BUTTON;
             LOGGER.info("Observatory smoke ENCLOSURE_LOCATE_RENDERED");
+        } else if (stage == Stage.TARGETS_FIXTURE && combatFixture.isDone() && targetsReady()) {
+            var game = Minecraft.getInstance();
+            if (!(game.hitResult instanceof EntityHitResult hit)
+                    || !hit.getEntity().getUUID().equals(combatFixture.join().warden())) return;
+            if (ClientState.selected() != null || !ClientState.showAll || !ClientState.intents || !ClientState.attackTargets) {
+                throw new AssertionError("Target overlays must show in All nearby scope before selecting the Warden");
+            }
+            stage = Stage.WARDEN_PICK;
+            LOGGER.info("Observatory smoke WARDEN_TARGETS_RENDERED");
         }
     }
 
@@ -300,7 +334,46 @@ public final class ClientSmoke {
         return !ObservatoryNetwork.canQuery() && !ClientState.serverToolsAvailable() && ClientState.isFresh() && ClientState.clientOnly()
                 && "Client view".equals(ClientState.sessionLabel())
                 && snapshot.world() == null && snapshot.scan() == null && snapshot.enclosure() == null
-                && snapshot.mobs().stream().anyMatch(mob -> FIRST_HORSE.equals(mob.name()) && mob.horse() == null);
+                && snapshot.mobs().stream().anyMatch(mob -> FIRST_HORSE.equals(mob.name()) && mob.horse() == null)
+                && snapshot.mobs().stream().anyMatch(mob -> WARDEN.equals(mob.name()) && mob.warden() != null
+                        && mob.targetBlock() == null && mob.attackTarget() == null
+                        && mob.warden().suspect() == null && mob.warden().disturbance() == null);
+    }
+
+    private static boolean targetsReady() {
+        CombatFixture fixture = combatFixture.join();
+        return ClientState.isFresh() && ClientState.snapshot().mobs().stream().anyMatch(mob -> {
+            if (!fixture.warden().equals(mob.id()) || mob.warden() == null || mob.attackTarget() == null
+                    || mob.targetBlock() == null || mob.warden().disturbance() == null || mob.warden().suspect() == null) return false;
+            var warden = mob.warden();
+            return warden.anger() >= warden.angryThreshold() && "angry".equals(warden.state())
+                    && WARDEN_TARGET.equals(warden.suspect().name()) && WARDEN_TARGET.equals(mob.attackTarget().name())
+                    && fixture.walk().toShortString().equals(coords(mob.targetBlock()))
+                    && fixture.disturbance().toShortString().equals(coords(warden.disturbance()));
+        });
+    }
+
+    private static String coords(dev.observatory.model.InspectionData.BlockPoint position) {
+        return position.x() + ", " + position.y() + ", " + position.z();
+    }
+
+    private static boolean inspectorNarrationMatches(Screen screen, CombatFixture fixture) {
+        StringBuilder content = new StringBuilder();
+        NarrationElementOutput capture = new NarrationElementOutput() {
+            @Override public void add(NarratedElementType type, NarrationThunk<?> narration) {
+                narration.getText(value -> content.append(value).append('\n'));
+            }
+
+            @Override public NarrationElementOutput nest() { return this; }
+        };
+        for (var child : screen.children()) {
+            if (child instanceof AbstractWidget widget && widget.visible) widget.updateNarration(capture);
+        }
+        String details = content.toString();
+        return details.contains("Warden anger") && details.contains("Anger 100")
+                && details.contains("Target block  " + fixture.walk().toShortString())
+                && details.contains("Attack target  " + WARDEN_TARGET)
+                && details.contains("Remembered disturbance  " + fixture.disturbance().toShortString());
     }
 
     private static boolean installWorldFixture(MinecraftServer server, UUID playerId) {
@@ -376,6 +449,34 @@ public final class ClientSmoke {
         return origin.south(3);
     }
 
+    private static CombatFixture installCombatFixture(MinecraftServer server, UUID playerId) {
+        var player = server.getPlayerList().getPlayer(playerId);
+        if (player == null) throw new IllegalStateException("No player for Observatory smoke targets");
+        var level = player.serverLevel();
+        var origin = player.blockPosition();
+        var walk = origin.offset(4, 0, -9);
+        var disturbance = origin.offset(3, 0, -7);
+        var warden = EntityType.WARDEN.create(level);
+        var target = EntityType.VILLAGER.create(level);
+        if (warden == null || target == null) throw new IllegalStateException("Could not create Observatory target fixture");
+        // Freeze only the disposable world so vanilla AI cannot consume the sampled memories.
+        server.tickRateManager().setFrozen(true);
+        warden.setCustomName(Component.literal(WARDEN));
+        warden.moveTo(origin.getX() + 0.5, origin.getY(), origin.getZ() - 2.2, 180F, 0F);
+        target.setNoAi(true);
+        target.setCustomName(Component.literal(WARDEN_TARGET));
+        target.moveTo(origin.getX() - 3.5, origin.getY(), origin.getZ() - 7.5, 0F, 0F);
+        if (!level.addFreshEntity(warden) || !level.addFreshEntity(target)) {
+            throw new IllegalStateException("Could not add Observatory smoke targets");
+        }
+        warden.increaseAngerAt(target, 100, false);
+        warden.setAttackTarget(target);
+        warden.getBrain().setMemory(MemoryModuleType.WALK_TARGET, new WalkTarget(walk, 1F, 0));
+        warden.getBrain().setMemory(MemoryModuleType.DISTURBANCE_LOCATION, disturbance);
+        player.connection.teleport(origin.getX() + 0.5, origin.getY(), origin.getZ() + 0.5, 180F, 9F);
+        return new CombatFixture(warden.getUUID(), walk, disturbance);
+    }
+
     private static boolean hasWidget(Screen screen, String label) {
         return screen.children().stream().anyMatch(child -> child instanceof AbstractWidget widget && matches(widget, label));
     }
@@ -417,13 +518,15 @@ public final class ClientSmoke {
         LOGGER.info("Observatory smoke {} {} {}", marker, screenX, screenY);
     }
 
+    private record CombatFixture(UUID warden, BlockPos walk, BlockPos disturbance) {}
+
     private enum Stage {
         TITLE, SURVIVAL, FIXTURE, INSPECTOR, WORLD_TAB, SCAN, OVERLAY,
         STRUCTURE_OPEN, STRUCTURE_LAYER, STRUCTURE_CHOICE, STRUCTURE_TAB, STRUCTURE_SCAN, STRUCTURE_OVERLAY,
         SPAWNER_OPEN, SPAWNER_LAYER, SPAWNER_CHOICE, SPAWNER_TAB, SPAWNER_SCAN, SPAWNER_OVERLAY,
         ENCLOSURE_OPEN, ENCLOSURE_FIXTURE, ENCLOSURE_PAIR, ENCLOSURE_HIGHLIGHT, ENCLOSURE_OVERLAY,
         ENCLOSURE_LOCATE_ROW, ENCLOSURE_LOCATE_BUTTON, ENCLOSURE_LOCATE_OVERLAY, ENCLOSURE_HIDE_BUTTON,
-        ENCLOSURE_HIDE_COMPLETE,
+        ENCLOSURE_HIDE_COMPLETE, TARGETS_START, TARGETS_FIXTURE, WARDEN_PICK, WARDEN_INSPECT,
         CLIENT_VIEW_ENABLE, CLIENT_VIEW_READY, CLIENT_VIEW_PANEL, CLIENT_VIEW_WORLD_OPEN, CLIENT_VIEW_WORLD, COMPLETE
     }
 }

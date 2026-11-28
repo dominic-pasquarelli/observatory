@@ -51,6 +51,7 @@ final class ClientPreferences {
         return new Values(
                 readBoolean(properties, "paths", defaults.paths()),
                 readBoolean(properties, "intents", defaults.intents()),
+                readBoolean(properties, "attackTargets", defaults.attackTargets()),
                 readBoolean(properties, "destinations", defaults.destinations()),
                 readBoolean(properties, "pois", defaults.pois()),
                 readBoolean(properties, "terrain", defaults.terrain()),
@@ -67,6 +68,7 @@ final class ClientPreferences {
         var properties = new Properties();
         properties.setProperty("paths", Boolean.toString(values.paths()));
         properties.setProperty("intents", Boolean.toString(values.intents()));
+        properties.setProperty("attackTargets", Boolean.toString(values.attackTargets()));
         properties.setProperty("destinations", Boolean.toString(values.destinations()));
         properties.setProperty("pois", Boolean.toString(values.pois()));
         properties.setProperty("terrain", Boolean.toString(values.terrain()));
@@ -122,12 +124,13 @@ final class ClientPreferences {
         };
     }
 
-    record Values(boolean paths, boolean intents, boolean destinations, boolean pois,
+    record Values(boolean paths, boolean intents, boolean attackTargets, boolean destinations, boolean pois,
             boolean terrain, boolean curtains, boolean showAll, boolean routeTrace, boolean routeHeatmap,
             boolean bellRange, float opacity, int radius) {
 
         private static Values capture() {
-            return new Values(ClientState.paths, ClientState.intents, ClientState.destinations, ClientState.pois,
+            return new Values(ClientState.paths, ClientState.intents, ClientState.attackTargets,
+                    ClientState.destinations, ClientState.pois,
                     ClientState.terrain, ClientState.curtains, ClientState.showAll, ClientState.routeTrace,
                     ClientState.routeHeatmap, ClientState.bellRange,
                     ClientState.opacity, ClientState.radius);
@@ -136,6 +139,7 @@ final class ClientPreferences {
         private void apply() {
             ClientState.paths = paths;
             ClientState.intents = intents;
+            ClientState.attackTargets = attackTargets;
             ClientState.destinations = destinations;
             ClientState.pois = pois;
             ClientState.terrain = terrain;

@@ -291,6 +291,34 @@ public final class SnapshotCodec {
             b.writeBoolean(v.allay().canDuplicate());
             b.writeVarLong(v.allay().cooldownTicks());
         }
+        writeOptionalBlockPoint(b, v.targetBlock());
+        writeOptionalEntityTarget(b, v.attackTarget());
+        b.writeBoolean(v.warden() != null);
+        if (v.warden() != null) {
+            b.writeVarInt(v.warden().anger());
+            b.writeVarInt(v.warden().angryThreshold());
+            text(b, v.warden().state());
+            writeOptionalEntityTarget(b, v.warden().suspect());
+            writeOptionalBlockPoint(b, v.warden().disturbance());
+        }
+    }
+    private static void writeOptionalBlockPoint(FriendlyByteBuf b, BlockPoint block) {
+        b.writeBoolean(block != null);
+        if (block != null) pos(b, block.x(), block.y(), block.z());
+    }
+    private static BlockPoint readOptionalBlockPoint(FriendlyByteBuf b) {
+        return b.readBoolean() ? new BlockPoint(b.readInt(), b.readInt(), b.readInt()) : null;
+    }
+    private static void writeOptionalEntityTarget(FriendlyByteBuf b, EntityTarget target) {
+        b.writeBoolean(target != null);
+        if (target != null) {
+            text(b, target.name());
+            text(b, target.type());
+            point(b, target.position());
+        }
+    }
+    private static EntityTarget readOptionalEntityTarget(FriendlyByteBuf b) {
+        return b.readBoolean() ? new EntityTarget(text(b), text(b), point(b)) : null;
     }
     private static void writeOptionalHorse(FriendlyByteBuf b, HorseView horse) {
         b.writeBoolean(horse != null);
@@ -335,9 +363,18 @@ public final class SnapshotCodec {
             if (cooldown < 0) throw new DecoderException("Invalid allay cooldown");
             allay = new AllayView(dancing, canDuplicate, cooldown);
         }
+        BlockPoint targetBlock = readOptionalBlockPoint(b);
+        EntityTarget attackTarget = readOptionalEntityTarget(b);
+        WardenView warden = null;
+        if (b.readBoolean()) {
+            int anger = b.readVarInt(), threshold = b.readVarInt();
+            if (anger < 0 || threshold <= 0) throw new DecoderException("Invalid Warden anger");
+            warden = new WardenView(anger, threshold, text(b), readOptionalEntityTarget(b), readOptionalBlockPoint(b));
+        }
         return new MobView(id, entity, name, profession, position, activity, age, food,
                 sleeping, breed, destinations, path, index, schedule, notes,
-                type, category, navigation, intent, target, health, maximumHealth, trades, bell, horse, allay);
+                type, category, navigation, intent, target, health, maximumHealth, trades, bell, horse, allay,
+                targetBlock, attackTarget, warden);
     }
     private static HorseView readHorse(FriendlyByteBuf b) {
         double health = b.readDouble(), speed = b.readDouble(), jump = b.readDouble();

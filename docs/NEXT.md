@@ -8,7 +8,7 @@ updated: 2026-11-28
 
 ## Active focus
 
-Install alpha.8 in a cloned CurseForge profile using the [offline Windows bundle](TESTING_AND_UPDATES.md#install-from-a-downloaded-bundle). Keep Minecraft 1.21.1 and NeoForge 21.1.265. In a copied world, [click a fence, locate an animal, and highlight a horse pair](MOB_TERRAIN.md#inspect-a-pen). Install the same build on the inspecting client and server when testing full server diagnostics.
+Install alpha.9 in a cloned CurseForge profile using the [offline Windows bundle](TESTING_AND_UPDATES.md#install-from-a-downloaded-bundle). Keep Minecraft 1.21.1 and NeoForge 21.1.265. In a copied world, [check Warden anger and the movement and attack overlays](MOB_TERRAIN.md#track-movement-and-attack-targets). Install alpha.9 on the inspecting client and server when testing full server diagnostics.
 
 ## Current evidence
 

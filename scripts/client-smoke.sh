@@ -11,7 +11,8 @@ mkdir -p build/client-smoke
 output=$(mktemp -d "$repo/build/client-smoke/session.XXXXXX")
 game_dir="$output/game"
 log="$output/client.log"
-mkdir -p "$game_dir"
+mkdir -p "$game_dir/config"
+printf 'attackTargets=true\n' > "$game_dir/config/observatory-client.properties"
 cat > "$game_dir/options.txt" <<'OPTIONS'
 fullscreen:false
 guiScale:2
@@ -146,6 +147,26 @@ wait_for_marker ENCLOSURE_HIDE_BUTTON 45
 click_marker ENCLOSURE_HIDE_BUTTON
 wait_for_marker ENCLOSURE_LOCATE_HIDDEN 45
 xdotool key --clearmodifiers Escape
+wait_for_marker WARDEN_TARGETS_RENDERED 45
+import -window "$window" "$output/warden-targets.png"
+convert "$output/warden-targets.png" -gravity center -crop '80%x70%+0+0' +repage -depth 8 rgb:- | python3 -c '
+import sys
+
+pixels = sys.stdin.buffer.read()
+movement = combat = 0
+for red, green, blue in zip(pixels[::3], pixels[1::3], pixels[2::3]):
+    movement += red >= 150 and red - green >= 36 and blue - green >= 32
+    combat += red >= 150 and red - green >= 45 and green - blue >= 15 and blue >= 30
+if min(movement, combat) < 12:
+    raise SystemExit(f"Expected visible movement and attack colors, saw {movement} and {combat} pixels.")
+'
+xdotool key --clearmodifiers i
+wait_for_marker WARDEN_AIMED 45
+xdotool click 1
+xdotool key --clearmodifiers o
+wait_for_marker WARDEN_INSPECTOR_RENDERED 45
+import -window "$window" "$output/warden-inspector.png"
+xdotool key --clearmodifiers Escape
 xdotool key --clearmodifiers F8
 wait_for_marker CLIENT_VIEW_READY 45
 xdotool key --clearmodifiers o
@@ -159,4 +180,4 @@ wait_for_marker CLIENT_VIEW_WORLD_TAB 45
 click_marker CLIENT_VIEW_WORLD_TAB
 wait_for_marker CLIENT_VIEW_WORLD_LOCKED 45
 import -window "$window" "$output/client-view-locked.png"
-echo "Survival overlays, fence click, horse pairing, locating livestock, and client-only fallback verified. Evidence: $output"
+echo "Survival overlays, enclosure inspection, Warden targets, and client-only fallback verified. Evidence: $output"

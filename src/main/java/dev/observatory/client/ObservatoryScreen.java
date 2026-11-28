@@ -2,10 +2,12 @@ package dev.observatory.client;
 
 import dev.observatory.model.InspectionData.AreaScan;
 import dev.observatory.model.InspectionData.AllayView;
+import dev.observatory.model.InspectionData.BlockPoint;
 import dev.observatory.model.InspectionData.Destination;
 import dev.observatory.model.InspectionData.EnclosureAnimal;
 import dev.observatory.model.InspectionData.EnclosureStatus;
 import dev.observatory.model.InspectionData.EnclosureView;
+import dev.observatory.model.InspectionData.EntityTarget;
 import dev.observatory.model.InspectionData.HorseView;
 import dev.observatory.model.InspectionData.MobView;
 import dev.observatory.model.InspectionData.Point;
@@ -16,6 +18,7 @@ import dev.observatory.model.InspectionData.StructureBox;
 import dev.observatory.model.InspectionData.TradeItem;
 import dev.observatory.model.InspectionData.TradeListing;
 import dev.observatory.model.InspectionData.TradeOffer;
+import dev.observatory.model.InspectionData.WardenView;
 import dev.observatory.model.InspectionData.WorldLayer;
 import dev.observatory.model.InspectionData.WorldOverlay;
 import dev.observatory.model.InspectionData.WorldTile;
@@ -281,11 +284,13 @@ public final class ObservatoryScreen extends Screen {
                     ClientState.request();
                 });
         overlays.add(scope, radius);
-        var targets = toggle("Move targets", () -> ClientState.intents, value -> ClientState.intents = value, half);
-        targets.setTooltip(Tooltip.create(Component.literal("Magenta markers show observed movement targets.")));
-        addServerOverlays(toggle("Live paths", () -> ClientState.paths, value -> ClientState.paths = value, half), targets);
-        addServerOverlays(toggle("Assignments", () -> ClientState.destinations, value -> ClientState.destinations = value, half),
-                toggle("POI markers", () -> ClientState.pois, value -> ClientState.pois = value, half));
+        var movement = toggle("Move targets", () -> ClientState.intents, value -> ClientState.intents = value, half);
+        movement.setTooltip(Tooltip.create(Component.literal("Magenta dashes lead to the intended movement block.")));
+        var attacks = toggle("Attack targets", () -> ClientState.attackTargets, value -> ClientState.attackTargets = value, half);
+        attacks.setTooltip(Tooltip.create(Component.literal("Orange-red lines lead to the mob's active attack target.")));
+        addServerOverlays(movement, attacks);
+        addServerOverlays(toggle("Live paths", () -> ClientState.paths, value -> ClientState.paths = value, half),
+                toggle("Assignments", () -> ClientState.destinations, value -> ClientState.destinations = value, half));
         var terrain = toggle("Terrain", () -> ClientState.terrain, value -> ClientState.terrain = value, half);
         terrain.setTooltip(Tooltip.create(Component.literal("Green shows connected surfaces. Cyan shows added surfaces with gates open. Red marks blocked terrain. Amber marks unknown terrain.")));
         var extent = toggle("Scan extent", () -> ClientState.curtains, value -> ClientState.curtains = value, half);
@@ -293,7 +298,7 @@ public final class ObservatoryScreen extends Screen {
         addServerOverlays(terrain, extent);
         var bell = toggle("Bell range", () -> ClientState.bellRange, value -> ClientState.bellRange = value, half);
         bell.setTooltip(Tooltip.create(Component.literal("Outline the nominal hearing range of the selected villager's confirmed meeting bell.")));
-        addServerOverlays(bell);
+        addServerOverlays(toggle("POI markers", () -> ClientState.pois, value -> ClientState.pois = value, half), bell);
         overlays.add(new OpacitySlider(overlays.getRowWidth()));
     }
 
@@ -1060,6 +1065,10 @@ public final class ObservatoryScreen extends Screen {
                 lines.add(Component.literal(displayed.message()).withColor(MUTED));
             }
         } else {
+            if (mob.warden() != null) {
+                describeWarden(mob.warden(), lines);
+                lines.add(Component.empty());
+            }
             describeMovement(mob, lines);
             if (ClientState.serverToolsAvailable()) {
                 describeTerrain(mob, lines);
@@ -1194,13 +1203,53 @@ public final class ObservatoryScreen extends Screen {
         }
         heading(lines, "Movement");
         lines.add(Component.literal(mob.intent().isBlank() ? "No active movement target" : mob.intent()));
-        if (mob.target() != null) lines.add(Component.literal("Target  " + coords(mob.target())).withColor(0xF59AF4));
+        if (mob.targetBlock() != null) {
+            lines.add(Component.literal("Target block  " + coords(mob.targetBlock())).withColor(OverlayRenderer.MOVE_TARGET_COLOR));
+        } else if (mob.target() != null) {
+            lines.add(Component.literal("Move target  " + coords(mob.target())).withColor(OverlayRenderer.MOVE_TARGET_COLOR));
+        }
         lines.add(Component.literal(mob.path().isEmpty() ? "No active route"
                 : "Live route  " + Math.max(0, mob.path().size() - mob.pathIndex()) + " nodes remaining"));
+        if (mob.attackTarget() != null) {
+            var target = mob.attackTarget();
+            lines.add(Component.literal("Attack target  " + targetName(target) + " · " + coords(target.position()))
+                    .withColor(OverlayRenderer.ATTACK_TARGET_COLOR));
+        } else if (mob.warden() != null || "hostile".equals(mob.category())) {
+            lines.add(Component.literal("No active attack target").withColor(MUTED));
+        }
         lines.add(Component.literal("Position  " + coords(mob.position())).withColor(MUTED));
         String age = mob.age() < 0 ? " · matures in " + (-(long) mob.age() + 19) / 20 + "s"
                 : mob.age() > 0 ? " · breeding cooldown " + ((long) mob.age() + 19) / 20 + "s" : "";
         lines.add(Component.literal(String.format(Locale.ROOT, "Health  %.1f / %.1f%s", mob.health(), mob.maxHealth(), age)));
+    }
+
+    private void describeWarden(WardenView warden, List<Component> lines) {
+        heading(lines, "Warden anger");
+        lines.add(Component.literal(angerLabel(warden) + " · Angry at " + warden.angryThreshold())
+                .withColor(angerColor(warden)));
+        if (warden.suspect() != null) {
+            var suspect = warden.suspect();
+            lines.add(Component.literal("Highest-anger suspect  " + targetName(suspect) + " · " + coords(suspect.position())));
+        }
+        if (warden.disturbance() != null) {
+            lines.add(Component.literal("Remembered disturbance  " + coords(warden.disturbance())).withColor(MUTED));
+        }
+    }
+
+    private static String angerLabel(WardenView warden) {
+        return titleCase(warden.state()) + " · Anger " + warden.anger();
+    }
+
+    private static int angerColor(WardenView warden) {
+        return switch (warden.state()) {
+            case "angry" -> OverlayRenderer.ATTACK_TARGET_COLOR;
+            case "agitated" -> WARNING;
+            default -> MUTED;
+        };
+    }
+
+    private static String targetName(EntityTarget target) {
+        return target.name().isBlank() ? typeName(target.type()) : target.name();
     }
 
     private void describeTerrain(MobView mob, List<Component> lines) {
@@ -1505,6 +1554,9 @@ public final class ObservatoryScreen extends Screen {
     private static String coords(Point point) {
         return (int) Math.floor(point.x()) + ", " + (int) Math.floor(point.y()) + ", " + (int) Math.floor(point.z());
     }
+    private static String coords(BlockPoint point) {
+        return point.x() + ", " + point.y() + ", " + point.z();
+    }
     private static String titleCase(String key) {
         String name = shortId(key).toLowerCase(Locale.ROOT).replace('_', ' ');
         return name.isBlank() ? "Unknown" : Character.toUpperCase(name.charAt(0)) + name.substring(1);
@@ -1654,7 +1706,7 @@ public final class ObservatoryScreen extends Screen {
             icon = mobIcon(mob.type(), Category.fromId(mob.category()));
         }
         @Override public Component getNarration() {
-            return Component.literal(mob.name() + ", " + typeName(mob) + ". Press Enter to inspect.");
+            return Component.literal(mob.name() + ", " + typeName(mob) + ", " + status() + ". Press Enter to inspect.");
         }
         @Override public boolean mouseClicked(double mouseX, double mouseY, int button) {
             if (button != 0) return false;
@@ -1672,9 +1724,20 @@ public final class ObservatoryScreen extends Screen {
             graphics.renderItem(icon, x + 1, y + 3);
             boolean pinned = ClientState.pinned().contains(mob.id());
             graphics.drawString(font, fit(mob.name() + (pinned ? "  •  Pinned" : ""), width - 24), x + 22, y + 2, WHITE);
-            String info = ClientState.clientOnly() ? typeName(mob) + " · " + coords(mob.position())
-                    : typeName(mob) + " · " + (mob.target() != null ? "Has target" : mob.path().isEmpty() ? "No active route" : "Following route");
-            graphics.drawString(font, fit(info, width - 24), x + 22, y + 13, MUTED);
+            String info = typeName(mob) + " · " + status();
+            int color = mob.warden() != null ? angerColor(mob.warden())
+                    : mob.attackTarget() != null ? OverlayRenderer.ATTACK_TARGET_COLOR : MUTED;
+            graphics.drawString(font, fit(info, width - 24), x + 22, y + 13, color);
+        }
+        private String status() {
+            String attack = mob.attackTarget() == null ? "" : "Targeting " + targetName(mob.attackTarget());
+            if (mob.warden() != null) {
+                return angerLabel(mob.warden()) + (attack.isEmpty() ? "" : " · " + attack);
+            }
+            if (!attack.isEmpty()) return attack;
+            if (ClientState.clientOnly()) return coords(mob.position());
+            if (mob.targetBlock() != null) return "Move target " + coords(mob.targetBlock());
+            return mob.path().isEmpty() ? "No active route" : "Following route";
         }
     }
 

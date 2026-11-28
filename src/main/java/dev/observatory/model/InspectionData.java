@@ -8,6 +8,9 @@ public final class InspectionData {
     private InspectionData() {}
 
     public record Point(double x, double y, double z) {}
+    public record BlockPoint(int x, int y, int z) {}
+    public record EntityTarget(String name, String type, Point position) {}
+    public record WardenView(int anger, int angryThreshold, String state, EntityTarget suspect, BlockPoint disturbance) {}
     public record BellView(Point center, double hearingRadius) {}
     public record HorseView(double baseHealth, double baseSpeed, double baseJump, boolean tamed,
             boolean fullHealth, int loveTicks, boolean mounted) {}
@@ -101,7 +104,8 @@ public final class InspectionData {
             boolean sleeping, boolean canBreed, List<Destination> destinations,
             List<Point> path, int pathIndex, List<ScheduleEntry> schedule, List<String> notes,
             String type, String category, String navigation, String intent, Point target,
-            float health, float maxHealth, TradeListing trades, BellView bell, HorseView horse, AllayView allay) {
+            float health, float maxHealth, TradeListing trades, BellView bell, HorseView horse, AllayView allay,
+            BlockPoint targetBlock, EntityTarget attackTarget, WardenView warden) {
         public MobView {
             destinations = List.copyOf(destinations);
             path = List.copyOf(path);

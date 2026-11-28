@@ -3,6 +3,7 @@ package dev.observatory.client;
 import dev.observatory.model.InspectionData.MobView;
 import dev.observatory.model.InspectionData.Point;
 import dev.observatory.model.InspectionData.Snapshot;
+import dev.observatory.model.InspectionData.WardenView;
 import dev.observatory.model.InspectionLimits;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -12,6 +13,8 @@ import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.entity.animal.Animal;
 import net.minecraft.world.entity.monster.Enemy;
+import net.minecraft.world.entity.monster.warden.AngerLevel;
+import net.minecraft.world.entity.monster.warden.Warden;
 import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.entity.EntityTypeTest;
@@ -19,6 +22,7 @@ import net.minecraft.world.level.entity.EntityTypeTest;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 
 /** Builds a readout from entity data the active client has already received. */
@@ -71,11 +75,18 @@ final class ClientObservation {
                         .getKey(villager.getVillagerData().getProfession()).toString()) : "";
         // The client has the baby flag, but no server-side age or breeding timer.
         int age = mob.isBaby() ? -1 : 0;
+        WardenView anger = null;
+        if (mob instanceof Warden warden) {
+            int score = warden.getClientAngerLevel();
+            anger = new WardenView(score, AngerLevel.ANGRY.getMinimumAnger(),
+                    AngerLevel.byAnger(score).name().toLowerCase(Locale.ROOT), null, null);
+        }
         return new MobView(mob.getUUID(), mob.getId(), InspectionLimits.text(mob.getName().getString()),
                 profession, new Point(pos.x, pos.y, pos.z), "", age, 0, mob.isSleeping(), false,
                 List.of(), List.of(), 0, List.of(), List.of(),
                 InspectionLimits.text(BuiltInRegistries.ENTITY_TYPE.getKey(mob.getType()).toString()),
-                category(mob), "", "", null, mob.getHealth(), mob.getMaxHealth(), null, null, null, null);
+                category(mob), "", "", null, mob.getHealth(), mob.getMaxHealth(), null, null, null, null,
+                null, null, anger);
     }
 
     private static String category(Mob mob) {
