@@ -28,10 +28,15 @@ public final class ClientGameEvents {
 
     @SubscribeEvent
     public static void commands(RegisterClientCommandsEvent event) {
-        event.getDispatcher().register(Commands.literal("observatory").executes(context -> {
-            Minecraft.getInstance().execute(ClientState::openScreen);
-            return 1;
-        }));
+        event.getDispatcher().register(Commands.literal("observatory")
+                .executes(context -> {
+                    Minecraft.getInstance().execute(ClientState::openScreen);
+                    return 1;
+                })
+                .then(Commands.literal("export").executes(context -> {
+                    Minecraft.getInstance().execute(ClientSnapshotExport::request);
+                    return 1;
+                })));
     }
 
     @SubscribeEvent

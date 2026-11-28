@@ -9,6 +9,7 @@ import java.util.UUID;
 final class InspectionRateState {
     private final InspectionRequestBuffer requests = new InspectionRequestBuffer();
     private long nextSnapshot = Long.MIN_VALUE;
+    private long nextApiSnapshot = Long.MIN_VALUE;
     private long touched;
 
     void offer(long tick, int radius, UUID selected, ScanMode scan) {
@@ -32,10 +33,20 @@ final class InspectionRateState {
     boolean queryReady(long tick) { return requests.ready(tick); }
     InspectionRequestBuffer.Query poll(long tick) { return requests.poll(tick); }
     boolean snapshotDue(long tick) { return tick >= nextSnapshot; }
+    boolean apiSnapshotDue(long tick) { return tick >= nextApiSnapshot; }
 
     void snapshotSent(long tick, int refreshTicks) {
+        nextSnapshot = nextSnapshotTime(tick, refreshTicks);
+    }
+
+    void apiSnapshotTaken(long tick, int refreshTicks) {
+        nextApiSnapshot = nextSnapshotTime(tick, refreshTicks);
+        touched = tick;
+    }
+
+    private static long nextSnapshotTime(long tick, int refreshTicks) {
         int interval = Math.max(10, refreshTicks);
-        nextSnapshot = tick > Long.MAX_VALUE - interval ? Long.MAX_VALUE : tick + interval;
+        return tick > Long.MAX_VALUE - interval ? Long.MAX_VALUE : tick + interval;
     }
 
     boolean expired(long tick) { return SubscriptionPolicy.expired(tick, touched); }

@@ -1,0 +1,16 @@
+modLoader="javafml"
+loaderVersion="[4,)"
+license="All Rights Reserved"
+
+[[mods]]
+modId="observatory_sdk_example"
+version="1.0.0"
+displayName="Observatory SDK Example"
+description="Counts nearby mobs through the Observatory API."
+
+[[dependencies.observatory_sdk_example]]
+modId="observatory_debug"
+type="required"
+versionRange="[${observatory_version}]"
+ordering="AFTER"
+side="BOTH"

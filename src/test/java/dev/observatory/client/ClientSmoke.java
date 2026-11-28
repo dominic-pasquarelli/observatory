@@ -1,5 +1,7 @@
 package dev.observatory.client;
 
+import dev.observatory.api.Observation;
+import dev.observatory.api.ObservatoryClient;
 import dev.observatory.model.InspectionData.EnclosureStatus;
 import dev.observatory.model.InspectionData.WorldLayer;
 import dev.observatory.network.ObservatoryNetwork;
@@ -135,6 +137,9 @@ public final class ClientSmoke {
         ObservatoryNetwork.configureClientTransport(() -> false, ignored -> {
             throw new AssertionError("Client view attempted to send an Observatory query");
         });
+        if (ObservatoryClient.latest().isPresent()) {
+            throw new AssertionError("Client API retained authoritative data after losing the companion");
+        }
         stage = Stage.CLIENT_VIEW_READY;
     }
 
@@ -230,6 +235,12 @@ public final class ClientSmoke {
             case WARDEN_INSPECT -> {
                 if (ClientState.selectedView() != null && WARDEN.equals(ClientState.selectedView().name())
                         && inspectorNarrationMatches(event.getScreen(), combatFixture.join())) {
+                    var observation = ObservatoryClient.latest().orElseThrow();
+                    if (observation.source() != Observation.Source.AUTHORITATIVE
+                            || !combatFixture.join().warden().equals(observation.selectedMob())
+                            || observation.snapshot() != ClientState.snapshot()) {
+                        throw new AssertionError("Client API should return the same authoritative Warden observation");
+                    }
                     stage = Stage.CLIENT_VIEW_ENABLE;
                     LOGGER.info("Observatory smoke WARDEN_INSPECTOR_RENDERED");
                 }
@@ -331,7 +342,10 @@ public final class ClientSmoke {
 
     private static boolean clientViewReady() {
         var snapshot = ClientState.snapshot();
+        var observation = ObservatoryClient.latest();
         return !ObservatoryNetwork.canQuery() && !ClientState.serverToolsAvailable() && ClientState.isFresh() && ClientState.clientOnly()
+                && observation.filter(value -> value.source() == Observation.Source.CLIENT_TRACKED
+                        && value.snapshot() == snapshot).isPresent()
                 && "Client view".equals(ClientState.sessionLabel())
                 && snapshot.world() == null && snapshot.scan() == null && snapshot.enclosure() == null
                 && snapshot.mobs().stream().anyMatch(mob -> FIRST_HORSE.equals(mob.name()) && mob.horse() == null)

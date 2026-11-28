@@ -104,6 +104,7 @@ public final class ObservatoryScreen extends Screen {
     private OverlayList overlays;
     private PreviewSlider preview;
     private RouteSlider routeSlider;
+    private Button exportButton;
     private Button inspectButton, pinButton, terrainButton, gatesButton, tradeButton;
     private Button horseMateButton;
     private UUID primaryHorse;
@@ -169,10 +170,12 @@ public final class ObservatoryScreen extends Screen {
         displayedEnclosure = null;
         displayedEnclosurePending = false;
         recommendedPair = null;
+        exportButton = null;
         pairingGoalButtons.clear();
         toggles.clear();
         serverOverlays.clear();
 
+        addExportButton();
         addTabs();
 
         switch (tab) {
@@ -189,6 +192,16 @@ public final class ObservatoryScreen extends Screen {
         addRenderableWidget(Button.builder(Component.translatable("gui.done"), button -> closePanel())
                 .bounds(innerRight() - 72, footer, 72, BUTTON_HEIGHT).build());
         refresh();
+    }
+
+    private void addExportButton() {
+        Component label = Component.translatable("observatory_debug.export.button");
+        int x = innerLeft() + font.width(getTitle()) + 10;
+        int buttonWidth = Math.max(font.width(label), font.width(Component.translatable("observatory_debug.export.saving"))) + 16;
+        if (x + buttonWidth + 10 > innerRight() - font.width("Server data · Waiting")) return;
+        exportButton = addRenderableWidget(Button.builder(label, button -> ClientSnapshotExport.request())
+                .bounds(x, top + 3, buttonWidth, 18).build());
+        exportButton.setTooltip(Tooltip.create(Component.translatable("observatory_debug.export.tooltip")));
     }
 
     private void addTabs() {
@@ -985,6 +998,12 @@ public final class ObservatoryScreen extends Screen {
         if (routeDetails != null && (newSnapshot || displayedRouteStatus != ClientState.routeHistory().status()
                 || displayedRouteFresh != ClientState.isFresh())) {
             updateRoutes();
+        }
+        if (exportButton != null) {
+            boolean saving = ClientSnapshotExport.writing();
+            exportButton.active = ClientState.enabled && ClientState.isFresh() && !saving;
+            exportButton.setMessage(Component.translatable(saving
+                    ? "observatory_debug.export.saving" : "observatory_debug.export.button"));
         }
         if (inspectButton != null) inspectButton.active = nearby.getSelected() != null && ClientState.isFresh();
         if (details != null) {

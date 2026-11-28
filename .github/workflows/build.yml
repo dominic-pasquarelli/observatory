@@ -54,6 +54,16 @@ jobs:
           path: build/distribution/*
           if-no-files-found: error
           retention-days: 30
+      - name: Checksum Java SDK
+        working-directory: build/sdk
+        run: sha256sum *.jar > Observatory-SDK-SHA256SUMS
+      - name: Upload Java SDK
+        uses: actions/upload-artifact@v4
+        with:
+          name: observatory-java-sdk
+          path: build/sdk/*
+          if-no-files-found: error
+          retention-days: 30
       - name: Upload test reports
         if: always()
         uses: actions/upload-artifact@v4

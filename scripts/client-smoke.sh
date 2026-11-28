@@ -167,6 +167,51 @@ xdotool key --clearmodifiers o
 wait_for_marker WARDEN_INSPECTOR_RENDERED 45
 import -window "$window" "$output/warden-inspector.png"
 xdotool key --clearmodifiers Escape
+
+check_export() {
+    local source=$1
+    xdotool sleep 0.25
+    xdotool key --clearmodifiers t
+    xdotool sleep 0.25
+    xdotool type --clearmodifiers '/observatory export'
+    xdotool key --clearmodifiers Return
+    local report
+    report=$(python3 - "$game_dir/observatory/exports" "$source" <<'PY'
+import json
+from pathlib import Path
+import sys
+import time
+
+directory, expected = Path(sys.argv[1]), sys.argv[2]
+deadline = time.monotonic() + 20
+while time.monotonic() < deadline:
+    for report in directory.glob('observation-*.json'):
+        document = json.loads(report.read_text(encoding='utf-8'))
+        if document['source'] != expected:
+            continue
+        assert document['schemaVersion'] == 1 and document['ageMillis'] >= 0
+        snapshot = document['snapshot']
+        assert snapshot['status'] == 'ok' and snapshot['dimension'] == 'minecraft:overworld'
+        warden = next(mob for mob in snapshot['mobs'] if mob['name'] == 'Smoke Warden')
+        assert document['selectedMob'] == warden['id'] and warden['warden'] is not None
+        if expected == 'AUTHORITATIVE':
+            assert warden['warden']['anger'] == 100 and warden['warden']['disturbance'] is not None
+            assert warden['attackTarget']['name'] == 'Smoke Target' and warden['targetBlock'] is not None
+        else:
+            assert snapshot['world'] is None and snapshot['enclosure'] is None and snapshot['scan'] is None
+            assert warden['attackTarget'] is None and warden['targetBlock'] is None
+            assert warden['warden']['suspect'] is None
+        print(report)
+        sys.exit(0)
+    time.sleep(0.25)
+raise SystemExit(f'Did not find the {expected} Observatory JSON export')
+PY
+)
+    python3 examples/json/read_observation.py "$report"
+    cp -- "$report" "$output/observation-${source,,}.json"
+}
+
+check_export AUTHORITATIVE
 xdotool key --clearmodifiers F8
 wait_for_marker CLIENT_VIEW_READY 45
 xdotool key --clearmodifiers o
@@ -180,4 +225,6 @@ wait_for_marker CLIENT_VIEW_WORLD_TAB 45
 click_marker CLIENT_VIEW_WORLD_TAB
 wait_for_marker CLIENT_VIEW_WORLD_LOCKED 45
 import -window "$window" "$output/client-view-locked.png"
-echo "Survival overlays, enclosure inspection, Warden targets, and client-only fallback verified. Evidence: $output"
+xdotool key --clearmodifiers Escape
+check_export CLIENT_TRACKED
+echo "Survival overlays, both API sources, and JSON exports verified. Evidence: $output"

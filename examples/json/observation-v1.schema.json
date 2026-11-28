@@ -1,0 +1,327 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Observatory observation v1",
+  "type": "object",
+  "required": ["schemaVersion", "source", "selectedMob", "ageMillis", "snapshot"],
+  "properties": {
+    "schemaVersion": {"type": "integer", "const": 1},
+    "source": {"enum": ["AUTHORITATIVE", "CLIENT_TRACKED"]},
+    "selectedMob": {"type": ["string", "null"], "format": "uuid"},
+    "ageMillis": {"type": "integer", "minimum": 0},
+    "snapshot": {"$ref": "#/$defs/Snapshot"}
+  },
+  "$defs": {
+    "AllayView": {
+      "type": "object",
+      "required": ["dancing", "canDuplicate", "cooldownTicks"],
+      "properties": {
+        "dancing": {"type": "boolean"},
+        "canDuplicate": {"type": "boolean"},
+        "cooldownTicks": {"type": "integer"}
+      }
+    },
+    "AreaScan": {
+      "type": "object",
+      "required": ["mob", "origin", "radius", "tiles", "truncated", "note", "mode", "complete", "comparisonAvailable", "connected", "additional", "gates"],
+      "properties": {
+        "mob": {"type": "string", "format": "uuid"},
+        "origin": {"$ref": "#/$defs/Point"},
+        "radius": {"type": "integer"},
+        "tiles": {"type": "array", "items": {"$ref": "#/$defs/Tile"}},
+        "truncated": {"type": "boolean"},
+        "note": {"type": "string"},
+        "mode": {"type": "string"},
+        "complete": {"type": "boolean"},
+        "comparisonAvailable": {"type": "boolean"},
+        "connected": {"type": "integer"},
+        "additional": {"type": "integer"},
+        "gates": {"type": "integer"}
+      }
+    },
+    "BellView": {
+      "type": "object",
+      "required": ["center", "hearingRadius"],
+      "properties": {
+        "center": {"$ref": "#/$defs/Point"},
+        "hearingRadius": {"type": "number"}
+      }
+    },
+    "BlockBounds": {
+      "type": "object",
+      "required": ["minX", "minY", "minZ", "maxX", "maxY", "maxZ"],
+      "properties": {
+        "minX": {"type": "integer"},
+        "minY": {"type": "integer"},
+        "minZ": {"type": "integer"},
+        "maxX": {"type": "integer"},
+        "maxY": {"type": "integer"},
+        "maxZ": {"type": "integer"}
+      }
+    },
+    "BlockPoint": {
+      "type": "object",
+      "required": ["x", "y", "z"],
+      "properties": {
+        "x": {"type": "integer"},
+        "y": {"type": "integer"},
+        "z": {"type": "integer"}
+      }
+    },
+    "Destination": {
+      "type": "object",
+      "required": ["kind", "dimension", "x", "y", "z"],
+      "properties": {
+        "kind": {"type": "string"},
+        "dimension": {"type": "string"},
+        "x": {"type": "integer"},
+        "y": {"type": "integer"},
+        "z": {"type": "integer"}
+      }
+    },
+    "EnclosureAnimal": {
+      "type": "object",
+      "required": ["id", "entityId", "name", "type", "position", "age", "horse"],
+      "properties": {
+        "id": {"type": "string", "format": "uuid"},
+        "entityId": {"type": "integer"},
+        "name": {"type": "string"},
+        "type": {"type": "string"},
+        "position": {"$ref": "#/$defs/Point"},
+        "age": {"type": "integer"},
+        "horse": {"anyOf": [{"$ref": "#/$defs/HorseView"}, {"type": "null"}]}
+      }
+    },
+    "EnclosureCell": {
+      "type": "object",
+      "required": ["x", "y", "z"],
+      "properties": {
+        "x": {"type": "integer"},
+        "y": {"type": "integer"},
+        "z": {"type": "integer"}
+      }
+    },
+    "EnclosureView": {
+      "type": "object",
+      "required": ["status", "anchor", "cells", "animals", "totalAnimals", "note", "requestId", "sampledAt"],
+      "properties": {
+        "status": {"type": "string"},
+        "anchor": {"$ref": "#/$defs/Point"},
+        "cells": {"type": "array", "items": {"$ref": "#/$defs/EnclosureCell"}},
+        "animals": {"type": "array", "items": {"$ref": "#/$defs/EnclosureAnimal"}},
+        "totalAnimals": {"type": "integer"},
+        "note": {"type": "string"},
+        "requestId": {"type": "integer"},
+        "sampledAt": {"type": "integer"}
+      }
+    },
+    "EntityTarget": {
+      "type": "object",
+      "required": ["name", "type", "position"],
+      "properties": {
+        "name": {"type": "string"},
+        "type": {"type": "string"},
+        "position": {"$ref": "#/$defs/Point"}
+      }
+    },
+    "HorseView": {
+      "type": "object",
+      "required": ["baseHealth", "baseSpeed", "baseJump", "tamed", "fullHealth", "loveTicks", "mounted"],
+      "properties": {
+        "baseHealth": {"type": "number"},
+        "baseSpeed": {"type": "number"},
+        "baseJump": {"type": "number"},
+        "tamed": {"type": "boolean"},
+        "fullHealth": {"type": "boolean"},
+        "loveTicks": {"type": "integer"},
+        "mounted": {"type": "boolean"}
+      }
+    },
+    "MobView": {
+      "type": "object",
+      "required": ["id", "entityId", "name", "profession", "position", "activity", "age", "inventoryFoodUnits", "sleeping", "canBreed", "destinations", "path", "pathIndex", "schedule", "notes", "type", "category", "navigation", "intent", "target", "health", "maxHealth", "trades", "bell", "horse", "allay", "targetBlock", "attackTarget", "warden"],
+      "properties": {
+        "id": {"type": "string", "format": "uuid"},
+        "entityId": {"type": "integer"},
+        "name": {"type": "string"},
+        "profession": {"type": "string"},
+        "position": {"$ref": "#/$defs/Point"},
+        "activity": {"type": "string"},
+        "age": {"type": "integer"},
+        "inventoryFoodUnits": {"type": "integer"},
+        "sleeping": {"type": "boolean"},
+        "canBreed": {"type": "boolean"},
+        "destinations": {"type": "array", "items": {"$ref": "#/$defs/Destination"}},
+        "path": {"type": "array", "items": {"$ref": "#/$defs/Point"}},
+        "pathIndex": {"type": "integer"},
+        "schedule": {"type": "array", "items": {"$ref": "#/$defs/ScheduleEntry"}},
+        "notes": {"type": "array", "items": {"type": "string"}},
+        "type": {"type": "string"},
+        "category": {"type": "string"},
+        "navigation": {"type": "string"},
+        "intent": {"type": "string"},
+        "target": {"anyOf": [{"$ref": "#/$defs/Point"}, {"type": "null"}]},
+        "health": {"type": "number"},
+        "maxHealth": {"type": "number"},
+        "trades": {"anyOf": [{"$ref": "#/$defs/TradeListing"}, {"type": "null"}]},
+        "bell": {"anyOf": [{"$ref": "#/$defs/BellView"}, {"type": "null"}]},
+        "horse": {"anyOf": [{"$ref": "#/$defs/HorseView"}, {"type": "null"}]},
+        "allay": {"anyOf": [{"$ref": "#/$defs/AllayView"}, {"type": "null"}]},
+        "targetBlock": {"anyOf": [{"$ref": "#/$defs/BlockPoint"}, {"type": "null"}]},
+        "attackTarget": {"anyOf": [{"$ref": "#/$defs/EntityTarget"}, {"type": "null"}]},
+        "warden": {"anyOf": [{"$ref": "#/$defs/WardenView"}, {"type": "null"}]}
+      }
+    },
+    "PoiView": {
+      "type": "object",
+      "required": ["kind", "x", "y", "z", "freeTickets"],
+      "properties": {
+        "kind": {"type": "string"},
+        "x": {"type": "integer"},
+        "y": {"type": "integer"},
+        "z": {"type": "integer"},
+        "freeTickets": {"type": "integer"}
+      }
+    },
+    "Point": {
+      "type": "object",
+      "required": ["x", "y", "z"],
+      "properties": {
+        "x": {"type": "number"},
+        "y": {"type": "number"},
+        "z": {"type": "number"}
+      }
+    },
+    "ScheduleEntry": {
+      "type": "object",
+      "required": ["tick", "activity"],
+      "properties": {
+        "tick": {"type": "integer"},
+        "activity": {"type": "string"}
+      }
+    },
+    "Snapshot": {
+      "type": "object",
+      "required": ["gameTick", "dayTime", "dimension", "status", "message", "mobs", "pois", "scan", "world", "enclosure"],
+      "properties": {
+        "gameTick": {"type": "integer"},
+        "dayTime": {"type": "integer"},
+        "dimension": {"type": "string"},
+        "status": {"type": "string"},
+        "message": {"type": "string"},
+        "mobs": {"type": "array", "items": {"$ref": "#/$defs/MobView"}},
+        "pois": {"type": "array", "items": {"$ref": "#/$defs/PoiView"}},
+        "scan": {"anyOf": [{"$ref": "#/$defs/AreaScan"}, {"type": "null"}]},
+        "world": {"anyOf": [{"$ref": "#/$defs/WorldOverlay"}, {"type": "null"}]},
+        "enclosure": {"anyOf": [{"$ref": "#/$defs/EnclosureView"}, {"type": "null"}]}
+      }
+    },
+    "SpawnerView": {
+      "type": "object",
+      "required": ["center", "entityId", "delay", "minDelay", "maxDelay", "spawnCount", "spawnRange", "activationRange", "nearbyCount", "nearbyLimit", "active", "customPosition", "customRules"],
+      "properties": {
+        "center": {"$ref": "#/$defs/Point"},
+        "entityId": {"type": "string"},
+        "delay": {"type": "integer"},
+        "minDelay": {"type": "integer"},
+        "maxDelay": {"type": "integer"},
+        "spawnCount": {"type": "integer"},
+        "spawnRange": {"type": "integer"},
+        "activationRange": {"type": "integer"},
+        "nearbyCount": {"type": "integer"},
+        "nearbyLimit": {"type": "integer"},
+        "active": {"type": "boolean"},
+        "customPosition": {"type": "boolean"},
+        "customRules": {"type": "boolean"}
+      }
+    },
+    "StructureBox": {
+      "type": "object",
+      "required": ["kind", "bounds", "piece", "allaySource"],
+      "properties": {
+        "kind": {"type": "string"},
+        "bounds": {"$ref": "#/$defs/BlockBounds"},
+        "piece": {"type": "boolean"},
+        "allaySource": {"type": "boolean"}
+      }
+    },
+    "Tile": {
+      "type": "object",
+      "required": ["x", "y", "z", "status"],
+      "properties": {
+        "x": {"type": "integer"},
+        "y": {"type": "integer"},
+        "z": {"type": "integer"},
+        "status": {"type": "integer"}
+      }
+    },
+    "TradeItem": {
+      "type": "object",
+      "required": ["item", "count", "detail"],
+      "properties": {
+        "item": {"type": "string"},
+        "count": {"type": "integer"},
+        "detail": {"type": "string"}
+      }
+    },
+    "TradeListing": {
+      "type": "object",
+      "required": ["level", "experience", "generated", "truncated", "offers"],
+      "properties": {
+        "level": {"type": "integer"},
+        "experience": {"type": "integer"},
+        "generated": {"type": "boolean"},
+        "truncated": {"type": "boolean"},
+        "offers": {"type": "array", "items": {"$ref": "#/$defs/TradeOffer"}}
+      }
+    },
+    "TradeOffer": {
+      "type": "object",
+      "required": ["first", "second", "result", "uses", "maxUses"],
+      "properties": {
+        "first": {"$ref": "#/$defs/TradeItem"},
+        "second": {"anyOf": [{"$ref": "#/$defs/TradeItem"}, {"type": "null"}]},
+        "result": {"$ref": "#/$defs/TradeItem"},
+        "uses": {"type": "integer"},
+        "maxUses": {"type": "integer"}
+      }
+    },
+    "WardenView": {
+      "type": "object",
+      "required": ["anger", "angryThreshold", "state", "suspect", "disturbance"],
+      "properties": {
+        "anger": {"type": "integer"},
+        "angryThreshold": {"type": "integer"},
+        "state": {"type": "string"},
+        "suspect": {"anyOf": [{"$ref": "#/$defs/EntityTarget"}, {"type": "null"}]},
+        "disturbance": {"anyOf": [{"$ref": "#/$defs/BlockPoint"}, {"type": "null"}]}
+      }
+    },
+    "WorldOverlay": {
+      "type": "object",
+      "required": ["layer", "origin", "radius", "tiles", "complete", "note", "requestId", "sampledAt", "attemptBounds", "structures", "spawner"],
+      "properties": {
+        "layer": {"type": "string"},
+        "origin": {"$ref": "#/$defs/Point"},
+        "radius": {"type": "integer"},
+        "tiles": {"type": "array", "items": {"$ref": "#/$defs/WorldTile"}},
+        "complete": {"type": "boolean"},
+        "note": {"type": "string"},
+        "requestId": {"type": "integer"},
+        "sampledAt": {"type": "integer"},
+        "attemptBounds": {"anyOf": [{"$ref": "#/$defs/BlockBounds"}, {"type": "null"}]},
+        "structures": {"type": "array", "items": {"$ref": "#/$defs/StructureBox"}},
+        "spawner": {"anyOf": [{"$ref": "#/$defs/SpawnerView"}, {"type": "null"}]}
+      }
+    },
+    "WorldTile": {
+      "type": "object",
+      "required": ["x", "y", "z", "value"],
+      "properties": {
+        "x": {"type": "integer"},
+        "y": {"type": "integer"},
+        "z": {"type": "integer"},
+        "value": {"type": "integer"}
+      }
+    }
+  }
+}

@@ -62,4 +62,18 @@ class InspectionRateStateTest {
         assertFalse(rates.snapshotDue(Long.MAX_VALUE - 1));
         assertTrue(rates.snapshotDue(Long.MAX_VALUE));
     }
+
+    @Test
+    void explicitApiSamplesKeepTheirOwnCooldownAndDoNotDelayGuiSnapshots() {
+        var rates = new InspectionRateState();
+        assertTrue(rates.apiSnapshotDue(100));
+        rates.apiSnapshotTaken(100, 20);
+        assertTrue(rates.snapshotDue(100), "An external read should not delay a player's open inspection");
+        rates.snapshotSent(100, 10);
+        rates.pause(110);
+        assertTrue(rates.snapshotDue(110));
+        assertFalse(rates.apiSnapshotDue(119));
+        assertTrue(rates.apiSnapshotDue(120));
+        assertFalse(rates.expired(699), "Explicit reads retain their rate state");
+    }
 }

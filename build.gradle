@@ -52,3 +52,59 @@ jar {
                 'Observatory-NeoForge': neo_version
     }
 }
+
+def apiJar = tasks.register('apiJar', Jar) {
+    archiveBaseName = 'observatory-api'
+    destinationDirectory = layout.buildDirectory.dir('sdk')
+    from(sourceSets.main.output) {
+        include 'dev/observatory/api/**', 'dev/observatory/model/InspectionData*.class'
+    }
+    manifest {
+        attributes 'Implementation-Title': 'Observatory Java API',
+                'Implementation-Version': project.version
+    }
+}
+
+def apiSourcesJar = tasks.register('apiSourcesJar', Jar) {
+    archiveBaseName = 'observatory-api'
+    archiveClassifier = 'sources'
+    destinationDirectory = layout.buildDirectory.dir('sdk')
+    from(sourceSets.main.allJava) {
+        include 'dev/observatory/api/**', 'dev/observatory/model/InspectionData.java'
+    }
+}
+
+tasks.named('assemble') { dependsOn apiJar, apiSourcesJar }
+
+// Exercise the published surface with consumers that cannot see main's compiled classes.
+def sdkClasspath = files(apiJar.flatMap { it.archiveFile })
+def compileApiConsumer = tasks.register('compileApiConsumer', JavaCompile) {
+    source 'examples/java/desktop'
+    classpath = sdkClasspath
+    destinationDirectory = layout.buildDirectory.dir('sdk-check/desktop')
+    javaCompiler = javaToolchains.compilerFor(java.toolchain)
+}
+
+def checkApiConsumer = tasks.register('checkApiConsumer', JavaExec) {
+    classpath = files(compileApiConsumer.flatMap { it.destinationDirectory }) + sdkClasspath
+    mainClass = 'ObservationConsumer'
+    javaLauncher = javaToolchains.launcherFor(java.toolchain)
+}
+
+def compileApiExampleMod = tasks.register('compileApiExampleMod', JavaCompile) {
+    source 'examples/java/neoforge/src/main/java'
+    classpath = sdkClasspath + sourceSets.main.compileClasspath
+    destinationDirectory = layout.buildDirectory.dir('sdk-check/neoforge')
+    javaCompiler = javaToolchains.compilerFor(java.toolchain)
+}
+
+def apiExampleMod = tasks.register('apiExampleMod', Jar) {
+    archiveBaseName = 'observatory-api-example'
+    destinationDirectory = layout.buildDirectory.dir('examples')
+    from(compileApiExampleMod.flatMap { it.destinationDirectory })
+    from('examples/java/neoforge/src/main/resources') {
+        filesMatching('META-INF/neoforge.mods.toml') { expand observatory_version: project.version }
+    }
+}
+
+tasks.named('check') { dependsOn checkApiConsumer, apiExampleMod }

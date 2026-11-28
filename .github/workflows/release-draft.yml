@@ -41,9 +41,15 @@ jobs:
           python3 -m unittest discover -s src/test/python -v
           ./gradlew --no-daemon check build --console=plain
           python3 scripts/package_build.py --output-dir build/distribution --commit "$(git rev-parse HEAD)"
+          if [[ -d build/sdk ]]; then
+            (cd build/sdk && sha256sum *.jar > Observatory-SDK-SHA256SUMS)
+          fi
       - name: Create unpublished prerelease draft
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ inputs.tag }}
-        run: gh release create "$RELEASE_TAG" build/distribution/* --verify-tag --draft --prerelease --title "Observatory $RELEASE_TAG" --notes "Early NeoForge 1.21.1 development build. Read the repository testing notes before using it in a playthrough."
+        run: |
+          shopt -s nullglob
+          assets=(build/distribution/* build/sdk/*)
+          gh release create "$RELEASE_TAG" "${assets[@]}" --verify-tag --draft --prerelease --title "Observatory $RELEASE_TAG" --notes "Early NeoForge 1.21.1 development build. Read the repository testing notes before using it in a playthrough."

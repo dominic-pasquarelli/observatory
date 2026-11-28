@@ -8,7 +8,7 @@ updated: 2026-11-28
 
 ## Active focus
 
-Install alpha.9 in a cloned CurseForge profile using the [offline Windows bundle](TESTING_AND_UPDATES.md#install-from-a-downloaded-bundle). Keep Minecraft 1.21.1 and NeoForge 21.1.265. In a copied world, [check Warden anger and the movement and attack overlays](MOB_TERRAIN.md#track-movement-and-attack-targets). Install alpha.9 on the inspecting client and server when testing full server diagnostics.
+Install alpha.10 in a cloned CurseForge profile using the [offline Windows bundle](TESTING_AND_UPDATES.md#install-from-a-downloaded-bundle). Keep Minecraft 1.21.1 and NeoForge 21.1.265. In a copied world, [export an observation and run the API examples](API.md). Install alpha.10 on each side that calls the Java API. Use the [enclosure playtest](MOB_TERRAIN.md) and [target overlays](MOB_TERRAIN.md#track-movement-and-attack-targets) to validate the actual pack.
 
 ## Current evidence
 

@@ -10,6 +10,7 @@ on:
       - '*.gradle'
       - 'gradle.properties'
       - 'scripts/client-smoke.sh'
+      - 'examples/json/**'
       - '.github/workflows/client-smoke.yml'
   workflow_dispatch:
 
@@ -47,6 +48,7 @@ jobs:
           path: |
             build/client-smoke/session.*/client.log
             build/client-smoke/session.*/*.png
+            build/client-smoke/session.*/observation-*.json
             build/client-smoke/session.*/game/crash-reports
           if-no-files-found: ignore
           retention-days: 14

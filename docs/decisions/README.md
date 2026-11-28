@@ -10,5 +10,6 @@ Decisions record why the implementation should take a particular shape. Their ac
 | [0004](0004-targeted-installation.md) | Accepted | Targeted artifact installation with rollback; privacy is independent |
 | [0005](0005-seed-derived-overlays.md) | Accepted | Authorize seed-derived overlays separately from ordinary inspection |
 | [0006](0006-client-view-fallback.md) | Accepted | Use synchronized mob observations when authoritative server inspection is unavailable |
+| [0007](0007-read-only-integration-api.md) | Accepted | Publish a Java SDK and versioned JSON observations |
 
 Number new decisions sequentially. Preserve their history when superseded and link to the replacement. Proposed decisions name a revisit trigger in [NEXT](../NEXT.md).

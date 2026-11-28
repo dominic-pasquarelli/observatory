@@ -1,6 +1,9 @@
 package dev.observatory.server;
 
 import dev.observatory.ObservatoryConfig;
+import dev.observatory.api.Observation;
+import dev.observatory.api.ObservatoryServer.InspectResult;
+import dev.observatory.api.ObservatoryServer.InspectStatus;
 import dev.observatory.model.InspectionData.BlockBounds;
 import dev.observatory.model.InspectionData.EnclosureRequest;
 import dev.observatory.model.InspectionData.EnclosureStatus;
@@ -29,7 +32,10 @@ import org.slf4j.LoggerFactory;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
 /** Server-thread subscription leases, request limits and bounded work scheduling. */
 public final class SubscriptionService {
@@ -40,9 +46,77 @@ public final class SubscriptionService {
     private static final SubscriptionWorkQueue WORK = new SubscriptionWorkQueue();
     private static final int WORLD_SAMPLE_LIFETIME = 1200;
     private static final int ENCLOSURE_SAMPLE_LIFETIME = 2400;
+    private static final long MAX_CACHED_AGE_NANOS = TimeUnit.SECONDS.toNanos(15);
     private static long clock;
+    private static long lastApiSnapshotTick = Long.MIN_VALUE;
 
     private SubscriptionService() {}
+
+    public static Optional<Observation> latestObservation(ServerPlayer viewer) {
+        if (!connectedViewer(viewer) || !allowed(viewer)) return Optional.empty();
+        Subscription subscription = SUBSCRIPTIONS.get(viewer.getUUID());
+        if (subscription == null || subscription.dimension != viewer.level().dimension()
+                || SubscriptionPolicy.expired(clock, subscription.renewedAt)) return Optional.empty();
+        CachedObservation cached = subscription.latest;
+        if (cached == null || cached.viewer() != viewer || cached.radius() > ObservatoryConfig.maxRadius.get()
+                || cached.snapshot().mobs().size() > ObservatoryConfig.maxMobs.get()) return Optional.empty();
+        long age = System.nanoTime() - cached.capturedAt();
+        if (age >= MAX_CACHED_AGE_NANOS) return Optional.empty();
+
+        Snapshot snapshot = cached.snapshot();
+        var world = subscription.world;
+        var worldSample = snapshot.world();
+        if (worldSample != null && (world == null
+                || world.request.requestId() != worldSample.requestId()
+                || world.request.layer() != worldSample.layer()
+                || world.sampledAt != worldSample.sampledAt()
+                || world.radius > ObservatoryConfig.maxRadius.get()
+                || clock - world.started >= WORLD_SAMPLE_LIFETIME
+                || !mayInspectWorld(viewer, worldSample.layer()))) {
+            snapshot = snapshot.withWorld(null);
+        }
+        var enclosure = subscription.enclosure;
+        var enclosureSample = snapshot.enclosure();
+        if (enclosureSample != null && (enclosure == null
+                || enclosure.requestId() != enclosureSample.requestId()
+                || enclosure.sampledAt() != enclosureSample.sampledAt()
+                || enclosure.inspectionRadius() > subscription.radius
+                || clock - enclosure.started() >= ENCLOSURE_SAMPLE_LIFETIME)) {
+            snapshot = snapshot.withEnclosure(null);
+        }
+        return Optional.of(new Observation(Observation.Source.AUTHORITATIVE, cached.selected(),
+                TimeUnit.NANOSECONDS.toMillis(Math.max(0, age)), snapshot));
+    }
+
+    public static InspectResult inspectNearby(ServerPlayer viewer, int requestedRadius, UUID selectedMob) {
+        if (!connectedViewer(viewer)) return new InspectResult(InspectStatus.UNAVAILABLE, Optional.empty());
+        if (!allowed(viewer)) return new InspectResult(InspectStatus.DENIED, Optional.empty());
+        if (lastApiSnapshotTick == clock) return new InspectResult(InspectStatus.RATE_LIMITED, Optional.empty());
+        var rates = RATES.computeIfAbsent(viewer.getUUID(), id -> new InspectionRateState());
+        if (!rates.apiSnapshotDue(clock)) return new InspectResult(InspectStatus.RATE_LIMITED, Optional.empty());
+
+        // Reserve at most one extra snapshot per tick, including attempts that fail inside a custom mob.
+        lastApiSnapshotTick = clock;
+        rates.apiSnapshotTaken(clock, ObservatoryConfig.refreshTicks.get());
+        int radius = SubscriptionPolicy.boundedRadius(requestedRadius, ObservatoryConfig.maxRadius.get());
+        try {
+            Snapshot snapshot = MobInspector.snapshot(viewer, radius, ObservatoryConfig.maxMobs.get(), selectedMob, null);
+            return new InspectResult(InspectStatus.OK, Optional.of(
+                    new Observation(Observation.Source.AUTHORITATIVE, selectedMob, 0, snapshot)));
+        } catch (RuntimeException exception) {
+            LOGGER.warn("Observatory API inspection failed for {}", viewer.getUUID(), exception);
+            return new InspectResult(InspectStatus.UNAVAILABLE, Optional.empty());
+        }
+    }
+
+    private static boolean connectedViewer(ServerPlayer viewer) {
+        Objects.requireNonNull(viewer, "viewer");
+        MinecraftServer server = viewer.getServer();
+        if (server == null) return false;
+        if (!server.isSameThread()) throw new IllegalStateException("Server inspection requires the owning server thread");
+        return server.getPlayerList().getPlayer(viewer.getUUID()) == viewer
+                && !viewer.isRemoved() && viewer.connection != null && !viewer.hasDisconnected();
+    }
 
     public static void handle(ServerPlayer player, boolean enabled, int radius,
             UUID selected, ScanMode scan, WorldRequest world, EnclosureRequest enclosure) {
@@ -161,11 +235,14 @@ public final class SubscriptionService {
             }
             advanceScans(subscription, player, deadline);
             if (subscription.rates.snapshotDue(clock)) {
-                send(player, MobInspector.snapshot(player, subscription.radius,
+                Snapshot snapshot = MobInspector.snapshot(player, subscription.radius,
                         ObservatoryConfig.maxMobs.get(), subscription.selected,
                         subscription.scan == null ? null : subscription.scan.snapshot())
                         .withWorld(subscription.world == null ? null : subscription.world.snapshot())
-                        .withEnclosure(subscription.enclosure == null ? null : subscription.enclosure.snapshot()));
+                        .withEnclosure(subscription.enclosure == null ? null : subscription.enclosure.snapshot());
+                send(player, snapshot);
+                subscription.latest = new CachedObservation(player, subscription.selected, subscription.radius,
+                        System.nanoTime(), snapshot);
                 subscription.rates.snapshotSent(clock, ObservatoryConfig.refreshTicks.get());
             }
             return SubscriptionWorkQueue.Result.WORKED;
@@ -305,6 +382,7 @@ public final class SubscriptionService {
         LAST_DENIAL.clear();
         WORK.clear();
         clock = 0;
+        lastApiSnapshotTick = Long.MIN_VALUE;
     }
 
     private static void removeSubscription(UUID player) {
@@ -320,6 +398,7 @@ public final class SubscriptionService {
         subscription.scan = null;
         subscription.world = null;
         subscription.enclosure = null;
+        subscription.latest = null;
         subscription.selected = null;
         subscription.initialized = false;
     }
@@ -361,9 +440,12 @@ public final class SubscriptionService {
         private GeometryScan scan;
         private WorldInspection world;
         private EnclosureInspection enclosure;
+        private CachedObservation latest;
 
         private Subscription(InspectionRateState rates) { this.rates = rates; }
     }
+
+    private record CachedObservation(ServerPlayer viewer, UUID selected, int radius, long capturedAt, Snapshot snapshot) {}
 
     private record EnclosureInspection(BlockPos anchor, int inspectionRadius, long started,
             long sampledAt, int requestId, EnclosureScan scan, EnclosureView unavailable) {

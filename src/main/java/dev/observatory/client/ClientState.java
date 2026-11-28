@@ -1,5 +1,6 @@
 package dev.observatory.client;
 
+import dev.observatory.api.Observation;
 import dev.observatory.model.InspectionData.EnclosureRequest;
 import dev.observatory.model.InspectionData.EnclosureStatus;
 import dev.observatory.model.InspectionData.Snapshot;
@@ -12,6 +13,7 @@ import dev.observatory.model.RouteHistory;
 import dev.observatory.network.ObservatoryNetwork;
 import dev.observatory.network.QueryPayload;
 import java.util.LinkedHashSet;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import net.minecraft.client.Minecraft;
@@ -68,6 +70,16 @@ public final class ClientState {
     private ClientState() {}
 
     public static Snapshot snapshot() { return snapshot; }
+    public static Optional<Observation> latestObservation() {
+        Minecraft game = Minecraft.getInstance();
+        if (!game.isSameThread()) throw new IllegalStateException("Read Observatory on the client thread");
+        if (!enabled || game.player == null || game.level == null || !isFresh() || localSource != clientOnly()
+                || !snapshot.dimension().equals(game.level.dimension().location().toString())) {
+            return Optional.empty();
+        }
+        var source = localSource ? Observation.Source.CLIENT_TRACKED : Observation.Source.AUTHORITATIVE;
+        return Optional.of(new Observation(source, selected, ageMillis(), snapshot));
+    }
     public static RouteHistory routeHistory() { return ROUTE_HISTORY; }
     public static UUID selected() { return selected; }
     public static Set<UUID> pinned() { return Set.copyOf(pinned); }

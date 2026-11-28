@@ -2,5 +2,12 @@
   "key.categories.observatory_debug": "Observatory",
   "key.observatory_debug.open": "Open Observatory",
   "key.observatory_debug.inspect": "Toggle mob inspection",
-  "observatory_debug.inspect_hint": "Inspect mode • Left-click a mob • %s to exit"
+  "observatory_debug.inspect_hint": "Inspect mode • Left-click a mob • %s to exit",
+  "observatory_debug.export.button": "Export JSON",
+  "observatory_debug.export.tooltip": "Save the current observation to observatory/exports",
+  "observatory_debug.export.saving": "Saving…",
+  "observatory_debug.export.pending": "Saving Observatory snapshot…",
+  "observatory_debug.export.empty": "Open Observatory and wait for a fresh observation before exporting.",
+  "observatory_debug.export.saved": "Observatory snapshot saved: %s",
+  "observatory_debug.export.failed": "Could not save the Observatory snapshot. Check the game log."
 }

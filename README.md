@@ -41,6 +41,7 @@ Press **O** or enter `/observatory` to open the non-pausing panel in any game mo
 | Check a pen and choose horses | In inspect mode, left-click a fence, wall, or closed gate. Choose a goal and use **Highlight pair**. [Enclosure controls](docs/MOB_TERRAIN.md#inspect-a-pen) |
 | Map a farm, structure, or terrain layer | Open **World**, click the layer name to pick a layer, and use **Scan area**. [World layers](docs/ONBOARDING.md#world-overlay-controls) |
 | Review movement | Select a mob and use **Routes** to record its trail or visit heatmap. [Route controls](docs/ONBOARDING.md#route-recording-controls) |
+| Use an observation in another tool | Choose **Export JSON** or run `/observatory export`. [Export and Java SDK](docs/API.md) |
 
 Servers control authorization in every game mode. Normal observation leaves AI behavior, POI reservations and the world clock unchanged.
 
@@ -56,6 +57,7 @@ For a first smoke test and server settings, use [onboarding](docs/ONBOARDING.md)
 | See how livestock can leave a pen or reach a path | [Mob terrain and enclosures](docs/MOB_TERRAIN.md) |
 | Diagnose spawn spaces and inspect horses or allays | [Farm diagnostics](docs/FARM_DIAGNOSTICS.md) |
 | Understand client/server and provider boundaries | [Architecture](docs/ARCHITECTURE.md) |
+| Integrate a NeoForge mod or desktop tool | [Integration API](docs/API.md) |
 | Check loader, version and moving-structure limits | [Compatibility](docs/COMPATIBILITY.md) |
 | Test or install an update | [Testing and updates](docs/TESTING_AND_UPDATES.md) |
 | Understand a decision or future milestone | [Decisions](docs/decisions/README.md) · [Roadmap](docs/ROADMAP.md) |

@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'src/**'
+      - 'examples/java/**'
       - 'gradle/**'
       - 'gradlew'
       - '*.gradle'

@@ -11,6 +11,7 @@ mkdir -p build/multiplayer-smoke
 output=$(mktemp -d "$repo/build/multiplayer-smoke/session.XXXXXX")
 player=ObservatoryBot
 version=$(sed -n 's/^minecraft_version=//p' gradle.properties)
+mod_version=$(sed -n 's/^mod_version=//p' gradle.properties)
 port=$(python3 - <<'PY'
 import socket
 with socket.socket() as sock:
@@ -35,6 +36,7 @@ gradle.rootProject { project ->
         }
         project.neoForge.runs.named('server') { run ->
             run.gameDirectory.set(project.layout.dir(env.environmentVariable('OBSERVATORY_SMOKE_SERVER_DIR').map { new File(it) }))
+            run.systemProperty 'observatory.serverApiSmoke', env.environmentVariable('OBSERVATORY_SMOKE_PLAYER').get()
             run.jvmArguments.addAll('-Xmx1G', '-XX:ActiveProcessorCount=3')
         }
         ['Client', 'Server'].each { name ->
@@ -149,6 +151,13 @@ start_client() {
     wait_for_log "$server_log" "$player joined the game" 30 "$server_pid"
     printf '%s\n' "execute at $player run summon minecraft:horse ~ ~ ~4 {CustomName:'\"NetworkStable\"',NoAI:1b,Tame:1b}" >&"$console_fd"
     wait_for_log "$server_log" 'Summoned new NetworkStable' 30 "$server_pid"
+    if [[ "$OBSERVATORY_SMOKE_SESSION" == companion ]]; then
+        wait_for_log "$server_log" 'Observatory smoke SERVER_API_DENIED' 30 "$server_pid"
+        printf '%s\n' "op $player" >&"$console_fd"
+        wait_for_log "$server_log" 'Observatory smoke SERVER_API_DIRECT' 30 "$server_pid"
+        printf '%s\n' "deop $player" >&"$console_fd"
+        wait_for_log "$server_log" 'Observatory smoke SERVER_API_RESTORED_DENIAL' 30 "$server_pid"
+    fi
     window=$(xdotool search --onlyvisible --name '^Minecraft.*1\.21\.1' | sed -n '1p')
     xdotool windowfocus --sync "$window"
     xdotool key --clearmodifiers o
@@ -169,7 +178,9 @@ stop_session() {
     exec {console_fd}>&-
 }
 
-prepare companion createServerLaunchScript
+prepare companion createServerLaunchScript apiExampleMod
+mkdir -p "$server_dir/mods"
+cp "build/examples/observatory-api-example-$mod_version.jar" "$server_dir/mods/"
 setsid bash "$session_dir/Server.sh" <&"$console_fd" > "$server_log" 2>&1 &
 server_pid=$!
 start_client
@@ -178,6 +189,11 @@ wait_for_marker REMOTE_SCAN_BUTTON 45
 click_marker REMOTE_SCAN_BUTTON
 wait_for_marker REMOTE_SCAN_RENDERED 45
 import -window "$window" "$session_dir/world-scan.png"
+wait_for_log "$server_log" 'Observatory smoke SERVER_API_CACHED_SCAN' 30 "$server_pid"
+printf '%s\n' "execute as $player run observatory_sdk_count" >&"$console_fd"
+wait_for_log "$server_log" 'Observatory observed [1-9][0-9]* nearby mobs?\.' 30 "$server_pid"
+printf '%s\n' "deop $player" >&"$console_fd"
+wait_for_log "$server_log" 'Observatory smoke SERVER_API_REVOKED' 30 "$server_pid"
 stop_session
 
 prepare vanilla
@@ -204,4 +220,4 @@ PY
 server_pid=$!
 start_client
 stop_session
-echo "Dedicated permission denial, authorized world scan, and vanilla fallback verified over TCP. Evidence: $output"
+echo "Dedicated permission transitions, server API, authorized world scan, and vanilla fallback verified over TCP. Evidence: $output"
