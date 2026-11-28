@@ -14,7 +14,7 @@ The Java 21 run of `./gradlew check build runGameTestServer` passed for Minecraf
 
 All 20 Python and PowerShell distribution tests passed. The shell smoke syntax and relative documentation links passed local checks.
 
-The graphical workflow drives the direct World picker, enclosure selection and pairing in a disposable Survival world, and simulates absence of the compatible channel to exercise Client view. A real remote server without Observatory, and the owner's full pack, still need a playtest.
+For commit `99a022c`, the [hosted build](https://github.com/dominic-pasquarelli/observatory/actions/runs/46117603663) passed the Linux and Windows jobs. The [graphical smoke](https://github.com/dominic-pasquarelli/observatory/actions/runs/46117603634) used the direct World picker, inspected a pen by clicking its fence, and highlighted both recommended horses in a disposable Survival world. The screenshots show the full tab labels, the pen and pair markers, and the Client view roster with World scanning disabled. The workflow simulated the missing compatible channel. A real remote server connection and the owner's full pack still need a playtest.
 
 ## 2026-11-28 — Alpha.6 farm diagnostics
 

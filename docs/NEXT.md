@@ -15,7 +15,7 @@ Verify alpha.7 using Minecraft 1.21.1, NeoForge 21.1.265 and Java 21. Check the 
 | Area | State |
 | --- | --- |
 | Alpha.7 local verification | 48 Java unit tests, 25 dedicated-server GameTests and 20 distribution tests passed. See the [audit log](audit-log.md). |
-| Alpha.7 hosted verification | Check the [build and graphical runs](https://github.com/dominic-pasquarelli/observatory/actions). |
+| Alpha.7 hosted verification | Linux build, server GameTests, Windows installer and integrated Survival graphical checks passed. The client inspected a pen with a fence click, highlighted a horse pair and exercised Client view with the companion channel disabled for the test. [Build](https://github.com/dominic-pasquarelli/observatory/actions/runs/46117603663) · [Client smoke and screenshots](https://github.com/dominic-pasquarelli/observatory/actions/runs/46117603634) |
 | Alpha.6 local verification | 42 Java unit tests, 22 dedicated-server GameTests and 20 distribution tests passed. See the [audit log](audit-log.md). |
 | Alpha.6 hosted verification | Linux build, server GameTests, packaging and Windows installer tests passed. The Survival client rendered the ordinary spawner panel, range outlines and blocked tiles. [Build](https://github.com/dominic-pasquarelli/observatory/actions/runs/46115773860) · [Client smoke and screenshots](https://github.com/dominic-pasquarelli/observatory/actions/runs/46115773859) |
 | Alpha.5 local verification | 37 Java unit tests, 15 dedicated-server GameTests and 20 distribution tests passed. See the [audit log](audit-log.md). |
