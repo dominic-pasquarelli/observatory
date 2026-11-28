@@ -10,7 +10,7 @@ Use **Enclosure** to find animals in a pen and compare horse pairs. Use an indiv
 
 ## Inspect a pen
 
-1. Press **I** and left-click a fence, wall, or closed fence gate. You can also open **Enclosure** and use **Pick fence**. Either side works when the boundary adjoins one closed pen.
+1. Use **Toggle mob inspection** and left-click a fence, wall, or closed fence gate. You can also open **Enclosure** and use **Pick fence**. Either side works when the boundary adjoins one closed pen. [Shortcuts](ONBOARDING.md#inspector-controls-and-server-settings)
 2. Check the outlined enclosure and its animal roster. For a shared fence between two closed pens, click the face adjoining the intended pen. Click an edge from inside that pen if both sides are possible and the top face is ambiguous.
 3. Select an animal and press **Locate** to return to the world with a gold marker that follows the animal while it is visible to the client. Reopen **Enclosure** and press **Hide marker** to remove it. Double-click a roster row or use **Inspect** to see that animal's details.
 4. With eligible horses in the pen, choose **Balanced**, **Health**, **Speed**, or **Jump**, then use **Highlight pair** to outline the suggested horses in pink. The recommendation shows whether to feed one or both horses. **Hide pair** removes the pink markers and leaves the individually located animal marked.
@@ -32,7 +32,7 @@ Wardens report their anger score and stage in **Nearby** and **Inspector**. With
 
 ## Compare gate access and path design
 
-1. Press **O** or enter `/observatory`. Choose **Livestock** in **Nearby**, select the animal and press **Inspect** or Enter. You can also press **I** in the world and left-click a mob to select it.
+1. Open Observatory or enter `/observatory`. Choose **Livestock** in **Nearby**, select the animal and press **Inspect** or Enter. You can also use **Toggle mob inspection** in the world and left-click a mob to select it.
 2. Look at the live path and movement goal in **Inspector**. Enable **Move targets** in **Overlays** to see the goal block in the world. Let the animal move for a while to observe several choices.
 3. Keep the gates closed and run **Scan terrain**. Check whether the estimated connected area already extends beyond the pen. Look for gaps beside the gate, short drops and paths around the end of a barrier.
 4. Run **Compare open gates** on the same animal. The scan compares current collision geometry with a hypothetical version of the loaded area in which fence gates are open. Cyan tiles mark additional connected surfaces found in that comparison. Check whether they lead onto the route you want the animal to use or into a wider area you meant to keep closed.

@@ -36,7 +36,7 @@ Changed entity brains, blocks, collision behavior, and moving coordinate frames 
 | `isModLoaded(modId)` | Query the mods loaded in this runtime. A multiplayer client sees its own mod list. |
 | `capabilities()` | Discover registered capability IDs, labels, required mods and status. An integration can be `AVAILABLE`, `MISSING_MODS`, or `FAILED`. |
 | `registerBlockInspector(capability, inspector)` | Register an inspector under a namespaced capability ID. Registration reports `REGISTERED`, `DUPLICATE`, or `LIMIT_REACHED`. |
-| `inspectBlock(viewer, position)` | Request a block inspection for a connected viewer on the logical server thread. Outcomes are `OK`, `DENIED`, `UNAVAILABLE`, and `RATE_LIMITED`. |
+| `inspectBlock(viewer, position)` | Request a stationary block inspection for a connected viewer on the logical server thread. Outcomes are `OK`, `DENIED`, `UNAVAILABLE`, `RATE_LIMITED`, and `UNSUPPORTED_COORDINATE_FRAME`. |
 
 A `Capability` has a namespaced ID, a display label, and one to eight distinct required runtime mod IDs. Register during mod setup and keep optional class references behind the loader check. The `BlockInspector` callback runs on the server thread and receives an immutable `BlockContext` with the dimension, block position, registry ID, and the block's declared state properties. Return an empty list for an unrelated block. Inspections read nearby loaded blocks under the viewer's permissions and the server's rate limits. An `OK` result includes the observed block and any applicable reports. A provider that throws a runtime or linkage error is marked `FAILED` for the rest of the process.
 
@@ -59,11 +59,13 @@ The built-in `observatory_debug:create_blocks` capability activates with Create'
 
 The Create Aeronautics release bundles the `aeronautics` module alongside Simulated and Offroad. Sable uses the runtime mod ID `sable`. These IDs are available for loader checks. [Aeronautics source metadata](https://github.com/Creators-of-Aeronautics/Simulated-Project/blob/main/aeronautics/gradle.properties) · [Aeronautics release build](https://github.com/Creators-of-Aeronautics/Simulated-Project/blob/main/aeronautics-bundled/build.gradle) · [Sable source metadata](https://github.com/ryanhcode/sable/blob/main/gradle.properties)
 
+Starting in alpha.13, `inspectBlock` reports `UNSUPPORTED_COORDINATE_FRAME` for a position in Sable's reserved plot grid or when Observatory cannot resolve its coordinate classifier. To inspect the parent world, pass a nearby parent-world block position. [Sable Companion coordinate guidance](https://github.com/ryanhcode/sable-companion#compatibility-advice)
+
 ## Client and server roles
 
 The client provides selection, the command-opened GUI and world overlays. The logical server collects authoritative state and answers bounded diagnostic requests. The integrated server in singleplayer uses the same request/response protocol as a dedicated server.
 
-Full diagnostics require a compatible Observatory protocol on the inspecting client and server. Use the same build on both sides when testing. Alpha.9 through alpha.12 use protocol 8. The Java integration API starts with alpha.10 and requires the mod on the side calling it. Java scan jobs start with alpha.11 on the server. Client controls and optional block inspectors start with alpha.12. Alpha.7 and alpha.8 use protocol 7. Server permissions govern authoritative inspection in Survival, Creative, Adventure and Spectator. A dedicated server must start without loading client rendering classes. [Server settings](ONBOARDING.md#inspector-controls-and-server-settings)
+Full diagnostics require a compatible Observatory protocol on the inspecting client and server. Use the same build on both sides when testing. Alpha.9 through alpha.13 use protocol 8. The Java integration API starts with alpha.10 and requires the mod on the side calling it. Java scan jobs start with alpha.11 on the server. Client controls and optional block inspectors start with alpha.12. Alpha.7 and alpha.8 use protocol 7. Server permissions govern authoritative inspection in Survival, Creative, Adventure and Spectator. A dedicated server must start without loading client rendering classes. [Server settings](ONBOARDING.md#inspector-controls-and-server-settings)
 
 ### Session capabilities
 

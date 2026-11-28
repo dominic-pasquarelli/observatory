@@ -8,7 +8,7 @@ updated: 2026-11-28
 
 ## Active focus
 
-Install alpha.12 in a cloned CurseForge profile using the [offline Windows bundle](TESTING_AND_UPDATES.md#install-from-a-downloaded-bundle). Keep Minecraft 1.21.1 and NeoForge 21.1.265. Use the [client API](CLIENT_API.md) to drive the panel and call the [optional Create inspector](COMPATIBILITY.md#optional-integrations) on a stationary machine. Use a separate playtest for moving structures.
+Use a cloned CurseForge profile to validate alpha.13 on Minecraft 1.21.1 and NeoForge 21.1.265. Check the [pack-aware shortcuts](ONBOARDING.md#inspector-controls-and-server-settings) and [stationary Create inspector](COMPATIBILITY.md#optional-integrations) with and without Sable loaded. [Install the offline Windows bundle](TESTING_AND_UPDATES.md#install-from-a-downloaded-bundle)
 
 ## Current evidence
 

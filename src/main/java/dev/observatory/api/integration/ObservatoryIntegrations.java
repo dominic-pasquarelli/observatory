@@ -36,7 +36,7 @@ public final class ObservatoryIntegrations {
                 Objects.requireNonNull(inspector, "inspector"));
     }
 
-    /** Reads a loaded, in-range block on the authorized viewer's owning server thread. */
+    /** Reads a loaded, in-range stationary block on the authorized viewer's owning server thread. */
     public static BlockInspection inspectBlock(ServerPlayer viewer, BlockPoint position) {
         return OptionalIntegrations.inspectBlock(viewer, Objects.requireNonNull(position, "position"));
     }
@@ -89,7 +89,11 @@ public final class ObservatoryIntegrations {
         public BlockReport { details = List.copyOf(details); }
     }
 
-    public enum BlockInspectionStatus { OK, DENIED, UNAVAILABLE, RATE_LIMITED }
+    public enum BlockInspectionStatus {
+        OK, DENIED, UNAVAILABLE, RATE_LIMITED,
+        /** The coordinate belongs to a moving frame or its frame cannot be determined. */
+        UNSUPPORTED_COORDINATE_FRAME
+    }
 
     public record BlockInspection(BlockInspectionStatus status, Optional<BlockContext> block, List<BlockReport> reports) {
         public BlockInspection { reports = List.copyOf(reports); }

@@ -33,11 +33,11 @@ Observatory requires Minecraft and NeoForge only. Mods that alter mob AI, collis
 
 ## First inspector workflow
 
-Press **O** or enter `/observatory` to open the non-pausing panel in any game mode. The session label shows **Local world**, **Server data**, or **Client view**. Client view uses mobs already tracked by the client and supports local routes. Matching Observatory versions on the client and server unlock authorized server diagnostics. [Session capabilities](docs/COMPATIBILITY.md#session-capabilities)
+Use the **Open Observatory** shortcut or enter `/observatory` to open the non-pausing panel in any game mode. The shortcuts default to **O** and **I**, with Alt alternatives in profiles that include Iris or Create: Fuel & Water Information. The session label shows **Local world**, **Server data**, or **Client view**. Client view uses mobs already tracked by the client and supports local routes. Matching Observatory versions on the client and server unlock authorized server diagnostics. [Shortcuts](docs/ONBOARDING.md#inspector-controls-and-server-settings) · [Session capabilities](docs/COMPATIBILITY.md#session-capabilities)
 
 | To | Use |
 | --- | --- |
-| Inspect a mob | Double-click it in **Nearby**, or press **I** and left-click it in the world |
+| Inspect a mob | Double-click it in **Nearby**, or use **Toggle mob inspection** and left-click it in the world |
 | Check a pen and choose horses | In inspect mode, left-click a fence, wall, or closed gate. Choose a goal and use **Highlight pair**. [Enclosure controls](docs/MOB_TERRAIN.md#inspect-a-pen) |
 | Map a farm, structure, or terrain layer | Open **World**, click the layer name to pick a layer, and use **Scan area**. [World layers](docs/ONBOARDING.md#world-overlay-controls) |
 | Review movement | Select a mob and use **Routes** to record its trail or visit heatmap. [Route controls](docs/ONBOARDING.md#route-recording-controls) |

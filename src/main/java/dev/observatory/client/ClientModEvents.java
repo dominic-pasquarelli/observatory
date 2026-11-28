@@ -3,24 +3,32 @@ package dev.observatory.client;
 import com.mojang.blaze3d.platform.InputConstants;
 import dev.observatory.network.ObservatoryNetwork;
 import dev.observatory.network.QueryPayload;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.KeyMapping;
+import net.minecraft.client.Minecraft;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.ModList;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
+import net.neoforged.neoforge.client.settings.KeyConflictContext;
+import net.neoforged.neoforge.client.settings.KeyModifier;
 import net.neoforged.neoforge.network.PacketDistributor;
 import org.lwjgl.glfw.GLFW;
 
 @EventBusSubscriber(modid = "observatory_debug", value = Dist.CLIENT, bus = EventBusSubscriber.Bus.MOD)
 public final class ClientModEvents {
-    static final KeyMapping OPEN = new KeyMapping("key.observatory_debug.open", InputConstants.Type.KEYSYM,
-            GLFW.GLFW_KEY_O, "key.categories.observatory_debug");
-    static final KeyMapping INSPECT = new KeyMapping("key.observatory_debug.inspect", InputConstants.Type.KEYSYM,
-            GLFW.GLFW_KEY_I, "key.categories.observatory_debug");
+    private static final boolean FUEL_AND_WATER_LOADED = ModList.get().isLoaded("cfwinfo");
+    static final KeyMapping OPEN = shortcut("key.observatory_debug.open", GLFW.GLFW_KEY_O,
+            FUEL_AND_WATER_LOADED || ModList.get().isLoaded("iris"));
+    static final KeyMapping INSPECT = shortcut("key.observatory_debug.inspect", GLFW.GLFW_KEY_I, FUEL_AND_WATER_LOADED);
 
     private ClientModEvents() {}
+
+    private static KeyMapping shortcut(String name, int key, boolean useAlt) {
+        return new KeyMapping(name, KeyConflictContext.UNIVERSAL, useAlt ? KeyModifier.ALT : KeyModifier.NONE,
+                InputConstants.Type.KEYSYM, key, "key.categories.observatory_debug");
+    }
 
     @SubscribeEvent
     public static void keys(RegisterKeyMappingsEvent event) {

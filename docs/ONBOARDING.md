@@ -35,9 +35,17 @@ The [update workflow](TESTING_AND_UPDATES.md) owns installation details and roll
 
 ## Inspector controls and server settings
 
-Press **O** or enter `/observatory` to open the inspector in any game mode. The panel stays open while singleplayer continues running. Hover an icon tab to see its name. Double-click an animal in **Nearby** to inspect it, or use **Pick in world** to close the panel and enable inspect mode.
+Use **Open Observatory** or enter `/observatory` to open the inspector in any game mode. The panel stays open while singleplayer continues running. Hover an icon tab to see its name. Double-click an animal in **Nearby** to inspect it, or use **Pick in world** to close the panel and enable inspect mode.
 
-In the world, **I** toggles inspect mode. Left-click a mob to select it or a fence, wall, or closed gate to open **Enclosure**. Press **I** again to restore the usual left-click action. [Enclosure controls](MOB_TERRAIN.md#inspect-a-pen)
+In the world, use **Toggle mob inspection**, then left-click a mob to select it or a fence, wall, or closed gate to open **Enclosure**. Press the same shortcut again to restore the usual left-click action. [Enclosure controls](MOB_TERRAIN.md#inspect-a-pen)
+
+| Client mods | Open Observatory | Toggle mob inspection |
+| --- | --- | --- |
+| Default | **O** | **I** |
+| Iris | **Alt+O** | **I** |
+| Create: Fuel & Water Information, with or without Iris | **Alt+O** | **Alt+I** |
+
+Existing profiles keep saved shortcuts. Reset or change them under **Options → Controls → Key Binds → Observatory**.
 
 See [Mob terrain and enclosures](MOB_TERRAIN.md) for movement and attack targets, Warden anger, and gate comparisons. See [Villager tools](VILLAGER_TOOLS.md) for village behavior and [Farm diagnostics](FARM_DIAGNOSTICS.md) for horse breeding and allay duplication.
 

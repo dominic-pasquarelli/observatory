@@ -56,6 +56,9 @@ public final class OptionalIntegrations {
         if (!SubscriptionService.canInspect(viewer)) return rejected(BlockInspectionStatus.DENIED);
         var level = viewer.serverLevel();
         var pos = new BlockPos(point.x(), point.y(), point.z());
+        if (isModLoaded("sable") && !SableStationaryGuard.supports(level, pos)) {
+            return rejected(BlockInspectionStatus.UNSUPPORTED_COORDINATE_FRAME);
+        }
         int radius = ObservatoryConfig.maxRadius.get();
         if (viewer.distanceToSqr(Vec3.atCenterOf(pos)) > (double) radius * radius
                 || level.isOutsideBuildHeight(pos) || !level.getWorldBorder().isWithinBounds(pos)) {
