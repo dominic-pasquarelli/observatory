@@ -8,6 +8,16 @@ updated: 2026-11-27
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
 
+## 2026-11-27 — Hosted alpha build and Windows verification
+
+**Scope:** independently build and package code commit `c9ef30fcc8f3314f1b9e61f11e513c51d9495271` in GitHub-hosted environments. [Workflow run 46107565789](https://github.com/dominic-pasquarelli/observatory/actions/runs/46107565789) completed successfully for both jobs.
+
+**Linux:** Java 21 exact-target `check build`, all three real headless-server GameTests, standalone JAR validation and artifact uploads succeeded. The GameTest log reports all three required tests passed in 812.4 ms. The `observatory-neoforge-1.21.1` installable artifact records the tested code commit and includes the JAR, build metadata and checksums.
+
+**Windows:** Windows-2022 with Python 3.12 and PowerShell ran all 13 distribution tests successfully, with zero skips. This validates the tested file transactions on Windows; process-discovery cases still use mocks and no actual CurseForge profile was modified.
+
+**Limitations/next:** the visual client, an actual client/server handshake, real Minecraft process discovery and the owner's Create/Aeronautics playthrough still need their first in-game checks. No public binary release was published; the compiled alpha is available as a build artifact. Documentation-only evidence updates do not rebuild the unchanged mod.
+
 ## 2026-11-27 — First alpha target build and real server integration
 
 **Scope:** compile and package the mod against Minecraft Java 1.21.1 / NeoForge 21.1.265, exercise host logic and run controlled integration checks in the actual game server.
