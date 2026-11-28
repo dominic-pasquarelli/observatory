@@ -15,6 +15,8 @@ Use **Enclosure** for a pen roster and horse pairing. Use an individual animal's
 3. Double-click an animal or select it and press **Inspect**. With eligible horses in the pen, choose **Balanced**, **Health**, **Speed**, or **Jump**, then use **Highlight pair** to outline the suggested horses. The recommendation shows whether to feed one or both horses. Use **Hide pair** to remove the marks.
 4. Use **Rescan** after changing a gate, moving animals, or feeding horses. **Clear** hides the enclosure and pair marks.
 
+**Enclosure** puts the pen and pair in view. Reopen **World** to see the previous world layer while its sample is still current.
+
 **Enclosure** reads a bounded horizontal sample in loaded terrain. It recognizes fences, walls, closed gates and full collision blocks as barriers. Open gates are passable. It lists animals standing on the sampled level when the scan finishes. The roster holds up to 96 animals. A scan can report an open boundary, unavailable terrain, or multiple enclosed sides. Large pens, multiple floors, and gaps outside the inspection range can limit what the scan establishes.
 
 The suggested pair comes from reported vanilla adult horses that are tamed, healthy, unmounted and off cooldown. The goal ranks expected foal attributes. **Balanced** gives equal weight to health, speed and jump strength on their respective vanilla scales. The marks help locate the animals while you handle breeding in the world. [Horse breeding estimates](FARM_DIAGNOSTICS.md#horse-breeding)

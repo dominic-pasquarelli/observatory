@@ -164,15 +164,7 @@ public final class ObservatoryScreen extends Screen {
         toggles.clear();
         serverOverlays.clear();
 
-        Tab[] tabs = Tab.values();
-        int segment = (innerWidth() - (tabs.length - 1) * GAP) / tabs.length;
-        for (Tab value : tabs) {
-            int x = innerLeft() + value.ordinal() * (segment + GAP);
-            Button button = addRenderableWidget(new IconButton(lowerTitle(value), value.icon, x, top + 23, segment,
-                    () -> openTab(value), tab == value));
-            button.setTooltip(Tooltip.create(Component.literal(lowerTitle(value))));
-            button.active = tab != value;
-        }
+        addTabs();
 
         switch (tab) {
             case NEARBY -> initNearby();
@@ -190,8 +182,36 @@ public final class ObservatoryScreen extends Screen {
         refresh();
     }
 
+    private void addTabs() {
+        Tab[] tabs = Tab.values();
+        int labelSpace = 0;
+        for (Tab value : tabs) labelSpace += font.width(lowerTitle(value)) + IconButton.LABEL_PADDING;
+        int gap = innerWidth() >= labelSpace + (tabs.length - 1) * GAP ? GAP : 3;
+        int available = innerWidth() - (tabs.length - 1) * gap;
+        boolean icons = available >= labelSpace + tabs.length * IconButton.ICON_SPACE;
+        int needed = labelSpace + (icons ? tabs.length * IconButton.ICON_SPACE : 0);
+        int spare = Math.max(0, available - needed);
+        int x = innerLeft();
+        int allocated = 0;
+        for (Tab value : tabs) {
+            String name = lowerTitle(value);
+            int minimum = font.width(name) + IconButton.LABEL_PADDING + (icons ? IconButton.ICON_SPACE : 0);
+            int width = available >= needed
+                    ? minimum + spare / tabs.length + (value.ordinal() < spare % tabs.length ? 1 : 0)
+                    : (allocated + minimum) * available / needed - allocated * available / needed;
+            Button button = addRenderableWidget(new IconButton(name, value.icon, x, top + 23, width,
+                    () -> openTab(value), tab == value, icons));
+            button.setTooltip(Tooltip.create(Component.literal(name)));
+            button.active = tab != value;
+            allocated += minimum;
+            x += width + gap;
+        }
+    }
+
     private void openTab(Tab target) {
         chooseWorldLayer = false;
+        if (target == Tab.WORLD) ClientState.setEnclosureFocus(false);
+        else if (target == Tab.ENCLOSURE) ClientState.setEnclosureFocus(true);
         nextTab = target;
     }
 
@@ -1496,28 +1516,39 @@ public final class ObservatoryScreen extends Screen {
 
     /** Uses the native button texture, sound and narration while reserving space for an item icon. */
     private static final class IconButton extends Button {
+        private static final int ICON_SIZE = 12;
+        private static final int ICON_GAP = 4;
+        private static final int ICON_SPACE = ICON_SIZE + ICON_GAP;
+        private static final int LABEL_PADDING = 4;
         private final ItemStack icon;
+        private final boolean showIcon;
         private boolean marked;
 
         IconButton(String name, Item item, int x, int y, int width, Runnable action, boolean marked) {
+            this(name, item, x, y, width, action, marked, true);
+        }
+
+        IconButton(String name, Item item, int x, int y, int width, Runnable action, boolean marked, boolean showIcon) {
             super(x, y, width, BUTTON_HEIGHT, Component.literal(name), button -> action.run(), DEFAULT_NARRATION);
             icon = new ItemStack(item);
             this.marked = marked;
+            this.showIcon = showIcon;
         }
 
         @Override public void renderString(GuiGraphics graphics, Font font, int color) {
-            int iconSize = 12;
             int labelWidth = font.width(getMessage());
-            boolean showLabel = iconSize + 4 + labelWidth <= getWidth() - 4;
-            int contents = showLabel ? iconSize + 4 + labelWidth : iconSize;
-            int x = getX() + (getWidth() - contents) / 2;
-            int y = getY() + (getHeight() - iconSize) / 2;
-            graphics.pose().pushPose();
-            graphics.pose().translate(x, y, 0);
-            graphics.pose().scale(0.75F, 0.75F, 1.0F);
-            graphics.renderItem(icon, 0, 0);
-            graphics.pose().popPose();
-            if (showLabel) graphics.drawString(font, getMessage(), x + iconSize + 4, getY() + (getHeight() - 8) / 2, color);
+            if (showIcon && ICON_SPACE + labelWidth + LABEL_PADDING <= getWidth()) {
+                int x = getX() + (getWidth() - ICON_SPACE - labelWidth) / 2;
+                int y = getY() + (getHeight() - ICON_SIZE) / 2;
+                graphics.pose().pushPose();
+                graphics.pose().translate(x, y, 0);
+                graphics.pose().scale(0.75F, 0.75F, 1.0F);
+                graphics.renderItem(icon, 0, 0);
+                graphics.pose().popPose();
+                graphics.drawString(font, getMessage(), x + ICON_SPACE, getY() + (getHeight() - 8) / 2, color);
+            } else {
+                super.renderString(graphics, font, color);
+            }
             if (marked) graphics.fill(getX() + 2, getBottom() - 3, getRight() - 2, getBottom() - 2, 0xFF69DDC8);
         }
     }

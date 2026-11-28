@@ -111,7 +111,8 @@ public final class OverlayRenderer {
         // to vertices, so overlays also remain usable far from the world origin.
         pose.pushPose();
         try {
-            WorldOverlay world = live && !ClientState.worldScanPending() ? snapshot.world() : null;
+            boolean enclosureFocused = ClientState.enclosureFocused();
+            WorldOverlay world = live && !enclosureFocused && !ClientState.worldScanPending() ? snapshot.world() : null;
             if (world != null && world.layer() != ClientState.worldLayer) world = null;
             if (world != null) drawWorld(pose, camera, world, alpha);
             boolean showVisits = recorded && ClientState.routeHeatmap;
@@ -123,7 +124,7 @@ public final class OverlayRenderer {
             if (world != null) drawWorldBounds(pose, lines, camera, world, alpha);
             EnclosureView enclosure = snapshot.enclosure();
             if (enclosure != null && enclosure.status() == EnclosureStatus.CLOSED && !ClientState.enclosurePending()) {
-                drawEnclosureBorder(pose, lines, camera, enclosure.cells(), alpha);
+                if (enclosureFocused) drawEnclosureBorder(pose, lines, camera, enclosure.cells(), alpha);
                 drawPairHighlights(pose, lines, camera, minecraft.level, enclosure,
                         event.getPartialTick().getGameTimeDeltaPartialTick(false), alpha);
             }

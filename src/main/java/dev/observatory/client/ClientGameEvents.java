@@ -120,7 +120,8 @@ public final class ClientGameEvents {
     private static void drawFarmSample(RenderGuiEvent.Post event, Minecraft game) {
         var snapshot = ClientState.snapshot();
         var world = snapshot.world();
-        if (game.level == null || !snapshot.dimension().equals(game.level.dimension().location().toString())
+        if (game.level == null || ClientState.enclosureFocused()
+                || !snapshot.dimension().equals(game.level.dimension().location().toString())
                 || world == null || world.layer() != ClientState.worldLayer || !world.layer().farmTiles()
                 || !ClientState.isFresh() || ClientState.worldScanPending()
                 || !(game.hitResult instanceof BlockHitResult hit) || hit.getType() != HitResult.Type.BLOCK) return;

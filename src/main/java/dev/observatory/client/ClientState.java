@@ -58,6 +58,7 @@ public final class ClientState {
     private static EnclosureRequest pendingEnclosure;
     private static int enclosureRequestId;
     private static long enclosureRequestedNanos;
+    private static boolean enclosureFocus;
     private static Set<UUID> highlightedPair = Set.of();
     private static String scanMode = "current";
     private static String dimension = "";
@@ -76,6 +77,8 @@ public final class ClientState {
         return Minecraft.getInstance().getSingleplayerServer() == null ? "Server data" : "Local world";
     }
     public static boolean hasEnclosureAnchor() { return enclosureAnchor != null; }
+    public static boolean enclosureFocused() { return enclosureFocus && hasEnclosureAnchor(); }
+    public static void setEnclosureFocus(boolean enabled) { enclosureFocus = enabled; }
     public static boolean enclosurePending() {
         return enclosureRequestedNanos != 0 && System.nanoTime() - enclosureRequestedNanos < STALE_AFTER_NANOS;
     }
@@ -216,6 +219,7 @@ public final class ClientState {
     public static void requestWorldScan() {
         if (!serverToolsAvailable()) return;
         if (!enabled) setEnabled(true);
+        setEnclosureFocus(false);
         int offset = Math.clamp(worldOffset, -InspectionLimits.MAX_WORLD_OFFSET, InspectionLimits.MAX_WORLD_OFFSET);
         pendingWorld = new WorldRequest(worldLayer, offset, nextWorldRequestId());
         worldRequestedNanos = worldLayer == WorldLayer.NONE ? 0 : System.nanoTime();
@@ -242,6 +246,7 @@ public final class ClientState {
         if (!anchor.equals(enclosureAnchor)) highlightedPair = Set.of();
         enclosureAnchor = anchor.immutable();
         enclosureFace = face;
+        setEnclosureFocus(true);
         refreshEnclosure();
         game.setScreen(new ObservatoryScreen(true));
     }
@@ -270,6 +275,7 @@ public final class ClientState {
         enclosureFace = null;
         pendingEnclosure = null;
         enclosureRequestedNanos = 0;
+        setEnclosureFocus(false);
         highlightedPair = Set.of();
         snapshot = snapshot.withEnclosure(null);
     }

@@ -218,7 +218,7 @@ public final class ClientSmoke {
         } else if (stage == Stage.SPAWNER_OVERLAY && spawnerScanComplete()) {
             stage = Stage.ENCLOSURE_OPEN;
             LOGGER.info("Observatory smoke SPAWNER_OVERLAY_RENDERED");
-        } else if (stage == Stage.ENCLOSURE_OVERLAY && pairHighlighted()) {
+        } else if (stage == Stage.ENCLOSURE_OVERLAY && ClientState.enclosureFocused() && pairHighlighted()) {
             stage = Stage.CLIENT_VIEW_ENABLE;
             LOGGER.info("Observatory smoke ENCLOSURE_OVERLAY_RENDERED");
         }
