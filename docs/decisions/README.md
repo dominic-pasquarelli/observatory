@@ -1,0 +1,12 @@
+# Architecture decision log
+
+Decisions record why the implementation should take a particular shape. Their acceptance does not establish that the code exists or that tests passed; see [NEXT](../NEXT.md) for that evidence.
+
+| ADR | Status | Decision |
+| --- | --- | --- |
+| [0001](0001-neoforge-first-client-server.md) | Accepted | NeoForge first, with a server/client boundary and portable core |
+| [0002](0002-observation-and-time-preview.md) | Accepted | Separate observations, estimates and time preview from world mutation |
+| [0003](0003-resumable-documentation.md) | Accepted | Canonical docs, a short resume point and explicit evidence levels |
+| [0004](0004-targeted-installation.md) | Accepted | Targeted artifact installation with rollback; privacy is independent |
+
+Number new decisions sequentially. Preserve their history when superseded and link to the replacement. Proposed decisions name a revisit trigger in [NEXT](../NEXT.md).

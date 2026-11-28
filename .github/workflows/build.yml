@@ -1,0 +1,75 @@
+name: Build Observatory
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['docs/**', '**/*.md']
+  pull_request:
+    paths-ignore: ['docs/**', '**/*.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: observatory-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check distribution invariants
+        run: python3 -m unittest discover -s src/test/python -v
+      - name: Build and test exact NeoForge target
+        run: ./gradlew --no-daemon check build --console=plain
+      - name: Run real headless server GameTests
+        run: ./gradlew --no-daemon runGameTestServer --console=plain
+      - name: Verify and package standalone mod
+        env:
+          BUILD_COMMIT: ${{ github.sha }}
+        run: python3 scripts/package_build.py --output-dir build/distribution --commit "$BUILD_COMMIT"
+      - name: Upload installable bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: observatory-neoforge-1.21.1
+          path: build/distribution/*
+          if-no-files-found: error
+          retention-days: 30
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: observatory-test-reports
+          path: |
+            build/reports/tests/
+            build/test-results/
+            run/logs/latest.log
+          if-no-files-found: ignore
+          retention-days: 14
+
+  installer:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test installer transactions and package validation
+        shell: pwsh
+        run: python -m unittest discover -s src/test/python -v

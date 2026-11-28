@@ -1,0 +1,49 @@
+name: Prepare release draft
+
+# Explicit owner action only. This workflow creates a draft; it never publishes it.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag (for example v0.1.0-alpha.1)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  draft:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate and check out existing release tag
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          python3 -c 'import os,re; assert re.fullmatch(r"v[0-9][A-Za-z0-9.+_-]{0,99}", os.environ["RELEASE_TAG"]), "Invalid release tag"'
+          git checkout --detach "refs/tags/$RELEASE_TAG"
+          python3 -c 'import os,pathlib; properties=dict(line.split("=",1) for line in pathlib.Path("gradle.properties").read_text().splitlines() if "=" in line and not line.startswith("#")); assert os.environ["RELEASE_TAG"] == "v" + properties["mod_version"], "Tag and mod version disagree"'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - name: Build and test
+        run: |
+          python3 -m unittest discover -s src/test/python -v
+          ./gradlew --no-daemon check build --console=plain
+          python3 scripts/package_build.py --output-dir build/distribution --commit "$(git rev-parse HEAD)"
+      - name: Create unpublished prerelease draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: gh release create "$RELEASE_TAG" build/distribution/* --verify-tag --draft --prerelease --title "Observatory $RELEASE_TAG" --notes "Early NeoForge 1.21.1 development build. Read the repository testing notes before using it in a playthrough."

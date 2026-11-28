@@ -1,0 +1,198 @@
+package dev.observatory.server;
+
+import dev.observatory.ObservatoryConfig;
+import dev.observatory.model.InspectionData.Snapshot;
+import dev.observatory.model.InspectionLimits;
+import dev.observatory.network.SnapshotPayload;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.npc.Villager;
+import net.minecraft.world.level.Level;
+import net.neoforged.neoforge.network.PacketDistributor;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
+
+/** Server-thread subscription leases, request limits and bounded work scheduling. */
+public final class SubscriptionService {
+    private static final Logger LOGGER = LoggerFactory.getLogger(SubscriptionService.class);
+    private static final Map<UUID, Subscription> SUBSCRIPTIONS = new HashMap<>();
+    private static final Map<UUID, InspectionRateState> RATES = new HashMap<>();
+    private static final Map<UUID, Long> LAST_DENIAL = new HashMap<>();
+    private static final SubscriptionWorkQueue WORK = new SubscriptionWorkQueue();
+    private static long clock;
+
+    private SubscriptionService() {}
+
+    public static void handle(ServerPlayer player, boolean enabled, int radius,
+            UUID selected, boolean scan) {
+        if (!enabled) {
+            removeSubscription(player.getUUID());
+            return;
+        }
+        if (!allowed(player)) {
+            removeSubscription(player.getUUID());
+            deny(player, "Observatory requires server permission or operator level 2.");
+            return;
+        }
+        int bounded = SubscriptionPolicy.boundedRadius(radius, ObservatoryConfig.maxRadius.get());
+        Subscription subscription = SUBSCRIPTIONS.get(player.getUUID());
+        if (subscription == null) {
+            subscription = new Subscription(RATES.computeIfAbsent(player.getUUID(), id -> new InspectionRateState()));
+            subscription.radius = bounded;
+            subscription.dimension = player.level().dimension();
+            SUBSCRIPTIONS.put(player.getUUID(), subscription);
+            WORK.add(player.getUUID());
+        }
+        if (subscription.dimension != player.level().dimension()) {
+            resetDimension(subscription, player);
+        }
+        subscription.renewedAt = clock;
+        // Never discard the newest request because a client/server clock differs.
+        // Applying state and starting scans happen later under the work budget.
+        subscription.rates.offer(clock, bounded, selected, scan);
+    }
+
+    public static void tick(MinecraftServer server) {
+        clock++;
+        long deadline = System.nanoTime() + 2_000_000L;
+        WORK.drain(4, deadline, id -> process(server, id, deadline));
+        LAST_DENIAL.entrySet().removeIf(entry -> SubscriptionPolicy.expired(clock, entry.getValue()));
+        RATES.entrySet().removeIf(entry -> !SUBSCRIPTIONS.containsKey(entry.getKey())
+                && entry.getValue().expired(clock));
+    }
+
+    private static SubscriptionWorkQueue.Result process(MinecraftServer server, UUID id, long deadline) {
+        Subscription subscription = SUBSCRIPTIONS.get(id);
+        if (subscription == null) return SubscriptionWorkQueue.Result.REMOVE;
+        ServerPlayer player = server.getPlayerList().getPlayer(id);
+        if (player == null || SubscriptionPolicy.expired(clock, subscription.renewedAt)) {
+            SUBSCRIPTIONS.remove(id);
+            RATES.remove(id);
+            LAST_DENIAL.remove(id);
+            if (player != null) send(player, Snapshot.message("expired", "Inspection lease expired; reopen Observatory to refresh."));
+            return SubscriptionWorkQueue.Result.REMOVE;
+        }
+        if (!allowed(player)) {
+            removeSubscription(id);
+            deny(player, "Observatory inspection permission was removed.");
+            return SubscriptionWorkQueue.Result.REMOVE;
+        }
+        if (subscription.dimension != player.level().dimension()) {
+            resetDimension(subscription, player);
+        }
+        int currentLimit = SubscriptionPolicy.boundedRadius(subscription.radius,
+                ObservatoryConfig.maxRadius.get());
+        if (currentLimit != subscription.radius) {
+            subscription.radius = currentLimit;
+            subscription.scan = null;
+        }
+        boolean scanRunning = subscription.scan != null && !subscription.scan.complete();
+        if (!subscription.rates.snapshotDue(clock) && !scanRunning
+                && !subscription.rates.queryReady(clock)) return SubscriptionWorkQueue.Result.IDLE;
+        try {
+            InspectionRequestBuffer.Query query = subscription.rates.poll(clock);
+            if (query != null) {
+                int radius = SubscriptionPolicy.boundedRadius(query.radius(), ObservatoryConfig.maxRadius.get());
+                if (!java.util.Objects.equals(subscription.selected, query.selected())
+                        || subscription.radius != radius) subscription.scan = null;
+                subscription.radius = radius;
+                subscription.selected = query.selected();
+                subscription.initialized = true;
+            }
+            if (!subscription.initialized) return SubscriptionWorkQueue.Result.IDLE;
+            Villager selected = VillagerInspector.selected(player, subscription.selected, subscription.radius);
+            if (selected == null) subscription.scan = null;
+            if (query != null && query.scan() && selected != null) {
+                subscription.scan = new GeometryScan(player.serverLevel(), selected,
+                        Math.min(subscription.radius, InspectionLimits.MAX_SCAN_RADIUS),
+                        player.blockPosition(), subscription.radius);
+            }
+            if (subscription.scan != null) {
+                if (subscription.scan.origin().distSqr(selected.blockPosition()) > 16
+                        || player.serverLevel().getGameTime() - subscription.scan.sampledAt() > 600) {
+                    subscription.scan = null;
+                } else if (!subscription.scan.complete()) {
+                    subscription.scan.advance(player.serverLevel(), deadline, 64);
+                }
+            }
+            if (subscription.rates.snapshotDue(clock)) {
+                send(player, VillagerInspector.snapshot(player, subscription.radius,
+                        ObservatoryConfig.maxVillagers.get(), subscription.selected,
+                        subscription.scan == null ? null : subscription.scan.snapshot()));
+                subscription.rates.snapshotSent(clock, ObservatoryConfig.refreshTicks.get());
+            }
+            return SubscriptionWorkQueue.Result.WORKED;
+        } catch (RuntimeException exception) {
+            // Custom entity/block implementations must not bring down the tick loop.
+            LOGGER.warn("Observatory inspection failed for {}", id, exception);
+            removeSubscription(id);
+            send(player, Snapshot.message("error", "Inspection stopped after an unsupported world query; see server log."));
+            return SubscriptionWorkQueue.Result.REMOVE;
+        }
+    }
+
+    public static void remove(UUID player) {
+        removeSubscription(player);
+        RATES.remove(player);
+        LAST_DENIAL.remove(player);
+    }
+
+    public static void clear() {
+        SUBSCRIPTIONS.clear();
+        RATES.clear();
+        LAST_DENIAL.clear();
+        WORK.clear();
+        clock = 0;
+    }
+
+    private static void removeSubscription(UUID player) {
+        SUBSCRIPTIONS.remove(player);
+        WORK.remove(player);
+        InspectionRateState rates = RATES.get(player);
+        if (rates != null) rates.pause(clock);
+    }
+
+    private static void resetDimension(Subscription subscription, ServerPlayer player) {
+        subscription.dimension = player.level().dimension();
+        subscription.rates.pause(clock);
+        subscription.scan = null;
+        subscription.selected = null;
+        subscription.initialized = false;
+    }
+
+    private static boolean allowed(ServerPlayer player) {
+        MinecraftServer server = player.getServer();
+        return SubscriptionPolicy.mayInspect(player.hasPermissions(2),
+                server != null && server.isSingleplayerOwner(player.getGameProfile()),
+                ObservatoryConfig.allowNonOperators.get());
+    }
+
+    private static void send(ServerPlayer player, Snapshot snapshot) {
+        PacketDistributor.sendToPlayer(player, new SnapshotPayload(snapshot));
+    }
+
+    private static void deny(ServerPlayer player, String message) {
+        long previous = LAST_DENIAL.getOrDefault(player.getUUID(), Long.MIN_VALUE);
+        if (SubscriptionPolicy.mayRenew(clock, previous)) {
+            LAST_DENIAL.put(player.getUUID(), clock);
+            send(player, Snapshot.message("denied", message));
+        }
+    }
+
+    private static final class Subscription {
+        private int radius;
+        private UUID selected;
+        private ResourceKey<Level> dimension;
+        private long renewedAt;
+        private final InspectionRateState rates;
+        private boolean initialized;
+        private GeometryScan scan;
+
+        private Subscription(InspectionRateState rates) { this.rates = rates; }
+    }
+}

@@ -1,6 +1,12 @@
+---
+title: Implementation milestones
+status: living
+updated: 2026-11-27
+---
+
 # Observatory roadmap
 
-Status: proposed work. No milestone below is complete merely because this document exists.
+This document owns milestone goals and acceptance criteria. [NEXT](NEXT.md) owns current progress and actual evidence. No milestone is complete merely because its code or documentation exists.
 
 The first deliverable is a useful village inspector for Minecraft Java 1.21.1 / NeoForge 21.1.265. Keep the shared inspection protocol and module interfaces suitable for later loaders and broader Carpet-style debugging tools. Cross-loader and future-version compatibility require separate builds and validation.
 

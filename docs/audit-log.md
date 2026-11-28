@@ -1,0 +1,49 @@
+---
+title: Validation and audit evidence
+status: living
+updated: 2026-11-27
+---
+
+# Validation and audit evidence
+
+Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
+
+## 2026-11-27 — First alpha target build and real server integration
+
+**Scope:** compile and package the mod against Minecraft Java 1.21.1 / NeoForge 21.1.265, exercise host logic and run controlled integration checks in the actual game server.
+
+**Checks and results:** the final `./gradlew check build runGameTestServer` run succeeded in 30 seconds after request stop/start hardening. JUnit reports contain **21 passing tests**: snapshot codec 6, request buffer 5, subscription policy 4, work queue 3 and request rate state 3, with zero failures/errors. The actual target game/loader and Observatory booted, and **all 3 required GameTests passed** in 887.1 ms. The root workstream also reran **all 13 Python/PowerShell distribution tests**, with zero failures and zero skipped. The release JAR was checked to contain Observatory code without development test classes, Minecraft/NeoForge libraries or third-party mod JARs.
+
+**What the GameTests prove:** in controlled loaded-world fixtures, the collector copies an assigned home, current path/progress, carried food, sampled schedule and observed POI reservation data without changing the checked navigation, memories, active activity, inventory, reservations or world time. Geometry fixtures exercise open terrain, a fence, scan origin/limits and non-mutation. Selection/area fixtures exercise unavailable UUIDs, observation radius and the scan cap. Test players are server-side fixtures, not connected clients.
+
+**Environment:** Linux with a full official Java 21 JDK. Initial incomplete-runtime and local certificate trust issues were resolved in the execution environment; no project workaround or platform weakening was committed.
+
+**Documentation check:** the final inline frontmatter/relative-link/heading-anchor check passed for 17 Markdown files and 75 local links/anchors, with zero errors.
+
+**Remaining gates:** visual client and GUI behavior, the integrated-player workflow, a real client/server network handshake, native Windows process detection/installation, CurseForge and the owner's full Create/Aeronautics pack. A virtual-display launch attempt was blocked by the host's Unix-domain socket restriction before a graphical client session could run. No visual result or hosted CI success is claimed.
+
+**Next:** create the checked distribution bundle from the final build, inspect hosted CI after source publication and run the first visual playtest in a cloned profile.
+
+## 2026-11-27 — Distribution logic and implementation documentation
+
+**Scope:** bundle validation, transactional installation and documentation reconciliation with the actual source. Public repository visibility was selected by the owner; open-source licensing remains undecided.
+
+**Distribution validation:** `python3 -m unittest discover -s src/test/python -v` with `OBSERVATORY_PWSH` set to an official PowerShell 7.7.0 Linux x64 executable. Environment: Linux, Python 3.12.14. Result reported by the distribution workstream: **13 tests passed, zero skipped**. Seven installer tests mock Win32 process discovery; one injects a file-move failure to verify rollback. PowerShell's language parser also accepted the three PowerShell source files, and YAML parsing accepted both workflow files.
+
+**Documentation review:** checked build configuration, dependency declarations, command/key bindings, server settings, collector/scan limitations, packaging and installer/updater sources. Updated usage to match those files rather than describe the entire roadmap as available. An inline Python check passed for 17 Markdown files and 73 local links/anchors with zero errors.
+
+**Limitations:** no Windows OS or real process-discovery execution, CurseForge installation, hosted workflow, integrated client, dedicated-server inspection or full-pack qualification is established by these checks. Target build/Java-test outcomes remain pending separate evidence.
+
+**Next:** finish target compilation and runtime smoke tests; retain the collision-only scan and hourly schedule limitations in the resulting UI and release notes.
+
+## 2026-11-27 — Documentation foundation
+
+**Scope:** establish canonical ownership, a resume point, numbered architectural decisions and honest validation levels while runtime implementation proceeds separately.
+
+**Review performed:** read the existing product/architecture/compatibility documents and inspected the owner's existing projects' README, agent guidance, document index/specification, ADR and testing practices as read-only inspiration. Adapted their reusable documentation practices without importing private business logic or domain-specific deployment requirements.
+
+**Checks:** `python -` with an inline relative-link, Markdown-heading-anchor and frontmatter check scanned 17 Markdown files and 65 local links/anchors. Its first pass found the root README missing required frontmatter; that was corrected. The final rerun exited 0 with zero errors. No application or game tests run as part of this documentation-only review.
+
+**Limitations:** no claim of a compiled mod, runtime smoke test, full-pack qualification or moving-structure support follows from this entry. Runtime checks will have their own exact commands and outcomes.
+
+**Next:** update NEXT from the implementation's actual build/test results.

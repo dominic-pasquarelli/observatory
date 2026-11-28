@@ -1,0 +1,24 @@
+package dev.observatory.model;
+
+/** Protocol limits are fixed; configurable server limits may only narrow them. */
+public final class InspectionLimits {
+    public static final int PROTOCOL = 1;
+    public static final int MAX_RADIUS = 64;
+    public static final int MAX_VILLAGERS = 48;
+    public static final int MAX_PATH_NODES = 256;
+    public static final int MAX_POIS = 256;
+    public static final int MAX_SCAN_RADIUS = 24;
+    public static final int MAX_TILES = 4096;
+    public static final int MAX_TEXT = 256;
+    public static final int MAX_DESTINATIONS = 8;
+    public static final int MAX_SCHEDULE = 64;
+    public static final int MAX_NOTES = 8;
+    private InspectionLimits() {}
+
+    public static int radius(int requested) { return Math.clamp(requested, 8, MAX_RADIUS); }
+    public static int scanRadius(int requested) { return Math.clamp(requested, 4, MAX_SCAN_RADIUS); }
+    public static String text(String value) {
+        if (value == null) return "";
+        return value.length() > MAX_TEXT ? value.substring(0, MAX_TEXT) : value;
+    }
+}

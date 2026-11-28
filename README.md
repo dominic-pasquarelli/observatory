@@ -1,10 +1,18 @@
+---
+title: Observatory
+status: living
+updated: 2026-11-27
+---
+
 # Observatory
 
 A visual Minecraft debugging toolkit, starting with villager navigation and village design.
 
 Observatory is intended to make the world's behavior legible: select an entity, choose an overlay, and see its current state, destinations, and relevant mechanics directly in the world. The interface takes inspiration from management-game heatmaps and the breadth of Carpet's technical tools.
 
-**Status: researched design and repository preparation. There is no implemented mod, compiled JAR, updater, or verified modpack compatibility in this package.** Proposed commands and screens below describe intended behavior.
+**Status: first alpha built and tested in a real headless Minecraft server.** All 21 Java unit tests, 13 distribution tests and three server GameTests pass. The code includes a villager inspector, overlays, permission checks, a bounded terrain estimate and update tooling. Visual-client testing, a real client/server connection, Windows installation and the full modpack remain unverified; see [current evidence](docs/NEXT.md).
+
+To resume development, read [NEXT](docs/NEXT.md), then [onboarding](docs/ONBOARDING.md). Use the [documentation index](docs/README.md) to find a contract without reading the entire project.
 
 ## First target
 
@@ -16,31 +24,40 @@ Observatory is intended to make the world's behavior legible: select an entity, 
 | Toolchain | 64-bit Java/JDK 21 |
 | Initial test pack | Owner's customized All of Create pack, including Create Aeronautics |
 | Environments | Singleplayer integrated server and dedicated multiplayer server |
-| Visibility | Private initially; public release and licensing can be decided later |
+| Repository | [Public on GitHub](https://github.com/dominic-pasquarelli/observatory) |
+| License | No open-source license selected; mod metadata currently says All Rights Reserved |
 | Display name | Observatory |
-| Proposed technical ID | `observatory_debug` |
+| Technical ID | `observatory_debug` |
 
-The technical ID avoids confusion with an existing unrelated Observatory structure mod. Public distribution could use an `observatory-debug` project slug while retaining the display name Observatory. No registry or platform name has been reserved.
+Observatory requires Minecraft and NeoForge only. Carpet, Architectury and the owner's other projects are not runtime dependencies. Mods that alter villager AI, collision or coordinates can still affect diagnostic accuracy; see [compatibility](docs/COMPATIBILITY.md).
 
-## Intended first experience
+## First inspector workflow
 
-1. Enter the proposed `/observatory` command or use a configurable keybind.
-2. Enable inspection while flying in spectator or creative mode.
-3. Select a villager with a dedicated inspect click, or select several from the nearby list.
-4. See current paths, activity, and lines to the villager's remembered bed, workplace, and meeting point.
-5. Choose a bounded reachability scan to see accessible terrain and an elevated boundary curtain.
-6. Move a schedule-preview slider to inspect intended activities and currently assigned destinations at other times of day.
+For the first visual playtest:
+
+1. Install the matching build on the inspecting client and server; singleplayer uses its integrated server. Close Minecraft during installation.
+2. Press **O** or enter **`/observatory`** to open the non-pausing panel. Keybinds can be remapped in Controls.
+3. Choose a villager from **Nearby**, or enable **Inspect click**, close the panel and left-click a villager. **I** toggles inspect mode.
+4. Toggle live paths, remembered bed/work/meeting-point links, and markers for observed assigned POIs. Pin selections to keep in-range observations visible when **All nearby** is off.
+5. Use **Scan selected** for a limited collision-surface estimate and scan curtains. It is not the villager's actual pathfinding area.
+6. Use the inspector's time slider for an hourly sampled schedule preview. It does not advance time or simulate movement.
 
 Normal observation should leave AI behavior, POI reservations, and the world clock unchanged. Spectator mode provides a useful viewpoint; it does not grant permission to inspect server-only information.
 
+For builds, installation commands, server configuration and a first smoke test, use [onboarding](docs/ONBOARDING.md). Full breeding/housing diagnostics, bell effect regions, golem spawn volumes and recorded-day playback remain future work.
+
 ## Documents
 
-- [Villager tools and overlay semantics](docs/VILLAGER_TOOLS.md)
-- [Architecture and extension model](docs/ARCHITECTURE.md)
-- [Compatibility scope](docs/COMPATIBILITY.md)
-- [Testing and update workflow](docs/TESTING_AND_UPDATES.md)
-- [Implementation milestones](docs/ROADMAP.md)
-- [Contributor and agent instructions](AGENTS.md)
+| Need | Start here |
+| --- | --- |
+| Resume current work; see what has actually passed | [NEXT](docs/NEXT.md) |
+| Set up a development or playthrough testing environment | [Onboarding](docs/ONBOARDING.md) |
+| Understand tool meaning and intended behavior | [Villager tools](docs/VILLAGER_TOOLS.md) |
+| Understand client/server and provider boundaries | [Architecture](docs/ARCHITECTURE.md) |
+| Check loader, version and moving-structure limits | [Compatibility](docs/COMPATIBILITY.md) |
+| Test or install an update | [Testing and updates](docs/TESTING_AND_UPDATES.md) |
+| Understand a decision or future milestone | [Decisions](docs/decisions/README.md) · [Roadmap](docs/ROADMAP.md) |
+| Find any project document | [Documentation index](docs/README.md) |
 
 ## Design principles
 
@@ -49,7 +66,8 @@ Normal observation should leave AI behavior, POI reservations, and the world clo
 - Keep expensive analyses bounded and cancellable, and mark unexplored terrain as unknown.
 - Make server authorization and dedicated-server support part of the initial implementation.
 - Keep the core extensible to other entities, spawning, chunks, redstone, farms, and performance tools.
-- Make a private development build easy to install into a CurseForge testing profile.
+- Make a compiled development build easy to install into a CurseForge testing profile.
+- Leave the project resumable after a break: one current status page, documented decisions, and reproducible validation steps.
 
 ## Evidence
 

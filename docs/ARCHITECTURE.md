@@ -1,6 +1,12 @@
-# Architecture proposal
+---
+title: Architecture and extension model
+status: living
+updated: 2026-11-27
+---
 
-Status: design only. No classes, protocol, renderer, or permissions have been implemented.
+# Architecture and extension model
+
+This is the architecture contract. [NEXT](NEXT.md) owns implementation coverage and verification; a component described here is not automatically implemented.
 
 ## Components
 
@@ -55,9 +61,9 @@ An initial heatmap may use a documented navigability approximation with engine r
 
 ## Interface
 
-The proposed `/observatory` command and keybind open the same compact screen. A layer list sits on one side, the world remains visible, and a selected villager's details appear in an inspector. Inspection uses a dedicated selection mode so it does not trade with or attack the selected entity. It must work in spectator without depending on ordinary entity interaction events.
+The `/observatory` command and keybind open the same compact screen. A layer list sits on one side, the world remains visible, and a selected villager's details appear in an inspector. Inspection uses a dedicated selection mode so it does not trade with or attack the selected entity. It must work in spectator without depending on ordinary entity interaction events.
 
-Controls include selected/all-nearby scope, selection pinning, radius, opacity, floor/height slice, labels, through-wall display where authorized, and tall boundary curtains. Each layer has a legend and a plain-language explanation of its meaning. Examples of useful explanations are “bed assigned, route not found within scan” and “schedule preview uses current assignments.”
+The target controls include selected/all-nearby scope, selection pinning, radius, opacity, floor/height slice, labels, through-wall display where authorized, and tall boundary curtains. The initial UI implements a subset; [onboarding](ONBOARDING.md) describes its actual controls. Each layer should have a legend and a plain-language explanation of its meaning. Examples of useful explanations are “bed assigned, route not found within scan” and “schedule preview uses current assignments.”
 
 The time slider has an explicit mode: schedule preview first, recorded-day playback later. Changing the server clock or advancing ticks belongs to a separate admin tool. A real simulation would run in a copied world; restoring a time value does not undo AI, inventory, chunk, or world changes.
 

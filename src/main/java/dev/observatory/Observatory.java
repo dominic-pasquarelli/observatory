@@ -1,0 +1,27 @@
+package dev.observatory;
+
+import dev.observatory.network.ObservatoryNetwork;
+import dev.observatory.server.SubscriptionService;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.ModContainer;
+import net.neoforged.fml.common.Mod;
+import net.neoforged.fml.config.ModConfig;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.event.server.ServerStoppedEvent;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
+
+@Mod(Observatory.MOD_ID)
+public final class Observatory {
+    public static final String MOD_ID = "observatory_debug";
+    public Observatory(IEventBus modBus, ModContainer container) {
+        container.registerConfig(ModConfig.Type.SERVER, ObservatoryConfig.SPEC);
+        modBus.addListener(ObservatoryNetwork::register);
+        NeoForge.EVENT_BUS.addListener(Observatory::onTick);
+        NeoForge.EVENT_BUS.addListener(Observatory::onLogout);
+        NeoForge.EVENT_BUS.addListener(Observatory::onStop);
+    }
+    private static void onTick(ServerTickEvent.Post event) { SubscriptionService.tick(event.getServer()); }
+    private static void onLogout(PlayerEvent.PlayerLoggedOutEvent event) { SubscriptionService.remove(event.getEntity().getUUID()); }
+    private static void onStop(ServerStoppedEvent event) { SubscriptionService.clear(); }
+}

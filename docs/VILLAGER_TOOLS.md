@@ -1,6 +1,12 @@
+---
+title: Villager tools and overlay semantics
+status: living
+updated: 2026-11-27
+---
+
 # Villager tools
 
-Status: design proposal. These tools are not implemented yet.
+This is the intended behavior and interpretation contract. See [NEXT](NEXT.md) for which tools are implemented and how they have been verified.
 
 Observatory is a general Minecraft inspection and debugging mod. Villager behavior is the first module because it can immediately help design villages in which residents use public paths, work, gather and return home. Other modules should later use the same inspector, layer controls and server permissions.
 
@@ -10,13 +16,7 @@ A command and configurable keybind open the Observatory panel. An explicit inspe
 
 The panel has a nearby list, selected-villager details and independently switchable world layers. Pinning several villagers supports comparing households or professions. Basic inspection must work while the world continues running. An unavailable entity remains identified as unloaded or out of range rather than silently appearing to have no bed or path.
 
-Every result distinguishes its evidence:
-
-| Label | Meaning |
-| --- | --- |
-| Live | Observed server state, with capture time and dimension. |
-| Estimated | A bounded analysis or prediction, with scope and limitations. |
-| Unknown | Data unavailable, stale, outside the scan or unsupported. |
+Every result uses the evidence and completeness labels defined in [Architecture](ARCHITECTURE.md#subscription-and-data-quality), including observed state, estimates, recordings and unavailable information.
 
 “No current path,” “no assigned home,” “failed within search budget” and “unknown” are different results.
 

@@ -1,0 +1,125 @@
+"""Exercise installer transactions with PowerShell, without starting Minecraft.
+
+Set OBSERVATORY_PWSH to an official pwsh binary when it is not on PATH.
+Win32 process discovery is mocked; these tests do not establish Windows/CurseForge compatibility.
+"""
+import importlib.util
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from zipfile import ZipFile
+
+ROOT = Path(__file__).resolve().parents[3]
+PWSH = os.environ.get("OBSERVATORY_PWSH") or shutil.which("pwsh")
+spec = importlib.util.spec_from_file_location("fixture", Path(__file__).with_name("test_package_build.py"))
+fixture = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(fixture)
+
+
+def ps_literal(value):
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+@unittest.skipUnless(PWSH, "PowerShell unavailable; set OBSERVATORY_PWSH")
+class InstallerTest(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+        self.profile = self.root / "test profile"
+        self.mods = self.profile / "mods"
+        self.mods.mkdir(parents=True)
+        self.foreign = self.mods / "other-mod.jar"
+        self.foreign.write_bytes(b"Unrelated file stays byte-identical")
+        self.jar = self.make_jar(self.root / "observatory-new.jar")
+        self.bundle = self.root / "bundle"
+        fixture.package_build.package(self.jar, self.bundle, "a" * 40)
+        self.install_jar = self.bundle / self.jar.name
+
+    @staticmethod
+    def make_jar(path, version="0.1.0-alpha.1"):
+        with ZipFile(path, "w") as archive:
+            archive.writestr("META-INF/neoforge.mods.toml", fixture.TOML.replace("0.1.0-alpha.1", version))
+            archive.writestr("META-INF/MANIFEST.MF", fixture.MANIFEST.replace("0.1.0-alpha.1", version))
+        return path
+
+    def run_installer(self, extra="", setup=""):
+        code = "$ErrorActionPreference = 'Stop'\nfunction global:Get-CimInstance { param($ClassName, $Filter) @() }\n"
+        code += setup + "\n& " + ps_literal(ROOT / "scripts" / "Install-Observatory.ps1")
+        code += " -JarPath " + ps_literal(self.install_jar) + " -ProfilePath " + ps_literal(self.profile) + " " + extra
+        return subprocess.run([PWSH, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", code],
+                              capture_output=True, text=True, timeout=30)
+
+    def snapshot(self):
+        return {p.relative_to(self.profile).as_posix(): p.read_bytes()
+                for p in self.profile.rglob("*") if p.is_file()}
+
+    def test_replaces_own_renamed_jar_and_preserves_foreign_mod(self):
+        old = self.make_jar(self.mods / "my-previous-renamed-file.jar", "0.0.9")
+        previous = old.read_bytes()
+        result = self.run_installer()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(old.exists())
+        self.assertEqual((self.mods / self.jar.name).read_bytes(), self.jar.read_bytes())
+        self.assertEqual(self.foreign.read_bytes(), b"Unrelated file stays byte-identical")
+        backups = list((self.profile / "observatory-backups").rglob(old.name))
+        self.assertEqual(len(backups), 1)
+        self.assertEqual(backups[0].read_bytes(), previous)
+
+    def test_what_if_writes_nothing(self):
+        before = self.snapshot()
+        result = self.run_installer("-WhatIf")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.snapshot(), before)
+        self.assertFalse((self.profile / "observatory-backups").exists())
+
+    def test_bad_checksum_fails_before_mod_changes(self):
+        before = self.snapshot()
+        self.install_jar.write_bytes(self.install_jar.read_bytes() + b"modified")
+        result = self.run_installer()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.snapshot(), before)
+        self.assertFalse((self.profile / "observatory-backups").exists())
+
+    def test_wrong_profile_version_fails_without_mod_changes(self):
+        (self.profile / "minecraftinstance.json").write_text(json.dumps({"minecraftVersion": "1.21.2"}))
+        before = self.snapshot()
+        result = self.run_installer()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_unknown_destination_is_not_overwritten(self):
+        (self.mods / self.jar.name).write_bytes(b"An unrelated artifact using that filename")
+        before = self.snapshot()
+        result = self.run_installer()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_running_minecraft_blocks_installation(self):
+        before = self.snapshot()
+        result = self.run_installer(setup="function global:Get-CimInstance { param($ClassName, $Filter) [pscustomobject]@{CommandLine='net.minecraft.client.main.Main'} }")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_failed_install_restores_previous_jar(self):
+        old = self.make_jar(self.mods / "previous.jar", "0.0.9")
+        previous = old.read_bytes()
+        setup = """function global:Move-Item {
+            param($LiteralPath, $Destination)
+            if ($LiteralPath.EndsWith('.tmp')) { throw 'Simulated installation failure' }
+            Microsoft.PowerShell.Management\\Move-Item -LiteralPath $LiteralPath -Destination $Destination
+        }"""
+        result = self.run_installer(setup=setup)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(old.exists(), result.stderr)
+        self.assertEqual(old.read_bytes(), previous)
+        self.assertFalse((self.mods / self.jar.name).exists())
+        self.assertEqual(self.foreign.read_bytes(), b"Unrelated file stays byte-identical")
+
+
+if __name__ == "__main__":
+    unittest.main()

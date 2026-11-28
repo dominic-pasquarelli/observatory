@@ -1,0 +1,26 @@
+---
+title: Documentation index
+status: living
+updated: 2026-11-27
+---
+
+# Documentation index
+
+Start with [NEXT](NEXT.md) to resume work. This small index is maintained by hand; there is no generated-map or audit command implied by its presence.
+
+| Canonical document | Owns |
+| --- | --- |
+| [Project README](../README.md) | Product introduction and short navigation |
+| [Agent instructions](../AGENTS.md) | Working agreements and correctness constraints |
+| [NEXT](NEXT.md) | Current implementation, verified state, blockers and next action |
+| [Onboarding](ONBOARDING.md) | Cold-start development and testing setup |
+| [Architecture](ARCHITECTURE.md) | Components, module seams, protocol and data-quality semantics |
+| [Villager tools](VILLAGER_TOOLS.md) | Intended user behavior and overlay interpretation |
+| [Compatibility](COMPATIBILITY.md) | Supported-environment policy and limits |
+| [Testing and updates](TESTING_AND_UPDATES.md) | Validation levels, evidence and installation contract |
+| [Roadmap](ROADMAP.md) | Milestone goals and acceptance criteria |
+| [Decisions](decisions/README.md) | Numbered architectural decisions and tradeoffs |
+| [Documentation practice](DOC_SPEC.md) | Placement, freshness and handoff rules |
+| [Audit log](audit-log.md) | Dated checks actually performed and limitations |
+
+Add new documents here. Module-specific implementation notes should live beside the module they explain; keep project-wide contracts here and the numbered decision log unified.

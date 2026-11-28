@@ -1,0 +1,96 @@
+"""Distribution invariants tested without launching Minecraft."""
+import importlib.util
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from zipfile import ZipFile
+
+SCRIPT = Path(__file__).resolve().parents[3] / "scripts" / "package_build.py"
+spec = importlib.util.spec_from_file_location("package_build", SCRIPT)
+package_build = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(package_build)
+
+TOML = '''modLoader="javafml"
+[[mods]]
+modId="observatory_debug"
+version="0.1.0-alpha.1"
+[[dependencies.observatory_debug]]
+modId="minecraft"
+type="required"
+versionRange="[1.21.1]"
+side="BOTH"
+[[dependencies.observatory_debug]]
+modId="neoforge"
+type="required"
+versionRange="[21.1.265,21.2)"
+side="BOTH"
+'''
+MANIFEST = '''Manifest-Version: 1.0
+Implementation-Title: Observatory
+Implementation-Version: 0.1.0-alpha.1
+Observatory-Minecraft: 1.21.1
+Observatory-Loader: neoforge
+Observatory-NeoForge: 21.1.265
+'''
+
+
+class PackageTest(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+
+    def fixture(self, toml=TOML, manifest=MANIFEST, extra=None):
+        jar = self.root / "observatory-test.jar"
+        with ZipFile(jar, "w") as archive:
+            archive.writestr("META-INF/neoforge.mods.toml", toml)
+            archive.writestr("META-INF/MANIFEST.MF", manifest)
+            archive.writestr("dev/observatory/Observatory.class", b"test")
+            if extra:
+                archive.writestr(extra, b"unexpected")
+        return jar
+
+    def test_bundle_hashes_actual_bytes_and_metadata(self):
+        jar = self.fixture()
+        output = self.root / "bundle"
+        result = package_build.package(jar, output, "a" * 40)
+        self.assertEqual(result["sha256"], package_build.digest(jar))
+        self.assertEqual(json.loads((output / "build-metadata.json").read_text()), result)
+        for line in (output / "SHA256SUMS").read_text().splitlines():
+            checksum, name = line.split("  ")
+            self.assertEqual(checksum, package_build.digest(output / name))
+
+    def test_rejects_additional_runtime_mod(self):
+        jar = self.fixture(toml=TOML + '''\n[[dependencies.observatory_debug]]
+modId="create"
+type="required"
+side="BOTH"
+''')
+        with self.assertRaisesRegex(ValueError, "runtime dependencies"):
+            package_build.verify_jar(jar)
+
+    def test_rejects_bundled_platform_code_and_jars(self):
+        for extra in ("net/minecraft/Some.class", "META-INF/jarjar/library.jar", "com/example/Library.class"):
+            with self.subTest(extra=extra):
+                with self.assertRaisesRegex(ValueError, "Bundled"):
+                    package_build.verify_jar(self.fixture(extra=extra))
+
+    def test_rejects_mismatched_version(self):
+        with self.assertRaisesRegex(ValueError, "disagree"):
+            package_build.verify_jar(self.fixture(manifest=MANIFEST.replace("1.21.1", "1.21.2")))
+
+    def test_rejects_wrong_mod_or_game(self):
+        for replacement in (TOML.replace('modId="observatory_debug"', 'modId="someone_else"'),
+                            TOML.replace("[1.21.1]", "[1.21,1.22)")):
+            with self.subTest(toml=replacement):
+                with self.assertRaises(ValueError):
+                    package_build.verify_jar(self.fixture(toml=replacement))
+
+    def test_rejects_path_traversal(self):
+        with self.assertRaisesRegex(ValueError, "Unsafe"):
+            package_build.verify_jar(self.fixture(extra="../outside.class"))
+
+
+if __name__ == "__main__":
+    unittest.main()

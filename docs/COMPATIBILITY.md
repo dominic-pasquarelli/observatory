@@ -1,6 +1,12 @@
-# Compatibility plan
+---
+title: Compatibility targets and support policy
+status: living
+updated: 2026-11-27
+---
 
-**Status: proposed and unimplemented.** Observatory has no verified release or runtime compatibility yet. This document defines intended support and the evidence required to claim it.
+# Compatibility targets and support policy
+
+This document defines intended support and the evidence required to claim it. [NEXT](NEXT.md) records actual build/runtime verification; a target below is not a verified compatibility claim.
 
 ## First target
 
@@ -14,6 +20,12 @@
 | Execution modes | Integrated singleplayer server and dedicated multiplayer server |
 
 The exact NeoForge release is available from its official Maven repository. Pin that version during initial development rather than changing the user's pack to suit Observatory. Compatibility with later NeoForge builds requires testing.
+
+## Runtime dependency boundary
+
+The current mod declares only Minecraft and NeoForge as required runtime dependencies. It does not require Carpet, Fabric API, Architectury, Create, Aeronautics, Axon or a third-party GUI library. Development/build tools and test libraries are not additional mods that players must install. The packaging validator rejects bundled third-party JARs and unexpected runtime dependency declarations.
+
+This boundary does not make the mod immune to other mods. Changed entity brains, blocks, collision behavior or moving coordinate frames can make an observation unavailable or a geometric estimate inaccurate. Compatibility is established by the actual environment tests below.
 
 ## Client and server roles
 
