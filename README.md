@@ -45,6 +45,8 @@ Use the **Open Observatory** shortcut or enter `/observatory` to open the non-pa
 
 Servers control authorization in every game mode. Normal observation leaves AI behavior, POI reservations and the world clock unchanged.
 
+Use `/observatory_map` to open the browser map from a singleplayer world or dedicated server. It shows recent terrain, live player locations and moving Aeronautics markers when the optional integrations are present. [Open and configure the browser map](docs/WORLD_MAP.md)
+
 For a first smoke test and server settings, use [onboarding](docs/ONBOARDING.md). See the [Windows updater and CurseForge setup](docs/TESTING_AND_UPDATES.md#update-a-test-profile-on-windows) for installation.
 
 ## Documents
@@ -58,6 +60,7 @@ For a first smoke test and server settings, use [onboarding](docs/ONBOARDING.md)
 | Diagnose spawn spaces and inspect horses or allays | [Farm diagnostics](docs/FARM_DIAGNOSTICS.md) |
 | Understand client/server and provider boundaries | [Architecture](docs/ARCHITECTURE.md) |
 | Drive the inspector and its panel from a NeoForge mod | [Client controls](docs/CLIENT_API.md) |
+| View the world in a browser or read the live map API | [Browser world map](docs/WORLD_MAP.md) |
 | Start scans from a NeoForge mod or read observations in a desktop tool | [Integration API](docs/API.md) |
 | Register optional mod diagnostics | [Optional integrations](docs/COMPATIBILITY.md#optional-integrations) |
 | Check loader, version and moving-structure limits | [Compatibility](docs/COMPATIBILITY.md) |

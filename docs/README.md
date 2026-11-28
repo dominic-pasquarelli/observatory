@@ -17,6 +17,7 @@ Start with [NEXT](NEXT.md) to resume work. This small index is maintained by han
 | [Architecture](ARCHITECTURE.md) | Components, module seams, protocol and data-quality semantics |
 | [Integration API](API.md) | Java SDK, server scan jobs, observer permissions, versioned JSON and examples |
 | [Client controls](CLIENT_API.md) | GUI-to-Java mapping for inspection, panel navigation, overlays, recordings and exports |
+| [Browser world map](WORLD_MAP.md) | Map access, coverage, moving markers and HTTP schema |
 | [Villager tools](VILLAGER_TOOLS.md) | Intended user behavior and overlay interpretation |
 | [Mob terrain and enclosures](MOB_TERRAIN.md) | Fence selection, enclosure rosters and horse pairing, gate comparisons and path design |
 | [Farm diagnostics](FARM_DIAGNOSTICS.md) | Species spawn overlays, monster spawner data, horse comparison, and allay diagnostics |

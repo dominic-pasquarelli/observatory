@@ -1,5 +1,6 @@
 package dev.observatory;
 
+import dev.observatory.map.WorldMapService;
 import dev.observatory.network.ObservatoryNetwork;
 import dev.observatory.server.SubscriptionService;
 import net.minecraft.server.level.ServerPlayer;
@@ -22,8 +23,14 @@ public final class Observatory {
         NeoForge.EVENT_BUS.addListener(Observatory::onLogout);
         NeoForge.EVENT_BUS.addListener(Observatory::onDimensionChange);
         NeoForge.EVENT_BUS.addListener(Observatory::onStop);
+        NeoForge.EVENT_BUS.addListener(WorldMapService::register);
+        NeoForge.EVENT_BUS.addListener(WorldMapService::onStarted);
+        NeoForge.EVENT_BUS.addListener(WorldMapService::onStopping);
     }
-    private static void onTick(ServerTickEvent.Post event) { SubscriptionService.tick(event.getServer()); }
+    private static void onTick(ServerTickEvent.Post event) {
+        SubscriptionService.tick(event.getServer());
+        WorldMapService.tick(event.getServer());
+    }
     private static void onLogout(PlayerEvent.PlayerLoggedOutEvent event) { SubscriptionService.remove(event.getEntity().getUUID()); }
     private static void onDimensionChange(PlayerEvent.PlayerChangedDimensionEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) SubscriptionService.removeScanJobs(player.getUUID());

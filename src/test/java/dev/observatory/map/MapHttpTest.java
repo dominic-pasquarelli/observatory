@@ -1,0 +1,105 @@
+package dev.observatory.map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.Test;
+
+class MapHttpTest {
+    private static final String API = "/api/v1/map";
+    private static final String FRAME = "{\"schemaVersion\":1,\"dimensions\":[]}";
+
+    @Test
+    void mapDataRequiresTheSessionKeyInTheAuthorizationHeader() throws Exception {
+        var frame = new AtomicReference<byte[]>();
+        try (var map = MapHttp.start(0, frame::get); var client = HttpClient.newHttpClient()) {
+            String key = key(map);
+            assertTrue(key.matches("[A-Za-z0-9_-]{43}"));
+
+            assertEquals(401, get(client, map, API, null).statusCode());
+            assertEquals(401, get(client, map, API, key + "x").statusCode());
+            assertEquals(404, get(client, map, API + "?key=" + key, null).statusCode());
+            assertEquals(404, get(client, map, "/api/v1/%6dap", key).statusCode());
+            assertEquals(503, get(client, map, API, key).statusCode());
+
+            frame.set(FRAME.getBytes(StandardCharsets.UTF_8));
+            var response = get(client, map, API, key);
+            assertEquals(200, response.statusCode());
+            assertEquals(FRAME, response.body());
+            assertEquals("no-store", response.headers().firstValue("Cache-Control").orElseThrow());
+            assertTrue(response.headers().firstValue("Content-Type").orElseThrow().startsWith("application/json"));
+            assertFalse(response.headers().firstValue("Access-Control-Allow-Origin").isPresent());
+            assertFalse(response.headers().firstValue("Set-Cookie").isPresent());
+        }
+    }
+
+    @Test
+    void restrictsOriginsAndServesOnlyTheNamedStaticAssets() throws Exception {
+        try (var map = MapHttp.start(0, () -> null); var client = HttpClient.newHttpClient()) {
+            String host = "127.0.0.1:" + map.port();
+            assertTrue(rawGet(map.port(), "untrusted.example:" + map.port(), "").startsWith("HTTP/1.1 403"));
+            assertTrue(rawGet(map.port(), host, "Origin: http://untrusted.example\r\n").startsWith("HTTP/1.1 403"));
+            assertEquals("", rawGet(map.port(), host, "Content-Length: 16\r\n"));
+            assertTrue(rawGet(map.port(), "localhost:" + map.port(), "").startsWith("HTTP/1.1 200"));
+            assertTrue(rawGet(map.port(), host, "Origin: http://" + host + "\r\n").startsWith("HTTP/1.1 200"));
+
+            var page = get(client, map, "/", null);
+            assertEquals(200, page.statusCode());
+            assertFalse(page.body().contains(key(map)));
+            assertTrue(page.headers().firstValue("Content-Security-Policy").orElseThrow().contains("frame-ancestors 'none'"));
+            assertEquals(200, get(client, map, "/app.css", null).statusCode());
+            assertEquals(200, get(client, map, "/app.js", null).statusCode());
+            assertEquals(404, get(client, map, "/observatory-map/index.html", null).statusCode());
+
+            var post = HttpRequest.newBuilder(uri(map, API)).POST(HttpRequest.BodyPublishers.noBody()).build();
+            assertEquals(405, client.send(post, HttpResponse.BodyHandlers.discarding()).statusCode());
+        }
+    }
+
+    @Test
+    void closingTheMapReleasesItsListenerAndSessionsUseDifferentKeys() throws Exception {
+        int port;
+        String previousKey;
+        try (var map = MapHttp.start(0, () -> null)) {
+            port = map.port();
+            previousKey = key(map);
+        }
+        assertThrows(IOException.class, () -> rawGet(port, "127.0.0.1:" + port, ""));
+        try (var map = MapHttp.start(0, () -> null)) {
+            assertNotEquals(previousKey, key(map));
+        }
+    }
+
+    private static HttpResponse<String> get(HttpClient client, MapHttp map, String path, String key) throws Exception {
+        var request = HttpRequest.newBuilder(uri(map, path)).timeout(Duration.ofSeconds(3));
+        if (key != null) request.header("Authorization", "Bearer " + key);
+        return client.send(request.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private static URI uri(MapHttp map, String path) { return URI.create("http://127.0.0.1:" + map.port() + path); }
+
+    private static String key(MapHttp map) { return URI.create(map.url()).getFragment().substring("key=".length()); }
+
+    private static String rawGet(int port, String host, String extraHeaders) throws IOException {
+        try (var socket = new Socket()) {
+            socket.connect(new InetSocketAddress("127.0.0.1", port), 3000);
+            socket.setSoTimeout(3000);
+            String request = "GET / HTTP/1.1\r\nHost: " + host + "\r\n" + extraHeaders + "Connection: close\r\n\r\n";
+            socket.getOutputStream().write(request.getBytes(StandardCharsets.US_ASCII));
+            return new String(socket.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        }
+    }
+}

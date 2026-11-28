@@ -9,6 +9,8 @@ public final class ObservatoryConfig {
     public static final ModConfigSpec.IntValue maxRadius;
     public static final ModConfigSpec.IntValue maxMobs;
     public static final ModConfigSpec.IntValue refreshTicks;
+    public static final ModConfigSpec.BooleanValue autoStartDedicatedMap;
+    public static final ModConfigSpec.IntValue mapPort;
 
     static {
         var builder = new ModConfigSpec.Builder();
@@ -23,6 +25,13 @@ public final class ObservatoryConfig {
                 .defineInRange("maxVillagers", 32, 1, 48);
         refreshTicks = builder.comment("Minimum ticks between observation snapshots; 20 ticks is about one second.")
                 .defineInRange("refreshTicks", 20, 10, 200);
+        builder.pop();
+        builder.comment("The read-only browser map listens on server loopback. Use observatory_map to manage access.")
+                .push("browserMap");
+        autoStartDedicatedMap = builder.comment("Start the map when a dedicated server world opens.")
+                .define("autoStartDedicated", false);
+        mapPort = builder.comment("Loopback HTTP port. Zero selects an available port at startup.")
+                .defineInRange("port", 0, 0, 65535);
         builder.pop();
         SPEC = builder.build();
     }

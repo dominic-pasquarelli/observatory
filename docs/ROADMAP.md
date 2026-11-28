@@ -47,3 +47,7 @@ Expand on the [farm diagnostics](FARM_DIAGNOSTICS.md) with more species, trial s
 Acceptance: a new module uses the shared selection, evidence and permission interfaces; disabling it removes its runtime collection; each supported loader/version passes its own client and dedicated-server checks. Test stock and modded worlds separately. Treat Create/Aeronautics moving structures as an explicit compatibility case.
 
 For tool semantics and primary API references, see [Villager tools](VILLAGER_TOOLS.md).
+
+## 7. Browser world map
+
+Render loaded terrain, players and optional Aeronautics positions in a browser. Acceptance requires the same map on integrated and dedicated servers, access-key enforcement, and a real moved Sable sub-level appearing at its parent-world destination. Browser actions leave terrain loading and simulation untouched. Persistent coverage, browser diagnostic layers and moving geometry can build on the map frame contract. [Browser world map](WORLD_MAP.md)

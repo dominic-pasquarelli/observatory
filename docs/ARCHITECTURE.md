@@ -18,6 +18,7 @@ This is the architecture contract. [NEXT](NEXT.md) owns implementation coverage 
 | Client observation | Read bounded, synchronized state from entities Minecraft already tracks when server data is unavailable |
 | Client interface | Icon tabs, direct layer picker, nearby and enclosure lists, selection, timeline, legends, and display preferences |
 | Client renderer | Batched paths, terrain tiles, outlines, icons, labels, translucent volumes, and elevated perimeter curtains |
+| Browser map | Publish immutable terrain and marker frames over opt-in loopback HTTP and render them in a browser |
 | Platform adapter | NeoForge lifecycle, commands, keybinds, render hooks, networking, and accessors; other loader adapters later |
 | Optional integrations | Mod-specific mechanics, alternate navigation, and moving coordinate frames |
 
@@ -85,7 +86,7 @@ The Inspector's time slider previews the villager schedule. The Routes timeline 
 
 [Create Aeronautics](https://modrinth.com/mod/create-aeronautics) uses Sable for physics contraptions. Loading alongside the pack and correctly interpreting villagers or POIs on moving structures are separate compatibility milestones.
 
-Keep dimension and coordinate-frame information in models from the beginning. A later Sable adapter must resolve world/structure positions and orientations for paths, selections, POIs, scans, and overlays. Until validated against the owner's exact versions, moving-structure analysis is explicitly unsupported; do not draw apparently authoritative results using unverified transforms.
+The browser map reads loaded sub-levels' logical poses and plots the parent-world pivot and heading. Frame-aware paths, POIs, selections and scans on a moving structure need their own geometry and validation. [Browser world map](WORLD_MAP.md) · [ADR 0010](decisions/0010-loopback-browser-map.md)
 
 Possible later modules include more species-specific spawn rules, trial spawners, hostile detection, POI assignment conflicts, redstone state, farm throughput and measured tick cost. An optional CC:Tweaked or Axon bridge can be considered later without making the debug tool depend on either project.
 
