@@ -33,6 +33,29 @@ public final class InspectionData {
     }
     /** An explicit refresh or removal of the viewer's world overlay. */
     public record WorldRequest(WorldLayer layer, int yOffset, int requestId) {}
+    /** A fence anchor and clicked face, or an explicit removal of the current enclosure. */
+    public record EnclosureRequest(int x, int y, int z, int face, int requestId, boolean clear) {}
+    public enum EnclosureStatus { SCANNING, CLOSED, OPEN, UNKNOWN, AMBIGUOUS }
+    public record EnclosureCell(int x, int y, int z) {}
+    public record EnclosureAnimal(UUID id, int entityId, String name, String type, Point position, int age, HorseView horse) {
+        public EnclosureAnimal(UUID id, String name, String type, Point position, int age, HorseView horse) {
+            this(id, -1, name, type, position, age, horse);
+        }
+    }
+    public record EnclosureView(EnclosureStatus status, Point anchor, List<EnclosureCell> cells,
+            List<EnclosureAnimal> animals, int totalAnimals, String note, int requestId, long sampledAt) {
+        public EnclosureView {
+            cells = List.copyOf(cells);
+            animals = List.copyOf(animals);
+        }
+        public EnclosureView(EnclosureStatus status, Point anchor, List<EnclosureCell> cells,
+                List<EnclosureAnimal> animals, int totalAnimals, String note) {
+            this(status, anchor, cells, animals, totalAnimals, note, 0, 0);
+        }
+        public EnclosureView withRequest(int id, long at) {
+            return new EnclosureView(status, anchor, cells, animals, totalAnimals, note, id, at);
+        }
+    }
     public record WorldTile(int x, int y, int z, int value) {}
     /** nearbyCount is -1 when exact loaded population is unavailable. */
     public record SpawnerView(Point center, String entityId, int delay, int minDelay, int maxDelay, int spawnCount,
@@ -96,7 +119,7 @@ public final class InspectionData {
     }
     public record Snapshot(long gameTick, long dayTime, String dimension,
             String status, String message, List<MobView> mobs,
-            List<PoiView> pois, AreaScan scan, WorldOverlay world) {
+            List<PoiView> pois, AreaScan scan, WorldOverlay world, EnclosureView enclosure) {
         public Snapshot {
             mobs = List.copyOf(mobs);
             pois = List.copyOf(pois);
@@ -105,8 +128,15 @@ public final class InspectionData {
                 List<MobView> mobs, List<PoiView> pois, AreaScan scan) {
             this(gameTick, dayTime, dimension, status, message, mobs, pois, scan, null);
         }
+        public Snapshot(long gameTick, long dayTime, String dimension, String status, String message,
+                List<MobView> mobs, List<PoiView> pois, AreaScan scan, WorldOverlay world) {
+            this(gameTick, dayTime, dimension, status, message, mobs, pois, scan, world, null);
+        }
         public Snapshot withWorld(WorldOverlay overlay) {
-            return new Snapshot(gameTick, dayTime, dimension, status, message, mobs, pois, scan, overlay);
+            return new Snapshot(gameTick, dayTime, dimension, status, message, mobs, pois, scan, overlay, enclosure);
+        }
+        public Snapshot withEnclosure(EnclosureView view) {
+            return new Snapshot(gameTick, dayTime, dimension, status, message, mobs, pois, scan, world, view);
         }
         public static Snapshot message(String status, String message) {
             return new Snapshot(0, 0, "", status, message, List.of(), List.of(), null);

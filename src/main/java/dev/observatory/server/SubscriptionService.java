@@ -2,6 +2,9 @@ package dev.observatory.server;
 
 import dev.observatory.ObservatoryConfig;
 import dev.observatory.model.InspectionData.BlockBounds;
+import dev.observatory.model.InspectionData.EnclosureRequest;
+import dev.observatory.model.InspectionData.EnclosureStatus;
+import dev.observatory.model.InspectionData.EnclosureView;
 import dev.observatory.model.InspectionData.Point;
 import dev.observatory.model.InspectionData.ScanMode;
 import dev.observatory.model.InspectionData.Snapshot;
@@ -11,12 +14,14 @@ import dev.observatory.model.InspectionData.WorldRequest;
 import dev.observatory.model.InspectionLimits;
 import dev.observatory.network.SnapshotPayload;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.network.PacketDistributor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -34,12 +39,13 @@ public final class SubscriptionService {
     private static final Map<UUID, Long> LAST_DENIAL = new HashMap<>();
     private static final SubscriptionWorkQueue WORK = new SubscriptionWorkQueue();
     private static final int WORLD_SAMPLE_LIFETIME = 1200;
+    private static final int ENCLOSURE_SAMPLE_LIFETIME = 2400;
     private static long clock;
 
     private SubscriptionService() {}
 
     public static void handle(ServerPlayer player, boolean enabled, int radius,
-            UUID selected, ScanMode scan, WorldRequest world) {
+            UUID selected, ScanMode scan, WorldRequest world, EnclosureRequest enclosure) {
         if (!enabled) {
             removeSubscription(player.getUUID());
             return;
@@ -64,7 +70,7 @@ public final class SubscriptionService {
         subscription.renewedAt = clock;
         // Never discard the newest request because a client/server clock differs.
         // Applying state and starting scans happen later under the work budget.
-        subscription.rates.offer(clock, bounded, selected, scan, world);
+        subscription.rates.offer(clock, bounded, selected, scan, world, enclosure);
     }
 
     public static void tick(MinecraftServer server) {
@@ -101,6 +107,12 @@ public final class SubscriptionService {
             subscription.radius = currentLimit;
             subscription.scan = null;
         }
+        var enclosure = subscription.enclosure;
+        if (enclosure != null && (clock - enclosure.started() >= ENCLOSURE_SAMPLE_LIFETIME
+                || enclosure.inspectionRadius() > subscription.radius
+                || enclosure.scan() != null && !withinRadius(player, enclosure.anchor(), subscription.radius))) {
+            subscription.enclosure = null;
+        }
         if (subscription.world != null) {
             var world = subscription.world;
             if (clock - world.started >= WORLD_SAMPLE_LIFETIME || world.radius > ObservatoryConfig.maxRadius.get()) {
@@ -113,7 +125,8 @@ public final class SubscriptionService {
         }
         boolean scanRunning = subscription.scan != null && !subscription.scan.complete();
         boolean worldRunning = subscription.world != null && subscription.world.running();
-        if (!subscription.rates.snapshotDue(clock) && !scanRunning && !worldRunning
+        boolean enclosureRunning = subscription.enclosure != null && subscription.enclosure.running();
+        if (!subscription.rates.snapshotDue(clock) && !scanRunning && !worldRunning && !enclosureRunning
                 && !subscription.rates.queryReady(clock)) return SubscriptionWorkQueue.Result.IDLE;
         try {
             InspectionRequestBuffer.Query query = subscription.rates.poll(clock);
@@ -129,6 +142,7 @@ public final class SubscriptionService {
                 subscription.selected = query.selected();
                 subscription.initialized = true;
                 if (query.world() != null) applyWorldRequest(subscription, player, query.world());
+                if (query.enclosure() != null) applyEnclosureRequest(subscription, player, query.enclosure());
             }
             if (!subscription.initialized) return SubscriptionWorkQueue.Result.IDLE;
             Mob selected = MobInspector.selected(player, subscription.selected, subscription.radius);
@@ -145,17 +159,13 @@ public final class SubscriptionService {
                     subscription.scan = null;
                 }
             }
-            // Alternate which scan gets the first share of the viewer's tick budget.
-            if (clock % 2 == 0) advanceWorld(subscription, player, deadline);
-            if (subscription.scan != null && !subscription.scan.complete()) {
-                subscription.scan.advance(player.serverLevel(), deadline, 64);
-            }
-            if (clock % 2 != 0) advanceWorld(subscription, player, deadline);
+            advanceScans(subscription, player, deadline);
             if (subscription.rates.snapshotDue(clock)) {
                 send(player, MobInspector.snapshot(player, subscription.radius,
                         ObservatoryConfig.maxMobs.get(), subscription.selected,
                         subscription.scan == null ? null : subscription.scan.snapshot())
-                        .withWorld(subscription.world == null ? null : subscription.world.snapshot()));
+                        .withWorld(subscription.world == null ? null : subscription.world.snapshot())
+                        .withEnclosure(subscription.enclosure == null ? null : subscription.enclosure.snapshot()));
                 subscription.rates.snapshotSent(clock, ObservatoryConfig.refreshTicks.get());
             }
             return SubscriptionWorkQueue.Result.WORKED;
@@ -165,6 +175,60 @@ public final class SubscriptionService {
             removeSubscription(id);
             send(player, Snapshot.message("error", "Inspection stopped after an unsupported world query; see server log."));
             return SubscriptionWorkQueue.Result.REMOVE;
+        }
+    }
+
+    private static void applyEnclosureRequest(Subscription subscription, ServerPlayer player, EnclosureRequest request) {
+        if (request.clear()) {
+            subscription.enclosure = null;
+            return;
+        }
+        var level = player.serverLevel();
+        BlockPos anchor = new BlockPos(request.x(), request.y(), request.z());
+        boolean nearby = withinRadius(player, anchor, subscription.radius);
+        boolean loaded = nearby && MobInspector.loaded(level, anchor);
+        EnclosureScan scan = null;
+        EnclosureView unavailable = null;
+        if (loaded) {
+            double distance = Math.sqrt(player.position().distanceToSqr(Vec3.atCenterOf(anchor)));
+            // A diagonal inside the square must fit the viewer's remaining observation radius.
+            int radius = Math.clamp((int) ((subscription.radius - distance) / Math.sqrt(2)), 0,
+                    InspectionLimits.MAX_ENCLOSURE_RADIUS);
+            if (radius >= 2) {
+                Direction face = request.face() < 0 ? null : Direction.from3DDataValue(request.face());
+                scan = new EnclosureScan(level, anchor, radius, face);
+            }
+        }
+        if (scan == null) {
+            var point = new Point(anchor.getX() + 0.5, anchor.getY(), anchor.getZ() + 0.5);
+            unavailable = new EnclosureView(EnclosureStatus.UNKNOWN, point, List.of(), List.of(), 0,
+                    nearby && !loaded ? "Boundary terrain is unavailable." : "Move closer to scan this enclosure.");
+        }
+        subscription.enclosure = new EnclosureInspection(anchor, subscription.radius, clock,
+                level.getGameTime(), request.requestId(), scan, unavailable);
+    }
+
+    private static boolean withinRadius(ServerPlayer player, BlockPos anchor, int radius) {
+        return player.position().distanceToSqr(Vec3.atCenterOf(anchor)) <= (double) radius * radius;
+    }
+
+    private static void advanceScans(Subscription subscription, ServerPlayer player, long deadline) {
+        // Give each scanner a turn at the front of the shared tick budget.
+        for (int step = 0; step < 3 && System.nanoTime() < deadline; step++) {
+            switch ((int) ((clock + step) % 3)) {
+                case 0 -> advanceWorld(subscription, player, deadline);
+                case 1 -> {
+                    if (subscription.scan != null && !subscription.scan.complete()) {
+                        subscription.scan.advance(player.serverLevel(), deadline, 64);
+                    }
+                }
+                case 2 -> {
+                    if (subscription.enclosure != null && subscription.enclosure.running()) {
+                        subscription.enclosure.scan().advance(player.serverLevel(), deadline, 96);
+                    }
+                }
+                default -> { }
+            }
         }
     }
 
@@ -255,6 +319,7 @@ public final class SubscriptionService {
         subscription.rates.pause(clock);
         subscription.scan = null;
         subscription.world = null;
+        subscription.enclosure = null;
         subscription.selected = null;
         subscription.initialized = false;
     }
@@ -295,8 +360,18 @@ public final class SubscriptionService {
         private boolean initialized;
         private GeometryScan scan;
         private WorldInspection world;
+        private EnclosureInspection enclosure;
 
         private Subscription(InspectionRateState rates) { this.rates = rates; }
+    }
+
+    private record EnclosureInspection(BlockPos anchor, int inspectionRadius, long started,
+            long sampledAt, int requestId, EnclosureScan scan, EnclosureView unavailable) {
+        boolean running() { return scan != null && !scan.complete(); }
+
+        EnclosureView snapshot() {
+            return (scan == null ? unavailable : scan.snapshot()).withRequest(requestId, sampledAt);
+        }
     }
 
     private static final class WorldInspection {

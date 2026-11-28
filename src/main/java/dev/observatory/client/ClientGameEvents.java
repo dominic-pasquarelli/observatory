@@ -3,6 +3,7 @@ package dev.observatory.client;
 import net.minecraft.client.Minecraft;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.projectile.ProjectileUtil;
@@ -63,16 +64,29 @@ public final class ClientGameEvents {
         if (camera == null) return;
         double reach = ClientState.radius;
         Vec3 origin = camera.getEyePosition(1.0F);
-        Vec3 end = camera.pick(reach, 1.0F, false).getLocation();
+        HitResult blockHit = camera.pick(reach, 1.0F, false);
+        Vec3 end = blockHit.getLocation();
         EntityHitResult hit = ProjectileUtil.getEntityHitResult(camera, origin, end,
                 camera.getBoundingBox().expandTowards(end.subtract(origin)).inflate(1.0D),
-                candidate -> candidate instanceof Mob && candidate.isAlive(), origin.distanceToSqr(end));
+                candidate -> candidate instanceof Mob && candidate.isAlive() && candidate.isPickable()
+                        && !candidate.isInvisibleTo(game.player), origin.distanceToSqr(end));
         if (hit != null) {
             ClientState.select(hit.getEntity().getUUID());
             game.player.displayClientMessage(Component.literal("Selected ").append(hit.getEntity().getName()), true);
-        } else {
-            game.player.displayClientMessage(Component.literal("No visible mob under the crosshair."), true);
+            return;
         }
+        if (blockHit instanceof BlockHitResult block && block.getType() == HitResult.Type.BLOCK) {
+            var position = block.getBlockPos();
+            if (game.level.hasChunk(position.getX() >> 4, position.getZ() >> 4)) {
+                var state = game.level.getBlockState(position);
+                if (state.is(BlockTags.FENCES) || state.is(BlockTags.FENCE_GATES) || state.is(BlockTags.WALLS)) {
+                    ClientState.inspectEnclosure(position, block.getDirection());
+                    return;
+                }
+            }
+        }
+        game.player.displayClientMessage(Component.literal(ClientState.serverToolsAvailable()
+                ? "Aim at a mob, fence, gate or wall." : "Aim at a visible mob."), true);
     }
 
     @SubscribeEvent
@@ -93,7 +107,11 @@ public final class ClientGameEvents {
         Minecraft game = Minecraft.getInstance();
         if (!ClientState.enabled || game.screen != null || game.options.hideGui) return;
         if (ClientState.inspect) {
-            Component hint = Component.translatable("observatory_debug.inspect_hint", ClientModEvents.INSPECT.getTranslatedKeyMessage());
+            Component key = ClientModEvents.INSPECT.getTranslatedKeyMessage();
+            Component hint = ClientState.serverToolsAvailable()
+                    ? Component.translatableWithFallback("observatory_debug.inspect_enclosure_hint",
+                            "Inspect mode • Left-click a mob or fence • %s to exit", key)
+                    : Component.translatable("observatory_debug.inspect_hint", key);
             event.getGuiGraphics().drawString(game.font, hint, 8, 8, 0xFFFFFF, true);
         }
         drawFarmSample(event, game);

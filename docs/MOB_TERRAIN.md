@@ -1,12 +1,25 @@
 ---
 title: Mob inspection and enclosure playtest
 status: living
-updated: 2026-11-27
+updated: 2026-11-28
 ---
 
 # Mob inspection and enclosure playtest
 
-Use an animal inside a closed pen to check both what it is trying to do now and where it could walk if the gates opened. See [NEXT](NEXT.md) for the latest validation and [onboarding](ONBOARDING.md) for installation.
+Use **Enclosure** for a pen roster and horse pairing. Use an individual animal's **Inspector** for what that animal is trying to do and where it could walk if the gates opened. See [NEXT](NEXT.md) for the latest validation and [onboarding](ONBOARDING.md) for installation.
+
+## Inspect a pen
+
+1. Press **I** and left-click a fence, wall, or closed fence gate. You can also open **Enclosure** and use **Pick fence**. Either side works when the boundary adjoins one closed pen.
+2. Check the outlined enclosure and its animal roster. For a shared fence between two closed pens, click the face adjoining the intended pen. Click an edge from inside that pen if both sides are possible and the top face is ambiguous.
+3. Double-click an animal or select it and press **Inspect**. With eligible horses in the pen, choose **Balanced**, **Health**, **Speed**, or **Jump**, then use **Highlight pair** to outline the suggested horses. The recommendation shows whether to feed one or both horses. Use **Hide pair** to remove the marks.
+4. Use **Rescan** after changing a gate, moving animals, or feeding horses. **Clear** hides the enclosure and pair marks.
+
+**Enclosure** reads a bounded horizontal sample in loaded terrain. It recognizes fences, walls, closed gates and full collision blocks as barriers. Open gates are passable. It lists animals standing on the sampled level when the scan finishes. The roster holds up to 96 animals. A scan can report an open boundary, unavailable terrain, or multiple enclosed sides. Large pens, multiple floors, and gaps outside the inspection range can limit what the scan establishes.
+
+The suggested pair comes from reported vanilla adult horses that are tamed, healthy, unmounted and off cooldown. The goal ranks expected foal attributes. **Balanced** gives equal weight to health, speed and jump strength on their respective vanilla scales. The marks help locate the animals while you handle breeding in the world. [Horse breeding estimates](FARM_DIAGNOSTICS.md#horse-breeding)
+
+## Compare gate access and path design
 
 1. Press **O** or enter `/observatory`. Choose **Livestock** in **Nearby**, select the animal and press **Inspect** or Enter. You can also press **I** in the world and left-click a mob to select it.
 2. Look at the live path, movement goal and target in **Inspector**. Enable **Move targets** in **Overlays** to see the selected mob's target in the world. Let the animal move for a while to observe several choices.
@@ -14,7 +27,7 @@ Use an animal inside a closed pen to check both what it is trying to do now and 
 4. Run **Compare open gates** on the same animal. The scan compares current collision geometry with a hypothetical version of the loaded area in which fence gates are open. Cyan tiles mark additional connected surfaces found in that comparison. Check whether they lead onto the route you want the animal to use or into a wider area you meant to keep closed.
 5. If you leave a raised path and excavate beside it, scan again from inside the pen and from other parts of the path. Check where the colored area extends down into a shallow cut or around either end. Keep live paths visible while you watch the animal use the changed terrain.
 
-## Reading the result
+### Reading the result
 
 | Display | Meaning |
 | --- | --- |

@@ -23,7 +23,7 @@ To resume development, read [NEXT](docs/NEXT.md), then [onboarding](docs/ONBOARD
 | Loader | NeoForge 21.1.265 |
 | Toolchain | 64-bit Java/JDK 21 |
 | Initial test pack | Owner's customized All of Create pack, including Create Aeronautics |
-| Environments | Singleplayer integrated server and dedicated multiplayer server |
+| Environments | Singleplayer, matching dedicated multiplayer server, and client-only observation |
 | Repository | [Public on GitHub](https://github.com/dominic-pasquarelli/observatory) |
 | License | No open-source license selected; mod metadata currently says All Rights Reserved |
 | Display name | Observatory |
@@ -33,19 +33,16 @@ Observatory requires Minecraft and NeoForge only. Mods that alter mob AI, collis
 
 ## First inspector workflow
 
-For the first visual playtest, use these controls.
+Press **O** or enter `/observatory` to open the non-pausing panel in any game mode. The session label shows **Local world**, **Server data**, or **Client view**. Client view uses mobs already tracked by the client and supports local routes. Matching Observatory versions on the client and server unlock authorized server diagnostics. [Session capabilities](docs/COMPATIBILITY.md#session-capabilities)
 
-1. Close Minecraft and install the matching alpha build on the inspecting client and server. Singleplayer uses its integrated server.
-2. Press **O** or enter **`/observatory`** to open the non-pausing panel in Survival, Creative, Adventure or Spectator. Keybinds can be remapped in Controls.
-3. Choose an animal, villager or other mob from **Nearby**. Use the category filter or search to find it. **I** toggles inspect mode in the world so you can left-click a mob to select it.
-4. Use **Inspector** to see its current route, activity and target. Select a villager to also see its breeding checks and existing trades. Use **Overlays** to control what appears in the world and pin selections to keep their in-range overlays visible.
-5. For a ground mob, run a terrain scan or compare the hypothetical open-gate layout. See the [enclosure playtest](docs/MOB_TERRAIN.md) to interpret the results and test paths beside excavated ground.
-6. For villagers, inspect home and meeting-point details, breeding blockers and nearby bed tickets. The **Inspector** time slider previews hourly schedule samples using current assignments. See [Villager tools](docs/VILLAGER_TOOLS.md).
-7. Open **Routes** to record and scrub one mob's trail or visit heatmap. See [route recording](docs/ONBOARDING.md#route-recording-controls).
-8. Open **World → Structure borders** to outline nearby generated structures and highlight allay generation pieces. Use the [World layers](docs/ONBOARDING.md#world-overlay-controls) for golem terrain, natural spawning, light, chunk activity, and slime chunks.
-9. Use **Guardian spawn**, **Pillager outpost**, **Cow spawn**, and **Mob spawner** to check farm sites and sample blockers. Select a horse to compare possible offspring stats or an allay to see its duplication state. See [farm diagnostics](docs/FARM_DIAGNOSTICS.md).
+| To | Use |
+| --- | --- |
+| Inspect a mob | Double-click it in **Nearby**, or press **I** and left-click it in the world |
+| Check a pen and choose horses | In inspect mode, left-click a fence, wall, or closed gate. Choose a goal and use **Highlight pair**. [Enclosure controls](docs/MOB_TERRAIN.md#inspect-a-pen) |
+| Map a farm, structure, or terrain layer | Open **World**, click the layer name to pick a layer, and use **Scan area**. [World layers](docs/ONBOARDING.md#world-overlay-controls) |
+| Review movement | Select a mob and use **Routes** to record its trail or visit heatmap. [Route controls](docs/ONBOARDING.md#route-recording-controls) |
 
-Inspection availability is governed by server permissions in every game mode. Normal observation leaves AI behavior, POI reservations and the world clock unchanged.
+Servers control authorization in every game mode. Normal observation leaves AI behavior, POI reservations and the world clock unchanged.
 
 For a first smoke test and server settings, use [onboarding](docs/ONBOARDING.md). See the [Windows updater and CurseForge setup](docs/TESTING_AND_UPDATES.md#update-a-test-profile-on-windows) for installation.
 

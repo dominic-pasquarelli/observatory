@@ -8,12 +8,14 @@ updated: 2026-11-28
 
 ## Active focus
 
-Verify alpha.6 using Minecraft 1.21.1, NeoForge 21.1.265 and Java 21. The [farm diagnostics](FARM_DIAGNOSTICS.md) cover guardian, outpost pillager and cow spawn conditions, placed monster spawners, horse breeding, and allay duplication and generation pieces. Install matching alpha.6 versions on the inspecting client and server for protocol 6.
+Verify alpha.7 using Minecraft 1.21.1, NeoForge 21.1.265 and Java 21. Check the icon tabs, direct World layer picker, [click-to-inspect enclosure](MOB_TERRAIN.md#inspect-a-pen), horse pair highlights, and [Client view fallback](COMPATIBILITY.md#session-capabilities). Install matching alpha.7 versions on the inspecting client and server for protocol 7.
 
 ## Current evidence
 
 | Area | State |
 | --- | --- |
+| Alpha.7 local verification | 48 Java unit tests, 25 dedicated-server GameTests and 20 distribution tests passed. See the [audit log](audit-log.md). |
+| Alpha.7 hosted verification | Check the [build and graphical runs](https://github.com/dominic-pasquarelli/observatory/actions). |
 | Alpha.6 local verification | 42 Java unit tests, 22 dedicated-server GameTests and 20 distribution tests passed. See the [audit log](audit-log.md). |
 | Alpha.6 hosted verification | Linux build, server GameTests, packaging and Windows installer tests passed. The Survival client rendered the ordinary spawner panel, range outlines and blocked tiles. [Build](https://github.com/dominic-pasquarelli/observatory/actions/runs/46115773860) · [Client smoke and screenshots](https://github.com/dominic-pasquarelli/observatory/actions/runs/46115773859) |
 | Alpha.5 local verification | 37 Java unit tests, 15 dedicated-server GameTests and 20 distribution tests passed. See the [audit log](audit-log.md). |
@@ -29,7 +31,7 @@ Verify alpha.6 using Minecraft 1.21.1, NeoForge 21.1.265 and Java 21. The [farm 
 ## Resume in order
 
 1. Read the latest [audit entry](audit-log.md) and inspect the current source before changing anything.
-2. Run the [visual and connected-server checks](TESTING_AND_UPDATES.md#validation-gates). Include the natural spawn layers, a monster spawner with a blocked cell and nearby mobs, a pair of horses, and an allay with a cooldown.
+2. Run the [visual and connected-server checks](TESTING_AND_UPDATES.md#validation-gates). Include a closed pen with two eligible horses, an open gate followed by a rescan, and a client without an authorized Observatory channel.
 3. Repeat in a cloned CurseForge profile with the current pack. Use the [enclosure playtest](MOB_TERRAIN.md) to check a gate and a trench on stationary terrain before investigating moving structures.
 
 Build and install commands are in [onboarding](ONBOARDING.md) and [testing and updates](TESTING_AND_UPDATES.md). The [audit log](audit-log.md) records which version and environment each check covered.

@@ -17,7 +17,7 @@ This document defines intended support and the evidence required to claim it. [N
 | Development toolchain | **64-bit JDK 21** |
 | Runtime | **64-bit Java 21** |
 | Primary integration environment | The user's customized All of Create pack, including Create Aeronautics |
-| Execution modes | Integrated singleplayer server and dedicated multiplayer server |
+| Execution modes | Integrated singleplayer, dedicated multiplayer, and client-only observation |
 
 The exact NeoForge release is available from its official Maven repository. Pin that version during initial development rather than changing the user's pack to suit Observatory. Compatibility with later NeoForge builds requires testing.
 
@@ -31,9 +31,17 @@ This boundary does not make the mod immune to other mods. Changed entity brains,
 
 The client provides selection, the command-opened GUI and world overlays. The logical server collects authoritative state and answers bounded diagnostic requests. The integrated server in singleplayer uses the same request/response protocol as a dedicated server.
 
-Full diagnostics require matching Observatory versions on the inspecting client and server. Alpha.6 uses protocol 6. Server permissions govern inspection in Survival, Creative, Adventure and Spectator. See [server settings](ONBOARDING.md#inspector-controls-and-server-settings) for the defaults. A dedicated server must start without loading client rendering classes.
+Full diagnostics require matching Observatory versions on the inspecting client and server. Alpha.7 uses protocol 7. Server permissions govern authoritative inspection in Survival, Creative, Adventure and Spectator. A dedicated server must start without loading client rendering classes. [Server settings](ONBOARDING.md#inspector-controls-and-server-settings)
 
-The intended connection behavior is capability negotiation: the GUI identifies which features the current server actually supplies. Unknown, unavailable, or stale data must be displayed as such. Do not present a client estimate as a server observation.
+### Session capabilities
+
+| Panel label | When it appears | Available data and tools |
+| --- | --- | --- |
+| **Local world** | The integrated singleplayer server supplies Observatory data | Nearby mobs, authoritative Inspector details, World scans, Enclosures and Routes |
+| **Server data** | The connected server has a matching channel and grants inspection | The same authoritative tools, within that server's settings |
+| **Client view** | A compatible Observatory channel is absent, or the server denies inspection | Already-tracked mobs, synchronized position and health, selection and local Routes. Server-only controls are disabled. |
+
+Client view follows the data Minecraft already sends to the client. Its nearby list can lose entities when the server stops tracking them. Matching server data is required for private AI paths and memories, horse breeding attributes, enclosure rosters, and World scans.
 
 ## What “vanilla compatible” means
 
@@ -41,8 +49,8 @@ The intended connection behavior is capability negotiation: the GUI identifies w
 | --- | --- |
 | Vanilla mechanics with NeoForge and Observatory as the only mods | Full functionality, subject to testing |
 | Supported modded client and matching Observatory server component | Full authorized diagnostics supported by that environment |
-| Modded client connecting to an unmodified vanilla server | A possible future reduced mode using synchronized information and clearly identified estimates; not full villager brain or path visibility |
-| Entirely unmodified client and server | No Observatory mod GUI or custom world rendering; a datapack or plugin alternative would be a separate, limited product |
+| Observatory client on a connection without the matching server channel | Client view on successful connection, using synchronized entity information. Check [current evidence](NEXT.md) for tested connection types. |
+| Entirely unmodified client and server | Normal gameplay and vanilla debug controls |
 
 A loader-compatible JAR is not interchangeable across all frameworks. Datapacks and resource packs do not replace the client rendering and server inspection components envisioned here.
 

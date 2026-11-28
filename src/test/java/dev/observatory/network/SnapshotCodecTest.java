@@ -162,17 +162,33 @@ class SnapshotCodecTest {
         mobs.set(0, new MobView(id, 43, max.name(), max.profession(), max.position(), max.activity(), 0, 0,
                 false, true, max.destinations(), max.path(), max.pathIndex(), max.schedule(), max.notes(),
                 "minecraft:villager", "villager", "ground", max.intent(), max.target(), 20, 20, listing, base.bell(), null, null));
+        var horse = new EnclosureAnimal(new UUID(0, 222), 222, "h".repeat(256), "minecraft:horse",
+                new Point(-2.5, 64, 3.5), 0, new HorseView(22, 0.26, 0.72, true, true, 300, false));
+        var enclosure = new EnclosureView(EnclosureStatus.CLOSED, new Point(-2.5, 64, 2.5),
+                Collections.nCopies(InspectionLimits.MAX_ENCLOSURE_CELLS, new EnclosureCell(-2, 64, 3)),
+                Collections.nCopies(InspectionLimits.MAX_ENCLOSURE_ANIMALS, horse),
+                InspectionLimits.MAX_ENCLOSURE_ANIMALS + 1, "", 77, 2600);
         var large=new Snapshot(0,0,"minecraft:overworld","ok","",mobs,
                 Collections.nCopies(InspectionLimits.MAX_POIS,new PoiView("minecraft:home",1,2,3,0)),
                 new AreaScan(id,new Point(0,64,0),24,Collections.nCopies(InspectionLimits.MAX_TILES,new Tile(1,64,2,0)),true,"truncated", "current", true, false, InspectionLimits.MAX_TILES, 0, 0),
                 new WorldOverlay(WorldLayer.BLOCK_LIGHT, new Point(0, 64, 0), 24,
                         Collections.nCopies(InspectionLimits.MAX_WORLD_TILES, new WorldTile(0, 64, 0, 15)),
-                        true, "", 1, 0));
+                        true, "", 1, 0), enclosure);
         var buf = new FriendlyByteBuf(Unpooled.buffer());
         try {
             SnapshotCodec.write(buf,large);
             assertTrue(buf.readableBytes()<1_048_576,"Must fit NeoForge clientbound payload limit");
             assertEquals(large,SnapshotCodec.read(buf));
+        } finally {buf.release();}
+    }
+
+    @Test void rejectsImpossibleEnclosureOccupantTotals() {
+        var buf = new FriendlyByteBuf(Unpooled.buffer());
+        try {
+            var enclosure = new EnclosureView(EnclosureStatus.OPEN, new Point(0, 64, 0), List.of(),
+                    List.of(), 1, "", 0, 0);
+            SnapshotCodec.write(buf, snapshot().withEnclosure(enclosure));
+            assertThrows(DecoderException.class, () -> SnapshotCodec.read(buf));
         } finally {buf.release();}
     }
 }

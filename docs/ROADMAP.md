@@ -14,7 +14,7 @@ The first deliverable is a useful village inspector for Minecraft Java 1.21.1 / 
 
 Create the NeoForge client/server foundation, command, keybind and minimal panel. Add protocol version negotiation, permission checks, bounded subscriptions and dedicated-server-safe separation of rendering code.
 
-Acceptance requires a distributable JAR and a clean client connection to a target-version dedicated server. Authorized players can open the panel and use the overlays in every game mode. The server rejects unauthorized data requests. The client shows reduced capability when the server companion is absent.
+Acceptance requires a distributable JAR and a clean client connection to a target-version dedicated server. Authorized players can open the panel and use the overlays in every game mode. The server rejects unauthorized data requests. Client view continues local mob selection and Routes when authoritative server data is unavailable.
 
 ## 2. First useful village inspector
 
@@ -26,7 +26,7 @@ Acceptance: selecting a villager does not attack, trade or possess it; its route
 
 Add a selected-villager bounded scan, surface heatmap, elevation controls, perimeter curtains and POI/occupied-section layers. Start with explicitly qualified estimates and refine using validated engine behavior.
 
-Acceptance: demonstrate doors, fences, elevation changes and disconnected spaces; scan edges and unloaded cells remain unknown; reaching the budget limit is visible; block changes invalidate affected results; scanning respects configurable tick/radius limits and does not silently load terrain. Measure overhead in the actual Create/Aeronautics pack.
+Acceptance: demonstrate doors, fences, elevation changes and disconnected spaces. Keep unloaded cells unknown and scan limits visible. Verify the pen roster from either side of a fence, open-gate rescans, and the on-screen horse pair against the sampled occupants. Measure scan overhead on loaded terrain in the actual Create/Aeronautics pack.
 
 ## 4. Daily life and failure explanations
 

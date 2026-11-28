@@ -1,6 +1,7 @@
 package dev.observatory.server;
 
 import dev.observatory.model.InspectionData.ScanMode;
+import dev.observatory.model.InspectionData.EnclosureRequest;
 import dev.observatory.model.InspectionData.WorldLayer;
 import dev.observatory.model.InspectionData.WorldRequest;
 import java.util.Objects;
@@ -8,13 +9,14 @@ import java.util.UUID;
 
 /** One latest desired query, with a sticky scan intent for that same selection. */
 final class InspectionRequestBuffer {
-    record Query(int radius, UUID selected, ScanMode scan, WorldRequest world) {}
+    record Query(int radius, UUID selected, ScanMode scan, WorldRequest world, EnclosureRequest enclosure) {}
     private record Desired(int radius, UUID selected) {}
 
     private Desired desired;
     private Desired applied;
     private ScanMode pendingScan = ScanMode.NONE;
     private WorldRequest pendingWorld;
+    private EnclosureRequest pendingEnclosure;
     private long lastApplied = Long.MIN_VALUE;
     private long lastScan = Long.MIN_VALUE;
 
@@ -23,33 +25,41 @@ final class InspectionRequestBuffer {
     }
 
     void offer(int radius, UUID selected, ScanMode scan, WorldRequest world) {
+        offer(radius, selected, scan, world, null);
+    }
+
+    void offer(int radius, UUID selected, ScanMode scan, WorldRequest world, EnclosureRequest enclosure) {
         if (desired == null || !Objects.equals(desired.selected(), selected) || scan != ScanMode.NONE) {
             pendingScan = scan;
         }
         desired = new Desired(radius, selected);
         if (world != null) pendingWorld = world;
+        if (enclosure != null) pendingEnclosure = enclosure;
     }
 
     boolean ready(long tick) {
         return desired != null && SubscriptionPolicy.mayRenew(tick, lastApplied)
                 && (!desired.equals(applied) || pendingScan != ScanMode.NONE && scanReady(tick)
-                        || worldReady(tick));
+                        || worldReady(tick) || enclosureReady(tick));
     }
 
     Query poll(long tick) {
         if (!ready(tick)) return null;
         ScanMode scan = scanReady(tick) ? pendingScan : ScanMode.NONE;
         WorldRequest world = worldReady(tick) ? pendingWorld : null;
+        EnclosureRequest enclosure = enclosureReady(tick) ? pendingEnclosure : null;
         if (scan != ScanMode.NONE) {
             pendingScan = ScanMode.NONE;
         }
         if (world != null) pendingWorld = null;
-        if (scan != ScanMode.NONE || world != null && world.layer() != WorldLayer.NONE) {
+        if (enclosure != null) pendingEnclosure = null;
+        if (scan != ScanMode.NONE || world != null && world.layer() != WorldLayer.NONE
+                || enclosure != null && !enclosure.clear()) {
             lastScan = tick;
         }
         applied = desired;
         lastApplied = tick;
-        return new Query(desired.radius(), desired.selected(), scan, world);
+        return new Query(desired.radius(), desired.selected(), scan, world, enclosure);
     }
 
     void cancelPending() {
@@ -57,6 +67,7 @@ final class InspectionRequestBuffer {
         applied = null;
         pendingScan = ScanMode.NONE;
         pendingWorld = null;
+        pendingEnclosure = null;
     }
 
     private boolean scanReady(long tick) {
@@ -66,5 +77,9 @@ final class InspectionRequestBuffer {
 
     private boolean worldReady(long tick) {
         return pendingWorld != null && (pendingWorld.layer() == WorldLayer.NONE || scanReady(tick));
+    }
+
+    private boolean enclosureReady(long tick) {
+        return pendingEnclosure != null && (pendingEnclosure.clear() || scanReady(tick));
     }
 }

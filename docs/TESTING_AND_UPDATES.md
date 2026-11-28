@@ -32,6 +32,8 @@ Develop with a **64-bit JDK 21**. CI should build distributable JARs and record 
 12. Use **Guardian spawn** to compare covered and open water inside a monument, then scan beyond its spawn bounds. Use **Pillager outpost** to compare dark and lit floors. Use **Cow spawn** to compare suitable pasture to a different biome or floor. Close the panel and aim at a sampled column to check the HUD readout. Record unknown cells when loaded structure references or sample data are missing.
 13. Scan a vanilla **Mob spawner**. Compare its activation state with a player inside and outside the activation sphere. Check the reported delay, nearby count when available, and attempt bounds. Refresh after obstructing one cell with a block or adding nearby mobs. Compare the normal three Y offsets with a slice outside the attempt range.
 14. Select a horse, compare it with another adult through **Choose mate**, and verify readiness and per-trait ranges and percentages. Inspect an idle allay and a dancing allay on cooldown, then run **Structure borders** near a known allay cage or mansion room to verify the source piece marker.
+15. In **World**, open the direct layer picker and select a layer by name. Verify the icon tabs, selection flow, and labels at normal and large GUI scales. In Survival, use **I** and click a loaded fence from each side of a closed pen. Check the roster and horse goal controls, then use **Highlight pair** and verify the outlined identities as they move. Follow with an open gate and **Rescan**, and try an outer face on a shared fence.
+16. Confirm the **Local world**, **Server data**, and **Client view** labels in their respective setups. In Client view, choose a tracked mob and record a route, then verify the server-only actions stay disabled. Test recovery when a matching server grants permission again. Record whether the no-channel check was simulated inside the graphical fixture or tested against a separate server.
 
 Only report checks actually run. Where diagnostics estimate reachability or future behavior, validate their labels and limits as well as their rendering.
 
@@ -81,7 +83,7 @@ Keep `Install-Observatory.ps1` and `ObservatoryDistribution.psm1` together in th
 
 ```powershell
 .\scripts\Install-Observatory.ps1 `
-  -JarPath 'C:\Downloads\observatory-bundle\observatory-1.21.1-neoforge-0.1.0-alpha.6.jar' `
+  -JarPath 'C:\Downloads\observatory-bundle\observatory-1.21.1-neoforge-0.1.0-alpha.7.jar' `
   -ProfilePath 'C:\Games\CurseForge\minecraft\Instances\Observatory Test' `
   -WhatIf
 ```
@@ -131,7 +133,7 @@ Read-only mob paths, village diagnostics, and world heatmaps for Minecraft Java.
 
 Observatory adds an in-game inspector for designing villages, livestock enclosures and spawn-proof areas. Watch live mob paths and destinations, record a mob's observed movements, inspect villagers' schedules and bed reservations, and compare connected terrain with nearby fence gates closed or open. Scan hostile ground-spawn candidates, sky and block light, chunk activity and slime chunks at a chosen height.
 
-This early build targets Minecraft Java 1.21.1 and NeoForge 21.1.265. Press O to open Observatory. It works in every game mode for authorized players. For multiplayer, install the matching version on the server and inspecting client. Spawn and terrain scans are bounded estimates of loaded world data.
+This early build targets Minecraft Java 1.21.1 and NeoForge 21.1.265. Press O to open Observatory, or press I and click a fence to see a pen roster and suggested horse pair. Install matching versions on the server and inspecting client for authorized world diagnostics. Client view supports locally tracked mobs and movement recording when server data is unavailable. Spawn and terrain scans are bounded estimates of loaded world data.
 
 ## Distribution test command
 

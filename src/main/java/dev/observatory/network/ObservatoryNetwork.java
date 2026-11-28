@@ -18,7 +18,8 @@ public final class ObservatoryNetwork {
         var registrar = event.registrar(Integer.toString(InspectionLimits.PROTOCOL)).optional();
         registrar.playToServer(QueryPayload.TYPE, QueryPayload.CODEC, (payload, context) -> {
             if (context.player() instanceof ServerPlayer player) {
-                SubscriptionService.handle(player, payload.enabled(), payload.radius(), payload.selected(), payload.scan(), payload.world());
+                SubscriptionService.handle(player, payload.enabled(), payload.radius(), payload.selected(), payload.scan(),
+                        payload.world(), payload.enclosure());
             }
         });
         registrar.playToClient(SnapshotPayload.TYPE, SnapshotPayload.CODEC, (payload, context) -> receiver.accept(payload.snapshot()));

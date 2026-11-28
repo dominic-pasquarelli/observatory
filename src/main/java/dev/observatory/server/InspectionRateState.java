@@ -1,6 +1,7 @@
 package dev.observatory.server;
 
 import dev.observatory.model.InspectionData.ScanMode;
+import dev.observatory.model.InspectionData.EnclosureRequest;
 import dev.observatory.model.InspectionData.WorldRequest;
 import java.util.UUID;
 
@@ -15,8 +16,12 @@ final class InspectionRateState {
     }
 
     void offer(long tick, int radius, UUID selected, ScanMode scan, WorldRequest world) {
+        offer(tick, radius, selected, scan, world, null);
+    }
+
+    void offer(long tick, int radius, UUID selected, ScanMode scan, WorldRequest world, EnclosureRequest enclosure) {
         touched = tick;
-        requests.offer(radius, selected, scan, world);
+        requests.offer(radius, selected, scan, world, enclosure);
     }
 
     void pause(long tick) {

@@ -21,7 +21,7 @@ Use a 64-bit JDK 21 and the project's included Gradle wrapper. Get the source fr
 
 On Windows, use `.\gradlew.bat` instead. These are the configured development tasks; [NEXT](NEXT.md) records which have actually passed. `runServer` requires accepting Minecraft's EULA in its generated run directory before startup. Never turn a normal internet-facing server into an offline-mode test server to work around development authentication; use an isolated development instance.
 
-Find the current `observatory-1.21.1-neoforge-*.jar` under `build/libs`. Follow [bundle packaging and installation](TESTING_AND_UPDATES.md#builds-and-installable-bundles). Install matching alpha.6 builds on the inspecting client and server for protocol 6.
+Find the current `observatory-1.21.1-neoforge-*.jar` under `build/libs`. Install matching alpha.7 builds on the inspecting client and server for protocol 7. [Bundle packaging and installation](TESTING_AND_UPDATES.md#builds-and-installable-bundles)
 
 ## Playthrough testing
 
@@ -35,7 +35,9 @@ The [update workflow](TESTING_AND_UPDATES.md) owns installation details and roll
 
 ## Inspector controls and server settings
 
-Press **O** or enter `/observatory` to open the inspector in any game mode. The panel stays open while singleplayer continues running. Choose a mob from **Nearby** or press **I** in the world and left-click a mob. Press **I** again to restore the usual left-click action.
+Press **O** or enter `/observatory` to open the inspector in any game mode. The panel stays open while singleplayer continues running. Hover an icon tab to see its name. Double-click an animal in **Nearby** to inspect it, or use **Pick in world** to close the panel and enable inspect mode.
+
+In the world, **I** toggles inspect mode. Left-click a mob to select it or a fence, wall, or closed gate to open **Enclosure**. Press **I** again to restore the usual left-click action. [Enclosure controls](MOB_TERRAIN.md#inspect-a-pen)
 
 See [Mob terrain and enclosures](MOB_TERRAIN.md) for scans and gate comparisons, [Villager tools](VILLAGER_TOOLS.md) for village behavior, and [Farm diagnostics](FARM_DIAGNOSTICS.md) for horse breeding and allay duplication.
 
@@ -49,7 +51,7 @@ The server's `[inspection]` configuration currently declares:
 | `maxVillagers` | `32` | Maximum observed mobs per snapshot, configurable 1–48. The key keeps its alpha.1 name so existing settings carry forward. |
 | `refreshTicks` | `20` | Minimum snapshot interval; configurable 10–200 ticks |
 
-The client may request a larger radius than the server allows. The same permission check applies in Survival, Creative, Adventure and Spectator. The inspector reports missing server support, permission denial, stale samples and out-of-range selections.
+The client may request a larger radius than the server allows. The same permission check applies in Survival, Creative, Adventure and Spectator. A missing or mismatched channel or denied server permission switches the panel to **Client view**. [Session capabilities](COMPATIBILITY.md#session-capabilities)
 
 Observations become stale after 15 seconds without a usable update. Turning off the overlays clears the live display. See [NEXT](NEXT.md) for the visual smoke test status.
 
@@ -65,7 +67,7 @@ Drag the timeline or use the arrow keys to step through observed positions and a
 
 ## World overlay controls
 
-Open **World**, choose a layer, then select **Scan area**. Most layers sample a horizontal square of up to 24 blocks in each direction around your starting position, subject to the inspection radius settings. Set the **Y** offset with the slider or the **−** and **+** buttons. **Y 0** samples your feet level. Use **Y −1** to inspect one block lower or **Y +1** for the block above, up to 64 blocks in either direction within the dimension's build height. **Refresh** resamples after moving, changing lighting or editing terrain. **Clear** removes the world layer.
+Open **World**, click the current layer name to open the layer picker, then select a layer and use **Scan area**. Most layers sample a horizontal square of up to 24 blocks in each direction around your starting position, subject to the inspection radius settings. Set the **Y** offset with the slider or the **−** and **+** buttons. **Y 0** samples your feet level. Use **Y −1** to inspect one block lower or **Y +1** for the block above, up to 64 blocks in either direction within the dimension's build height. **Refresh** resamples after moving, changing lighting or editing terrain. **Clear** removes the world layer.
 
 | Layer | How to read it |
 | --- | --- |

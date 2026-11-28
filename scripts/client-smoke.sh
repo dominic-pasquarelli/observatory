@@ -59,7 +59,7 @@ trap cleanup EXIT
 wait_for_marker() {
     local marker=$1 timeout=$2
     local deadline=$((SECONDS + timeout))
-    until grep -qF "Observatory smoke $marker" "$log"; do
+    until grep -qE "Observatory smoke ($marker)( |$)" "$log"; do
         if ! kill -0 "$client_pid" 2>/dev/null || (( SECONDS >= deadline )); then
             echo "Graphical smoke did not reach $marker." >&2
             return 1
@@ -80,6 +80,18 @@ click_marker() {
     xdotool click 1
 }
 
+choose_world_layer() {
+    local prefix=$1
+    wait_for_marker "${prefix}_WORLD_TAB|${prefix}_LAYER_SELECTOR" 45
+    if grep -qF "Observatory smoke ${prefix}_WORLD_TAB " "$log"; then
+        click_marker "${prefix}_WORLD_TAB"
+    fi
+    wait_for_marker "${prefix}_LAYER_SELECTOR" 45
+    click_marker "${prefix}_LAYER_SELECTOR"
+    wait_for_marker "${prefix}_LAYER_CHOICE" 45
+    click_marker "${prefix}_LAYER_CHOICE"
+}
+
 wait_for_marker SURVIVAL_READY 600
 window=$(xdotool search --onlyvisible --name '^Minecraft.*1\.21\.1' | sed -n '1p')
 xdotool windowfocus --sync "$window"
@@ -95,11 +107,7 @@ xdotool key --clearmodifiers Escape
 wait_for_marker OVERLAY_RENDERED 45
 import -window "$window" "$output/world-overlay.png"
 xdotool key --clearmodifiers o
-wait_for_marker STRUCTURE_WORLD_TAB 45
-click_marker STRUCTURE_WORLD_TAB
-wait_for_marker STRUCTURE_LAYER_SELECTOR 45
-move_to_marker STRUCTURE_LAYER_SELECTOR
-xdotool keydown Shift_L click 1 keyup Shift_L
+choose_world_layer STRUCTURE
 wait_for_marker STRUCTURE_SCAN_BUTTON 45
 click_marker STRUCTURE_SCAN_BUTTON
 wait_for_marker STRUCTURE_SCAN_RENDERED 45
@@ -108,11 +116,7 @@ xdotool key --clearmodifiers Escape
 wait_for_marker STRUCTURE_OVERLAY_RENDERED 45
 import -window "$window" "$output/structure-overlay.png"
 xdotool key --clearmodifiers o
-wait_for_marker SPAWNER_WORLD_TAB 45
-click_marker SPAWNER_WORLD_TAB
-wait_for_marker SPAWNER_LAYER_SELECTOR 45
-move_to_marker SPAWNER_LAYER_SELECTOR
-xdotool keydown Shift_L click 1 keyup Shift_L
+choose_world_layer SPAWNER
 wait_for_marker SPAWNER_SCAN_BUTTON 45
 click_marker SPAWNER_SCAN_BUTTON
 wait_for_marker SPAWNER_SCAN_RENDERED 45
@@ -120,4 +124,27 @@ import -window "$window" "$output/spawner-panel.png"
 xdotool key --clearmodifiers Escape
 wait_for_marker SPAWNER_OVERLAY_RENDERED 45
 import -window "$window" "$output/spawner-overlay.png"
-echo "Graphical Survival, hostile spawn, structure bounds and mob spawner verified. Evidence: $output"
+xdotool key --clearmodifiers i
+wait_for_marker ENCLOSURE_FENCE_AIMED 45
+xdotool click 1
+wait_for_marker ENCLOSURE_PAIR_READY 45
+import -window "$window" "$output/enclosure-panel.png"
+click_marker ENCLOSURE_PAIR_READY
+wait_for_marker ENCLOSURE_PAIR_HIGHLIGHTED 45
+xdotool key --clearmodifiers Escape
+wait_for_marker ENCLOSURE_OVERLAY_RENDERED 45
+import -window "$window" "$output/enclosure-highlight.png"
+xdotool key --clearmodifiers F8
+wait_for_marker CLIENT_VIEW_READY 45
+xdotool key --clearmodifiers o
+wait_for_marker 'CLIENT_VIEW_RENDERED|CLIENT_VIEW_NEARBY_TAB' 45
+if grep -qF 'Observatory smoke CLIENT_VIEW_NEARBY_TAB ' "$log"; then
+    click_marker CLIENT_VIEW_NEARBY_TAB
+fi
+wait_for_marker CLIENT_VIEW_RENDERED 45
+import -window "$window" "$output/client-view.png"
+wait_for_marker CLIENT_VIEW_WORLD_TAB 45
+click_marker CLIENT_VIEW_WORLD_TAB
+wait_for_marker CLIENT_VIEW_WORLD_LOCKED 45
+import -window "$window" "$output/client-view-locked.png"
+echo "Survival overlays, fence click, horse pairing, and client-only fallback verified. Evidence: $output"

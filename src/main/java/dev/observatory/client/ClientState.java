@@ -1,5 +1,7 @@
 package dev.observatory.client;
 
+import dev.observatory.model.InspectionData.EnclosureRequest;
+import dev.observatory.model.InspectionData.EnclosureStatus;
 import dev.observatory.model.InspectionData.Snapshot;
 import dev.observatory.model.InspectionData.MobView;
 import dev.observatory.model.InspectionData.ScanMode;
@@ -13,6 +15,8 @@ import java.util.LinkedHashSet;
 import java.util.Set;
 import java.util.UUID;
 import net.minecraft.client.Minecraft;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
 
 /** Client-only session state. It never reads or changes an entity's server brain. */
@@ -47,6 +51,14 @@ public final class ClientState {
     private static WorldRequest pendingWorld;
     private static int worldRequestId;
     private static long worldRequestedNanos;
+    private static boolean serverDenied;
+    private static boolean localSource;
+    private static BlockPos enclosureAnchor;
+    private static Direction enclosureFace;
+    private static EnclosureRequest pendingEnclosure;
+    private static int enclosureRequestId;
+    private static long enclosureRequestedNanos;
+    private static Set<UUID> highlightedPair = Set.of();
     private static String scanMode = "current";
     private static String dimension = "";
 
@@ -57,6 +69,34 @@ public final class ClientState {
     public static UUID selected() { return selected; }
     public static Set<UUID> pinned() { return Set.copyOf(pinned); }
     public static boolean visible(UUID id) { return showAll || id.equals(selected) || pinned.contains(id); }
+    public static boolean serverToolsAvailable() { return ObservatoryNetwork.canQuery() && !serverDenied; }
+    public static boolean clientOnly() { return !serverToolsAvailable(); }
+    public static String sessionLabel() {
+        if (clientOnly()) return "Client view";
+        return Minecraft.getInstance().getSingleplayerServer() == null ? "Server data" : "Local world";
+    }
+    public static boolean hasEnclosureAnchor() { return enclosureAnchor != null; }
+    public static boolean enclosurePending() {
+        return enclosureRequestedNanos != 0 && System.nanoTime() - enclosureRequestedNanos < STALE_AFTER_NANOS;
+    }
+    public static boolean isPairHighlighted(UUID id) { return highlightedPair.contains(id); }
+    public static boolean pairHighlighted(UUID first, UUID second) {
+        return first != null && second != null && !first.equals(second)
+                && highlightedPair.contains(first) && highlightedPair.contains(second);
+    }
+    public static void highlightPair(UUID first, UUID second) {
+        if (first == null || second == null) {
+            highlightedPair = Set.of();
+        } else if (!first.equals(second) && isFresh() && hasPairMembers(first, second)) {
+            highlightedPair = Set.of(first, second);
+        }
+    }
+    private static boolean hasPairMembers(UUID first, UUID second) {
+        var view = snapshot.enclosure();
+        if (view == null || view.status() != EnclosureStatus.CLOSED) return false;
+        return view.animals().stream().filter(animal -> animal.horse() != null)
+                .filter(animal -> animal.id().equals(first) || animal.id().equals(second)).count() == 2;
+    }
     public static MobView selectedView() {
         return selected == null ? null : snapshot.mobs().stream()
                 .filter(view -> view.id().equals(selected)).findFirst().orElse(null);
@@ -78,14 +118,25 @@ public final class ClientState {
         return receivedNanos == 0 ? -1 : Math.max(0, (System.nanoTime() - receivedNanos) / 1_000_000);
     }
     public static void accept(Snapshot incoming) {
+        if (!enabled || !ObservatoryNetwork.canQuery()) return;
         boolean authorized = "ok".equals(incoming.status());
-        if (authorized && (!enabled || !dimension.equals(incoming.dimension()))) return;
+        if (authorized && !dimension.equals(incoming.dimension())) return;
+        if ("denied".equals(incoming.status())) {
+            serverDenied = true;
+            if (localSource) return;
+            clearRouteRecording();
+            clearWorld();
+            resetEnclosure();
+        }
         if (authorized) {
+            serverDenied = false;
+            if (localSource) stopRouteRecording();
+            localSource = false;
             ROUTE_HISTORY.accept(incoming);
         } else {
             worldRequestedNanos = 0;
-            if ("denied".equals(incoming.status())) clearRouteRecording();
-            else stopRouteRecording();
+            enclosureRequestedNanos = 0;
+            stopRouteRecording();
         }
         var world = incoming.world();
         if (world != null && enabled && world.layer() == worldLayer
@@ -94,6 +145,20 @@ public final class ClientState {
             snapshot = incoming;
         } else {
             snapshot = world == null ? incoming : incoming.withWorld(null);
+        }
+        var enclosure = snapshot.enclosure();
+        if (enclosure != null && (enclosureAnchor == null || enclosure.requestId() != enclosureRequestId)) {
+            snapshot = snapshot.withEnclosure(null);
+            enclosure = null;
+        }
+        if (enclosure != null && enclosure.status() != EnclosureStatus.SCANNING) {
+            enclosureRequestedNanos = 0;
+            if (highlightedPair.size() == 2) {
+                var ids = highlightedPair.iterator();
+                if (!hasPairMembers(ids.next(), ids.next())) highlightedPair = Set.of();
+            }
+        } else if (enclosure == null && !enclosurePending()) {
+            highlightedPair = Set.of();
         }
         receivedNanos = System.nanoTime();
     }
@@ -121,6 +186,7 @@ public final class ClientState {
             inspect = false;
             pendingScan = ScanMode.NONE;
             clearWorld();
+            resetEnclosure();
             stopRouteRecording();
         }
         request();
@@ -141,13 +207,14 @@ public final class ClientState {
         queryPending = true;
     }
     public static void requestScan(boolean openGates) {
-        if (selected == null) return;
+        if (selected == null || !serverToolsAvailable()) return;
         if (!enabled) setEnabled(true);
         pendingScan = openGates ? ScanMode.OPEN_GATES : ScanMode.CURRENT;
         scanMode = openGates ? "open_gates" : "current";
         request();
     }
     public static void requestWorldScan() {
+        if (!serverToolsAvailable()) return;
         if (!enabled) setEnabled(true);
         int offset = Math.clamp(worldOffset, -InspectionLimits.MAX_WORLD_OFFSET, InspectionLimits.MAX_WORLD_OFFSET);
         pendingWorld = new WorldRequest(worldLayer, offset, nextWorldRequestId());
@@ -165,19 +232,56 @@ public final class ClientState {
         worldRequestedNanos = 0;
         snapshot = snapshot.withWorld(null);
     }
+    public static void inspectEnclosure(BlockPos anchor, Direction face) {
+        Minecraft game = Minecraft.getInstance();
+        if (game.player == null || game.level == null) return;
+        if (!serverToolsAvailable()) {
+            game.player.displayClientMessage(Component.literal("Enclosures need Observatory server data."), true);
+            return;
+        }
+        if (!anchor.equals(enclosureAnchor)) highlightedPair = Set.of();
+        enclosureAnchor = anchor.immutable();
+        enclosureFace = face;
+        refreshEnclosure();
+        game.setScreen(new ObservatoryScreen(true));
+    }
+    public static void refreshEnclosure() {
+        if (enclosureAnchor == null || !serverToolsAvailable()) return;
+        if (!enabled) setEnabled(true);
+        pendingEnclosure = new EnclosureRequest(enclosureAnchor.getX(), enclosureAnchor.getY(), enclosureAnchor.getZ(),
+                enclosureFace == null ? -1 : enclosureFace.get3DDataValue(), nextEnclosureRequestId(), false);
+        enclosureRequestedNanos = System.nanoTime();
+        snapshot = snapshot.withEnclosure(null);
+        request();
+    }
+    public static void clearEnclosure() {
+        resetEnclosure();
+        if (serverToolsAvailable()) {
+            pendingEnclosure = new EnclosureRequest(0, 0, 0, -1, nextEnclosureRequestId(), true);
+            request();
+        }
+    }
+    private static int nextEnclosureRequestId() {
+        enclosureRequestId = enclosureRequestId == Integer.MAX_VALUE ? 1 : enclosureRequestId + 1;
+        return enclosureRequestId;
+    }
+    private static void resetEnclosure() {
+        enclosureAnchor = null;
+        enclosureFace = null;
+        pendingEnclosure = null;
+        enclosureRequestedNanos = 0;
+        highlightedPair = Set.of();
+        snapshot = snapshot.withEnclosure(null);
+    }
     private static void flushQuery() {
         if (!queryPending || ticks - lastSentTick < 8) return;
         if (ObservatoryNetwork.canQuery()) {
-            ObservatoryNetwork.sendQuery(new QueryPayload(enabled, radius, selected, pendingScan, pendingWorld));
-        } else if (enabled) {
-            snapshot = Snapshot.message("unavailable", "Install the matching Observatory build on this server.");
-            receivedNanos = 0;
-            worldRequestedNanos = 0;
-            clearRouteRecording();
+            ObservatoryNetwork.sendQuery(new QueryPayload(enabled, radius, selected, pendingScan, pendingWorld, pendingEnclosure));
         }
         queryPending = false;
         pendingScan = ScanMode.NONE;
         pendingWorld = null;
+        pendingEnclosure = null;
         lastSentTick = ticks;
     }
     public static void openScreen() {
@@ -190,7 +294,7 @@ public final class ClientState {
         setInspect(!inspect);
         Minecraft game = Minecraft.getInstance();
         if (game.player != null) game.player.displayClientMessage(Component.literal(inspect
-                ? "Inspect mode active. Left-click a mob to select it."
+                ? serverToolsAvailable() ? "Inspect: click a mob or fence." : "Inspect: click a mob."
                 : "Observatory inspect OFF"), true);
     }
     public static void setInspect(boolean value) {
@@ -218,10 +322,26 @@ public final class ClientState {
             receivedNanos = 0;
             pendingScan = ScanMode.NONE;
             clearWorld();
+            resetEnclosure();
             stopRouteRecording();
             if (enabled) request();
         }
         ticks++;
+        boolean useLocal = clientOnly();
+        if (useLocal != localSource) {
+            localSource = useLocal;
+            stopRouteRecording();
+            clearWorld();
+            resetEnclosure();
+            snapshot = Snapshot.message("waiting", useLocal ? "Waiting for client observations." : "Waiting for server data.");
+            receivedNanos = 0;
+            if (enabled) request();
+        }
+        if (enabled && useLocal && (!isFresh() || queryPending || ticks % 10 == 0)) {
+            snapshot = ClientObservation.snapshot(game, radius, selected);
+            ROUTE_HISTORY.accept(snapshot);
+            receivedNanos = System.nanoTime();
+        }
         if (enabled && ticks % 80 == 0) request();
         flushQuery();
     }
@@ -238,7 +358,10 @@ public final class ClientState {
         queryPending = false;
         pendingScan = ScanMode.NONE;
         scanMode = "current";
+        serverDenied = false;
+        localSource = false;
         clearWorld();
+        resetEnclosure();
         worldOffset = 0;
         clearRouteRecording();
     }

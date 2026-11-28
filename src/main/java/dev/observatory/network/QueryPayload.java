@@ -1,6 +1,7 @@
 package dev.observatory.network;
 
 import dev.observatory.Observatory;
+import dev.observatory.model.InspectionData.EnclosureRequest;
 import dev.observatory.model.InspectionData.ScanMode;
 import dev.observatory.model.InspectionData.WorldRequest;
 import dev.observatory.model.InspectionLimits;
@@ -11,8 +12,9 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
 import java.util.UUID;
 
-public record QueryPayload(boolean enabled, int radius, UUID selected, ScanMode scan, WorldRequest world) implements CustomPacketPayload {
-    public static final Type<QueryPayload> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(Observatory.MOD_ID, "query_v6"));
+public record QueryPayload(boolean enabled, int radius, UUID selected, ScanMode scan, WorldRequest world,
+        EnclosureRequest enclosure) implements CustomPacketPayload {
+    public static final Type<QueryPayload> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(Observatory.MOD_ID, "query_v7"));
     public static final StreamCodec<RegistryFriendlyByteBuf, QueryPayload> CODEC = StreamCodec.of(QueryPayload::write, QueryPayload::read);
     private static void write(RegistryFriendlyByteBuf buf, QueryPayload query) {
         buf.writeBoolean(query.enabled);
@@ -29,6 +31,17 @@ public record QueryPayload(boolean enabled, int radius, UUID selected, ScanMode 
             SnapshotCodec.writeLayer(buf, query.world.layer());
             buf.writeVarInt(query.world.yOffset());
             buf.writeVarInt(query.world.requestId());
+        }
+        buf.writeBoolean(query.enclosure != null);
+        if (query.enclosure != null) {
+            buf.writeVarInt(query.enclosure.requestId());
+            buf.writeBoolean(query.enclosure.clear());
+            if (!query.enclosure.clear()) {
+                buf.writeInt(query.enclosure.x());
+                buf.writeInt(query.enclosure.y());
+                buf.writeInt(query.enclosure.z());
+                buf.writeByte(query.enclosure.face());
+            }
         }
     }
     private static QueryPayload read(RegistryFriendlyByteBuf buf) {
@@ -51,7 +64,18 @@ public record QueryPayload(boolean enabled, int radius, UUID selected, ScanMode 
             }
             world = new WorldRequest(layer, offset, SnapshotCodec.readRequestId(buf));
         }
-        return new QueryPayload(enabled, radius, selected, scan, world);
+        EnclosureRequest enclosure = null;
+        if (buf.readBoolean()) {
+            int requestId = SnapshotCodec.readRequestId(buf);
+            if (buf.readBoolean()) {
+                enclosure = new EnclosureRequest(0, 0, 0, -1, requestId, true);
+            } else {
+                int x = buf.readInt(), y = buf.readInt(), z = buf.readInt(), face = buf.readByte();
+                if (face < -1 || face > 5) throw new DecoderException("Invalid enclosure face");
+                enclosure = new EnclosureRequest(x, y, z, face, requestId, false);
+            }
+        }
+        return new QueryPayload(enabled, radius, selected, scan, world, enclosure);
     }
     @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
 }

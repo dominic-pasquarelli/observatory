@@ -34,6 +34,8 @@ Select a vanilla horse in **Nearby** and open **Inspector**. The panel shows bas
 
 Use **Choose mate** to cycle other reported adult vanilla horses. Shift-click cycles in reverse. For each trait, the panel estimates the possible foal range and the chance that trait exceeds the higher parent value. The probabilities are per trait. They describe the vanilla inheritance formula for the observed pair even when one horse is still waiting to breed. Donkeys, mules, and custom horse behavior are outside the estimate. Comparing horses leaves both animals and the game's random state unchanged.
 
+To find a suggested pair across a pen, use the goal controls in [Enclosure](MOB_TERRAIN.md#inspect-a-pen). The roster comparison ranks pairs by expected attributes, while **Choose mate** gives detailed trait probabilities for a pair you pick.
+
 ## Allay duplication
 
 Select an allay to see its live dance and duplication state in **Inspector**. The countdown uses the allay's active ticks. A fresh cooldown is 6,000 ticks, about five minutes at 20 ticks per second while it keeps ticking. A ready, dancing allay can duplicate when offered an amethyst shard.

@@ -7,6 +7,9 @@ import dev.observatory.model.InspectionData.AreaScan;
 import dev.observatory.model.InspectionData.BellView;
 import dev.observatory.model.InspectionData.BlockBounds;
 import dev.observatory.model.InspectionData.Destination;
+import dev.observatory.model.InspectionData.EnclosureCell;
+import dev.observatory.model.InspectionData.EnclosureStatus;
+import dev.observatory.model.InspectionData.EnclosureView;
 import dev.observatory.model.InspectionData.MobView;
 import dev.observatory.model.InspectionData.Point;
 import dev.observatory.model.InspectionData.Snapshot;
@@ -17,19 +20,23 @@ import dev.observatory.model.InspectionData.WorldLayer;
 import dev.observatory.model.InspectionData.WorldOverlay;
 import dev.observatory.model.InspectionData.WorldTile;
 import dev.observatory.model.RouteHistory;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
+import net.minecraft.core.Direction;
 import net.minecraft.util.FastColor;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 
-/** Renders only server-supplied observations; no world queries or navigation probes. */
+/** Renders observation snapshots without probing navigation or changing entity state. */
 public final class OverlayRenderer {
     static final int ROUTE_COLOR = 0xF2F6FF;
     static final int VISITS_LOW_COLOR = 0x7976D9;
@@ -40,6 +47,8 @@ public final class OverlayRenderer {
     static final int ALLAY_SOURCE_COLOR = 0xF0A4F8;
     static final int SPAWNER_ATTEMPT_COLOR = 0xF1BC72;
     static final int SPAWNER_ACTIVATION_COLOR = 0xCEA4F3;
+    static final int ENCLOSURE_BORDER_COLOR = 0x85F3C8;
+    static final int PAIR_HIGHLIGHT_COLOR = 0xFFB6F2;
     private static final float[] RECORDED_COLOR = {0.95F, 0.96F, 1.0F};
     private static final float[] GOLEM_BOUNDS_EDGE = rgb(GOLEM_BOUNDS_COLOR);
     private static final float[] STRUCTURE_EDGE = rgb(STRUCTURE_COLOR);
@@ -47,6 +56,8 @@ public final class OverlayRenderer {
     private static final float[] ALLAY_SOURCE_EDGE = rgb(ALLAY_SOURCE_COLOR);
     private static final float[] SPAWNER_ATTEMPT_EDGE = rgb(SPAWNER_ATTEMPT_COLOR);
     private static final float[] SPAWNER_ACTIVATION_EDGE = rgb(SPAWNER_ACTIVATION_COLOR);
+    private static final float[] ENCLOSURE_BORDER = rgb(ENCLOSURE_BORDER_COLOR);
+    private static final float[] PAIR_HIGHLIGHT = rgb(PAIR_HIGHLIGHT_COLOR);
     private static final float[] BELL_EDGE = rgb(0xDB97FB);
     private static final double ROUTE_HEIGHT = 0.24;
     private static final float[] SELECTED_COLOR = {1F, 0.85F, 0.25F};
@@ -68,6 +79,10 @@ public final class OverlayRenderer {
     private static final int SKY_LIGHT_BRIGHT = 0xADEAFB;
     private static ByteBufferBuilder allocation;
     private static MultiBufferSource.BufferSource buffers;
+    private static List<EnclosureCell> borderCells = List.of();
+    private static List<EnclosureEdge> borderEdges = List.of();
+
+    private record EnclosureEdge(Point from, Point to) {}
 
     private OverlayRenderer() {}
 
@@ -106,6 +121,12 @@ public final class OverlayRenderer {
             if (recorded) drawRecordedRoute(pose, lines, camera, route.samples(), !showVisits, alpha);
             if (!live) return;
             if (world != null) drawWorldBounds(pose, lines, camera, world, alpha);
+            EnclosureView enclosure = snapshot.enclosure();
+            if (enclosure != null && enclosure.status() == EnclosureStatus.CLOSED && !ClientState.enclosurePending()) {
+                drawEnclosureBorder(pose, lines, camera, enclosure.cells(), alpha);
+                drawPairHighlights(pose, lines, camera, minecraft.level, enclosure,
+                        event.getPartialTick().getGameTimeDeltaPartialTick(false), alpha);
+            }
             for (MobView mob : snapshot.mobs()) {
                 if (!ClientState.visible(mob.id())) continue;
                 boolean selected = mob.id().equals(ClientState.selected());
@@ -180,9 +201,67 @@ public final class OverlayRenderer {
     /** Release the native vertex allocation on client disconnect or shutdown. */
     public static void reset() {
         buffers = null;
+        borderCells = List.of();
+        borderEdges = List.of();
         if (allocation != null) {
             allocation.close();
             allocation = null;
+        }
+    }
+
+    private static void drawEnclosureBorder(PoseStack pose, VertexConsumer lines, Vec3 camera,
+            List<EnclosureCell> cells, float alpha) {
+        if (cells != borderCells) {
+            if (!cells.equals(borderCells)) borderEdges = enclosureEdges(cells);
+            borderCells = cells;
+        }
+        for (EnclosureEdge edge : borderEdges) {
+            line(pose, lines, camera, edge.from(), edge.to(), ENCLOSURE_BORDER, alpha);
+        }
+    }
+
+    private static List<EnclosureEdge> enclosureEdges(List<EnclosureCell> cells) {
+        Set<EnclosureCell> inside = Set.copyOf(cells);
+        var edges = new ArrayList<EnclosureEdge>();
+        for (EnclosureCell cell : cells) {
+            int x = cell.x(), y = cell.y(), z = cell.z();
+            double height = y + 0.045;
+            for (Direction direction : Direction.Plane.HORIZONTAL) {
+                if (inside.contains(new EnclosureCell(x + direction.getStepX(), y, z + direction.getStepZ()))) continue;
+                int startX = x + (direction == Direction.EAST ? 1 : 0);
+                int startZ = z + (direction == Direction.SOUTH ? 1 : 0);
+                var from = new Point(startX, height, startZ);
+                var to = new Point(startX + Math.abs(direction.getStepZ()), height, startZ + Math.abs(direction.getStepX()));
+                edges.add(new EnclosureEdge(from, to));
+            }
+        }
+        return List.copyOf(edges);
+    }
+
+    private static void drawPairHighlights(PoseStack pose, VertexConsumer lines, Vec3 camera, ClientLevel level,
+            EnclosureView enclosure, float partialTick, float alpha) {
+        for (var animal : enclosure.animals()) {
+            if (!ClientState.isPairHighlighted(animal.id())) continue;
+            Entity entity = level.getEntity(animal.entityId());
+            if (entity == null || !entity.isAlive() || !entity.getUUID().equals(animal.id())) continue;
+            var bounds = entity.getBoundingBox().move(entity.getPosition(partialTick).subtract(entity.position()));
+            box(pose, lines, camera, bounds.inflate(0.10), PAIR_HIGHLIGHT, alpha);
+
+            // A camera-facing diamond distinguishes the chosen pair from ordinary selection boxes.
+            Vec3 center = bounds.getCenter();
+            double dx = camera.x - center.x, dz = camera.z - center.z;
+            double distance = Math.hypot(dx, dz);
+            double wingX = distance < 0.001 ? 0.24 : 0.24 * dz / distance;
+            double wingZ = distance < 0.001 ? 0 : -0.24 * dx / distance;
+            double y = bounds.maxY + 0.40;
+            Point top = new Point(center.x, y + 0.24, center.z);
+            Point right = new Point(center.x + wingX, y, center.z + wingZ);
+            Point bottom = new Point(center.x, y - 0.24, center.z);
+            Point left = new Point(center.x - wingX, y, center.z - wingZ);
+            line(pose, lines, camera, top, right, PAIR_HIGHLIGHT, alpha);
+            line(pose, lines, camera, right, bottom, PAIR_HIGHLIGHT, alpha);
+            line(pose, lines, camera, bottom, left, PAIR_HIGHLIGHT, alpha);
+            line(pose, lines, camera, left, top, PAIR_HIGHLIGHT, alpha);
         }
     }
 

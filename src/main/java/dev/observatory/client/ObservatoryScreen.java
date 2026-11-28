@@ -3,6 +3,9 @@ package dev.observatory.client;
 import dev.observatory.model.InspectionData.AreaScan;
 import dev.observatory.model.InspectionData.AllayView;
 import dev.observatory.model.InspectionData.Destination;
+import dev.observatory.model.InspectionData.EnclosureAnimal;
+import dev.observatory.model.InspectionData.EnclosureStatus;
+import dev.observatory.model.InspectionData.EnclosureView;
 import dev.observatory.model.InspectionData.HorseView;
 import dev.observatory.model.InspectionData.MobView;
 import dev.observatory.model.InspectionData.Point;
@@ -17,9 +20,9 @@ import dev.observatory.model.InspectionData.WorldLayer;
 import dev.observatory.model.InspectionData.WorldOverlay;
 import dev.observatory.model.InspectionData.WorldTile;
 import dev.observatory.model.HorseBreeding;
+import dev.observatory.model.HorsePairing;
 import dev.observatory.model.InspectionLimits;
 import dev.observatory.model.RouteHistory;
-import dev.observatory.network.ObservatoryNetwork;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -27,10 +30,13 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import net.minecraft.ChatFormatting;
+import net.minecraft.Util;
+import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractScrollWidget;
 import net.minecraft.client.gui.components.AbstractSliderButton;
@@ -54,6 +60,7 @@ import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.SpawnEggItem;
 import org.lwjgl.glfw.GLFW;
 
 /** In-world inspector using the same widgets and textures as Minecraft menus. */
@@ -61,11 +68,15 @@ public final class ObservatoryScreen extends Screen {
     private static final int WHITE = 0xFFFFFF;
     private static final int MUTED = 0xB8B8B8;
     private static final int WARNING = 0xFFCE74;
+    private static final int ACCENT = 0x69DDC8;
     private static final int GAP = 5;
     private static final int BUTTON_HEIGHT = 20;
+    private static Tab lastTab = Tab.NEARBY;
+    private static UUID lastSelection;
 
-    private Tab tab = ClientState.selected() == null ? Tab.NEARBY : Tab.INSPECTOR;
+    private Tab tab;
     private Tab nextTab;
+    private boolean chooseWorldLayer;
     private Category category = Category.ALL;
     private String search = "";
     private int previewTick = 6000;
@@ -95,10 +106,29 @@ public final class ObservatoryScreen extends Screen {
     private boolean displayedWorldPending, displayedWorldFresh;
     private RouteHistory.Status displayedRouteStatus;
     private boolean displayedRouteFresh;
+    private EnclosureList enclosureList;
+    private Button enclosureScanButton, enclosureClearButton, highlightPairButton, enclosureInspectButton;
+    private final List<Button> pairingGoalButtons = new ArrayList<>();
+    private HorsePairing.Goal pairingGoal = HorsePairing.Goal.BALANCED;
+    private HorsePairing.Pair recommendedPair;
+    private EnclosureView displayedEnclosure;
+    private boolean displayedEnclosurePending;
     private final List<ToggleBinding> toggles = new ArrayList<>();
+    private final List<AbstractWidget> serverOverlays = new ArrayList<>();
 
     public ObservatoryScreen() {
+        this(false);
+    }
+
+    public ObservatoryScreen(boolean showEnclosure) {
         super(Component.literal("Observatory"));
+        UUID selected = ClientState.selected();
+        if (showEnclosure) tab = Tab.ENCLOSURE;
+        else if (selected != null && !Objects.equals(selected, lastSelection)) tab = Tab.INSPECTOR;
+        else if ((lastTab == Tab.ENCLOSURE && !ClientState.hasEnclosureAnchor())
+                || (lastTab == Tab.WORLD && ClientState.clientOnly())
+                || (lastTab == Tab.INSPECTOR && selected == null)) tab = Tab.NEARBY;
+        else tab = lastTab;
         if ("ok".equals(ClientState.snapshot().status())) {
             previewTick = (int) Math.floorMod(ClientState.snapshot().dayTime(), 24000);
         }
@@ -126,14 +156,21 @@ public final class ObservatoryScreen extends Screen {
         displayed = null;
         worldScanButton = null;
         worldClearButton = null;
+        enclosureList = null;
+        displayedEnclosure = null;
+        displayedEnclosurePending = false;
+        recommendedPair = null;
+        pairingGoalButtons.clear();
         toggles.clear();
+        serverOverlays.clear();
 
         Tab[] tabs = Tab.values();
         int segment = (innerWidth() - (tabs.length - 1) * GAP) / tabs.length;
         for (Tab value : tabs) {
             int x = innerLeft() + value.ordinal() * (segment + GAP);
-            Button button = addRenderableWidget(button(lowerTitle(value), x, top + 23, segment,
-                    () -> nextTab = value));
+            Button button = addRenderableWidget(new IconButton(lowerTitle(value), value.icon, x, top + 23, segment,
+                    () -> openTab(value), tab == value));
+            button.setTooltip(Tooltip.create(Component.literal(lowerTitle(value))));
             button.active = tab != value;
         }
 
@@ -141,12 +178,21 @@ public final class ObservatoryScreen extends Screen {
             case NEARBY -> initNearby();
             case INSPECTOR -> initInspector();
             case OVERLAYS -> initOverlays();
-            case WORLD -> initWorld();
+            case WORLD -> {
+                if (chooseWorldLayer) initWorldChooser();
+                else initWorld();
+            }
             case ROUTES -> initRoutes();
+            case ENCLOSURE -> initEnclosure();
         }
-        addRenderableWidget(Button.builder(Component.translatable("gui.done"), button -> onClose())
+        addRenderableWidget(Button.builder(Component.translatable("gui.done"), button -> closePanel())
                 .bounds(innerRight() - 72, footer, 72, BUTTON_HEIGHT).build());
         refresh();
+    }
+
+    private void openTab(Tab target) {
+        chooseWorldLayer = false;
+        nextTab = target;
     }
 
     private void initNearby() {
@@ -165,6 +211,14 @@ public final class ObservatoryScreen extends Screen {
         int listTop = contentTop + 37;
         nearby = addRenderableWidget(new MobList(listTop, footer - listTop - 4));
         inspectButton = addRenderableWidget(button("Inspect", innerRight() - 150, footer, 72, this::inspectHighlighted));
+        var pick = addRenderableWidget(new IconButton("Pick in world", Items.SPYGLASS, innerLeft(), footer, 111,
+                this::pickInWorld, false));
+        pick.setTooltip(Tooltip.create(Component.literal("Click a mob or fence in the world")));
+    }
+
+    private void pickInWorld() {
+        ClientState.setInspect(true);
+        onClose();
     }
 
     private void initInspector() {
@@ -205,18 +259,23 @@ public final class ObservatoryScreen extends Screen {
         overlays.add(scope, radius);
         var targets = toggle("Move targets", () -> ClientState.intents, value -> ClientState.intents = value, half);
         targets.setTooltip(Tooltip.create(Component.literal("Magenta markers show observed movement targets.")));
-        overlays.add(toggle("Live paths", () -> ClientState.paths, value -> ClientState.paths = value, half), targets);
-        overlays.add(toggle("Assignments", () -> ClientState.destinations, value -> ClientState.destinations = value, half),
+        addServerOverlays(toggle("Live paths", () -> ClientState.paths, value -> ClientState.paths = value, half), targets);
+        addServerOverlays(toggle("Assignments", () -> ClientState.destinations, value -> ClientState.destinations = value, half),
                 toggle("POI markers", () -> ClientState.pois, value -> ClientState.pois = value, half));
         var terrain = toggle("Terrain", () -> ClientState.terrain, value -> ClientState.terrain = value, half);
         terrain.setTooltip(Tooltip.create(Component.literal("Green shows connected surfaces. Cyan shows added surfaces with gates open. Red marks blocked terrain. Amber marks unknown terrain.")));
         var extent = toggle("Scan extent", () -> ClientState.curtains, value -> ClientState.curtains = value, half);
         extent.setTooltip(Tooltip.create(Component.literal("Blue vertical lines mark the scan limit.")));
-        overlays.add(terrain, extent);
+        addServerOverlays(terrain, extent);
         var bell = toggle("Bell range", () -> ClientState.bellRange, value -> ClientState.bellRange = value, half);
         bell.setTooltip(Tooltip.create(Component.literal("Outline the nominal hearing range of the selected villager's confirmed meeting bell.")));
-        overlays.add(bell);
+        addServerOverlays(bell);
         overlays.add(new OpacitySlider(overlays.getRowWidth()));
+    }
+
+    private void addServerOverlays(AbstractWidget... widgets) {
+        serverOverlays.addAll(List.of(widgets));
+        overlays.add(widgets);
     }
 
     private void initWorld() {
@@ -233,21 +292,12 @@ public final class ObservatoryScreen extends Screen {
             lower.active = height.active;
             raise.active = height.active;
         };
-        var layer = addRenderableWidget(CycleButton.builder(ObservatoryScreen::worldLayerLabel)
-                .withValues(WorldLayer.HOSTILE_SPAWN, WorldLayer.BLOCK_LIGHT, WorldLayer.SKY_LIGHT,
-                        WorldLayer.CHUNKS, WorldLayer.SLIME_CHUNKS, WorldLayer.GOLEM_SPAWN,
-                        WorldLayer.GUARDIAN_SPAWN, WorldLayer.PILLAGER_SPAWN, WorldLayer.PASSIVE_SPAWN,
-                        WorldLayer.SPAWNER, WorldLayer.STRUCTURES)
-                .withInitialValue(worldDraft).displayOnlyValue()
-                .create(innerLeft(), contentTop, layerWidth, BUTTON_HEIGHT, Component.literal("Heatmap layer"),
-                        (button, value) -> {
-                            worldDraft = value;
-                            syncHeight.run();
-                            updateWorldDetails();
-                            updateWorldScanTooltip();
-                            updateWorldActions();
-                        }));
-        layer.setTooltip(Tooltip.create(Component.literal("Choose a layer, then scan. Shift-click cycles backward.")));
+        var layer = addRenderableWidget(new IconButton(worldLayerLabel(worldDraft).getString(), worldLayerIcon(worldDraft),
+                innerLeft(), contentTop, layerWidth, () -> {
+                    chooseWorldLayer = true;
+                    nextTab = Tab.WORLD;
+                }, false));
+        layer.setTooltip(Tooltip.create(Component.literal("Choose a world layer")));
         lower.setTooltip(Tooltip.create(Component.literal("Lower the sample by one block.")));
         addRenderableWidget(lower);
         addRenderableWidget(height);
@@ -265,6 +315,127 @@ public final class ObservatoryScreen extends Screen {
         worldClearButton = addRenderableWidget(button("Clear", innerLeft() + actionWidth + GAP, footer,
                 actionWidth, this::clearWorldScan));
         worldClearButton.setTooltip(Tooltip.create(Component.literal("Hide the current World overlay.")));
+    }
+
+    private void initWorldChooser() {
+        int half = (innerWidth() - GAP) / 2;
+        addWorldChoices(innerLeft(), half, WorldLayer.HOSTILE_SPAWN, WorldLayer.SPAWNER,
+                WorldLayer.GUARDIAN_SPAWN, WorldLayer.PILLAGER_SPAWN, WorldLayer.PASSIVE_SPAWN, WorldLayer.GOLEM_SPAWN);
+        addWorldChoices(innerLeft() + half + GAP, innerWidth() - half - GAP, WorldLayer.STRUCTURES,
+                WorldLayer.CHUNKS, WorldLayer.BLOCK_LIGHT, WorldLayer.SKY_LIGHT, WorldLayer.SLIME_CHUNKS);
+        addRenderableWidget(Button.builder(Component.translatable("gui.back"), button -> openTab(Tab.WORLD))
+                .bounds(innerLeft(), footer, 72, BUTTON_HEIGHT).build());
+    }
+
+    private void addWorldChoices(int x, int width, WorldLayer... layers) {
+        int y = contentTop + 13;
+        for (WorldLayer layer : layers) {
+            addRenderableWidget(new IconButton(worldLayerLabel(layer).getString(), worldLayerIcon(layer),
+                    x, y, width, () -> {
+                        worldDraft = layer;
+                        openTab(Tab.WORLD);
+                    }, worldDraft == layer));
+            y += BUTTON_HEIGHT + 2;
+        }
+    }
+
+    private void initEnclosure() {
+        int goalWidth = (innerWidth() - 3 * GAP) / HorsePairing.Goal.values().length;
+        for (HorsePairing.Goal goal : HorsePairing.Goal.values()) {
+            var goalButton = new IconButton(titleCase(goal.name()), goalIcon(goal),
+                    innerLeft() + goal.ordinal() * (goalWidth + GAP), contentTop + 16, goalWidth,
+                    () -> choosePairingGoal(goal), false);
+            goalButton.setTooltip(Tooltip.create(Component.literal("Prioritize " + titleCase(goal.name()).toLowerCase(Locale.ROOT))));
+            pairingGoalButtons.add(addRenderableWidget(goalButton));
+        }
+        int highlightWidth = 99;
+        highlightPairButton = addRenderableWidget(button("Highlight pair", innerRight() - highlightWidth,
+                contentTop + 40, highlightWidth, this::togglePairHighlight));
+        highlightPairButton.setTooltip(Tooltip.create(Component.literal("Outline these two horses in the world")));
+
+        int listTop = contentTop + 64;
+        enclosureList = addRenderableWidget(new EnclosureList(listTop, footer - listTop - 4));
+        enclosureScanButton = addRenderableWidget(new IconButton("Pick fence", Items.OAK_FENCE,
+                innerLeft(), footer, 91, this::scanEnclosure, false));
+        enclosureClearButton = addRenderableWidget(button("Clear", innerLeft() + 91 + GAP,
+                footer, 51, ClientState::clearEnclosure));
+        enclosureClearButton.setTooltip(Tooltip.create(Component.literal("Hide the enclosure and highlighted horses")));
+        enclosureInspectButton = addRenderableWidget(button("Inspect", innerRight() - 72 - GAP - 59,
+                footer, 59, this::inspectEnclosureAnimal));
+        enclosureInspectButton.setTooltip(Tooltip.create(Component.literal("Inspect the selected animal")));
+    }
+
+    private void scanEnclosure() {
+        if (ClientState.hasEnclosureAnchor()) {
+            ClientState.refreshEnclosure();
+        } else {
+            pickInWorld();
+        }
+    }
+
+    private void choosePairingGoal(HorsePairing.Goal goal) {
+        pairingGoal = goal;
+        updatePairRecommendation();
+        updateEnclosureActions();
+    }
+
+    private void updatePairRecommendation() {
+        recommendedPair = displayedEnclosure != null && displayedEnclosure.status() == EnclosureStatus.CLOSED
+                ? HorsePairing.rank(displayedEnclosure.animals(), pairingGoal).stream().findFirst().orElse(null) : null;
+    }
+
+    private void togglePairHighlight() {
+        if (recommendedPair == null) return;
+        UUID first = recommendedPair.first().id();
+        UUID second = recommendedPair.second().id();
+        if (ClientState.pairHighlighted(first, second)) ClientState.highlightPair(null, null);
+        else ClientState.highlightPair(first, second);
+        updateEnclosureActions();
+    }
+
+    private void inspectEnclosureAnimal() {
+        EnclosureRow selected = enclosureList.getSelected();
+        if (selected == null) return;
+        ClientState.select(selected.animal.id());
+        openTab(Tab.INSPECTOR);
+    }
+
+    private void updateEnclosure() {
+        EnclosureView enclosure = ClientState.snapshot().enclosure();
+        boolean pending = ClientState.enclosurePending();
+        if (!Objects.equals(displayedEnclosure, enclosure) || displayedEnclosurePending != pending) {
+            displayedEnclosure = enclosure;
+            displayedEnclosurePending = pending;
+            enclosureList.update(enclosure != null && enclosure.status() == EnclosureStatus.CLOSED
+                    ? enclosure.animals() : List.of());
+            updatePairRecommendation();
+        }
+        updateEnclosureActions();
+    }
+
+    private void updateEnclosureActions() {
+        boolean available = ClientState.serverToolsAvailable();
+        boolean closed = displayedEnclosure != null && displayedEnclosure.status() == EnclosureStatus.CLOSED;
+        boolean fresh = ClientState.isFresh() && !displayedEnclosurePending;
+        boolean hasTwoHorses = closed && displayedEnclosure.animals().stream()
+                .filter(animal -> animal.horse() != null).limit(2).count() == 2;
+        for (HorsePairing.Goal goal : HorsePairing.Goal.values()) {
+            Button button = pairingGoalButtons.get(goal.ordinal());
+            button.visible = hasTwoHorses;
+            button.active = fresh && goal != pairingGoal;
+            if (button instanceof IconButton iconButton) iconButton.marked = goal == pairingGoal;
+        }
+        highlightPairButton.visible = recommendedPair != null;
+        highlightPairButton.active = fresh && available && recommendedPair != null;
+        boolean highlighted = recommendedPair != null
+                && ClientState.pairHighlighted(recommendedPair.first().id(), recommendedPair.second().id());
+        highlightPairButton.setMessage(Component.literal(highlighted ? "Hide pair" : "Highlight pair"));
+        enclosureScanButton.active = available && !displayedEnclosurePending;
+        enclosureScanButton.setMessage(Component.literal(ClientState.hasEnclosureAnchor() ? "Rescan" : "Pick fence"));
+        enclosureScanButton.setTooltip(Tooltip.create(Component.literal(!available ? "Enclosure scans require server data"
+                : ClientState.hasEnclosureAnchor() ? "Scan this enclosure again" : "Return to the world to click a fence")));
+        enclosureClearButton.active = ClientState.hasEnclosureAnchor();
+        enclosureInspectButton.active = closed && fresh && enclosureList.getSelected() != null;
     }
 
     private void initRoutes() {
@@ -314,7 +485,7 @@ public final class ObservatoryScreen extends Screen {
         displayedRouteFresh = ClientState.isFresh();
         boolean recording = displayedRouteStatus == RouteHistory.Status.RECORDING;
         boolean empty = displayedRouteStatus == RouteHistory.Status.EMPTY;
-        routeStartButton.active = !recording && selected != null && displayedRouteFresh && ObservatoryNetwork.canQuery();
+        routeStartButton.active = !recording && selected != null && displayedRouteFresh;
         routeStartButton.setMessage(Component.literal(empty || recording ? "Record" : "Replace"));
         routeStartButton.setTooltip(Tooltip.create(Component.literal(empty ? "Capture positions from the selected mob."
                 : "Start a recording for the selected mob and replace this capture.")));
@@ -425,8 +596,10 @@ public final class ObservatoryScreen extends Screen {
         boolean changes = worldDraft != ClientState.worldLayer || selectedWorldOffset() != ClientState.worldOffset;
 
         List<Component> lines = new ArrayList<>();
-        if (!ObservatoryNetwork.canQuery()) {
-            lines.add(Component.literal("The server needs the matching Observatory build.").withColor(WARNING));
+        if (ClientState.clientOnly()) {
+            lines.add(Component.literal("World layers require Observatory on the server.").withColor(MUTED));
+            worldDetails.setLines(lines);
+            return;
         } else if (displayed != null && !"ok".equals(displayed.status()) && !"waiting".equals(displayed.status())
                 && !displayed.message().isBlank()) {
             lines.add(Component.literal(displayed.message()).withColor(WARNING));
@@ -695,6 +868,32 @@ public final class ObservatoryScreen extends Screen {
         return Button.builder(Component.literal(label), button -> action.run()).bounds(x, y, width, BUTTON_HEIGHT).build();
     }
 
+    private static Item worldLayerIcon(WorldLayer layer) {
+        return switch (layer) {
+            case HOSTILE_SPAWN -> Items.ROTTEN_FLESH;
+            case BLOCK_LIGHT -> Items.TORCH;
+            case SKY_LIGHT -> Items.DAYLIGHT_DETECTOR;
+            case CHUNKS -> Items.GRASS_BLOCK;
+            case SLIME_CHUNKS -> Items.SLIME_BALL;
+            case GOLEM_SPAWN -> Items.IRON_INGOT;
+            case GUARDIAN_SPAWN -> Items.PRISMARINE_SHARD;
+            case PILLAGER_SPAWN -> Items.CROSSBOW;
+            case PASSIVE_SPAWN -> Items.WHEAT;
+            case SPAWNER -> Items.SPAWNER;
+            case STRUCTURES -> Items.CHISELED_STONE_BRICKS;
+            case NONE -> Items.MAP;
+        };
+    }
+
+    private static Item goalIcon(HorsePairing.Goal goal) {
+        return switch (goal) {
+            case BALANCED -> Items.GOLDEN_CARROT;
+            case HEALTH -> Items.GOLDEN_APPLE;
+            case SPEED -> Items.SUGAR;
+            case JUMP -> Items.RABBIT_FOOT;
+        };
+    }
+
     private void startScan(boolean openGates) {
         if (!ClientState.enabled) ClientState.setEnabled(true);
         ClientState.terrain = true;
@@ -705,7 +904,7 @@ public final class ObservatoryScreen extends Screen {
         MobRow row = nearby.getSelected();
         if (row == null) return;
         ClientState.select(row.mob.id());
-        nextTab = Tab.INSPECTOR;
+        openTab(Tab.INSPECTOR);
     }
 
     @Override
@@ -739,9 +938,14 @@ public final class ObservatoryScreen extends Screen {
             boolean pinned = selection != null && ClientState.pinned().contains(selection);
             pinButton.setMessage(Component.literal(pinned ? "Unpin mob" : "Pin mob"));
             boolean canScan = mob != null && "ground".equals(mob.navigation())
-                    && ObservatoryNetwork.canQuery() && ClientState.isFresh();
+                    && ClientState.serverToolsAvailable() && ClientState.isFresh();
             terrainButton.active = canScan;
             gatesButton.active = canScan;
+            if (ClientState.clientOnly()) {
+                var tooltip = Tooltip.create(Component.literal("Requires Observatory on the server"));
+                terrainButton.setTooltip(tooltip);
+                gatesButton.setTooltip(tooltip);
+            }
             horseMateButton.active = horseMateButton.visible && !horseCandidates.isEmpty() && ClientState.isFresh();
         }
         if (worldDetails != null) {
@@ -750,6 +954,11 @@ public final class ObservatoryScreen extends Screen {
             }
             updateWorldActions();
         }
+        if (enclosureList != null) updateEnclosure();
+        for (AbstractWidget widget : serverOverlays) {
+            widget.active = ClientState.serverToolsAvailable();
+            if (ClientState.clientOnly()) widget.setTooltip(Tooltip.create(Component.literal("Requires Observatory on the server")));
+        }
         for (ToggleBinding toggle : toggles) {
             boolean value = toggle.getter.getAsBoolean();
             if (toggle.button.getValue() != value) toggle.button.setValue(value);
@@ -757,7 +966,7 @@ public final class ObservatoryScreen extends Screen {
     }
 
     private void updateWorldActions() {
-        worldScanButton.active = ObservatoryNetwork.canQuery() && !"denied".equals(ClientState.snapshot().status())
+        worldScanButton.active = ClientState.serverToolsAvailable()
                 && (worldDraft != WorldLayer.GOLEM_SPAWN || hasGolemTarget());
         boolean sameLayer = ClientState.worldLayer == worldDraft && ClientState.worldOffset == selectedWorldOffset();
         worldScanButton.setMessage(Component.literal(sameLayer ? "Refresh" : "Scan area"));
@@ -765,7 +974,8 @@ public final class ObservatoryScreen extends Screen {
     }
 
     private void updateWorldScanTooltip() {
-        worldScanButton.setTooltip(Tooltip.create(Component.literal(switch (worldDraft) {
+        worldScanButton.setTooltip(Tooltip.create(Component.literal(!ClientState.serverToolsAvailable()
+                ? "Requires server inspection access" : switch (worldDraft) {
             case GOLEM_SPAWN -> "Sample around the selected villager.";
             case SPAWNER -> "Find the nearest loaded monster spawner and sample around it.";
             default -> "Sample around your position.";
@@ -801,8 +1011,10 @@ public final class ObservatoryScreen extends Screen {
             }
         } else {
             describeMovement(mob, lines);
-            describeTerrain(mob, lines);
-            describeVillager(mob, lines);
+            if (ClientState.serverToolsAvailable()) {
+                describeTerrain(mob, lines);
+                describeVillager(mob, lines);
+            }
             if (mob.allay() != null) {
                 lines.add(Component.empty());
                 describeAllay(mob.allay(), lines);
@@ -923,6 +1135,13 @@ public final class ObservatoryScreen extends Screen {
     }
 
     private void describeMovement(MobView mob, List<Component> lines) {
+        if (ClientState.clientOnly()) {
+            heading(lines, "Observed mob");
+            lines.add(Component.literal("Position  " + coords(mob.position())).withColor(MUTED));
+            lines.add(Component.literal(String.format(Locale.ROOT, "Health  %.1f HP%s", mob.health(),
+                    mob.age() < 0 ? " · Young" : "")));
+            return;
+        }
         heading(lines, "Movement");
         lines.add(Component.literal(mob.intent().isBlank() ? "No active movement target" : mob.intent()));
         if (mob.target() != null) lines.add(Component.literal("Target  " + coords(mob.target())).withColor(0xF59AF4));
@@ -1062,16 +1281,77 @@ public final class ObservatoryScreen extends Screen {
         graphics.fill(left - 1, top - 1, left + panelWidth + 1, bottom + 1, 0xDD111111);
         renderMenuBackground(graphics, left, top, panelWidth, bottom - top);
         graphics.drawString(font, getTitle(), innerLeft(), top + 9, WHITE);
-        String status = !ClientState.enabled ? "Inspection off"
-                : !ObservatoryNetwork.canQuery() ? "Server unavailable"
-                : ClientState.isFresh() ? "Live · " + snapshotAge() : titleCase(ClientState.statusLabel());
+        String status = ClientState.sessionLabel() + " · " + (!ClientState.enabled ? "Paused"
+                : ClientState.isFresh() ? "Live" : titleCase(ClientState.statusLabel()));
         drawRight(graphics, status, innerRight(), top + 9, ClientState.isFresh() && ClientState.enabled ? MUTED : WARNING);
+        if (ClientState.clientOnly() && mouseY >= top + 7 && mouseY < top + 20
+                && mouseX >= innerRight() - font.width(status) && mouseX <= innerRight()) {
+            setTooltipForNextRenderPass(Component.literal("Shows mobs your client is tracking"));
+        }
+        if (chooseWorldLayer) {
+            int half = (innerWidth() - GAP) / 2;
+            graphics.drawString(font, "Spawning", innerLeft(), contentTop, MUTED);
+            graphics.drawString(font, "World data", innerLeft() + half + GAP, contentTop, MUTED);
+        }
         if (nearby != null) renderNearbyHeader(graphics, mouseX, mouseY);
         if (details != null) renderInspectorHeader(graphics);
         if (overlays != null) renderOverlayLegend(graphics);
-        if (tab == Tab.NEARBY) {
-            String hint = ClientState.inspect ? "Click a mob in the world" : ClientModEvents.INSPECT.getTranslatedKeyMessage().getString() + " • Inspect click";
-            graphics.drawString(font, fit(hint, innerWidth() - 156), innerLeft(), footer + 6, MUTED);
+        if (enclosureList != null) renderEnclosureHeader(graphics, mouseX, mouseY);
+    }
+
+    private void renderEnclosureHeader(GuiGraphics graphics, int mouseX, int mouseY) {
+        boolean hasView = displayedEnclosure != null;
+        boolean closed = hasView && displayedEnclosure.status() == EnclosureStatus.CLOSED;
+        String title;
+        if (displayedEnclosurePending) title = "Scanning enclosure…";
+        else if (closed) {
+            int count = displayedEnclosure.totalAnimals();
+            String countLabel = count > displayedEnclosure.animals().size() ? count + "+" : Integer.toString(count);
+            title = countLabel + (count == 1 ? " animal" : " animals") + " · Closed enclosure";
+        } else if (hasView) {
+            title = switch (displayedEnclosure.status()) {
+                case SCANNING -> "Scanning enclosure…";
+                case OPEN -> "Open enclosure";
+                case UNKNOWN -> "Boundary unavailable";
+                case AMBIGUOUS -> "Multiple enclosed sides";
+                case CLOSED -> "Closed enclosure";
+            };
+        } else title = ClientState.clientOnly() ? "Enclosures require server data" : "Pick a fence to inspect an enclosure";
+        graphics.drawString(font, fit(title, innerWidth()), innerLeft(), contentTop, closed ? ACCENT : WHITE);
+        if (hasView && !displayedEnclosure.note().isBlank() && mouseX >= innerLeft() && mouseX <= innerRight()
+                && mouseY >= contentTop && mouseY < contentTop + 12) {
+            setTooltipForNextRenderPass(Component.literal(displayedEnclosure.note()));
+        }
+        if (recommendedPair == null) {
+            if (closed && displayedEnclosure.animals().stream().anyMatch(animal -> animal.horse() != null)) {
+                graphics.drawString(font, fit("Choose two healthy, tamed adult horses", innerWidth()), innerLeft(),
+                        contentTop + 44, MUTED);
+            } else if (hasView && !closed && !displayedEnclosurePending && !displayedEnclosure.note().isBlank()) {
+                drawEnclosureNote(graphics, displayedEnclosure.note());
+            }
+            return;
+        }
+        HorsePairing.Pair pair = recommendedPair;
+        int room = innerWidth() - highlightPairButton.getWidth() - GAP;
+        graphics.drawString(font, fit(pair.first().name() + " + " + pair.second().name(), room),
+                innerLeft(), contentTop + 42, WHITE);
+        String readiness = pair.ready() ? "Ready to breed"
+                : pair.first().horse().loveTicks() > 0 ? "Feed " + pair.second().name()
+                : pair.second().horse().loveTicks() > 0 ? "Feed " + pair.first().name() : "Feed both horses";
+        var prediction = pair.prediction();
+        String expected = switch (pairingGoal) {
+            case HEALTH -> String.format(Locale.ROOT, "%.1f HP", prediction.health().expected());
+            case SPEED -> String.format(Locale.ROOT, "%.3f speed", prediction.speed().expected());
+            case JUMP -> String.format(Locale.ROOT, "%.3f jump", prediction.jump().expected());
+            case BALANCED -> "Balanced pair";
+        };
+        graphics.drawString(font, fit(readiness + " · " + expected, room), innerLeft(), contentTop + 53, MUTED);
+    }
+
+    private void drawEnclosureNote(GuiGraphics graphics, String text) {
+        var lines = font.split(Component.literal(text), innerWidth());
+        for (int i = 0; i < Math.min(3, lines.size()); i++) {
+            graphics.drawString(font, lines.get(i), innerLeft(), contentTop + 17 + i * 11, MUTED, false);
         }
     }
 
@@ -1090,8 +1370,7 @@ public final class ObservatoryScreen extends Screen {
     private void renderInspectorHeader(GuiGraphics graphics) {
         MobView mob = ClientState.selectedView();
         if (mob == null) return;
-        Category kind = Category.fromId(mob.category());
-        graphics.renderItem(kind.icon(), innerLeft(), contentTop + 2);
+        graphics.renderItem(mobIcon(mob.type(), Category.fromId(mob.category())), innerLeft(), contentTop + 2);
         int actionRoom = tradeButton.visible ? tradeButton.getWidth() + GAP
                 : horseMateButton.visible ? horseMateButton.getWidth() + GAP : 0;
         int available = innerWidth() - 23 - actionRoom;
@@ -1125,7 +1404,17 @@ public final class ObservatoryScreen extends Screen {
     public boolean isPauseScreen() { return false; }
 
     @Override
+    public void onClose() {
+        if (chooseWorldLayer) openTab(Tab.WORLD);
+        else closePanel();
+    }
+
+    private void closePanel() { super.onClose(); }
+
+    @Override
     public void removed() {
+        lastTab = tab;
+        lastSelection = ClientState.selected();
         ClientPreferences.save();
         super.removed();
     }
@@ -1138,7 +1427,18 @@ public final class ObservatoryScreen extends Screen {
         graphics.drawString(font, value, x - font.width(value), y, color);
     }
     private static String typeName(MobView mob) {
-        return Component.translatableWithFallback("entity." + mob.type().replace(':', '.'), titleCase(mob.type())).getString();
+        return typeName(mob.type());
+    }
+    private static String typeName(String type) {
+        return Component.translatableWithFallback("entity." + type.replace(':', '.'), titleCase(type)).getString();
+    }
+    private static ItemStack mobIcon(String type, Category fallback) {
+        if (type.equals("minecraft:villager")) return new ItemStack(Items.EMERALD);
+        if (type.equals("minecraft:horse")) return new ItemStack(Items.SADDLE);
+        ResourceLocation id = ResourceLocation.tryParse(type);
+        var entityType = id == null ? null : BuiltInRegistries.ENTITY_TYPE.getOptional(id).orElse(null);
+        var egg = entityType == null ? null : SpawnEggItem.byId(entityType);
+        return egg != null ? new ItemStack(egg) : fallback.icon();
     }
     private static String shortId(String value) {
         int namespace = value.indexOf(':');
@@ -1156,17 +1456,18 @@ public final class ObservatoryScreen extends Screen {
         int minutes = Math.floorMod(tick + 6000, 24000) * 60 / 1000;
         return String.format(Locale.ROOT, "%02d:%02d", minutes / 60, minutes % 60);
     }
-    private static String snapshotAge() {
-        long age = ClientState.ageMillis();
-        return age < 1000 ? "just now" : age / 1000 + "s ago";
-    }
-
     private static String duration(long ticks) {
         long seconds = ticks / 20;
         return seconds < 60 ? seconds + "s" : seconds / 60 + "m " + seconds % 60 + "s";
     }
 
-    private enum Tab { NEARBY, INSPECTOR, OVERLAYS, WORLD, ROUTES }
+    private enum Tab {
+        NEARBY(Items.SPYGLASS), INSPECTOR(Items.BOOK), OVERLAYS(Items.GLOW_INK_SAC), WORLD(Items.MAP),
+        ROUTES(Items.COMPASS), ENCLOSURE(Items.OAK_FENCE);
+
+        final Item icon;
+        Tab(Item icon) { this.icon = icon; }
+    }
 
     private enum RouteDisplay { TRAIL, HEATMAP, OFF }
 
@@ -1192,6 +1493,34 @@ public final class ObservatoryScreen extends Screen {
     }
 
     private record ToggleBinding(CycleButton<Boolean> button, BooleanSupplier getter) {}
+
+    /** Uses the native button texture, sound and narration while reserving space for an item icon. */
+    private static final class IconButton extends Button {
+        private final ItemStack icon;
+        private boolean marked;
+
+        IconButton(String name, Item item, int x, int y, int width, Runnable action, boolean marked) {
+            super(x, y, width, BUTTON_HEIGHT, Component.literal(name), button -> action.run(), DEFAULT_NARRATION);
+            icon = new ItemStack(item);
+            this.marked = marked;
+        }
+
+        @Override public void renderString(GuiGraphics graphics, Font font, int color) {
+            int iconSize = 12;
+            int labelWidth = font.width(getMessage());
+            boolean showLabel = iconSize + 4 + labelWidth <= getWidth() - 4;
+            int contents = showLabel ? iconSize + 4 + labelWidth : iconSize;
+            int x = getX() + (getWidth() - contents) / 2;
+            int y = getY() + (getHeight() - iconSize) / 2;
+            graphics.pose().pushPose();
+            graphics.pose().translate(x, y, 0);
+            graphics.pose().scale(0.75F, 0.75F, 1.0F);
+            graphics.renderItem(icon, 0, 0);
+            graphics.pose().popPose();
+            if (showLabel) graphics.drawString(font, getMessage(), x + iconSize + 4, getY() + (getHeight() - 8) / 2, color);
+            if (marked) graphics.fill(getX() + 2, getBottom() - 3, getRight() - 2, getBottom() - 2, 0xFF69DDC8);
+        }
+    }
 
     private final class MobList extends ObjectSelectionList<MobRow> {
         MobList(int y, int height) {
@@ -1250,12 +1579,22 @@ public final class ObservatoryScreen extends Screen {
     private final class MobRow extends ObjectSelectionList.Entry<MobRow> {
         private MobView mob;
         private final ItemStack icon;
+        private long lastClick = -1;
         MobRow(MobView mob) {
             this.mob = mob;
-            icon = Category.fromId(mob.category()).icon();
+            icon = mobIcon(mob.type(), Category.fromId(mob.category()));
         }
         @Override public Component getNarration() {
             return Component.literal(mob.name() + ", " + typeName(mob) + ". Press Enter to inspect.");
+        }
+        @Override public boolean mouseClicked(double mouseX, double mouseY, int button) {
+            if (button != 0) return false;
+            long now = Util.getMillis();
+            boolean inspect = nearby.getSelected() == this && lastClick >= 0 && now - lastClick < 325;
+            lastClick = now;
+            nearby.setSelected(this);
+            if (inspect && ClientState.isFresh()) inspectHighlighted();
+            return true;
         }
         @Override
         public void render(GuiGraphics graphics, int index, int y, int x, int width, int height,
@@ -1264,8 +1603,95 @@ public final class ObservatoryScreen extends Screen {
             graphics.renderItem(icon, x + 1, y + 3);
             boolean pinned = ClientState.pinned().contains(mob.id());
             graphics.drawString(font, fit(mob.name() + (pinned ? "  •  Pinned" : ""), width - 24), x + 22, y + 2, WHITE);
-            String info = typeName(mob) + " · " + (mob.target() != null ? "Has target" : mob.path().isEmpty() ? "No active route" : "Following route");
+            String info = ClientState.clientOnly() ? typeName(mob) + " · " + coords(mob.position())
+                    : typeName(mob) + " · " + (mob.target() != null ? "Has target" : mob.path().isEmpty() ? "No active route" : "Following route");
             graphics.drawString(font, fit(info, width - 24), x + 22, y + 13, MUTED);
+        }
+    }
+
+    private final class EnclosureList extends ObjectSelectionList<EnclosureRow> {
+        EnclosureList(int y, int height) {
+            super(ObservatoryScreen.this.minecraft, innerWidth(), Math.max(16, height), y, 26);
+            setX(innerLeft());
+            centerListVertically = false;
+        }
+        @Override public int getRowWidth() { return getWidth() - 24; }
+        @Override protected int getScrollbarPosition() { return getRight() - 7; }
+
+        void update(List<EnclosureAnimal> animals) {
+            Map<UUID, EnclosureRow> previous = new HashMap<>();
+            for (EnclosureRow row : children()) previous.put(row.animal.id(), row);
+            EnclosureRow previousSelection = getSelected();
+            List<EnclosureRow> next = new ArrayList<>(animals.size());
+            for (EnclosureAnimal animal : animals) {
+                EnclosureRow row = previous.get(animal.id());
+                if (row == null) row = new EnclosureRow(animal);
+                else row.animal = animal;
+                next.add(row);
+            }
+            if (getFocused() != null && !next.contains(getFocused())) setFocused(null);
+            replaceEntries(next);
+            setSelected(next.contains(previousSelection) ? previousSelection : null);
+            clampScrollAmount();
+        }
+
+        @Override public boolean keyPressed(int key, int scanCode, int modifiers) {
+            if (enclosureInspectButton.active && (key == GLFW.GLFW_KEY_ENTER || key == GLFW.GLFW_KEY_KP_ENTER)) {
+                inspectEnclosureAnimal();
+                return true;
+            }
+            return super.keyPressed(key, scanCode, modifiers);
+        }
+
+        @Override protected void renderDecorations(GuiGraphics graphics, int mouseX, int mouseY) {
+            if (!children().isEmpty()) return;
+            String label = displayedEnclosurePending ? "Checking the boundary…"
+                    : displayedEnclosure != null && displayedEnclosure.status() == EnclosureStatus.CLOSED ? "No animals inside"
+                    : displayedEnclosure == null && ClientState.serverToolsAvailable() ? "Click a fence, wall, or gate" : "";
+            if (!label.isBlank()) graphics.drawCenteredString(font, label, getX() + getWidth() / 2, getY() + 9, MUTED);
+        }
+    }
+
+    private final class EnclosureRow extends ObjectSelectionList.Entry<EnclosureRow> {
+        private EnclosureAnimal animal;
+        private final ItemStack icon;
+        private long lastClick = -1;
+
+        EnclosureRow(EnclosureAnimal animal) {
+            this.animal = animal;
+            icon = mobIcon(animal.type(), Category.LIVESTOCK);
+        }
+
+        @Override public Component getNarration() {
+            return Component.literal(animal.name() + ", " + typeName(animal.type()) + ". Press Enter to inspect.");
+        }
+
+        @Override public boolean mouseClicked(double mouseX, double mouseY, int button) {
+            if (button != 0) return false;
+            long now = Util.getMillis();
+            boolean inspect = enclosureList.getSelected() == this && lastClick >= 0 && now - lastClick < 325;
+            lastClick = now;
+            enclosureList.setSelected(this);
+            if (inspect && ClientState.isFresh()) inspectEnclosureAnimal();
+            return true;
+        }
+
+        @Override public void render(GuiGraphics graphics, int index, int y, int x, int width, int height,
+                int mouseX, int mouseY, boolean hovered, float partialTick) {
+            if (hovered && enclosureList.getSelected() != this) graphics.fill(x, y, x + width - 3, y + height, 0x32FFFFFF);
+            graphics.renderItem(icon, x + 1, y + 3);
+            boolean highlighted = ClientState.isPairHighlighted(animal.id());
+            int color = highlighted ? OverlayRenderer.PAIR_HIGHLIGHT_COLOR : WHITE;
+            String label = animal.name() + (highlighted ? " · Highlighted" : "");
+            graphics.drawString(font, fit(label, width - 24), x + 22, y + 2, color);
+            String state = typeName(animal.type());
+            HorseView horse = animal.horse();
+            if (horse != null) {
+                state += animal.age() < 0 ? " · Foal" : animal.age() > 0 ? " · Cooldown"
+                        : !horse.tamed() ? " · Untamed" : !horse.fullHealth() ? " · Injured" : horse.mounted() ? " · Mounted"
+                        : horse.loveTicks() > 0 ? " · In love" : " · Eligible for breeding";
+            }
+            graphics.drawString(font, fit(state, width - 24), x + 22, y + 13, MUTED);
         }
     }
 

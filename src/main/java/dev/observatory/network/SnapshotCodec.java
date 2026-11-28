@@ -38,6 +38,8 @@ public final class SnapshotCodec {
         }
         b.writeBoolean(s.world() != null);
         if (s.world() != null) writeWorld(b, s.world());
+        b.writeBoolean(s.enclosure() != null);
+        if (s.enclosure() != null) writeEnclosure(b, s.enclosure());
     }
     public static Snapshot read(FriendlyByteBuf b) {
         long tick = b.readLong(), day = b.readLong();
@@ -62,7 +64,57 @@ public final class SnapshotCodec {
                     mode, complete, comparisonAvailable, connected, additional, gates);
         }
         WorldOverlay world = b.readBoolean() ? readWorld(b) : null;
-        return new Snapshot(tick, day, dimension, status, message, mobs, pois, scan, world);
+        EnclosureView enclosure = b.readBoolean() ? readEnclosure(b) : null;
+        return new Snapshot(tick, day, dimension, status, message, mobs, pois, scan, world, enclosure);
+    }
+    private static void writeEnclosure(FriendlyByteBuf b, EnclosureView view) {
+        b.writeByte(switch (view.status()) {
+            case SCANNING -> 0;
+            case CLOSED -> 1;
+            case OPEN -> 2;
+            case UNKNOWN -> 3;
+            case AMBIGUOUS -> 4;
+        });
+        b.writeVarInt(view.requestId());
+        b.writeLong(view.sampledAt());
+        point(b, view.anchor());
+        text(b, view.note());
+        list(b, view.cells(), InspectionLimits.MAX_ENCLOSURE_CELLS,
+                (buf, cell) -> pos(buf, cell.x(), cell.y(), cell.z()));
+        list(b, view.animals(), InspectionLimits.MAX_ENCLOSURE_ANIMALS, (buf, animal) -> {
+            buf.writeUUID(animal.id());
+            buf.writeVarInt(animal.entityId());
+            text(buf, animal.name());
+            text(buf, animal.type());
+            point(buf, animal.position());
+            buf.writeVarInt(animal.age());
+            writeOptionalHorse(buf, animal.horse());
+        });
+        b.writeVarInt(view.totalAnimals());
+    }
+    private static EnclosureView readEnclosure(FriendlyByteBuf b) {
+        EnclosureStatus status = switch (b.readUnsignedByte()) {
+            case 0 -> EnclosureStatus.SCANNING;
+            case 1 -> EnclosureStatus.CLOSED;
+            case 2 -> EnclosureStatus.OPEN;
+            case 3 -> EnclosureStatus.UNKNOWN;
+            case 4 -> EnclosureStatus.AMBIGUOUS;
+            default -> throw new DecoderException("Invalid enclosure status");
+        };
+        int id = readRequestId(b);
+        long sampledAt = b.readLong();
+        Point anchor = point(b);
+        String note = text(b);
+        var cells = list(b, InspectionLimits.MAX_ENCLOSURE_CELLS,
+                buf -> new EnclosureCell(buf.readInt(), buf.readInt(), buf.readInt()));
+        int animalLimit = status == EnclosureStatus.CLOSED ? InspectionLimits.MAX_ENCLOSURE_ANIMALS : 0;
+        var animals = list(b, animalLimit, buf -> new EnclosureAnimal(buf.readUUID(), buf.readVarInt(), text(buf),
+                text(buf), point(buf), buf.readVarInt(), buf.readBoolean() ? readHorse(buf) : null));
+        int total = b.readVarInt();
+        if (total < animals.size() || total > animalLimit + (animalLimit > 0 ? 1 : 0)) {
+            throw new DecoderException("Invalid enclosure animal count");
+        }
+        return new EnclosureView(status, anchor, cells, animals, total, note, id, sampledAt);
     }
     private static void writeWorld(FriendlyByteBuf b, WorldOverlay world) {
         writeLayer(b, world.layer());
@@ -232,9 +284,17 @@ public final class SnapshotCodec {
             point(b, v.bell().center());
             b.writeDouble(v.bell().hearingRadius());
         }
-        b.writeBoolean(v.horse() != null);
-        if (v.horse() != null) {
-            HorseView horse = v.horse();
+        writeOptionalHorse(b, v.horse());
+        b.writeBoolean(v.allay() != null);
+        if (v.allay() != null) {
+            b.writeBoolean(v.allay().dancing());
+            b.writeBoolean(v.allay().canDuplicate());
+            b.writeVarLong(v.allay().cooldownTicks());
+        }
+    }
+    private static void writeOptionalHorse(FriendlyByteBuf b, HorseView horse) {
+        b.writeBoolean(horse != null);
+        if (horse != null) {
             b.writeDouble(horse.baseHealth());
             b.writeDouble(horse.baseSpeed());
             b.writeDouble(horse.baseJump());
@@ -242,12 +302,6 @@ public final class SnapshotCodec {
             b.writeBoolean(horse.fullHealth());
             b.writeVarInt(horse.loveTicks());
             b.writeBoolean(horse.mounted());
-        }
-        b.writeBoolean(v.allay() != null);
-        if (v.allay() != null) {
-            b.writeBoolean(v.allay().dancing());
-            b.writeBoolean(v.allay().canDuplicate());
-            b.writeVarLong(v.allay().cooldownTicks());
         }
     }
     private static MobView mob(FriendlyByteBuf b) {

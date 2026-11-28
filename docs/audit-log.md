@@ -8,6 +8,14 @@ updated: 2026-11-28
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
 
+## 2026-11-28 — Alpha.7 enclosure inspection and session-aware navigation
+
+The Java 21 run of `./gradlew check build runGameTestServer` passed for Minecraft 1.21.1 and NeoForge 21.1.265. All 48 JUnit tests and 25 required server GameTests passed. Added coverage for enclosure intent across keepalives and scan cooldown, payload bounds, closed and open pens, shared fences, unloaded terrain, and goal-based horse ranking.
+
+All 20 Python and PowerShell distribution tests passed. The shell smoke syntax and relative documentation links passed local checks.
+
+The graphical workflow drives the direct World picker, enclosure selection and pairing in a disposable Survival world, and simulates absence of the compatible channel to exercise Client view. A real remote server without Observatory, and the owner's full pack, still need a playtest.
+
 ## 2026-11-28 — Alpha.6 farm diagnostics
 
 The Java 21 run of `./gradlew check build runGameTestServer` passed for Minecraft 1.21.1 and NeoForge 21.1.265. All 42 JUnit tests and all 22 required server GameTests passed. The new fixtures cover guardian source bounds and sky, outpost pillager light, cow pasture and biome, ordinary spawner placement and activation state, raw allay duplication state and recorded generation pieces, and horse trait inheritance and comparison inputs. The spawner, Allay and horse fixtures check that inspection preserves the tested gameplay state.

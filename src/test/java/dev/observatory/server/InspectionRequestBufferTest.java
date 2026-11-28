@@ -2,6 +2,7 @@ package dev.observatory.server;
 
 import dev.observatory.model.InspectionData.WorldRequest;
 import dev.observatory.model.InspectionData.WorldLayer;
+import dev.observatory.model.InspectionData.EnclosureRequest;
 import org.junit.jupiter.api.Test;
 
 import static dev.observatory.model.InspectionData.ScanMode.*;
@@ -14,6 +15,30 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class InspectionRequestBufferTest {
+    @Test
+    void newerEnclosureIntentSurvivesKeepalivesAndClearDoesNotCancelWorldScan() {
+        var buffer = new InspectionRequestBuffer();
+        var pen = new EnclosureRequest(0, 64, -5, 2, 1, false);
+        var next = new EnclosureRequest(3, 64, -5, 4, 2, false);
+        var clear = new EnclosureRequest(0, 0, 0, -1, 3, true);
+        var light = new WorldRequest(WorldLayer.BLOCK_LIGHT, 0, 4);
+        buffer.offer(16, null, NONE, null, pen);
+        assertEquals(pen, buffer.poll(0).enclosure());
+        buffer.offer(16, null, NONE, light, pen);
+        buffer.offer(16, null, NONE, null, next);
+        buffer.offer(16, null, NONE);
+        assertNull(buffer.poll(19));
+        var both = buffer.poll(20);
+        assertEquals(next, both.enclosure());
+        assertEquals(light, both.world());
+        buffer.offer(16, null, NONE, light, pen);
+        buffer.offer(16, null, NONE, null, clear);
+        assertEquals(clear, buffer.poll(25).enclosure());
+        var retained = buffer.poll(40);
+        assertNull(retained.enclosure());
+        assertEquals(light, retained.world());
+    }
+
     @Test
     void worldIntentSurvivesKeepalivesAndCanRunWithMobScan() {
         var buffer = new InspectionRequestBuffer();

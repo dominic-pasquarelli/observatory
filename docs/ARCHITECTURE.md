@@ -12,9 +12,10 @@ This is the architecture contract. [NEXT](NEXT.md) owns implementation coverage 
 
 | Component | Responsibility |
 | --- | --- |
-| Common models | Typed entity/POI snapshots, overlay descriptions, quality labels, capability identifiers, and recording formats |
+| Common models | Typed entity, POI and enclosure snapshots, overlay descriptions, quality labels, and recording formats |
 | Server diagnostics | Observe authoritative state, authorize subscriptions, run budgeted analysis, and emit snapshots |
-| Client interface | Overlay picker, nearby-entity list, inspection panel, selection, timeline, legends, and display preferences |
+| Client observation | Read bounded, synchronized state from entities Minecraft already tracks when server data is unavailable |
+| Client interface | Icon tabs, direct layer picker, nearby and enclosure lists, selection, timeline, legends, and display preferences |
 | Client renderer | Batched paths, terrain tiles, outlines, icons, labels, translucent volumes, and elevated perimeter curtains |
 | Platform adapter | NeoForge lifecycle, commands, keybinds, render hooks, networking, and accessors; other loader adapters later |
 | Optional integrations | Mod-specific mechanics, alternate navigation, moving coordinate frames, and future external exports |
@@ -49,7 +50,7 @@ Every result includes the observation tick, dimension, coverage bounds, coordina
 
 Missing data is never equivalent to an empty inventory, no bed, a blocked route, or zero nearby villagers. Entity UUIDs identify selections; transient entity IDs may assist rendering but are not persisted as identity. Disconnect, dimension changes, despawn, unload, permission revocation, and server restart invalidate subscriptions and caches appropriately.
 
-Do not assume the stock brain debug packet will arrive from a vanilla server. Its record is useful reference material; Observatory should use a small stable schema rather than raw debug strings or unbounded brain dumps.
+Authoritative snapshots use the typed Observatory channel. When server access is unavailable, **Client view** builds a snapshot from resident and already-tracked mob data. A source or dimension transition invalidates data from the prior source and stops an incompatible route recording. The client disables actions that need authoritative data. See [session capabilities](COMPATIBILITY.md#session-capabilities) and [ADR 0006](decisions/0006-client-view-fallback.md).
 
 Seed-derived slime chunk classifications require separate authorization for non-operators. The server computes the classification and transmits only the result for inspected loaded chunks. It drops buffered results when access is withdrawn. See [server settings](ONBOARDING.md#inspector-controls-and-server-settings).
 
@@ -65,13 +66,15 @@ Collect engine-owned state on the server thread in short budgeted steps. Backgro
 
 An initial heatmap may use a documented navigability approximation with engine route checks at important destinations. It must remain labeled estimated until its algorithm and edge cases justify stronger claims. A failed bounded path search means no route was found under those limits; it does not prove no route exists anywhere.
 
+An enclosure request names a boundary block and its clicked face. The server checks the user's range and permissions, then explores neighboring regions on one horizontal plane within the shared scan budget. It samples animals only after identifying a closed component. A separate presentation model ranks eligible horse pairs from the reported attributes. The client highlights by matching entity ID and UUID. Rescan replaces the sampled footprint and occupants. [Enclosure controls](MOB_TERRAIN.md#inspect-a-pen)
+
 ## Interface
 
-The `/observatory` command and keybind open the same compact screen in any game mode. The world remains visible behind the inspector. Dedicated selection mode intercepts the usual click action to prevent a trade, attack or spectator possession. Server authorization applies regardless of game mode.
+The `/observatory` command and keybind open the same compact screen in any game mode. Icon tabs, direct layer selection and contextual actions keep controls beside the results they affect. Dedicated inspect mode intercepts the usual click action for mob selection or a fence inspection. Server authorization applies regardless of game mode.
 
 The target controls include selected/all-nearby scope, selection pinning, radius, opacity, floor/height slice, labels, through-wall display where authorized, and tall boundary curtains. The initial UI implements a subset; [onboarding](ONBOARDING.md) describes its actual controls. Each layer should have a legend and a plain-language explanation of its meaning. Examples of useful explanations are “bed assigned, route not found within scan” and “schedule preview uses current assignments.”
 
-The Inspector's time slider previews the villager schedule. The Routes timeline scrubs a bounded client buffer of observations received over the existing live subscription. It stops on dimension or game-time discontinuities and records gaps in coverage. The visit heatmap groups observed positions through the selected time by block, while the trail draws continuous portions of the recording. These controls leave server time and entity state unchanged. World simulation would require a dedicated tool and a copied world.
+The Inspector's time slider previews the villager schedule. The Routes timeline scrubs a bounded client buffer from either authorized server observations or Client view. It stops on source, dimension or game-time discontinuities and records gaps in coverage. The visit heatmap groups observed positions through the selected time by block, while the trail draws continuous portions of the recording. These controls leave server time and entity state unchanged. World simulation would require a dedicated tool and a copied world.
 
 ## Create Aeronautics and future integrations
 
