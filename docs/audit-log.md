@@ -14,7 +14,9 @@ The Java 21 run of `./gradlew check build runGameTestServer` passed for Minecraf
 
 All 20 Python and PowerShell distribution tests passed. The standalone JAR excludes development test classes and nested JARs. Documentation links and the graphical smoke shell syntax passed local checks.
 
-The graphical workflow includes a loaded ordinary zombie spawner and its scan. The full modpack and in-game validation of the horse and allay panels still need playtests.
+For commit `7f0155c`, the [hosted build](https://github.com/dominic-pasquarelli/observatory/actions/runs/46115773860) passed the Linux and Windows jobs. The [graphical smoke](https://github.com/dominic-pasquarelli/observatory/actions/runs/46115773859) finished the hostile-spawn, structure and ordinary zombie spawner scans in a disposable Survival world. The screenshots show the spawner's activation and attempt ranges, sampled delay, nearby count and light-blocked cells.
+
+The full modpack and visual playtests of the natural farm, horse and allay views still need validation.
 
 ## 2026-11-28 — Alpha.5 structure and village overlays
 

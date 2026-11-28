@@ -15,7 +15,7 @@ Verify alpha.6 using Minecraft 1.21.1, NeoForge 21.1.265 and Java 21. The [farm 
 | Area | State |
 | --- | --- |
 | Alpha.6 local verification | 42 Java unit tests, 22 dedicated-server GameTests and 20 distribution tests passed. See the [audit log](audit-log.md). |
-| Alpha.6 hosted verification | Check the [build and graphical runs](https://github.com/dominic-pasquarelli/observatory/actions). |
+| Alpha.6 hosted verification | Linux build, server GameTests, packaging and Windows installer tests passed. The Survival client rendered the ordinary spawner panel, range outlines and blocked tiles. [Build](https://github.com/dominic-pasquarelli/observatory/actions/runs/46115773860) · [Client smoke and screenshots](https://github.com/dominic-pasquarelli/observatory/actions/runs/46115773859) |
 | Alpha.5 local verification | 37 Java unit tests, 15 dedicated-server GameTests and 20 distribution tests passed. See the [audit log](audit-log.md). |
 | Alpha.5 hosted verification | Linux build, server GameTests, Windows installer and integrated Survival graphical checks passed. The client rendered the structure wireframe. [Build](https://github.com/dominic-pasquarelli/observatory/actions/runs/46114648724) · [Client smoke and screenshots](https://github.com/dominic-pasquarelli/observatory/actions/runs/46114648717) |
 | Alpha.4 local verification | 34 Java unit tests, 12 dedicated-server GameTests and 20 distribution tests passed. See the [audit log](audit-log.md). |
