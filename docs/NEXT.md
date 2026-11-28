@@ -15,7 +15,7 @@ Verify alpha.5 using Minecraft 1.21.1, NeoForge 21.1.265 and Java 21. It adds [g
 | Area | State |
 | --- | --- |
 | Alpha.5 local verification | 37 Java unit tests, 15 dedicated-server GameTests and 20 distribution tests passed. See the [audit log](audit-log.md). |
-| Alpha.5 hosted verification | Check the [build and graphical runs](https://github.com/dominic-pasquarelli/observatory/actions). |
+| Alpha.5 hosted verification | Linux build, server GameTests, Windows installer and integrated Survival graphical checks passed. The client rendered the structure wireframe. [Build](https://github.com/dominic-pasquarelli/observatory/actions/runs/46114648724) · [Client smoke and screenshots](https://github.com/dominic-pasquarelli/observatory/actions/runs/46114648717) |
 | Alpha.4 local verification | 34 Java unit tests, 12 dedicated-server GameTests and 20 distribution tests passed. See the [audit log](audit-log.md). |
 | Alpha.4 hosted verification | Linux target build, server GameTests, packaging and Windows installer passed. The integrated Survival client rendered the panel and a completed hostile-spawn heatmap. [Build](https://github.com/dominic-pasquarelli/observatory/actions/runs/46113615502) · [Client smoke and screenshots](https://github.com/dominic-pasquarelli/observatory/actions/runs/46113615434) |
 | Alpha.3 baseline | Linux exact-target build, nine Minecraft server GameTests, packaging and Windows installer tests passed. [Build run](https://github.com/dominic-pasquarelli/observatory/actions/runs/46111331322) |

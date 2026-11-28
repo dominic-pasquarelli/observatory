@@ -14,7 +14,9 @@ The Java 21 run of `./gradlew check build runGameTestServer` passed on Minecraft
 
 All 20 Python and PowerShell distribution tests passed. The standalone JAR excludes development test classes and nested JARs. Relative documentation links and the graphical smoke shell syntax passed local validation.
 
-The graphical workflow exercises a known swamp hut's recorded box in a disposable Survival world. The full modpack, a separate dedicated client connection, and in-game playtests of the remaining alpha.5 controls still need validation.
+For commit `e267d33`, the [hosted build](https://github.com/dominic-pasquarelli/observatory/actions/runs/46114648724) passed the Linux and Windows jobs. The [graphical smoke](https://github.com/dominic-pasquarelli/observatory/actions/runs/46114648717) opened the panel in a disposable Survival world, finished the hostile-spawn scan, selected Structure borders through the GUI, and finished a scan of a known swamp hut start. The screenshots show the matched structure ID and its rendered wireframe.
+
+The full modpack, a separate dedicated client connection, and in-game playtests of the remaining alpha.5 controls still need validation.
 
 ## 2026-11-28 — Alpha.4 routes, villager diagnostics and World layers
 
