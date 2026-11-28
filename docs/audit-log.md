@@ -8,6 +8,16 @@ updated: 2026-11-28
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
 
+## 2026-11-28 — Alpha.12 client controls and optional Create inspection
+
+For commit `2a69078`, Java 21 `./gradlew check build runGameTestServer` passed locally for Minecraft 1.21.1 and NeoForge 21.1.265, with 57 unit tests and 27 required server GameTests. The SDK-only consumer and the separate example mod compiled. The [hosted build](https://github.com/dominic-pasquarelli/observatory/actions/runs/46190593746) passed packaging and 23 distribution tests, including the Windows installer. The credential-free CurseForge preview verified the same source commit and runtime JAR checksum.
+
+The local and [hosted integrated Survival checks](https://github.com/dominic-pasquarelli/observatory/actions/runs/46190593738) exercised inspection, pinning, route controls, schedule preview, export and a Block Light scan with the panel closed. The SDK opened the World tab on the completed scan, changed the visible draft to Skylight and a different Y offset, and closed the panel. The separate example mod opened the tab through a client command. Client view preserved local export and denied server-only scans.
+
+The [dedicated multiplayer workflow](https://github.com/dominic-pasquarelli/observatory/actions/runs/46190593729) passed the scan job lifecycle, rejected an unauthorized block inspection, and returned the example inspector's data for a placed oak log after granting permission. The Create capability reported `MISSING_MODS`. The client also connected to a separate vanilla server and displayed Client view.
+
+A separate loopback run on the pinned NeoForge version used the packaged Observatory and example JARs with Create 6.0.10. A real modded client received a denial before authorization and then used the example command to inspect a placed `create:shaft[axis=x]`. The built-in provider returned `mechanism=transmission` and `axis=x` with status `AVAILABLE`. A separate registered provider whose mod was absent reported `MISSING_MODS`. This run covered stationary block-state details. Moving Aeronautics/Sable structures, live kinetic data, and the owner's full pack remain untested.
+
 ## 2026-11-28 — Alpha.11 SDK scan jobs
 
 Java 21 `./gradlew check build runGameTestServer` passed locally for Minecraft 1.21.1 and NeoForge 21.1.265, with 54 unit tests and 27 required server GameTests. The added tests verify that a finishing scan uses its work slot and leaves the queue, and that the API scan cooldown survives a paused panel. The Java-only consumer compiled against the SDK and read a completed job.
