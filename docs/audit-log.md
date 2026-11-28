@@ -8,6 +8,14 @@ updated: 2026-11-28
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
 
+## 2026-11-28 — Alpha.9 mob targets and Warden anger
+
+Java 21 `./gradlew check build runGameTestServer` passed locally for Minecraft 1.21.1 and NeoForge 21.1.265. All 49 Java unit tests and 27 required server GameTests passed. Coverage includes preserving an existing path, reading the requested block of a partial route, suppressing a removed attack target, and distinguishing Warden anger, leading suspect, remembered disturbance, and active attack without changing AI. Protocol 8 preserves separate movement, attack and Warden fields within the tested payload budget.
+
+For commit `7e13973`, the [hosted build](https://github.com/dominic-pasquarelli/observatory/actions/runs/46127622468) passed the Linux build, GameTests, bundle checks, CurseForge preview and 23 distribution tests including the Windows installer. The [integrated Survival run](https://github.com/dominic-pasquarelli/observatory/actions/runs/46127622497) rendered both marker colors before selecting the Warden, inspected its readouts, and exercised the simulated channel fallback. The [multiplayer run](https://github.com/dominic-pasquarelli/observatory/actions/runs/46127622470) passed dedicated NeoForge authorization and vanilla fallback over loopback TCP.
+
+The full CurseForge pack playtest remains pending.
+
 ## 2026-11-28 — Alpha.8 livestock markers and installation
 
 The Java 21 run of `./gradlew check build runGameTestServer` passed for Minecraft 1.21.1 and NeoForge 21.1.265. All 48 Java unit tests and 25 required server GameTests passed.

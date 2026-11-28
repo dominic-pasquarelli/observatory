@@ -14,6 +14,7 @@ Install alpha.9 in a cloned CurseForge profile using the [offline Windows bundle
 
 | Area | State |
 | --- | --- |
+| Alpha.9 verification | 49 Java unit tests, 27 required server GameTests and 23 distribution tests passed. Survival graphics verified both target markers before selection, and the Warden Inspector. Dedicated NeoForge and vanilla multiplayer smoke passed. [Build](https://github.com/dominic-pasquarelli/observatory/actions/runs/46127622468) · [Survival](https://github.com/dominic-pasquarelli/observatory/actions/runs/46127622497) · [Multiplayer](https://github.com/dominic-pasquarelli/observatory/actions/runs/46127622470) |
 | Alpha.8 local verification | 48 Java unit tests, 25 dedicated-server GameTests and 23 distribution tests passed. |
 | Alpha.8 hosted verification | Build, Windows installer, credential-free CurseForge preview, Survival graphics and two real multiplayer connections passed. [Build](https://github.com/dominic-pasquarelli/observatory/actions/runs/46118947862) · [Survival](https://github.com/dominic-pasquarelli/observatory/actions/runs/46118947836) · [Multiplayer](https://github.com/dominic-pasquarelli/observatory/actions/runs/46118947959) |
 | Alpha.7 local verification | 48 Java unit tests, 25 dedicated-server GameTests and 20 distribution tests passed. See the [audit log](audit-log.md). |
