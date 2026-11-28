@@ -81,6 +81,7 @@ public final class ObservatoryScreen extends Screen {
     private Tab tab;
     private Tab nextTab;
     private boolean chooseWorldLayer;
+    private boolean closing;
     private Category category = Category.ALL;
     private String search = "";
     private int previewTick = 6000;
@@ -1459,7 +1460,14 @@ public final class ObservatoryScreen extends Screen {
         else closePanel();
     }
 
-    private void closePanel() { super.onClose(); }
+    private void closePanel() { closing = true; }
+
+    @Override
+    public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+        super.render(graphics, mouseX, mouseY, partialTick);
+        // The frame has drained GUI mouse movement before Minecraft grabs the cursor again.
+        if (closing && minecraft != null && minecraft.screen == this) super.onClose();
+    }
 
     @Override
     public void removed() {

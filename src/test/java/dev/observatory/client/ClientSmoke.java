@@ -9,6 +9,7 @@ import net.minecraft.client.gui.components.ObjectSelectionList;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.core.BlockPos;
+import net.minecraft.util.Mth;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
@@ -55,6 +56,7 @@ public final class ClientSmoke {
     private static final String SECOND_HORSE = "Bramble";
     private static final String PEN_COW = "Clover";
     private static final Logger LOGGER = LoggerFactory.getLogger(ClientSmoke.class);
+    private static float penYaw, penPitch;
     private static Stage stage = Stage.TITLE;
     private static CompletableFuture<Boolean> worldFixture;
     private static CompletableFuture<BlockPos> penFixture;
@@ -191,7 +193,12 @@ public final class ClientSmoke {
                 if (locateCowRow(event.getScreen())) stage = Stage.ENCLOSURE_LOCATE_BUTTON;
             }
             case ENCLOSURE_LOCATE_BUTTON -> {
-                if (locate(event.getScreen(), "Locate", "ENCLOSURE_LOCATE_BUTTON")) stage = Stage.ENCLOSURE_LOCATE_OVERLAY;
+                var player = Minecraft.getInstance().player;
+                if (player != null && locate(event.getScreen(), "Locate", "ENCLOSURE_LOCATE_BUTTON")) {
+                    penYaw = player.getYRot();
+                    penPitch = player.getXRot();
+                    stage = Stage.ENCLOSURE_LOCATE_OVERLAY;
+                }
             }
             case ENCLOSURE_HIDE_BUTTON -> {
                 if (locate(event.getScreen(), "Hide marker", "ENCLOSURE_HIDE_BUTTON")) stage = Stage.ENCLOSURE_HIDE_COMPLETE;
@@ -239,6 +246,11 @@ public final class ClientSmoke {
             stage = Stage.ENCLOSURE_LOCATE_ROW;
             LOGGER.info("Observatory smoke ENCLOSURE_OVERLAY_RENDERED");
         } else if (stage == Stage.ENCLOSURE_LOCATE_OVERLAY && !ClientState.inspect && pairHighlighted() && locatedCow()) {
+            var player = Minecraft.getInstance().player;
+            if (player == null || Math.abs(Mth.wrapDegrees(player.getYRot() - penYaw)) > 0.25F
+                    || Math.abs(player.getXRot() - penPitch) > 0.25F) {
+                throw new AssertionError("Locate moved the camera away from the enclosure");
+            }
             stage = Stage.ENCLOSURE_HIDE_BUTTON;
             LOGGER.info("Observatory smoke ENCLOSURE_LOCATE_RENDERED");
         }
