@@ -1,0 +1,25 @@
+# Local builds and IDE state
+.gradle/
+build/
+out/
+.idea/
+*.iml
+.vscode/
+
+# Minecraft development runs and private data
+run/
+runs/
+saves/
+logs/
+crash-reports/
+*.jar
+*.zip
+*.log
+.env
+.env.*
+
+# Future Gradle wrapper is intentionally versioned
+!gradle/wrapper/gradle-wrapper.jar
+
+# Local test-profile configuration
+observatory-local.json

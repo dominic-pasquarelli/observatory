@@ -1,0 +1,78 @@
+# Architecture proposal
+
+Status: design only. No classes, protocol, renderer, or permissions have been implemented.
+
+## Components
+
+| Component | Responsibility |
+| --- | --- |
+| Common models | Typed entity/POI snapshots, overlay descriptions, quality labels, capability identifiers, and recording formats |
+| Server diagnostics | Observe authoritative state, authorize subscriptions, run budgeted analysis, and emit snapshots |
+| Client interface | Overlay picker, nearby-entity list, inspection panel, selection, timeline, legends, and display preferences |
+| Client renderer | Batched paths, terrain tiles, outlines, icons, labels, translucent volumes, and elevated perimeter curtains |
+| Platform adapter | NeoForge lifecycle, commands, keybinds, render hooks, networking, and accessors; other loader adapters later |
+| Optional integrations | Mod-specific mechanics, alternate navigation, moving coordinate frames, and future external exports |
+
+Singleplayer uses the same logical server inspection and client rendering boundary as multiplayer. Dedicated-server loading must not resolve GUI or renderer classes. NeoForge documents both the [side distinction](https://docs.neoforged.net/docs/1.21.1/concepts/sides/) and [custom payload transport](https://docs.neoforged.net/docs/1.21.1/networking/payload/).
+
+## Extension model
+
+Register diagnostic providers with stable namespaced identifiers such as `observatory_debug:villager.paths`, `observatory_debug:village.poi`, and eventually `observatory_debug:spawning` or `observatory_debug:chunks`. Each provider declares:
+
+- Supported entity/world contexts and required server capability.
+- Permission and computational cost class.
+- Snapshot schema and version.
+- Refresh policy, cache invalidation triggers, and supported overlays.
+- Whether data is observed, inferred, recorded, or unavailable.
+
+This keeps the first villager implementation from becoming the framework for every unrelated game mechanic. The initial release does not need a public third-party plugin API; internal provider boundaries are sufficient.
+
+## Subscription and data quality
+
+Clients request an overlay and selection, rather than arbitrary unbounded world queries. The server validates permissions, dimension, target UUIDs, visibility policy, query area, refresh rate, and resource budgets before replying. It may reduce the scope or reject a request with a readable reason.
+
+Every result includes the observation tick, dimension, coverage bounds, coordinate frame, completeness, and interpretation. Examples include:
+
+| Label | Meaning |
+| --- | --- |
+| Live | Observed server state at the displayed sample time |
+| Estimated | Analysis under documented current-world assumptions |
+| Recorded | Actual past observation, limited to its recording coverage |
+| Unknown | Missing, unloaded, unsupported, expired, or unexamined data |
+| Truncated | A resource or coverage limit stopped this result |
+
+Missing data is never equivalent to an empty inventory, no bed, a blocked route, or zero nearby villagers. Entity UUIDs identify selections; transient entity IDs may assist rendering but are not persisted as identity. Disconnect, dimension changes, despawn, unload, permission revocation, and server restart invalidate subscriptions and caches appropriately.
+
+Do not assume the stock brain debug packet will arrive from a vanilla server. Its record is useful reference material; Observatory should use a small stable schema rather than raw debug strings or unbounded brain dumps.
+
+## Observation and navigation analysis
+
+Reading current navigation and memory snapshots is the cheap path. Reachability and route probes are explicit, bounded work. Engine calls must first be checked for mutation of navigation caches, POI reservations, or other AI state. Do not attach a probe route to the live villager.
+
+Collect engine-owned state on the server thread in short budgeted steps. Background work may process immutable captured data, not live world objects. Maintain separate limits for villagers observed, nodes explored, payload size, snapshots per second, and client geometry. Coalesce unchanged state and cancel work when selection changes.
+
+An initial heatmap may use a documented navigability approximation with engine route checks at important destinations. It must remain labeled estimated until its algorithm and edge cases justify stronger claims. A failed bounded path search means no route was found under those limits; it does not prove no route exists anywhere.
+
+## Interface
+
+The proposed `/observatory` command and keybind open the same compact screen. A layer list sits on one side, the world remains visible, and a selected villager's details appear in an inspector. Inspection uses a dedicated selection mode so it does not trade with or attack the selected entity. It must work in spectator without depending on ordinary entity interaction events.
+
+Controls include selected/all-nearby scope, selection pinning, radius, opacity, floor/height slice, labels, through-wall display where authorized, and tall boundary curtains. Each layer has a legend and a plain-language explanation of its meaning. Examples of useful explanations are “bed assigned, route not found within scan” and “schedule preview uses current assignments.”
+
+The time slider has an explicit mode: schedule preview first, recorded-day playback later. Changing the server clock or advancing ticks belongs to a separate admin tool. A real simulation would run in a copied world; restoring a time value does not undo AI, inventory, chunk, or world changes.
+
+## Create Aeronautics and future integrations
+
+[Create Aeronautics](https://modrinth.com/mod/create-aeronautics) uses Sable for physics contraptions. Loading alongside the pack and correctly interpreting villagers or POIs on moving structures are separate compatibility milestones.
+
+Keep dimension and coordinate-frame information in models from the beginning. A later Sable adapter must resolve world/structure positions and orientations for paths, selections, POIs, scans, and overlays. Until validated against the owner's exact versions, moving-structure analysis is explicitly unsupported; do not draw apparently authoritative results using unverified transforms.
+
+Possible later modules include mob spawn conditions, hostile detection, loaded/ticking chunks, POI assignment conflicts, redstone state, farm throughput, and measured tick cost. An optional CC:Tweaked or Axon bridge can be considered later without making the debug tool depend on either project.
+
+## Evidence and implementation references
+
+- [Brain debug record, Minecraft 1.21.1](https://maven.fabricmc.net/docs/yarn-1.21.1%2Bbuild.3/net/minecraft/network/packet/s2c/custom/DebugBrainCustomPayload.Brain.html)
+- [Bounded path search API, Minecraft 1.21.1](https://maven.fabricmc.net/docs/yarn-1.21.1%2Bbuild.3/net/minecraft/entity/ai/pathing/PathNodeNavigator.html)
+- [POI storage API, Minecraft 1.21.1](https://maven.fabricmc.net/docs/yarn-1.21.1%2Bbuild.3/net/minecraft/world/poi/PointOfInterestStorage.html)
+
+Fabric/Yarn names above refer to the same game version for research; the initial NeoForge implementation should use its own development mappings and inspect exact patched source. API signatures establish available concepts, not full behavior or modpack compatibility.

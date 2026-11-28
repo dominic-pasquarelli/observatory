@@ -1,0 +1,43 @@
+# Observatory roadmap
+
+Status: proposed work. No milestone below is complete merely because this document exists.
+
+The first deliverable is a useful village inspector for Minecraft Java 1.21.1 / NeoForge 21.1.265. Keep the shared inspection protocol and module interfaces suitable for later loaders and broader Carpet-style debugging tools. Cross-loader and future-version compatibility require separate builds and validation.
+
+## 1. Loadable foundation
+
+Create the NeoForge client/server foundation, command, keybind and minimal panel. Add protocol version negotiation, permission checks, bounded subscriptions and dedicated-server-safe separation of rendering code.
+
+Acceptance: build a distributable JAR; launch a clean target-version client and dedicated server; connect without client-class crashes; open the panel in spectator; reject unauthorized data requests; show an explicit reduced-capability state when the server companion is absent.
+
+## 2. First useful village inspector
+
+Implement nearby listing, inspect-mode selection, pinning, live paths and assigned home/job/meeting-point links. Include activity and evidence timestamps. This milestone is the first practical playthrough build.
+
+Acceptance: selecting a villager does not attack, trade or possess it; its route follows observed navigation changes; assigned destinations agree with server memories; unassigned/unloaded/out-of-range states are distinct; inspection does not modify navigation, POI reservations or entity AI. Validate both integrated and dedicated servers.
+
+## 3. Reachability and village layers
+
+Add a selected-villager bounded scan, surface heatmap, elevation controls, perimeter curtains and POI/occupied-section layers. Start with explicitly qualified estimates and refine using validated engine behavior.
+
+Acceptance: demonstrate doors, fences, elevation changes and disconnected spaces; scan edges and unloaded cells remain unknown; reaching the budget limit is visible; block changes invalidate affected results; scanning respects configurable tick/radius limits and does not silently load terrain. Measure overhead in the actual Create/Aeronautics pack.
+
+## 4. Daily life and failure explanations
+
+Add the read-only schedule slider, housing/breeding requirement details, bell layers and golem diagnostics. Validate mechanics against the exact target code before fixing dimensions or thresholds in the UI.
+
+Acceptance: previewing a time does not change world time; current assignments are distinguished from predicted destinations; unavailable bed tickets differ from missing bed blocks; golem search volume differs from checked candidates and observed events; unsupported mod overrides are qualified.
+
+## 5. Recorded-day analysis
+
+Record bounded position/activity histories and display time-scrubbable ghost routes and movement density. Include capture gaps, dimension transitions and retention controls.
+
+Acceptance: playback reproduces recorded observations without moving live entities; unobserved periods are visible; recording has a measured storage and runtime budget. Isolated world simulation remains a separate later investigation.
+
+## 6. Expand and port
+
+Build additional independent modules for entities/AI, spawning, chunks/ticking and other useful world diagnostics. Select the next module from actual playthrough friction. Port the shared capabilities to Fabric and evaluate Forge and server-platform adapters separately; a fully unmodified vanilla client/server cannot provide the complete custom GUI and private server state.
+
+Acceptance: a new module uses the shared selection, evidence and permission interfaces; disabling it removes its runtime collection; each supported loader/version passes its own client and dedicated-server checks. Test stock and modded worlds separately. Treat Create/Aeronautics moving structures as an explicit compatibility case.
+
+For tool semantics and primary API references, see [Villager tools](VILLAGER_TOOLS.md).
