@@ -38,6 +38,7 @@ import net.minecraft.world.entity.ai.village.poi.PoiManager;
 import net.minecraft.world.entity.ai.village.poi.PoiRecord;
 import net.minecraft.world.entity.ai.village.poi.PoiSection;
 import net.minecraft.world.entity.ai.village.poi.PoiTypes;
+import net.minecraft.world.entity.animal.allay.Allay;
 import net.minecraft.world.entity.animal.Animal;
 import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.npc.Villager;
@@ -235,7 +236,8 @@ public final class MobInspector {
                 notes.stream().limit(InspectionLimits.MAX_NOTES).map(InspectionLimits::text).toList(),
                 InspectionLimits.text(BuiltInRegistries.ENTITY_TYPE.getKey(mob.getType()).toString()),
                 category(mob, ground), ground ? "ground" : "other",
-                InspectionLimits.text(movement.label()), movement.target(), mob.getHealth(), mob.getMaxHealth(), trades, bell);
+                InspectionLimits.text(movement.label()), movement.target(), mob.getHealth(), mob.getMaxHealth(), trades, bell,
+                HorseInspector.sample(mob), detailed && mob instanceof Allay allay ? AllayInspector.inspect(allay) : null);
     }
 
     private static TradeListing trades(Villager villager) {

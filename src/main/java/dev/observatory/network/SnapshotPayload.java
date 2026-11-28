@@ -8,7 +8,7 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
 
 public record SnapshotPayload(Snapshot snapshot) implements CustomPacketPayload {
-    public static final Type<SnapshotPayload> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(Observatory.MOD_ID, "snapshot_v5"));
+    public static final Type<SnapshotPayload> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(Observatory.MOD_ID, "snapshot_v6"));
     public static final StreamCodec<RegistryFriendlyByteBuf, SnapshotPayload> CODEC = StreamCodec.of(
             (buf, payload) -> SnapshotCodec.write(buf, payload.snapshot),
             buf -> new SnapshotPayload(SnapshotCodec.read(buf)));

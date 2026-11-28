@@ -6,6 +6,7 @@ import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.Difficulty;
@@ -13,6 +14,9 @@ import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.LevelSettings;
 import net.minecraft.world.level.WorldDataConfiguration;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.SpawnerBlockEntity;
 import net.minecraft.world.level.levelgen.WorldOptions;
 import net.minecraft.world.level.levelgen.presets.WorldPresets;
 import net.minecraft.world.level.levelgen.structure.BuiltinStructures;
@@ -38,7 +42,7 @@ public final class ClientSmoke {
     private static final boolean ENABLED = Boolean.getBoolean("observatory.clientSmoke");
     private static final Logger LOGGER = LoggerFactory.getLogger(ClientSmoke.class);
     private static Stage stage = Stage.TITLE;
-    private static CompletableFuture<Boolean> structureFixture;
+    private static CompletableFuture<Boolean> worldFixture;
 
     private ClientSmoke() {}
 
@@ -63,9 +67,9 @@ public final class ClientSmoke {
             stage = Stage.FIXTURE;
             MinecraftServer server = game.getSingleplayerServer();
             UUID playerId = game.player.getUUID();
-            structureFixture = server.submit(() -> installStructureFixture(server, playerId));
-        } else if (stage == Stage.FIXTURE && structureFixture.isDone()) {
-            if (!structureFixture.join()) throw new IllegalStateException("No loaded player chunk for Observatory smoke fixture");
+            worldFixture = server.submit(() -> installWorldFixture(server, playerId));
+        } else if (stage == Stage.FIXTURE && worldFixture.isDone()) {
+            if (!worldFixture.join()) throw new IllegalStateException("Could not install Observatory smoke fixture in loaded chunks");
             stage = Stage.INSPECTOR;
             LOGGER.info("Observatory smoke SURVIVAL_READY");
         }
@@ -104,6 +108,23 @@ public final class ClientSmoke {
                     LOGGER.info("Observatory smoke STRUCTURE_SCAN_RENDERED");
                 }
             }
+            case SPAWNER_OPEN -> {
+                if (locate(event.getScreen(), "World", "SPAWNER_WORLD_TAB")) stage = Stage.SPAWNER_LAYER;
+            }
+            case SPAWNER_LAYER -> {
+                if (locate(event.getScreen(), "Structure borders", "SPAWNER_LAYER_SELECTOR")) stage = Stage.SPAWNER_TAB;
+            }
+            case SPAWNER_TAB -> {
+                if (hasWidget(event.getScreen(), "Mob spawner") && locate(event.getScreen(), "Scan area", "SPAWNER_SCAN_BUTTON")) {
+                    stage = Stage.SPAWNER_SCAN;
+                }
+            }
+            case SPAWNER_SCAN -> {
+                if (spawnerScanComplete()) {
+                    stage = Stage.SPAWNER_OVERLAY;
+                    LOGGER.info("Observatory smoke SPAWNER_SCAN_RENDERED");
+                }
+            }
             default -> { }
         }
     }
@@ -115,8 +136,11 @@ public final class ClientSmoke {
             stage = Stage.STRUCTURE_OPEN;
             LOGGER.info("Observatory smoke OVERLAY_RENDERED");
         } else if (stage == Stage.STRUCTURE_OVERLAY && structureScanComplete()) {
-            stage = Stage.COMPLETE;
+            stage = Stage.SPAWNER_OPEN;
             LOGGER.info("Observatory smoke STRUCTURE_OVERLAY_RENDERED");
+        } else if (stage == Stage.SPAWNER_OVERLAY && spawnerScanComplete()) {
+            stage = Stage.COMPLETE;
+            LOGGER.info("Observatory smoke SPAWNER_OVERLAY_RENDERED");
         }
     }
 
@@ -133,7 +157,14 @@ public final class ClientSmoke {
                         !box.piece() && box.kind().equals(BuiltinStructures.SWAMP_HUT.location().toString()));
     }
 
-    private static boolean installStructureFixture(MinecraftServer server, UUID playerId) {
+    private static boolean spawnerScanComplete() {
+        var overlay = ClientState.snapshot().world();
+        return ClientState.isFresh() && overlay != null && overlay.layer() == WorldLayer.SPAWNER
+                && overlay.complete() && overlay.spawner() != null && "minecraft:zombie".equals(overlay.spawner().entityId())
+                && overlay.spawner().active() && overlay.attemptBounds() != null && !overlay.tiles().isEmpty();
+    }
+
+    private static boolean installWorldFixture(MinecraftServer server, UUID playerId) {
         var player = server.getPlayerList().getPlayer(playerId);
         if (player == null) return false;
         var level = player.serverLevel();
@@ -149,6 +180,22 @@ public final class ClientSmoke {
         var currentCenter = box.getCenter();
         piece.move(center.getX() - currentCenter.getX(), center.getY() - box.minY(), center.getZ() - currentCenter.getZ());
         chunk.setStartForStructure(structure, new StructureStart(structure, chunkPos, 0, new PiecesContainer(List.of(piece))));
+
+        // Use a normal zombie spawner with a delay beyond the smoke run, without spawning test mobs.
+        var facing = player.getDirection();
+        var spawnerPos = player.blockPosition().relative(facing, 7).relative(facing.getClockWise(), 3);
+        if (level.getChunkSource().getChunkNow(spawnerPos.getX() >> 4, spawnerPos.getZ() >> 4) == null) return false;
+        level.setBlock(spawnerPos, Blocks.SPAWNER.defaultBlockState(), Block.UPDATE_ALL);
+        if (!(level.getBlockEntity(spawnerPos) instanceof SpawnerBlockEntity spawner)) return false;
+        var entity = new CompoundTag();
+        entity.putString("id", "minecraft:zombie");
+        var spawnData = new CompoundTag();
+        spawnData.put("entity", entity);
+        var configuration = new CompoundTag();
+        configuration.putShort("Delay", (short)20_000);
+        configuration.put("SpawnData", spawnData);
+        spawner.getSpawner().load(level, spawnerPos, configuration);
+        spawner.setChanged();
         return true;
     }
 
@@ -175,6 +222,7 @@ public final class ClientSmoke {
 
     private enum Stage {
         TITLE, SURVIVAL, FIXTURE, INSPECTOR, WORLD_TAB, SCAN, OVERLAY,
-        STRUCTURE_OPEN, STRUCTURE_LAYER, STRUCTURE_TAB, STRUCTURE_SCAN, STRUCTURE_OVERLAY, COMPLETE
+        STRUCTURE_OPEN, STRUCTURE_LAYER, STRUCTURE_TAB, STRUCTURE_SCAN, STRUCTURE_OVERLAY,
+        SPAWNER_OPEN, SPAWNER_LAYER, SPAWNER_TAB, SPAWNER_SCAN, SPAWNER_OVERLAY, COMPLETE
     }
 }

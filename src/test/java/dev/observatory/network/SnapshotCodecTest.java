@@ -28,7 +28,7 @@ class SnapshotCodecTest {
                                 new TradeItem("minecraft:enchanted_book", 1, "Mending"), 12, 12),
                         new TradeOffer(new TradeItem("minecraft:paper", 24, ""), null,
                                 new TradeItem("minecraft:emerald", 1, ""), 0, 16))),
-                new BellView(new Point(8.5, 67.5, -9.5), 32));
+                new BellView(new Point(8.5, 67.5, -9.5), 32), null, null);
     }
     private Snapshot snapshot() {
         return new Snapshot(123456, 6000, "minecraft:overworld", "ok", "Live observation",
@@ -111,7 +111,8 @@ class SnapshotCodecTest {
             var bounds = new BlockBounds(-12, 63, -27, 3, 76, -11);
             var structures = new WorldOverlay(WorldLayer.STRUCTURES, new Point(-6, 67, -20), InspectionLimits.MAX_RADIUS,
                     List.of(), true, "", 15, 123);
-            structures = structures.withStructures(List.of(new StructureBox("minecraft:mineshaft", bounds, false)));
+            structures = structures.withStructures(List.of(
+                    new StructureBox("minecraft:woodland_mansion", bounds, true, true)));
             var golems = new WorldOverlay(WorldLayer.GOLEM_SPAWN, new Point(-6, 67, -20), 8,
                     List.of(new WorldTile(-6, 67, -20, 4)), true, "", 16, 124).withAttemptBounds(bounds);
             for (WorldOverlay world : List.of(structures, golems)) {
@@ -124,6 +125,28 @@ class SnapshotCodecTest {
             assertThrows(DecoderException.class, () -> SnapshotCodec.read(buf));
         } finally {buf.release();}
     }
+    @Test void preservesFarmDiagnosticsAndSpawnerStatus() {
+        var origin = new Point(2.5, 63.5, -7.5);
+        var spawner = new WorldOverlay(WorldLayer.SPAWNER, origin, 4,
+                List.of(new WorldTile(2, 63, -8, 6), new WorldTile(3, 63, -8, 3)), true, "", 5, 2400)
+                .withAttemptBounds(new BlockBounds(-2, 62, -12, 6, 64, -4))
+                .withSpawner(new SpawnerView(origin, "minecraft:zombie", 17, 200, 800, 4, 4, 16, -1, 6,
+                        false, false, true));
+        var horse = new MobView(new UUID(0, 2), 2, "Horse", "", origin, "idle", -200, 0, false, false,
+                List.of(), List.of(), 0, List.of(), List.of(), "minecraft:horse", "livestock", "ground", "", null,
+                22, 26, null, null, new HorseView(26, 0.23, 0.61, true, false, 0, false), null);
+        var allay = new MobView(new UUID(0, 3), 3, "Allay", "", origin, "idle", 0, 0, false, false,
+                List.of(), List.of(), 0, List.of(), List.of(), "minecraft:allay", "other", "other", "", null,
+                20, 20, null, null, null, new AllayView(true, false, 1234));
+        var expected = new Snapshot(2400, 2400, "minecraft:overworld", "ok", "", List.of(horse, allay),
+                List.of(), null, spawner);
+        var buf = new FriendlyByteBuf(Unpooled.buffer());
+        try {
+            SnapshotCodec.write(buf, expected);
+            assertEquals(expected, SnapshotCodec.read(buf));
+            assertEquals(0, buf.readableBytes());
+        } finally {buf.release();}
+    }
     @Test void worstCaseAllowedGeometryFitsClientPayloadBudget() {
         var base=villager();
         var max=new MobView(id,42,"x".repeat(256),"p".repeat(256),base.position(),"a".repeat(256),0,0,false,true,
@@ -131,14 +154,14 @@ class SnapshotCodecTest {
                 Collections.nCopies(InspectionLimits.MAX_PATH_NODES,new Point(1,2,3)),0,
                 Collections.nCopies(InspectionLimits.MAX_SCHEDULE,new ScheduleEntry(0,"minecraft:idle")),
                 Collections.nCopies(InspectionLimits.MAX_NOTES,"n".repeat(256)),
-                "minecraft:sheep", "livestock", "ground", "Wandering", new Point(-1, 64, 3), 8, 8, null, null);
+                "minecraft:sheep", "livestock", "ground", "Wandering", new Point(-1, 64, 3), 8, 8, null, null, null, null);
         var item = new TradeItem("m:" + "a".repeat(254), 64, "d".repeat(256));
         var listing = new TradeListing(5, 999, true, true,
                 Collections.nCopies(InspectionLimits.MAX_TRADE_OFFERS, new TradeOffer(item, item, item, 12, 12)));
         var mobs = new ArrayList<>(Collections.nCopies(InspectionLimits.MAX_MOBS, max));
         mobs.set(0, new MobView(id, 43, max.name(), max.profession(), max.position(), max.activity(), 0, 0,
                 false, true, max.destinations(), max.path(), max.pathIndex(), max.schedule(), max.notes(),
-                "minecraft:villager", "villager", "ground", max.intent(), max.target(), 20, 20, listing, base.bell()));
+                "minecraft:villager", "villager", "ground", max.intent(), max.target(), 20, 20, listing, base.bell(), null, null));
         var large=new Snapshot(0,0,"minecraft:overworld","ok","",mobs,
                 Collections.nCopies(InspectionLimits.MAX_POIS,new PoiView("minecraft:home",1,2,3,0)),
                 new AreaScan(id,new Point(0,64,0),24,Collections.nCopies(InspectionLimits.MAX_TILES,new Tile(1,64,2,0)),true,"truncated", "current", true, false, InspectionLimits.MAX_TILES, 0, 0),

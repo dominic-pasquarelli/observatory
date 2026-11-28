@@ -21,7 +21,7 @@ Use a 64-bit JDK 21 and the project's included Gradle wrapper. Get the source fr
 
 On Windows, use `.\gradlew.bat` instead. These are the configured development tasks; [NEXT](NEXT.md) records which have actually passed. `runServer` requires accepting Minecraft's EULA in its generated run directory before startup. Never turn a normal internet-facing server into an offline-mode test server to work around development authentication; use an isolated development instance.
 
-Find the current `observatory-1.21.1-neoforge-*.jar` under `build/libs`. Follow [bundle packaging and installation](TESTING_AND_UPDATES.md#builds-and-installable-bundles). Install matching alpha.5 builds on the inspecting client and server for protocol 5.
+Find the current `observatory-1.21.1-neoforge-*.jar` under `build/libs`. Follow [bundle packaging and installation](TESTING_AND_UPDATES.md#builds-and-installable-bundles). Install matching alpha.6 builds on the inspecting client and server for protocol 6.
 
 ## Playthrough testing
 
@@ -37,7 +37,7 @@ The [update workflow](TESTING_AND_UPDATES.md) owns installation details and roll
 
 Press **O** or enter `/observatory` to open the inspector in any game mode. The panel stays open while singleplayer continues running. Choose a mob from **Nearby** or press **I** in the world and left-click a mob. Press **I** again to restore the usual left-click action.
 
-See [Mob terrain and enclosures](MOB_TERRAIN.md) for scans and gate comparisons. [Villager tools](VILLAGER_TOOLS.md) explains the villager schedule, remembered destinations, food, breeding and assigned points of interest.
+See [Mob terrain and enclosures](MOB_TERRAIN.md) for scans and gate comparisons, [Villager tools](VILLAGER_TOOLS.md) for village behavior, and [Farm diagnostics](FARM_DIAGNOSTICS.md) for horse breeding and allay duplication.
 
 The server's `[inspection]` configuration currently declares:
 
@@ -75,6 +75,10 @@ Open **World**, choose a layer, then select **Scan area**. Most layers sample a 
 | **Chunk status** | Shows the server's available chunks and their loaded, block-ticking or entity-ticking status. The selected Y determines where the overlay is drawn. Chunk activity applies to the whole chunk column. |
 | **Slime chunks** | Classifies loaded Overworld chunks by the vanilla seed rule. The underground slime chunk route applies to spawn positions below Y 40. Actual spawning also depends on clearance, spawn checks, gamerules and mods. Swamp surface spawning follows a separate rule. The server shares classifications under the permission setting above. |
 | **Iron golem spawn** | Select a villager to outline the vanilla attempt area. Set the feet-height slice up to six blocks above or below the villager's position at scan start. See [terrain and eligibility](VILLAGER_TOOLS.md#bells-villages-and-iron-golems). |
+| **Guardian spawn** | Checks guardian spawn conditions within a monument, including water, clearance, and the reduced sky-exposed chance. See [natural spawn layers](FARM_DIAGNOSTICS.md#natural-spawn-layers). |
+| **Pillager outpost** | Checks natural outpost spawn conditions for pillagers. See [natural spawn layers](FARM_DIAGNOSTICS.md#natural-spawn-layers). |
+| **Cow spawn** | Checks pasture, light, and spawn-list conditions for cows. See [natural spawn layers](FARM_DIAGNOSTICS.md#natural-spawn-layers). |
+| **Mob spawner** | Inspect the nearest loaded vanilla monster spawner and scan a height relative to the spawner. See [placed monster spawners](FARM_DIAGNOSTICS.md#placed-monster-spawners). |
 | **Structure borders** | Outlines nearby generated structures and their available pieces in 3D across **All heights**. See [structure borders](#structure-borders). |
 
 The panel reports the sample's age, center, coverage, and height when applicable. Age starts when the server begins the scan. Scans read available terrain without loading or generating chunks.
@@ -83,7 +87,7 @@ The panel reports the sample's age, center, coverage, and height when applicable
 
 Choose **Structure borders**, then **Scan area**. This layer uses the observation radius, up to 64 blocks in each horizontal direction if permitted by the server. The panel lists namespaced IDs and counts for any structures it finds. Whole structures and their component pieces use different wireframe colors. The boxes come from saved structure metadata and can include terrain padding or empty space inside the outline.
 
-The search checks loaded chunks and follows references to loaded start chunks. Missing chunks, unavailable starts, and scan limits can leave the result partial. The scan returns up to 96 boxes, with whole structures taking priority over individual pieces. The overlay covers generated structures with recorded bounds. Player-built walls, claims, and current villager behavior each need their own inspection tools.
+The search checks loaded chunks and follows references to loaded start chunks. Missing chunks, unavailable starts, and scan limits can leave the result partial. The scan returns up to 96 boxes, with whole structures taking priority over individual pieces. Known allay generation pieces have their own color. See [allay duplication](FARM_DIAGNOSTICS.md#allay-duplication) for the distinction between a stored piece and the current occupants.
 
 ## Returning after a break
 

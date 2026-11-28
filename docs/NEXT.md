@@ -8,12 +8,14 @@ updated: 2026-11-28
 
 ## Active focus
 
-Verify alpha.5 using Minecraft 1.21.1, NeoForge 21.1.265 and Java 21. It adds [generated structure outlines](ONBOARDING.md#structure-borders), [bell and golem overlays](VILLAGER_TOOLS.md#bells-villages-and-iron-golems), and a [route visit heatmap](ONBOARDING.md#route-recording-controls). Install matching alpha.5 versions on the inspecting client and server for protocol 5.
+Verify alpha.6 using Minecraft 1.21.1, NeoForge 21.1.265 and Java 21. The [farm diagnostics](FARM_DIAGNOSTICS.md) cover guardian, outpost pillager and cow spawn conditions, placed monster spawners, horse breeding, and allay duplication and generation pieces. Install matching alpha.6 versions on the inspecting client and server for protocol 6.
 
 ## Current evidence
 
 | Area | State |
 | --- | --- |
+| Alpha.6 local verification | 42 Java unit tests, 22 dedicated-server GameTests and 20 distribution tests passed. See the [audit log](audit-log.md). |
+| Alpha.6 hosted verification | Check the [build and graphical runs](https://github.com/dominic-pasquarelli/observatory/actions). |
 | Alpha.5 local verification | 37 Java unit tests, 15 dedicated-server GameTests and 20 distribution tests passed. See the [audit log](audit-log.md). |
 | Alpha.5 hosted verification | Linux build, server GameTests, Windows installer and integrated Survival graphical checks passed. The client rendered the structure wireframe. [Build](https://github.com/dominic-pasquarelli/observatory/actions/runs/46114648724) · [Client smoke and screenshots](https://github.com/dominic-pasquarelli/observatory/actions/runs/46114648717) |
 | Alpha.4 local verification | 34 Java unit tests, 12 dedicated-server GameTests and 20 distribution tests passed. See the [audit log](audit-log.md). |
@@ -27,7 +29,7 @@ Verify alpha.5 using Minecraft 1.21.1, NeoForge 21.1.265 and Java 21. It adds [g
 ## Resume in order
 
 1. Read the latest [audit entry](audit-log.md) and inspect the current source before changing anything.
-2. Run the [visual and connected-server checks](TESTING_AND_UPDATES.md#validation-gates). Include a generated structure near a chunk edge, golem terrain at two heights, a remembered bell, and a route heatmap at several timeline positions.
+2. Run the [visual and connected-server checks](TESTING_AND_UPDATES.md#validation-gates). Include the natural spawn layers, a monster spawner with a blocked cell and nearby mobs, a pair of horses, and an allay with a cooldown.
 3. Repeat in a cloned CurseForge profile with the current pack. Use the [enclosure playtest](MOB_TERRAIN.md) to check a gate and a trench on stationary terrain before investigating moving structures.
 
 Build and install commands are in [onboarding](ONBOARDING.md) and [testing and updates](TESTING_AND_UPDATES.md). The [audit log](audit-log.md) records which version and environment each check covered.
@@ -37,6 +39,7 @@ Build and install commands are in [onboarding](ONBOARDING.md) and [testing and u
 | Work | Revisit when |
 | --- | --- |
 | More ground movement types and elevation controls | First pen and trench playtests show which terrain cases need better coverage |
+| Trial spawners and more species' spawn rules | Farm playtests identify the next useful conditions and confirm the current layers' limits |
 | Reachable bed checks, bell behavior and observed golem spawns | The terrain and nominal bell overlays have been validated in-game |
 | Full-day capture and movement density across multiple mobs | The short single-mob recorder has evidence for sampling fidelity and resource use |
 | Fabric port; Forge/Quilt qualification | NeoForge's useful inspector is stable |

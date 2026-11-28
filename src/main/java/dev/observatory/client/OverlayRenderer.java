@@ -10,6 +10,7 @@ import dev.observatory.model.InspectionData.Destination;
 import dev.observatory.model.InspectionData.MobView;
 import dev.observatory.model.InspectionData.Point;
 import dev.observatory.model.InspectionData.Snapshot;
+import dev.observatory.model.InspectionData.SpawnerView;
 import dev.observatory.model.InspectionData.StructureBox;
 import dev.observatory.model.InspectionData.Tile;
 import dev.observatory.model.InspectionData.WorldLayer;
@@ -36,10 +37,16 @@ public final class OverlayRenderer {
     static final int GOLEM_BOUNDS_COLOR = 0xFCE2A0;
     static final int STRUCTURE_COLOR = 0x69E5DD;
     static final int PIECE_COLOR = 0xF1A16A;
+    static final int ALLAY_SOURCE_COLOR = 0xF0A4F8;
+    static final int SPAWNER_ATTEMPT_COLOR = 0xF1BC72;
+    static final int SPAWNER_ACTIVATION_COLOR = 0xCEA4F3;
     private static final float[] RECORDED_COLOR = {0.95F, 0.96F, 1.0F};
     private static final float[] GOLEM_BOUNDS_EDGE = rgb(GOLEM_BOUNDS_COLOR);
     private static final float[] STRUCTURE_EDGE = rgb(STRUCTURE_COLOR);
     private static final float[] PIECE_EDGE = rgb(PIECE_COLOR);
+    private static final float[] ALLAY_SOURCE_EDGE = rgb(ALLAY_SOURCE_COLOR);
+    private static final float[] SPAWNER_ATTEMPT_EDGE = rgb(SPAWNER_ATTEMPT_COLOR);
+    private static final float[] SPAWNER_ACTIVATION_EDGE = rgb(SPAWNER_ACTIVATION_COLOR);
     private static final float[] BELL_EDGE = rgb(0xDB97FB);
     private static final double ROUTE_HEIGHT = 0.24;
     private static final float[] SELECTED_COLOR = {1F, 0.85F, 0.25F};
@@ -239,20 +246,24 @@ public final class OverlayRenderer {
     }
 
     private static void drawBellRange(PoseStack pose, VertexConsumer lines, Vec3 camera, BellView bell, float alpha) {
-        Point center = bell.center();
-        double r = bell.hearingRadius();
-        double previousX = r;
+        drawRange(pose, lines, camera, bell.center(), bell.hearingRadius(), BELL_EDGE, alpha);
+    }
+
+    private static void drawRange(PoseStack pose, VertexConsumer lines, Vec3 camera, Point center, double radius,
+            float[] color, float alpha) {
+        if (radius <= 0) return;
+        double previousX = radius;
         double previousY = 0;
         for (int segment = 1; segment <= 64; segment++) {
             double angle = segment * Math.PI * 2 / 64;
-            double x = r * Math.cos(angle);
-            double y = r * Math.sin(angle);
+            double x = radius * Math.cos(angle);
+            double y = radius * Math.sin(angle);
             line(pose, lines, camera, center.x() + previousX, center.y(), center.z() + previousY,
-                    center.x() + x, center.y(), center.z() + y, BELL_EDGE, alpha * 0.8F);
+                    center.x() + x, center.y(), center.z() + y, color, alpha * 0.8F);
             line(pose, lines, camera, center.x() + previousX, center.y() + previousY, center.z(),
-                    center.x() + x, center.y() + y, center.z(), BELL_EDGE, alpha * 0.5F);
+                    center.x() + x, center.y() + y, center.z(), color, alpha * 0.5F);
             line(pose, lines, camera, center.x(), center.y() + previousY, center.z() + previousX,
-                    center.x(), center.y() + y, center.z() + x, BELL_EDGE, alpha * 0.5F);
+                    center.x(), center.y() + y, center.z() + x, color, alpha * 0.5F);
             previousX = x;
             previousY = y;
         }
@@ -292,7 +303,12 @@ public final class OverlayRenderer {
             for (WorldTile tile : world.tiles()) {
                 int rgb = worldColor(world.layer(), tile.value());
                 boolean subdued = chunks || (world.layer() == WorldLayer.HOSTILE_SPAWN && tile.value() == 1)
-                        || (world.layer() == WorldLayer.GOLEM_SPAWN && tile.value() == 1);
+                        || (world.layer() == WorldLayer.GOLEM_SPAWN && tile.value() == 1)
+                        || switch (world.layer()) {
+                            case GUARDIAN_SPAWN, PILLAGER_SPAWN -> tile.value() == 5;
+                            case SPAWNER -> tile.value() == 4;
+                            default -> false;
+                        };
                 int argb = FastColor.ARGB32.color(Math.round(alpha * (subdued ? 90 : 158)), rgb);
                 quad(pose, quads, camera, tile.x(), tile.y() + 0.018, tile.z(), size, padding, argb);
             }
@@ -316,11 +332,21 @@ public final class OverlayRenderer {
 
     private static void drawWorldBounds(PoseStack pose, VertexConsumer lines, Vec3 camera, WorldOverlay world, float alpha) {
         if (world.attemptBounds() != null) {
-            box(pose, lines, camera, bounds(world.attemptBounds()), GOLEM_BOUNDS_EDGE, alpha * 0.8F);
+            float[] color = world.layer() == WorldLayer.SPAWNER ? SPAWNER_ATTEMPT_EDGE : GOLEM_BOUNDS_EDGE;
+            box(pose, lines, camera, bounds(world.attemptBounds()), color, alpha * 0.8F);
+        }
+        SpawnerView spawner = world.spawner();
+        if (spawner != null) {
+            Point point = spawner.center();
+            box(pose, lines, camera, AABB.ofSize(new Vec3(point.x(), point.y(), point.z()), 1.05, 1.05, 1.05),
+                    SPAWNER_ATTEMPT_EDGE, alpha);
+            drawRange(pose, lines, camera, point, spawner.activationRange(), SPAWNER_ACTIVATION_EDGE, alpha * 0.75F);
         }
         for (StructureBox structure : world.structures()) {
             AABB shape = bounds(structure.bounds());
-            if (structure.piece()) {
+            if (structure.allaySource()) {
+                box(pose, lines, camera, shape.deflate(0.035), ALLAY_SOURCE_EDGE, alpha * 0.88F);
+            } else if (structure.piece()) {
                 box(pose, lines, camera, shape.deflate(0.035), PIECE_EDGE, alpha * 0.46F);
             } else {
                 box(pose, lines, camera, shape, STRUCTURE_EDGE, alpha * 0.9F);
@@ -362,6 +388,24 @@ public final class OverlayRenderer {
                 case 2 -> 0x60BFE4;
                 case 3 -> 0xEA8077;
                 case 4 -> 0x84E487;
+                default -> UNKNOWN_WORLD;
+            };
+            case GUARDIAN_SPAWN, PILLAGER_SPAWN, PASSIVE_SPAWN -> switch (value) {
+                case 1 -> 0xEA8077;
+                case 2 -> 0x6FC3EE;
+                case 3 -> 0x84E487;
+                case 4 -> 0xBB97FC;
+                case 5 -> 0x79869A;
+                case 6 -> 0xA5DFC1;
+                default -> UNKNOWN_WORLD;
+            };
+            case SPAWNER -> switch (value) {
+                case 1 -> 0xEA8077;
+                case 2 -> 0x6FC3EE;
+                case 3 -> 0x84E487;
+                case 4 -> 0x79869A;
+                case 5 -> 0xBB97FC;
+                case 6 -> 0x4ABDC0;
                 default -> UNKNOWN_WORLD;
             };
             case NONE, STRUCTURES -> UNKNOWN_WORLD;

@@ -29,6 +29,9 @@ Develop with a **64-bit JDK 21**. CI should build distributable JARs and record 
 9. Select a librarian with an existing trade and compare **Trades** with its merchant screen. Check both inputs, the offer's output enchantment and the remaining stock after making a trade in the test world. Inspect a villager with ungenerated offers and confirm Observatory reports that state.
 10. Run **Structure borders** beside a generated structure near a chunk edge. Check the structure's ID, whole outline and available pieces. Repeat from farther away and after the start chunk unloads to check the partial-data counts. Keep Create Aeronautics moving-structure tests separate from this stationary scan.
 11. With a selected villager, scan **Iron golem spawn** at two heights in a column with stacked floors. Compare an open candidate to a blocked floor and a floor with a higher priority surface in the same column. Confirm the attempt box stays anchored at the scan start and a new selection invalidates the previous result.
+12. Use **Guardian spawn** to compare covered and open water inside a monument, then scan beyond its spawn bounds. Use **Pillager outpost** to compare dark and lit floors. Use **Cow spawn** to compare suitable pasture to a different biome or floor. Close the panel and aim at a sampled column to check the HUD readout. Record unknown cells when loaded structure references or sample data are missing.
+13. Scan a vanilla **Mob spawner**. Compare its activation state with a player inside and outside the activation sphere. Check the reported delay, nearby count when available, and attempt bounds. Refresh after obstructing one cell with a block or adding nearby mobs. Compare the normal three Y offsets with a slice outside the attempt range.
+14. Select a horse, compare it with another adult through **Choose mate**, and verify readiness and per-trait ranges and percentages. Inspect an idle allay and a dancing allay on cooldown, then run **Structure borders** near a known allay cage or mansion room to verify the source piece marker.
 
 Only report checks actually run. Where diagnostics estimate reachability or future behavior, validate their labels and limits as well as their rendering.
 
@@ -78,7 +81,7 @@ Keep `Install-Observatory.ps1` and `ObservatoryDistribution.psm1` together in th
 
 ```powershell
 .\scripts\Install-Observatory.ps1 `
-  -JarPath 'C:\Downloads\observatory-bundle\observatory-1.21.1-neoforge-0.1.0-alpha.5.jar' `
+  -JarPath 'C:\Downloads\observatory-bundle\observatory-1.21.1-neoforge-0.1.0-alpha.6.jar' `
   -ProfilePath 'C:\Games\CurseForge\minecraft\Instances\Observatory Test' `
   -WhatIf
 ```

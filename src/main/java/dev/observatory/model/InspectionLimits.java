@@ -2,7 +2,7 @@ package dev.observatory.model;
 
 /** Protocol limits are fixed; configurable server limits may only narrow them. */
 public final class InspectionLimits {
-    public static final int PROTOCOL = 5;
+    public static final int PROTOCOL = 6;
     public static final int MAX_RADIUS = 64;
     public static final int MAX_MOBS = 48;
     public static final int MAX_PATH_NODES = 256;

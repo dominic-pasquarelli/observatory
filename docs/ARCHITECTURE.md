@@ -55,6 +55,8 @@ Seed-derived slime chunk classifications require separate authorization for non-
 
 The structure scan reads bounds and references from resident chunks. It follows a reference only when its start chunk is resident, deduplicates references to the same start, and prioritizes whole structure bounds over pieces under the response cap. Missing chunks or start data limit coverage. Structure boxes mark saved generation spans in world coordinates.
 
+The farm layers estimate natural spawn conditions from resident chunks, stored structure spawn overrides, and biome spawn lists. The monster spawner layer samples the nearest loaded block spawner's configuration and explicit spawn slice. Both leave the world's random state untouched and avoid invoking spawn hooks. Horse estimates run in the shared model against two reported base-attribute sets. Allay readiness comes from the selected entity's observed state. See [farm diagnostics](FARM_DIAGNOSTICS.md) for the bounds and meaning of each result.
+
 ## Observation and navigation analysis
 
 Reading current navigation and memory snapshots is the cheap path. Reachability and route probes are explicit, bounded work. Engine calls must first be checked for mutation of navigation caches, POI reservations, or other AI state. Do not attach a probe route to the live villager.
@@ -77,7 +79,7 @@ The Inspector's time slider previews the villager schedule. The Routes timeline 
 
 Keep dimension and coordinate-frame information in models from the beginning. A later Sable adapter must resolve world/structure positions and orientations for paths, selections, POIs, scans, and overlays. Until validated against the owner's exact versions, moving-structure analysis is explicitly unsupported; do not draw apparently authoritative results using unverified transforms.
 
-Possible later modules include species-specific spawn rules, hostile detection, POI assignment conflicts, redstone state, farm throughput and measured tick cost. An optional CC:Tweaked or Axon bridge can be considered later without making the debug tool depend on either project.
+Possible later modules include more species-specific spawn rules, trial spawners, hostile detection, POI assignment conflicts, redstone state, farm throughput and measured tick cost. An optional CC:Tweaked or Axon bridge can be considered later without making the debug tool depend on either project.
 
 ## Evidence and implementation references
 

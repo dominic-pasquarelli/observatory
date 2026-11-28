@@ -96,7 +96,7 @@ final class WorldAreaScan implements WorldScan {
         startZ = (origin.getZ() - this.radius) >> coordinateShift;
         columns = ((origin.getX() + this.radius) >> coordinateShift) - startX + 1;
         int rows = ((origin.getZ() + this.radius) >> coordinateShift) - startZ + 1;
-        sampleCount = layer == WorldLayer.NONE || layer == WorldLayer.STRUCTURES ? 0 : columns * rows;
+        sampleCount = layer == WorldLayer.NONE || layer == WorldLayer.STRUCTURES || layer.farmTiles() ? 0 : columns * rows;
         spawnRestriction = layer == WorldLayer.HOSTILE_SPAWN ? spawnRestriction(level) : "";
         layerNote = describeLayer(level).stripTrailing();
     }
@@ -123,7 +123,7 @@ final class WorldAreaScan implements WorldScan {
                     case CHUNKS -> CHUNK_UNAVAILABLE;
                     case SLIME_CHUNKS -> SLIME_UNAVAILABLE;
                     case GOLEM_SPAWN -> GOLEM_UNKNOWN;
-                    case NONE, STRUCTURES -> throw exception;
+                    case NONE, STRUCTURES, GUARDIAN_SPAWN, PILLAGER_SPAWN, PASSIVE_SPAWN, SPAWNER -> throw exception;
                 };
             }
             tiles.add(new WorldTile(pos.getX(), pos.getY(), pos.getZ(), value));
@@ -148,7 +148,7 @@ final class WorldAreaScan implements WorldScan {
             case SLIME_CHUNKS -> describeSlimeChunks(level);
             case GOLEM_SPAWN -> "Vanilla golem attempts search columns from +6 to -6 Y around the villager. "
                     + "This slice estimates the first floor and its clearance. Group eligibility, nearby entities, random attempts and mod hooks can affect spawning.";
-            case NONE, STRUCTURES -> "";
+            case NONE, STRUCTURES, GUARDIAN_SPAWN, PILLAGER_SPAWN, PASSIVE_SPAWN, SPAWNER -> "";
         };
     }
 
@@ -161,7 +161,8 @@ final class WorldAreaScan implements WorldScan {
             case CHUNKS -> chunk == null ? CHUNK_UNAVAILABLE : chunkStatus(terrain.level, pos);
             case SLIME_CHUNKS -> chunk == null ? SLIME_UNAVAILABLE : slimeChunk(terrain.level, chunk.getPos());
             case GOLEM_SPAWN -> chunk == null ? GOLEM_UNKNOWN : golemSpawn(terrain, pos);
-            case NONE, STRUCTURES -> throw new IllegalStateException("No raster layer to sample");
+            case NONE, STRUCTURES, GUARDIAN_SPAWN, PILLAGER_SPAWN, PASSIVE_SPAWN, SPAWNER ->
+                    throw new IllegalStateException("No raster layer to sample");
         };
     }
 
@@ -279,25 +280,28 @@ final class WorldAreaScan implements WorldScan {
         return NaturalSpawner.isValidEmptySpawnBlock(terrain, pos, state, state.getFluidState(), EntityType.ZOMBIE);
     }
 
-    private static final class LoadedTerrain implements CollisionGetter {
+    static final class LoadedTerrain implements CollisionGetter {
         private final ServerLevel level;
         @Nullable private final BlockPos viewer;
         private final double viewerRadiusSquared;
         private final Map<Long, LevelChunk> chunks = new HashMap<>();
         private boolean missing;
 
-        private LoadedTerrain(ServerLevel level, @Nullable BlockPos viewer, double viewerRadiusSquared) {
+        LoadedTerrain(ServerLevel level, @Nullable BlockPos viewer, double viewerRadiusSquared) {
             this.level = level;
             this.viewer = viewer;
             this.viewerRadiusSquared = viewerRadiusSquared;
         }
 
         @Nullable
-        private LevelChunk chunk(int x, int z) {
+        LevelChunk chunk(int x, int z) {
             long key = ChunkPos.asLong(x, z);
             if (!chunks.containsKey(key)) chunks.put(key, level.getChunkSource().getChunkNow(x, z));
             return chunks.get(key);
         }
+
+        void beginSample() { missing = false; }
+        boolean hasMissingData() { return missing; }
 
         @Override public WorldBorder getWorldBorder() { return level.getWorldBorder(); }
         @Override public int getMinBuildHeight() { return level.getMinBuildHeight(); }

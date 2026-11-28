@@ -76,7 +76,7 @@ public final class SnapshotCodec {
             pos(buf, tile.x(), tile.y(), tile.z());
             buf.writeByte(tile.value());
         });
-        if (world.layer() == WorldLayer.GOLEM_SPAWN) {
+        if (world.layer() == WorldLayer.GOLEM_SPAWN || world.layer() == WorldLayer.SPAWNER) {
             b.writeBoolean(world.attemptBounds() != null);
             if (world.attemptBounds() != null) writeBounds(b, world.attemptBounds());
         }
@@ -85,7 +85,12 @@ public final class SnapshotCodec {
                 text(buf, box.kind());
                 writeBounds(buf, box.bounds());
                 buf.writeBoolean(box.piece());
+                buf.writeBoolean(box.allaySource());
             });
+        }
+        if (world.layer() == WorldLayer.SPAWNER) {
+            b.writeBoolean(world.spawner() != null);
+            if (world.spawner() != null) writeSpawner(b, world.spawner());
         }
     }
     private static WorldOverlay readWorld(FriendlyByteBuf b) {
@@ -95,6 +100,8 @@ public final class SnapshotCodec {
             case BLOCK_LIGHT, SKY_LIGHT -> 16;
             case CHUNKS -> 3;
             case SLIME_CHUNKS -> 2;
+            case GUARDIAN_SPAWN, PILLAGER_SPAWN, PASSIVE_SPAWN -> 6;
+            case SPAWNER -> 6;
             case STRUCTURES -> 0;
             case NONE -> throw new DecoderException("Missing world overlay layer");
         };
@@ -116,11 +123,39 @@ public final class SnapshotCodec {
             }
             return new WorldTile(x, y, z, value);
         });
-        var bounds = layer == WorldLayer.GOLEM_SPAWN && b.readBoolean() ? readBounds(b) : null;
+        var bounds = (layer == WorldLayer.GOLEM_SPAWN || layer == WorldLayer.SPAWNER) && b.readBoolean()
+                ? readBounds(b) : null;
         List<StructureBox> structures = layer == WorldLayer.STRUCTURES
-                ? list(b, InspectionLimits.MAX_STRUCTURE_BOXES, buf -> new StructureBox(text(buf), readBounds(buf), buf.readBoolean()))
+                ? list(b, InspectionLimits.MAX_STRUCTURE_BOXES,
+                        buf -> new StructureBox(text(buf), readBounds(buf), buf.readBoolean(), buf.readBoolean()))
                 : List.of();
-        return new WorldOverlay(layer, origin, radius, tiles, complete, note, requestId, sampledAt, bounds, structures);
+        SpawnerView spawner = layer == WorldLayer.SPAWNER && b.readBoolean() ? readSpawner(b) : null;
+        return new WorldOverlay(layer, origin, radius, tiles, complete, note, requestId, sampledAt, bounds, structures, spawner);
+    }
+    private static void writeSpawner(FriendlyByteBuf b, SpawnerView spawner) {
+        point(b, spawner.center());
+        text(b, spawner.entityId());
+        b.writeVarInt(spawner.delay());
+        b.writeVarInt(spawner.minDelay());
+        b.writeVarInt(spawner.maxDelay());
+        b.writeVarInt(spawner.spawnCount());
+        b.writeVarInt(spawner.spawnRange());
+        b.writeVarInt(spawner.activationRange());
+        b.writeVarInt(spawner.nearbyCount());
+        b.writeVarInt(spawner.nearbyLimit());
+        b.writeBoolean(spawner.active());
+        b.writeBoolean(spawner.customPosition());
+        b.writeBoolean(spawner.customRules());
+    }
+    private static SpawnerView readSpawner(FriendlyByteBuf b) {
+        Point center = point(b);
+        String type = text(b);
+        int delay = b.readVarInt(), minimum = b.readVarInt(), maximum = b.readVarInt(), count = b.readVarInt();
+        int range = b.readVarInt(), activation = b.readVarInt(), nearby = b.readVarInt(), limit = b.readVarInt();
+        if (delay < -1 || minimum < 0 || maximum < 0 || count < 0 || range < 0 || activation < 0
+                || nearby < -1 || limit < 0) throw new DecoderException("Invalid spawner settings");
+        return new SpawnerView(center, type, delay, minimum, maximum, count, range, activation, nearby, limit,
+                b.readBoolean(), b.readBoolean(), b.readBoolean());
     }
     private static void writeBounds(FriendlyByteBuf b, BlockBounds bounds) {
         pos(b, bounds.minX(), bounds.minY(), bounds.minZ());
@@ -143,6 +178,10 @@ public final class SnapshotCodec {
             case SLIME_CHUNKS -> 5;
             case GOLEM_SPAWN -> 6;
             case STRUCTURES -> 7;
+            case GUARDIAN_SPAWN -> 8;
+            case PILLAGER_SPAWN -> 9;
+            case PASSIVE_SPAWN -> 10;
+            case SPAWNER -> 11;
         });
     }
     static WorldLayer readLayer(FriendlyByteBuf b) {
@@ -155,6 +194,10 @@ public final class SnapshotCodec {
             case 5 -> WorldLayer.SLIME_CHUNKS;
             case 6 -> WorldLayer.GOLEM_SPAWN;
             case 7 -> WorldLayer.STRUCTURES;
+            case 8 -> WorldLayer.GUARDIAN_SPAWN;
+            case 9 -> WorldLayer.PILLAGER_SPAWN;
+            case 10 -> WorldLayer.PASSIVE_SPAWN;
+            case 11 -> WorldLayer.SPAWNER;
             default -> throw new DecoderException("Invalid world overlay layer");
         };
     }
@@ -189,6 +232,23 @@ public final class SnapshotCodec {
             point(b, v.bell().center());
             b.writeDouble(v.bell().hearingRadius());
         }
+        b.writeBoolean(v.horse() != null);
+        if (v.horse() != null) {
+            HorseView horse = v.horse();
+            b.writeDouble(horse.baseHealth());
+            b.writeDouble(horse.baseSpeed());
+            b.writeDouble(horse.baseJump());
+            b.writeBoolean(horse.tamed());
+            b.writeBoolean(horse.fullHealth());
+            b.writeVarInt(horse.loveTicks());
+            b.writeBoolean(horse.mounted());
+        }
+        b.writeBoolean(v.allay() != null);
+        if (v.allay() != null) {
+            b.writeBoolean(v.allay().dancing());
+            b.writeBoolean(v.allay().canDuplicate());
+            b.writeVarLong(v.allay().cooldownTicks());
+        }
     }
     private static MobView mob(FriendlyByteBuf b) {
         UUID id=b.readUUID(); int entity=b.readVarInt(); String name=text(b), profession=text(b); Point position=point(b);
@@ -213,9 +273,25 @@ public final class SnapshotCodec {
             if (!(radius > 0 && radius <= 32)) throw new DecoderException("Invalid bell hearing radius");
             bell = new BellView(center, radius);
         }
+        HorseView horse = b.readBoolean() ? readHorse(b) : null;
+        AllayView allay = null;
+        if (b.readBoolean()) {
+            boolean dancing = b.readBoolean(), canDuplicate = b.readBoolean();
+            long cooldown = b.readVarLong();
+            if (cooldown < 0) throw new DecoderException("Invalid allay cooldown");
+            allay = new AllayView(dancing, canDuplicate, cooldown);
+        }
         return new MobView(id, entity, name, profession, position, activity, age, food,
                 sleeping, breed, destinations, path, index, schedule, notes,
-                type, category, navigation, intent, target, health, maximumHealth, trades, bell);
+                type, category, navigation, intent, target, health, maximumHealth, trades, bell, horse, allay);
+    }
+    private static HorseView readHorse(FriendlyByteBuf b) {
+        double health = b.readDouble(), speed = b.readDouble(), jump = b.readDouble();
+        boolean tamed = b.readBoolean(), fullHealth = b.readBoolean();
+        int love = b.readVarInt();
+        if (!Double.isFinite(health) || !Double.isFinite(speed) || !Double.isFinite(jump)
+                || health < 0 || speed < 0 || jump < 0 || love < 0) throw new DecoderException("Invalid horse attributes");
+        return new HorseView(health, speed, jump, tamed, fullHealth, love, b.readBoolean());
     }
     private static void writeTrades(FriendlyByteBuf b, TradeListing trades) {
         b.writeVarInt(trades.level());

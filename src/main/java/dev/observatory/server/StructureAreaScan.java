@@ -40,6 +40,7 @@ final class StructureAreaScan implements WorldScan {
     private final Set<StartKey> seen = new HashSet<>();
     private final ArrayDeque<StartKey> pending = new ArrayDeque<>();
     private final List<StructureBox> outlines = new ArrayList<>();
+    private final List<StructureBox> allaySources = new ArrayList<>();
     private final List<StructureBox> pieces = new ArrayList<>();
     private int nextChunk;
     private int missingChunks;
@@ -139,16 +140,27 @@ final class StructureAreaScan implements WorldScan {
             return;
         }
         String kind = InspectionLimits.text(id.toString());
-        outlines.add(box(kind, bounds, false));
+        outlines.add(box(kind, bounds, false, false));
+        boolean findAllaySources = AllayInspector.supportsSourcePieces(id);
         int visited = 0;
         for (var piece : start.getPieces()) {
-            if (visited++ >= MAX_PIECES_PER_START || pieces.size() >= InspectionLimits.MAX_STRUCTURE_BOXES) {
+            boolean allaySource = findAllaySources && AllayInspector.isSourcePiece(id, piece);
+            visited++;
+            if (!allaySource && (visited > MAX_PIECES_PER_START || pieces.size() >= InspectionLimits.MAX_STRUCTURE_BOXES)) {
                 truncated = true;
-                break;
+                if (!findAllaySources) break;
+                continue;
             }
             BoundingBox pieceBounds = piece.getBoundingBox();
-            if (intersectsSample(pieceBounds) && !sameBounds(bounds, pieceBounds)) {
-                pieces.add(box(kind, pieceBounds, true));
+            if (!intersectsSample(pieceBounds)) continue;
+            if (allaySource) {
+                if (allaySources.size() < InspectionLimits.MAX_STRUCTURE_BOXES) {
+                    allaySources.add(box(kind, pieceBounds, true, true));
+                } else {
+                    truncated = true;
+                }
+            } else if (!sameBounds(bounds, pieceBounds)) {
+                pieces.add(box(kind, pieceBounds, true, false));
             }
         }
     }
@@ -158,9 +170,9 @@ final class StructureAreaScan implements WorldScan {
                 origin.getX() + radius, origin.getZ() + radius);
     }
 
-    private static StructureBox box(String kind, BoundingBox bounds, boolean piece) {
+    private static StructureBox box(String kind, BoundingBox bounds, boolean piece, boolean allaySource) {
         return new StructureBox(kind, new BlockBounds(bounds.minX(), bounds.minY(), bounds.minZ(),
-                bounds.maxX(), bounds.maxY(), bounds.maxZ()), piece);
+                bounds.maxX(), bounds.maxY(), bounds.maxZ()), piece, allaySource);
     }
 
     private static boolean sameBounds(BoundingBox left, BoundingBox right) {
@@ -170,14 +182,19 @@ final class StructureAreaScan implements WorldScan {
 
     @Override
     public WorldOverlay snapshot() {
-        int pieceCount = Math.min(InspectionLimits.MAX_STRUCTURE_BOXES - outlines.size(), pieces.size());
+        int slots = InspectionLimits.MAX_STRUCTURE_BOXES - outlines.size();
+        int sourceCount = Math.min(slots, allaySources.size());
+        int pieceCount = Math.min(slots - sourceCount, pieces.size());
         List<StructureBox> boxes = new ArrayList<>(outlines);
+        boxes.addAll(allaySources.subList(0, sourceCount));
         boxes.addAll(pieces.subList(0, pieceCount));
         String note = "Stored worldgen bounds, including terrain padding where present. "
                 + "Chunks checked: " + nextChunk + "/" + chunkCount + ".";
         if (missingChunks > 0) note += " Unloaded chunks: " + missingChunks + ".";
         if (unavailableStarts > 0) note += " Unavailable starts: " + unavailableStarts + ".";
-        if (truncated || pieceCount < pieces.size()) note += " Some bounds were omitted by scan limits.";
+        if (truncated || pieceCount < pieces.size() || sourceCount < allaySources.size()) {
+            note += " Some bounds were omitted by scan limits.";
+        }
         return new WorldOverlay(WorldLayer.STRUCTURES, new Point(origin.getX(), origin.getY(), origin.getZ()),
                 radius, List.of(), complete(), InspectionLimits.text(note)).withStructures(boxes);
     }

@@ -1,7 +1,7 @@
 ---
 title: Documentation index
 status: living
-updated: 2026-11-27
+updated: 2026-11-28
 ---
 
 # Documentation index
@@ -17,6 +17,7 @@ Start with [NEXT](NEXT.md) to resume work. This small index is maintained by han
 | [Architecture](ARCHITECTURE.md) | Components, module seams, protocol and data-quality semantics |
 | [Villager tools](VILLAGER_TOOLS.md) | Intended user behavior and overlay interpretation |
 | [Mob terrain and enclosures](MOB_TERRAIN.md) | Livestock and mob inspection, gate comparisons, and path design playtest |
+| [Farm diagnostics](FARM_DIAGNOSTICS.md) | Species spawn overlays, monster spawner data, horse comparison, and allay diagnostics |
 | [Compatibility](COMPATIBILITY.md) | Supported-environment policy and limits |
 | [Testing and updates](TESTING_AND_UPDATES.md) | Validation levels, evidence and installation contract |
 | [Roadmap](ROADMAP.md) | Milestone goals and acceptance criteria |

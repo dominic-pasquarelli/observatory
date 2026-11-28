@@ -42,7 +42,7 @@ Acceptance: playback reproduces recorded observations without moving live entiti
 
 ## 6. Expand and port
 
-Build additional independent modules for entities/AI, spawning, chunks/ticking and other useful world diagnostics. Select the next module from actual playthrough friction. Port the shared capabilities to Fabric and evaluate Forge and server-platform adapters separately; a fully unmodified vanilla client/server cannot provide the complete custom GUI and private server state.
+Expand on the [farm diagnostics](FARM_DIAGNOSTICS.md) with more species, trial spawner state and measured throughput where playtests demonstrate a need. Continue building independent modules for entity AI, world ticks and other useful diagnostics. Port the shared capabilities to Fabric and evaluate Forge and server-platform adapters separately. A fully unmodified vanilla client/server lacks the custom GUI and private server state used by Observatory.
 
 Acceptance: a new module uses the shared selection, evidence and permission interfaces; disabling it removes its runtime collection; each supported loader/version passes its own client and dedicated-server checks. Test stock and modded worlds separately. Treat Create/Aeronautics moving structures as an explicit compatibility case.
 

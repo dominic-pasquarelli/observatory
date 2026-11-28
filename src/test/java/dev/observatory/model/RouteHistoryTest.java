@@ -150,6 +150,6 @@ class RouteHistoryTest {
     private static MobView mob(UUID id, Point position, String activity) {
         return new MobView(id, 1, "Test villager", "", position, activity, 0, 0,
                 false, false, List.of(), List.of(), 0, List.of(), List.of(), "minecraft:villager",
-                "villager", "ground", "", null, 20, 20, null, null);
+                "villager", "ground", "", null, 20, 20, null, null, null, null);
     }
 }

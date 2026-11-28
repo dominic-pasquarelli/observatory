@@ -9,23 +9,38 @@ public final class InspectionData {
 
     public record Point(double x, double y, double z) {}
     public record BellView(Point center, double hearingRadius) {}
+    public record HorseView(double baseHealth, double baseSpeed, double baseJump, boolean tamed,
+            boolean fullHealth, int loveTicks, boolean mounted) {}
+    public record AllayView(boolean dancing, boolean canDuplicate, long cooldownTicks) {}
     /** Block coordinates of an inclusive world volume. */
     public record BlockBounds(int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {}
-    public record StructureBox(String kind, BlockBounds bounds, boolean piece) {}
+    public record StructureBox(String kind, BlockBounds bounds, boolean piece, boolean allaySource) {
+        public StructureBox(String kind, BlockBounds bounds, boolean piece) {
+            this(kind, bounds, piece, false);
+        }
+    }
     public record Destination(String kind, String dimension, int x, int y, int z) {}
     public record ScheduleEntry(int tick, String activity) {}
     public enum ScanMode { NONE, CURRENT, OPEN_GATES }
     public enum WorldLayer {
-        NONE, HOSTILE_SPAWN, BLOCK_LIGHT, CHUNKS, SKY_LIGHT, SLIME_CHUNKS, GOLEM_SPAWN, STRUCTURES;
+        NONE, HOSTILE_SPAWN, BLOCK_LIGHT, CHUNKS, SKY_LIGHT, SLIME_CHUNKS, GOLEM_SPAWN, STRUCTURES,
+        GUARDIAN_SPAWN, PILLAGER_SPAWN, PASSIVE_SPAWN, SPAWNER;
 
         public boolean chunkTiles() { return this == CHUNKS || this == SLIME_CHUNKS; }
+        public boolean farmTiles() {
+            return this == GUARDIAN_SPAWN || this == PILLAGER_SPAWN || this == PASSIVE_SPAWN || this == SPAWNER;
+        }
     }
     /** An explicit refresh or removal of the viewer's world overlay. */
     public record WorldRequest(WorldLayer layer, int yOffset, int requestId) {}
     public record WorldTile(int x, int y, int z, int value) {}
+    /** nearbyCount is -1 when exact loaded population is unavailable. */
+    public record SpawnerView(Point center, String entityId, int delay, int minDelay, int maxDelay, int spawnCount,
+            int spawnRange, int activationRange, int nearbyCount, int nearbyLimit, boolean active,
+            boolean customPosition, boolean customRules) {}
     public record WorldOverlay(WorldLayer layer, Point origin, int radius, List<WorldTile> tiles,
             boolean complete, String note, int requestId, long sampledAt, BlockBounds attemptBounds,
-            List<StructureBox> structures) {
+            List<StructureBox> structures, SpawnerView spawner) {
         public WorldOverlay {
             tiles = List.copyOf(tiles);
             structures = List.copyOf(structures);
@@ -36,16 +51,19 @@ public final class InspectionData {
         }
         public WorldOverlay(WorldLayer layer, Point origin, int radius, List<WorldTile> tiles,
                 boolean complete, String note, int requestId, long sampledAt) {
-            this(layer, origin, radius, tiles, complete, note, requestId, sampledAt, null, List.of());
+            this(layer, origin, radius, tiles, complete, note, requestId, sampledAt, null, List.of(), null);
         }
         public WorldOverlay withRequest(int id, long sampledAt) {
-            return new WorldOverlay(layer, origin, radius, tiles, complete, note, id, sampledAt, attemptBounds, structures);
+            return new WorldOverlay(layer, origin, radius, tiles, complete, note, id, sampledAt, attemptBounds, structures, spawner);
         }
         public WorldOverlay withAttemptBounds(BlockBounds bounds) {
-            return new WorldOverlay(layer, origin, radius, tiles, complete, note, requestId, sampledAt, bounds, structures);
+            return new WorldOverlay(layer, origin, radius, tiles, complete, note, requestId, sampledAt, bounds, structures, spawner);
         }
         public WorldOverlay withStructures(List<StructureBox> boxes) {
-            return new WorldOverlay(layer, origin, radius, tiles, complete, note, requestId, sampledAt, attemptBounds, boxes);
+            return new WorldOverlay(layer, origin, radius, tiles, complete, note, requestId, sampledAt, attemptBounds, boxes, spawner);
+        }
+        public WorldOverlay withSpawner(SpawnerView view) {
+            return new WorldOverlay(layer, origin, radius, tiles, complete, note, requestId, sampledAt, attemptBounds, structures, view);
         }
     }
     public record TradeItem(String item, int count, String detail) {}
@@ -60,7 +78,7 @@ public final class InspectionData {
             boolean sleeping, boolean canBreed, List<Destination> destinations,
             List<Point> path, int pathIndex, List<ScheduleEntry> schedule, List<String> notes,
             String type, String category, String navigation, String intent, Point target,
-            float health, float maxHealth, TradeListing trades, BellView bell) {
+            float health, float maxHealth, TradeListing trades, BellView bell, HorseView horse, AllayView allay) {
         public MobView {
             destinations = List.copyOf(destinations);
             path = List.copyOf(path);

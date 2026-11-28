@@ -12,7 +12,7 @@ import net.minecraft.resources.ResourceLocation;
 import java.util.UUID;
 
 public record QueryPayload(boolean enabled, int radius, UUID selected, ScanMode scan, WorldRequest world) implements CustomPacketPayload {
-    public static final Type<QueryPayload> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(Observatory.MOD_ID, "query_v5"));
+    public static final Type<QueryPayload> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(Observatory.MOD_ID, "query_v6"));
     public static final StreamCodec<RegistryFriendlyByteBuf, QueryPayload> CODEC = StreamCodec.of(QueryPayload::write, QueryPayload::read);
     private static void write(RegistryFriendlyByteBuf buf, QueryPayload query) {
         buf.writeBoolean(query.enabled);

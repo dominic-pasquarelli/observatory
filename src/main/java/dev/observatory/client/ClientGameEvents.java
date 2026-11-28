@@ -6,7 +6,9 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.projectile.ProjectileUtil;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.EntityHitResult;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -90,8 +92,29 @@ public final class ClientGameEvents {
     public static void hud(RenderGuiEvent.Post event) {
         Minecraft game = Minecraft.getInstance();
         if (!ClientState.enabled || game.screen != null || game.options.hideGui) return;
-        if (!ClientState.inspect) return;
-        Component hint = Component.translatable("observatory_debug.inspect_hint", ClientModEvents.INSPECT.getTranslatedKeyMessage());
-        event.getGuiGraphics().drawString(game.font, hint, 8, 8, 0xFFFFFF, true);
+        if (ClientState.inspect) {
+            Component hint = Component.translatable("observatory_debug.inspect_hint", ClientModEvents.INSPECT.getTranslatedKeyMessage());
+            event.getGuiGraphics().drawString(game.font, hint, 8, 8, 0xFFFFFF, true);
+        }
+        drawFarmSample(event, game);
+    }
+
+    private static void drawFarmSample(RenderGuiEvent.Post event, Minecraft game) {
+        var snapshot = ClientState.snapshot();
+        var world = snapshot.world();
+        if (game.level == null || !snapshot.dimension().equals(game.level.dimension().location().toString())
+                || world == null || world.layer() != ClientState.worldLayer || !world.layer().farmTiles()
+                || !ClientState.isFresh() || ClientState.worldScanPending()
+                || !(game.hitResult instanceof BlockHitResult hit) || hit.getType() != HitResult.Type.BLOCK) return;
+
+        var column = hit.getBlockPos();
+        for (var tile : world.tiles()) {
+            if (tile.x() != column.getX() || tile.z() != column.getZ()) continue;
+            String label = "Sample Y " + tile.y() + " · " + ObservatoryScreen.farmTileLabel(world.layer(), tile.value());
+            int available = event.getGuiGraphics().guiWidth() - 16;
+            event.getGuiGraphics().drawString(game.font, game.font.plainSubstrByWidth(label, available),
+                    8, ClientState.inspect ? 20 : 8, 0xFFFFFF, true);
+            return;
+        }
     }
 }

@@ -107,4 +107,17 @@ import -window "$window" "$output/structure-panel.png"
 xdotool key --clearmodifiers Escape
 wait_for_marker STRUCTURE_OVERLAY_RENDERED 45
 import -window "$window" "$output/structure-overlay.png"
-echo "Graphical Survival, hostile spawn and structure bounds verified. Evidence: $output"
+xdotool key --clearmodifiers o
+wait_for_marker SPAWNER_WORLD_TAB 45
+click_marker SPAWNER_WORLD_TAB
+wait_for_marker SPAWNER_LAYER_SELECTOR 45
+move_to_marker SPAWNER_LAYER_SELECTOR
+xdotool keydown Shift_L click 1 keyup Shift_L
+wait_for_marker SPAWNER_SCAN_BUTTON 45
+click_marker SPAWNER_SCAN_BUTTON
+wait_for_marker SPAWNER_SCAN_RENDERED 45
+import -window "$window" "$output/spawner-panel.png"
+xdotool key --clearmodifiers Escape
+wait_for_marker SPAWNER_OVERLAY_RENDERED 45
+import -window "$window" "$output/spawner-overlay.png"
+echo "Graphical Survival, hostile spawn, structure bounds and mob spawner verified. Evidence: $output"

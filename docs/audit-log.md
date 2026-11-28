@@ -8,6 +8,14 @@ updated: 2026-11-28
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
 
+## 2026-11-28 — Alpha.6 farm diagnostics
+
+The Java 21 run of `./gradlew check build runGameTestServer` passed for Minecraft 1.21.1 and NeoForge 21.1.265. All 42 JUnit tests and all 22 required server GameTests passed. The new fixtures cover guardian source bounds and sky, outpost pillager light, cow pasture and biome, ordinary spawner placement and activation state, raw allay duplication state and recorded generation pieces, and horse trait inheritance and comparison inputs. The spawner, Allay and horse fixtures check that inspection preserves the tested gameplay state.
+
+All 20 Python and PowerShell distribution tests passed. The standalone JAR excludes development test classes and nested JARs. Documentation links and the graphical smoke shell syntax passed local checks.
+
+The graphical workflow includes a loaded ordinary zombie spawner and its scan. The full modpack and in-game validation of the horse and allay panels still need playtests.
+
 ## 2026-11-28 — Alpha.5 structure and village overlays
 
 The Java 21 run of `./gradlew check build runGameTestServer` passed on Minecraft 1.21.1 and NeoForge 21.1.265. All 37 JUnit tests and all 15 required server GameTests passed. New checks cover structure bounds from loaded neighboring start chunks, duplicate and unavailable references, golem floor ordering and clearance, nominal bell coverage without ringing a bell, route visit counts across different Y levels, and bounding-box packet validation.

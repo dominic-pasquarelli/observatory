@@ -187,6 +187,13 @@ public final class SubscriptionService {
             int structureRadius = subscription.radius;
             subscription.world = new WorldInspection(request, feet, structureRadius, level.getGameTime(),
                     new StructureAreaScan(level, feet, structureRadius), null, "");
+        } else if (layer == WorldLayer.SPAWNER) {
+            int searchRadius = subscription.radius;
+            subscription.world = new WorldInspection(request, feet, searchRadius, level.getGameTime(),
+                    new SpawnerAreaScan(level, feet, searchRadius, request.yOffset()), null, "");
+        } else if (layer.farmTiles()) {
+            subscription.world = new WorldInspection(request, origin, radius, level.getGameTime(),
+                    new FarmSpawnScan(level, origin, radius, layer), null, "");
         } else if (mayInspectWorld(player, layer)) {
             subscription.world = new WorldInspection(request, origin, radius, level.getGameTime(),
                     new WorldAreaScan(level, origin, radius, layer), null, "");
@@ -316,7 +323,10 @@ public final class SubscriptionService {
         private boolean running() { return scan != null && !scan.complete(); }
 
         private WorldOverlay snapshot() {
-            if (scan != null) return scan.snapshot().withRequest(request.requestId(), sampledAt).withAttemptBounds(attemptBounds);
+            if (scan != null) {
+                WorldOverlay result = scan.snapshot().withRequest(request.requestId(), sampledAt);
+                return attemptBounds == null ? result : result.withAttemptBounds(attemptBounds);
+            }
             var point = new Point(origin.getX(), origin.getY(), origin.getZ());
             return new WorldOverlay(request.layer(), point, radius, List.of(), true,
                     unavailable, request.requestId(), sampledAt);

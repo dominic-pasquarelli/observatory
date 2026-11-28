@@ -42,7 +42,8 @@ For the first visual playtest, use these controls.
 5. For a ground mob, run a terrain scan or compare the hypothetical open-gate layout. See the [enclosure playtest](docs/MOB_TERRAIN.md) to interpret the results and test paths beside excavated ground.
 6. For villagers, inspect home and meeting-point details, breeding blockers and nearby bed tickets. The **Inspector** time slider previews hourly schedule samples using current assignments. See [Villager tools](docs/VILLAGER_TOOLS.md).
 7. Open **Routes** to record and scrub one mob's trail or visit heatmap. See [route recording](docs/ONBOARDING.md#route-recording-controls).
-8. Open **World → Structure borders** to outline nearby generated structures in 3D. The World tab also has golem terrain, hostile spawn, light, chunk activity, and slime chunk layers. See [world overlay controls](docs/ONBOARDING.md#world-overlay-controls).
+8. Open **World → Structure borders** to outline nearby generated structures and highlight allay generation pieces. Use the [World layers](docs/ONBOARDING.md#world-overlay-controls) for golem terrain, natural spawning, light, chunk activity, and slime chunks.
+9. Use **Guardian spawn**, **Pillager outpost**, **Cow spawn**, and **Mob spawner** to check farm sites and sample blockers. Select a horse to compare possible offspring stats or an allay to see its duplication state. See [farm diagnostics](docs/FARM_DIAGNOSTICS.md).
 
 Inspection availability is governed by server permissions in every game mode. Normal observation leaves AI behavior, POI reservations and the world clock unchanged.
 
@@ -56,6 +57,7 @@ For a first smoke test and server settings, use [onboarding](docs/ONBOARDING.md)
 | Set up a development or playthrough testing environment | [Onboarding](docs/ONBOARDING.md) |
 | Understand tool meaning and intended behavior | [Villager tools](docs/VILLAGER_TOOLS.md) |
 | See how livestock can leave a pen or reach a path | [Mob terrain and enclosures](docs/MOB_TERRAIN.md) |
+| Diagnose spawn spaces and inspect horses or allays | [Farm diagnostics](docs/FARM_DIAGNOSTICS.md) |
 | Understand client/server and provider boundaries | [Architecture](docs/ARCHITECTURE.md) |
 | Check loader, version and moving-structure limits | [Compatibility](docs/COMPATIBILITY.md) |
 | Test or install an update | [Testing and updates](docs/TESTING_AND_UPDATES.md) |

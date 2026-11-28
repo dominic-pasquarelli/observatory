@@ -1,11 +1,14 @@
 package dev.observatory.client;
 
 import dev.observatory.model.InspectionData.AreaScan;
+import dev.observatory.model.InspectionData.AllayView;
 import dev.observatory.model.InspectionData.Destination;
+import dev.observatory.model.InspectionData.HorseView;
 import dev.observatory.model.InspectionData.MobView;
 import dev.observatory.model.InspectionData.Point;
 import dev.observatory.model.InspectionData.ScheduleEntry;
 import dev.observatory.model.InspectionData.Snapshot;
+import dev.observatory.model.InspectionData.SpawnerView;
 import dev.observatory.model.InspectionData.StructureBox;
 import dev.observatory.model.InspectionData.TradeItem;
 import dev.observatory.model.InspectionData.TradeListing;
@@ -13,10 +16,12 @@ import dev.observatory.model.InspectionData.TradeOffer;
 import dev.observatory.model.InspectionData.WorldLayer;
 import dev.observatory.model.InspectionData.WorldOverlay;
 import dev.observatory.model.InspectionData.WorldTile;
+import dev.observatory.model.HorseBreeding;
 import dev.observatory.model.InspectionLimits;
 import dev.observatory.model.RouteHistory;
 import dev.observatory.network.ObservatoryNetwork;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -67,9 +72,11 @@ public final class ObservatoryScreen extends Screen {
     private int left, top, panelWidth, bottom, contentTop, footer;
     private WorldLayer worldDraft = ClientState.worldLayer == WorldLayer.NONE
             ? WorldLayer.HOSTILE_SPAWN : ClientState.worldLayer;
-    private int worldDraftOffset = ClientState.worldLayer == WorldLayer.GOLEM_SPAWN ? 0 : ClientState.worldOffset;
+    private int worldDraftOffset = ClientState.worldLayer == WorldLayer.GOLEM_SPAWN
+            || ClientState.worldLayer == WorldLayer.SPAWNER ? 0 : ClientState.worldOffset;
     private int golemDraftOffset = ClientState.worldLayer == WorldLayer.GOLEM_SPAWN
             ? Math.clamp(ClientState.worldOffset, -InspectionLimits.GOLEM_VERTICAL_RANGE, InspectionLimits.GOLEM_VERTICAL_RANGE) : 0;
+    private int spawnerDraftOffset = ClientState.worldLayer == WorldLayer.SPAWNER ? ClientState.worldOffset : 0;
     private Snapshot displayed;
     private MobList nearby;
     private DetailPane details;
@@ -79,6 +86,10 @@ public final class ObservatoryScreen extends Screen {
     private PreviewSlider preview;
     private RouteSlider routeSlider;
     private Button inspectButton, pinButton, terrainButton, gatesButton, tradeButton;
+    private Button horseMateButton;
+    private UUID primaryHorse;
+    private UUID horseMate;
+    private List<MobView> horseCandidates = List.of();
     private Button worldScanButton, worldClearButton;
     private Button routeStartButton, routeStopButton, routeClearButton;
     private boolean displayedWorldPending, displayedWorldFresh;
@@ -111,6 +122,7 @@ public final class ObservatoryScreen extends Screen {
         pinButton = null;
         inspectButton = null;
         tradeButton = null;
+        horseMateButton = null;
         displayed = null;
         worldScanButton = null;
         worldClearButton = null;
@@ -160,6 +172,9 @@ public final class ObservatoryScreen extends Screen {
         details = addRenderableWidget(new DetailPane(detailTop, "Mob details"));
         tradeButton = addRenderableWidget(button("Trades", innerRight() - 64, contentTop, 64, details::scrollToAnchor));
         tradeButton.setTooltip(Tooltip.create(Component.literal("Jump to the villager's stored trade offers.")));
+        int mateWidth = Math.min(136, innerWidth() / 2);
+        horseMateButton = addRenderableWidget(button("Choose mate", innerRight() - mateWidth, contentTop,
+                mateWidth, this::cycleHorseMate));
         preview = addRenderableWidget(new PreviewSlider(innerLeft(), footer - 46, innerWidth()));
         int half = (innerWidth() - GAP) / 2;
         terrainButton = addRenderableWidget(button("Scan terrain", innerLeft(), footer - 23, half,
@@ -220,13 +235,16 @@ public final class ObservatoryScreen extends Screen {
         };
         var layer = addRenderableWidget(CycleButton.builder(ObservatoryScreen::worldLayerLabel)
                 .withValues(WorldLayer.HOSTILE_SPAWN, WorldLayer.BLOCK_LIGHT, WorldLayer.SKY_LIGHT,
-                        WorldLayer.CHUNKS, WorldLayer.SLIME_CHUNKS, WorldLayer.GOLEM_SPAWN, WorldLayer.STRUCTURES)
+                        WorldLayer.CHUNKS, WorldLayer.SLIME_CHUNKS, WorldLayer.GOLEM_SPAWN,
+                        WorldLayer.GUARDIAN_SPAWN, WorldLayer.PILLAGER_SPAWN, WorldLayer.PASSIVE_SPAWN,
+                        WorldLayer.SPAWNER, WorldLayer.STRUCTURES)
                 .withInitialValue(worldDraft).displayOnlyValue()
                 .create(innerLeft(), contentTop, layerWidth, BUTTON_HEIGHT, Component.literal("Heatmap layer"),
                         (button, value) -> {
                             worldDraft = value;
                             syncHeight.run();
                             updateWorldDetails();
+                            updateWorldScanTooltip();
                             updateWorldActions();
                         }));
         layer.setTooltip(Tooltip.create(Component.literal("Choose a layer, then scan. Shift-click cycles backward.")));
@@ -243,7 +261,7 @@ public final class ObservatoryScreen extends Screen {
 
         int actionWidth = (innerWidth() - 2 * GAP - 72) / 2;
         worldScanButton = addRenderableWidget(button("Scan area", innerLeft(), footer, actionWidth, this::scanWorld));
-        worldScanButton.setTooltip(Tooltip.create(Component.literal("Sample the selected layer. Iron golem scans use the selected villager's position.")));
+        updateWorldScanTooltip();
         worldClearButton = addRenderableWidget(button("Clear", innerLeft() + actionWidth + GAP, footer,
                 actionWidth, this::clearWorldScan));
         worldClearButton.setTooltip(Tooltip.create(Component.literal("Hide the current World overlay.")));
@@ -388,6 +406,7 @@ public final class ObservatoryScreen extends Screen {
     private int selectedWorldOffset() {
         return switch (worldDraft) {
             case GOLEM_SPAWN -> golemDraftOffset;
+            case SPAWNER -> spawnerDraftOffset;
             case STRUCTURES -> 0;
             default -> worldDraftOffset;
         };
@@ -413,7 +432,11 @@ public final class ObservatoryScreen extends Screen {
             lines.add(Component.literal(displayed.message()).withColor(WARNING));
         } else if (displayedWorldPending && ClientState.worldLayer != WorldLayer.NONE) {
             lines.add(Component.literal("Scanning " + worldLayerLabel(ClientState.worldLayer).getString()
-                    + (ClientState.worldLayer == WorldLayer.GOLEM_SPAWN ? " around the selected villager…" : " around your position…"))
+                    + switch (ClientState.worldLayer) {
+                        case GOLEM_SPAWN -> " around the selected villager…";
+                        case SPAWNER -> " near you…";
+                        default -> " around your position…";
+                    })
                     .withColor(WARNING));
         } else if (world != null && displayedWorldFresh) {
             Point origin = world.origin();
@@ -423,7 +446,7 @@ public final class ObservatoryScreen extends Screen {
             lines.add(Component.literal(structures ? range + " · " + center
                     : "Sample Y " + (int) Math.floor(origin.y()) + " · " + range + " · " + center));
             if (world.tiles().isEmpty() && world.structures().isEmpty() && world.attemptBounds() == null
-                    && world.complete() && !world.note().isBlank() && !structures) {
+                    && world.spawner() == null && world.complete() && !world.note().isBlank() && !structures) {
                 lines.add(Component.literal(world.note()).withColor(WARNING));
                 worldDetails.setLines(lines);
                 return;
@@ -432,14 +455,17 @@ public final class ObservatoryScreen extends Screen {
             long elapsed = Math.max(0, displayed.gameTick() - world.sampledAt());
             String age = elapsed < 20 ? "just now" : duration(elapsed) + " ago";
             long wholeStructures = world.structures().stream().filter(box -> !box.piece()).count();
-            String summary = structures ? wholeStructures + " structures · " + (world.structures().size() - wholeStructures) + " pieces"
+            long pieces = world.structures().size() - wholeStructures;
+            String summary = structures ? wholeStructures + (wholeStructures == 1 ? " structure" : " structures")
+                    + " · " + pieces + (pieces == 1 ? " piece" : " pieces")
                     : world.tiles().size() + unit + " sampled";
             lines.add(Component.literal(world.complete() ? summary + " · " + age
                     : "Scanning… " + summary).withColor(world.complete() ? MUTED : WARNING));
             if (changes) lines.add(Component.literal("Scan again to apply the selected layer or Y offset.").withColor(MUTED));
         } else if (ClientState.worldLayer != WorldLayer.NONE) {
             lines.add(Component.literal("Sample unavailable. Run another scan.").withColor(WARNING));
-        } else if (worldDraft != WorldLayer.GOLEM_SPAWN && worldDraft != WorldLayer.STRUCTURES) {
+        } else if (worldDraft != WorldLayer.GOLEM_SPAWN && worldDraft != WorldLayer.STRUCTURES
+                && worldDraft != WorldLayer.SPAWNER) {
             lines.add(Component.literal("Scans use your current position. Y offset is relative to your feet.").withColor(MUTED));
         }
         if (worldDraft == WorldLayer.GOLEM_SPAWN) {
@@ -447,6 +473,8 @@ public final class ObservatoryScreen extends Screen {
             lines.add(hasGolemTarget() && selected != null
                     ? Component.literal("Y offset is relative to " + selected.name() + "'s feet.").withColor(MUTED)
                     : Component.literal("Select a nearby villager to enable this scan.").withColor(WARNING));
+        } else if (worldDraft == WorldLayer.SPAWNER) {
+            lines.add(Component.literal("Y offset is relative to the nearest loaded monster spawner.").withColor(MUTED));
         }
         lines.add(Component.empty());
 
@@ -466,6 +494,8 @@ public final class ObservatoryScreen extends Screen {
                             .withColor(MUTED));
                 }
             }
+            case GUARDIAN_SPAWN, PILLAGER_SPAWN, PASSIVE_SPAWN -> describeFarmLayer(legend, counts, lines);
+            case SPAWNER -> describeSpawner(world != null && displayedWorldFresh ? world.spawner() : null, counts, lines);
             case GOLEM_SPAWN -> {
                 worldLegend(lines, legend, 4, "Terrain candidate", counts);
                 worldLegend(lines, legend, 3, "Blocked support or clearance", counts);
@@ -516,6 +546,11 @@ public final class ObservatoryScreen extends Screen {
                     }
                     if (kinds.isEmpty()) lines.add(Component.literal("No structure bounds returned.").withColor(MUTED));
                     kinds.forEach((kind, count) -> lines.add(Component.literal(kind + " · " + count)));
+                    long sources = world.structures().stream().filter(StructureBox::allaySource).count();
+                    if (sources > 0) {
+                        colorLegend(lines, OverlayRenderer.ALLAY_SOURCE_COLOR, "Allay generation pieces · " + sources);
+                        lines.add(Component.literal("Current occupants unverified.").withColor(MUTED));
+                    }
                 }
             }
             case NONE -> { }
@@ -530,6 +565,85 @@ public final class ObservatoryScreen extends Screen {
         int[] counts = new int[17];
         for (WorldTile tile : world.tiles()) counts[tile.value()]++;
         return counts;
+    }
+
+    private void describeFarmLayer(WorldLayer layer, int[] counts, List<Component> lines) {
+        worldLegend(lines, layer, 3, farmTileLabel(layer, 3), counts);
+        if (layer == WorldLayer.GUARDIAN_SPAWN) worldLegend(lines, layer, 6, farmTileLabel(layer, 6), counts);
+        worldLegend(lines, layer, 1, farmTileLabel(layer, 1), counts);
+        if (layer != WorldLayer.GUARDIAN_SPAWN || counts != null && counts[2] > 0) {
+            worldLegend(lines, layer, 2, farmTileLabel(layer, 2), counts);
+        }
+        if (layer != WorldLayer.PASSIVE_SPAWN) worldLegend(lines, layer, 5, farmTileLabel(layer, 5), counts);
+        worldLegend(lines, layer, 4, farmTileLabel(layer, 4), counts);
+        worldLegend(lines, layer, 0, farmTileLabel(layer, 0), counts);
+        if (counts == null) lines.add(Component.literal(switch (layer) {
+            case GUARDIAN_SPAWN -> "Checks the monument spawn area, water, and the block above.";
+            case PILLAGER_SPAWN -> "Checks natural outpost spawning. Raids and patrols follow separate rules.";
+            default -> "Checks cows as a specific passive species. Other animals may need different conditions.";
+        }).withColor(MUTED));
+    }
+
+    private void describeSpawner(SpawnerView spawner, int[] counts, List<Component> lines) {
+        if (spawner != null) {
+            Component type = spawner.entityId().isBlank() ? Component.literal("Mob type unavailable")
+                    : Component.translatableWithFallback("entity." + spawner.entityId().replace(':', '.'),
+                            titleCase(spawner.entityId()));
+            lines.add(Component.empty().append(type).append(" · " + coords(spawner.center())).withColor(WHITE));
+            lines.add(Component.literal(spawner.active() ? "Player within activation range"
+                    : "Waiting for a player within " + spawner.activationRange() + " blocks")
+                    .withColor(spawner.active() ? MUTED : WARNING));
+            String delay = spawner.delay() < 0 ? "Delay resetting" : "Delay " + spawner.delay() + " ticks";
+            lines.add(Component.literal(delay + " · reset " + spawner.minDelay() + "–" + spawner.maxDelay() + " ticks"));
+            lines.add(Component.literal("Up to " + spawner.spawnCount() + " attempts · " + spawner.spawnRange() + "-block range"));
+            if (spawner.nearbyCount() >= 0) {
+                boolean full = spawner.nearbyCount() >= spawner.nearbyLimit();
+                lines.add(Component.literal("Nearby mobs of this kind " + spawner.nearbyCount() + " / " + spawner.nearbyLimit()
+                        + (full ? " · at cap" : "")).withColor(full ? WARNING : MUTED));
+            } else {
+                lines.add(Component.literal("Nearby mob count unavailable · limit " + spawner.nearbyLimit()).withColor(MUTED));
+            }
+            if (spawner.customPosition()) lines.add(Component.literal("Stored spawn positions affect this spawner.").withColor(WARNING));
+            if (spawner.customRules()) lines.add(Component.literal("Stored light rules affect this spawner.").withColor(MUTED));
+            lines.add(Component.empty());
+        } else {
+            lines.add(Component.literal("Finds the nearest loaded vanilla monster spawner within inspection range.")
+                    .withColor(MUTED));
+        }
+        worldLegend(lines, WorldLayer.SPAWNER, 3, farmTileLabel(WorldLayer.SPAWNER, 3), counts);
+        worldLegend(lines, WorldLayer.SPAWNER, 1, farmTileLabel(WorldLayer.SPAWNER, 1), counts);
+        worldLegend(lines, WorldLayer.SPAWNER, 5, farmTileLabel(WorldLayer.SPAWNER, 5), counts);
+        worldLegend(lines, WorldLayer.SPAWNER, 6, farmTileLabel(WorldLayer.SPAWNER, 6), counts);
+        worldLegend(lines, WorldLayer.SPAWNER, 2, farmTileLabel(WorldLayer.SPAWNER, 2), counts);
+        worldLegend(lines, WorldLayer.SPAWNER, 4, farmTileLabel(WorldLayer.SPAWNER, 4), counts);
+        worldLegend(lines, WorldLayer.SPAWNER, 0, farmTileLabel(WorldLayer.SPAWNER, 0), counts);
+        colorLegend(lines, OverlayRenderer.SPAWNER_ATTEMPT_COLOR, "Spawn attempt bounds");
+        colorLegend(lines, OverlayRenderer.SPAWNER_ACTIVATION_COLOR, "Player activation range");
+    }
+
+    static String farmTileLabel(WorldLayer layer, int value) {
+        if (layer == WorldLayer.SPAWNER) return switch (value) {
+            case 1 -> "Blocked by blocks";
+            case 2 -> "Light or spawn rules";
+            case 3 -> "Candidate at cell center";
+            case 4 -> "Outside spawn attempts";
+            case 5 -> "Blocked by an entity";
+            case 6 -> "Blocked by liquid";
+            default -> "Unknown";
+        };
+        return switch (value) {
+            case 1 -> layer == WorldLayer.GUARDIAN_SPAWN ? "Water or overhead space blocked" : "Floor or clearance blocked";
+            case 2 -> switch (layer) {
+                case PILLAGER_SPAWN -> "Light or outpost spawn list unsuitable";
+                case PASSIVE_SPAWN -> "Light or local spawn list unsuitable";
+                default -> "Environment unsuitable";
+            };
+            case 3 -> "Candidate";
+            case 4 -> "Spawning disabled or placement unsupported";
+            case 5 -> layer == WorldLayer.GUARDIAN_SPAWN ? "Outside monument spawn area" : "Outside outpost spawn area";
+            case 6 -> "Sky-exposed candidate, reduced chance";
+            default -> "Unknown";
+        };
     }
 
     private static String lightSummary(int[] counts) {
@@ -561,6 +675,10 @@ public final class ObservatoryScreen extends Screen {
             case CHUNKS -> "Chunk status";
             case SLIME_CHUNKS -> "Slime chunks";
             case GOLEM_SPAWN -> "Iron golem spawn";
+            case GUARDIAN_SPAWN -> "Guardian spawn";
+            case PILLAGER_SPAWN -> "Pillager outpost";
+            case PASSIVE_SPAWN -> "Cow spawn";
+            case SPAWNER -> "Mob spawner";
             case STRUCTURES -> "Structure borders";
             case NONE -> "Off";
         });
@@ -624,6 +742,7 @@ public final class ObservatoryScreen extends Screen {
                     && ObservatoryNetwork.canQuery() && ClientState.isFresh();
             terrainButton.active = canScan;
             gatesButton.active = canScan;
+            horseMateButton.active = horseMateButton.visible && !horseCandidates.isEmpty() && ClientState.isFresh();
         }
         if (worldDetails != null) {
             if (ClientState.worldScanPending() != displayedWorldPending || ClientState.isFresh() != displayedWorldFresh) {
@@ -645,6 +764,14 @@ public final class ObservatoryScreen extends Screen {
         worldClearButton.active = ClientState.worldLayer != WorldLayer.NONE;
     }
 
+    private void updateWorldScanTooltip() {
+        worldScanButton.setTooltip(Tooltip.create(Component.literal(switch (worldDraft) {
+            case GOLEM_SPAWN -> "Sample around the selected villager.";
+            case SPAWNER -> "Find the nearest loaded monster spawner and sample around it.";
+            default -> "Sample around your position.";
+        })));
+    }
+
     private void updateNearby(boolean resetScroll) {
         if (nearby != null) nearby.update(ClientState.snapshot().mobs().stream().filter(this::matches).toList(), resetScroll);
     }
@@ -660,10 +787,11 @@ public final class ObservatoryScreen extends Screen {
 
     private void updateDetails() {
         MobView mob = ClientState.selectedView();
+        updateHorseMateButton(mob);
         preview.visible = mob != null && !mob.schedule().isEmpty();
         details.setHeight(Math.max(17, (preview.visible ? footer - 50 : footer - 27) - details.getY()));
         List<Component> lines = new ArrayList<>();
-        int tradeHeading = -1;
+        int detailsAnchor = -1;
         if (mob == null) {
             lines.add(Component.literal(ClientState.selected() == null
                     ? "Choose a mob from Nearby or use Inspect click in the world."
@@ -675,18 +803,123 @@ public final class ObservatoryScreen extends Screen {
             describeMovement(mob, lines);
             describeTerrain(mob, lines);
             describeVillager(mob, lines);
+            if (mob.allay() != null) {
+                lines.add(Component.empty());
+                describeAllay(mob.allay(), lines);
+            }
+            if (mob.horse() != null) {
+                lines.add(Component.empty());
+                detailsAnchor = lines.size();
+                describeHorse(mob, lines);
+            }
             if (!mob.notes().isEmpty()) {
                 lines.add(Component.empty());
                 for (String note : mob.notes()) lines.add(Component.literal(note).withColor(MUTED));
             }
             if (mob.trades() != null) {
                 lines.add(Component.empty());
-                tradeHeading = lines.size();
+                detailsAnchor = lines.size();
                 describeTrades(mob.trades(), lines);
             }
         }
-        tradeButton.visible = tradeHeading >= 0;
-        details.setLines(lines, tradeHeading);
+        tradeButton.visible = mob != null && mob.trades() != null;
+        details.setLines(lines, detailsAnchor);
+    }
+
+    private void updateHorseMateButton(MobView selected) {
+        horseMateButton.visible = selected != null && selected.horse() != null;
+        UUID primary = horseMateButton.visible ? selected.id() : null;
+        if (!java.util.Objects.equals(primaryHorse, primary)) horseMate = null;
+        primaryHorse = primary;
+        if (primary == null || selected.age() < 0) {
+            horseCandidates = List.of();
+        } else {
+            horseCandidates = displayed.mobs().stream()
+                    .filter(mob -> mob.horse() != null && mob.age() >= 0 && !mob.id().equals(primary))
+                    .sorted(Comparator.comparing(MobView::name, String.CASE_INSENSITIVE_ORDER).thenComparing(MobView::id))
+                    .toList();
+        }
+        MobView mate = currentHorseMate();
+        String text = mate != null ? "Mate " + (horseCandidates.indexOf(mate) + 1) + "/" + horseCandidates.size() + " · " + mate.name()
+                : horseCandidates.isEmpty() ? "No mate reported" : "Choose mate";
+        horseMateButton.setMessage(Component.literal(fit(text, horseMateButton.getWidth() - 10)));
+        String tip = mate == null ? "Click to cycle nearby adult horses. Shift-click goes back."
+                : mate.name() + " at " + coords(mate.position()) + ". Click to cycle, or Shift-click to go back.";
+        horseMateButton.setTooltip(Tooltip.create(Component.literal(tip)));
+    }
+
+    private MobView currentHorseMate() {
+        return horseCandidates.stream().filter(mob -> mob.id().equals(horseMate)).findFirst().orElse(null);
+    }
+
+    private void cycleHorseMate() {
+        if (horseCandidates.isEmpty()) return;
+        MobView mate = currentHorseMate();
+        int current = mate == null ? 0 : horseCandidates.indexOf(mate) + 1;
+        int next = Math.floorMod(current + (hasShiftDown() ? -1 : 1), horseCandidates.size() + 1);
+        horseMate = next == 0 ? null : horseCandidates.get(next - 1).id();
+        updateDetails();
+        details.scrollToAnchor();
+    }
+
+    private void describeHorse(MobView mob, List<Component> lines) {
+        HorseView horse = mob.horse();
+        heading(lines, "Horse breeding");
+        lines.add(Component.literal(String.format(Locale.ROOT, "Base health %.1f HP · speed %.3f · jump %.3f",
+                horse.baseHealth(), horse.baseSpeed(), horse.baseJump())));
+        lines.add(horseReadiness(mob));
+        MobView mate = currentHorseMate();
+        if (mate == null) {
+            if (mob.age() >= 0) lines.add(Component.literal(horseMate != null
+                    ? "The chosen horse is outside the current observations."
+                    : "Choose a nearby adult horse to see potential foal stats.").withColor(MUTED));
+            return;
+        }
+        lines.add(Component.empty());
+        heading(lines, "Pair with " + mate.name());
+        lines.add(Component.literal("Mate position  " + coords(mate.position())).withColor(MUTED));
+        HorseView other = mate.horse();
+        lines.add(Component.literal(String.format(Locale.ROOT, "Base health %.1f HP · speed %.3f · jump %.3f",
+                other.baseHealth(), other.baseSpeed(), other.baseJump())));
+        lines.add(horseReadiness(mate));
+        lines.add(Component.literal("Estimated foal range and chance of exceeding the higher parent stat").withColor(MUTED));
+        var breeding = HorseBreeding.compare(horse, other);
+        describeOffspringStat(lines, "Health", breeding.health(), "%.1f", " HP");
+        describeOffspringStat(lines, "Speed", breeding.speed(), "%.3f", "");
+        describeOffspringStat(lines, "Jump", breeding.jump(), "%.3f", "");
+    }
+
+    private static Component horseReadiness(MobView mob) {
+        HorseView horse = mob.horse();
+        List<String> blockers = new ArrayList<>();
+        if (mob.age() < 0) blockers.add("foal");
+        if (mob.age() > 0) blockers.add("cooldown " + duration(mob.age()));
+        if (!horse.tamed()) blockers.add("untamed");
+        if (!horse.fullHealth()) blockers.add("needs full health");
+        if (horse.mounted()) blockers.add("mounted");
+        if (horse.loveTicks() <= 0 && mob.age() == 0) blockers.add("needs breeding food");
+        return blockers.isEmpty()
+                ? Component.literal("Ready to breed · in love for " + duration(horse.loveTicks()) + " more").withColor(0xA7F3BA)
+                : Component.literal("Waiting · " + String.join(" · ", blockers)).withColor(WARNING);
+    }
+
+    private static void describeOffspringStat(List<Component> lines, String label, HorseBreeding.Prediction stat,
+            String format, String unit) {
+        String range = String.format(Locale.ROOT, format + "–" + format, stat.minimum(), stat.maximum());
+        double chance = 100 * stat.chanceAboveBetterParent();
+        String odds = chance > 0 && chance < 0.1 ? "<0.1%" : String.format(Locale.ROOT, "%.1f%%", chance);
+        lines.add(Component.literal(label + " " + range + unit + " · " + odds));
+    }
+
+    private void describeAllay(AllayView allay, List<Component> lines) {
+        heading(lines, "Allay duplication");
+        String state = allay.cooldownTicks() > 0 ? "Cooldown " + duration(allay.cooldownTicks())
+                : !allay.canDuplicate() ? "Duplication unavailable" : !allay.dancing() ? "Waiting for a dance"
+                : "Ready to duplicate";
+        lines.add(Component.literal((allay.dancing() ? "Dancing" : "Idle") + " · " + state)
+                .withColor(allay.dancing() && allay.canDuplicate() ? 0xA7F3BA : MUTED));
+        lines.add(Component.literal("Use an amethyst shard on a dancing allay when duplication is ready.").withColor(MUTED));
+        lines.add(Component.literal("Outpost cages and mansion jail rooms can contain allays from world generation.").withColor(MUTED));
     }
 
     private void describeMovement(MobView mob, List<Component> lines) {
@@ -859,7 +1092,9 @@ public final class ObservatoryScreen extends Screen {
         if (mob == null) return;
         Category kind = Category.fromId(mob.category());
         graphics.renderItem(kind.icon(), innerLeft(), contentTop + 2);
-        int available = innerWidth() - 23 - (tradeButton.visible ? tradeButton.getWidth() + GAP : 0);
+        int actionRoom = tradeButton.visible ? tradeButton.getWidth() + GAP
+                : horseMateButton.visible ? horseMateButton.getWidth() + GAP : 0;
+        int available = innerWidth() - 23 - actionRoom;
         graphics.drawString(font, fit(mob.name(), available), innerLeft() + 22, contentTop, WHITE);
         String subtitle = typeName(mob) + (mob.profession().isBlank() ? "" : " · " + titleCase(mob.profession()));
         graphics.drawString(font, fit(subtitle, available), innerLeft() + 22, contentTop + 11, MUTED);
@@ -1114,6 +1349,7 @@ public final class ObservatoryScreen extends Screen {
             updateMessage();
             setTooltip(Tooltip.create(Component.literal(switch (worldDraft) {
                 case GOLEM_SPAWN -> "Vertical offset from the selected villager's feet.";
+                case SPAWNER -> "Vertical offset from the nearest monster spawner.";
                 case STRUCTURES -> "Structure borders are collected at all heights.";
                 default -> "Vertical offset from your feet when you scan.";
             })));
@@ -1139,6 +1375,7 @@ public final class ObservatoryScreen extends Screen {
             int offset = (int) Math.round(value * 2 * limit) - limit;
             if (offset == selectedWorldOffset()) return;
             if (worldDraft == WorldLayer.GOLEM_SPAWN) golemDraftOffset = offset;
+            else if (worldDraft == WorldLayer.SPAWNER) spawnerDraftOffset = offset;
             else worldDraftOffset = offset;
             updateWorldDetails();
             updateWorldActions();
