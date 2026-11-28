@@ -1,4 +1,7 @@
 import dev.observatory.api.Observation;
+import dev.observatory.api.ScanJob;
+import dev.observatory.api.ScanRequest;
+import dev.observatory.api.ScanResult;
 import dev.observatory.model.InspectionData.Point;
 import dev.observatory.model.InspectionData.PoiView;
 import dev.observatory.model.InspectionData.Snapshot;
@@ -7,6 +10,8 @@ import dev.observatory.model.InspectionData.WorldOverlay;
 import dev.observatory.model.InspectionData.WorldTile;
 
 import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
 
 /** A dashboard's summary function and a fixture that runs on Java 21 alone. */
 public final class ObservationConsumer {
@@ -20,6 +25,16 @@ public final class ObservationConsumer {
                 snapshot.dimension(), snapshot.mobs().size(), snapshot.pois().size(), worldCells);
     }
 
+    public static String summarize(ScanJob job) {
+        String detail = switch (job.result().orElse(null)) {
+            case ScanResult.World result -> "World cells " + result.sample().tiles().size();
+            case ScanResult.Terrain result -> "Terrain tiles " + result.sample().tiles().size();
+            case ScanResult.Enclosure result -> "Enclosure cells " + result.sample().cells().size();
+            case null -> "Work slices " + job.workSlices();
+        };
+        return "%s · %s · %s".formatted(job.status(), job.dimension(), detail);
+    }
+
     public static void main(String[] args) {
         var world = new WorldOverlay(WorldLayer.BLOCK_LIGHT, new Point(12, 67, -4), 8,
                 List.of(new WorldTile(12, 67, -4, 6)), true, "");
@@ -31,5 +46,14 @@ public final class ObservationConsumer {
             throw new AssertionError("Unexpected SDK consumer result " + summary);
         }
         System.out.println(summary);
+
+        var request = new ScanRequest.World(WorldLayer.BLOCK_LIGHT, 8, 0, null);
+        var job = new ScanJob(new UUID(0, 1), request, snapshot.dimension(), ScanJob.Status.COMPLETED,
+                431, 433, 2, Optional.of(new ScanResult.World(world)), "");
+        String scanSummary = summarize(job);
+        if (!scanSummary.equals("COMPLETED · minecraft:overworld · World cells 1")) {
+            throw new AssertionError("Unexpected SDK scan consumer result " + scanSummary);
+        }
+        System.out.println(scanSummary);
     }
 }

@@ -8,7 +8,7 @@ import java.util.function.Function;
 
 /** Server-thread round robin which leaves unvisited subscribers first after a budget cut. */
 final class SubscriptionWorkQueue {
-    enum Result { IDLE, WORKED, REMOVE }
+    enum Result { IDLE, WORKED, FINISHED, REMOVE }
 
     private final ArrayDeque<UUID> queue = new ArrayDeque<>();
     private final Set<UUID> queued = new HashSet<>();
@@ -33,8 +33,8 @@ final class SubscriptionWorkQueue {
             UUID id = queue.removeFirst();
             queued.remove(id);
             Result result = action.apply(id);
-            if (result != Result.REMOVE) add(id);
-            if (result == Result.WORKED) jobs++;
+            if (result == Result.IDLE || result == Result.WORKED) add(id);
+            if (result == Result.WORKED || result == Result.FINISHED) jobs++;
         }
         return jobs;
     }

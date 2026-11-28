@@ -57,7 +57,7 @@ For a first smoke test and server settings, use [onboarding](docs/ONBOARDING.md)
 | See how livestock can leave a pen or reach a path | [Mob terrain and enclosures](docs/MOB_TERRAIN.md) |
 | Diagnose spawn spaces and inspect horses or allays | [Farm diagnostics](docs/FARM_DIAGNOSTICS.md) |
 | Understand client/server and provider boundaries | [Architecture](docs/ARCHITECTURE.md) |
-| Integrate a NeoForge mod or desktop tool | [Integration API](docs/API.md) |
+| Start scans from a NeoForge mod or read observations in a desktop tool | [Integration API](docs/API.md) |
 | Check loader, version and moving-structure limits | [Compatibility](docs/COMPATIBILITY.md) |
 | Test or install an update | [Testing and updates](docs/TESTING_AND_UPDATES.md) |
 | Understand a decision or future milestone | [Decisions](docs/decisions/README.md) · [Roadmap](docs/ROADMAP.md) |

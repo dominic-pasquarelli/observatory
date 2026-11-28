@@ -178,6 +178,23 @@ stop_session() {
     exec {console_fd}>&-
 }
 
+run_sdk_scan() {
+    local id
+    printf '%s\n' "execute as $player run observatory_sdk_scan start" >&"$console_fd"
+    wait_for_log "$server_log" 'Observatory queued scan [0-9a-f-]{36}\.' 30 "$server_pid"
+    id=$(sed -nE 's/.*Observatory queued scan ([0-9a-f-]{36})\./\1/p' "$server_log" | tail -n 1)
+    local deadline=$((SECONDS + 30))
+    until grep -qE "Observatory scan $id COMPLETED \([1-9][0-9]* world cells\)\." "$server_log"; do
+        if ! kill -0 "$server_pid" 2>/dev/null || (( SECONDS >= deadline )); then
+            echo "SDK example scan $id did not return a complete world result." >&2
+            return 1
+        fi
+        printf '%s\n' "execute as $player run observatory_sdk_scan status $id" >&"$console_fd"
+        sleep 1
+    done
+    echo "Separate SDK example started and read a world scan."
+}
+
 prepare companion createServerLaunchScript apiExampleMod
 mkdir -p "$server_dir/mods"
 cp "build/examples/observatory-api-example-$mod_version.jar" "$server_dir/mods/"
@@ -192,6 +209,7 @@ import -window "$window" "$session_dir/world-scan.png"
 wait_for_log "$server_log" 'Observatory smoke SERVER_API_CACHED_SCAN' 30 "$server_pid"
 printf '%s\n' "execute as $player run observatory_sdk_count" >&"$console_fd"
 wait_for_log "$server_log" 'Observatory observed [1-9][0-9]* nearby mobs?\.' 30 "$server_pid"
+run_sdk_scan
 printf '%s\n' "deop $player" >&"$console_fd"
 wait_for_log "$server_log" 'Observatory smoke SERVER_API_REVOKED' 30 "$server_pid"
 stop_session
@@ -220,4 +238,4 @@ PY
 server_pid=$!
 start_client
 stop_session
-echo "Dedicated permission transitions, server API, authorized world scan, and vanilla fallback verified over TCP. Evidence: $output"
+echo "Dedicated permission transitions, scan lifecycle, separate SDK mod, and vanilla fallback verified over TCP. Evidence: $output"

@@ -71,4 +71,24 @@ class SubscriptionWorkQueueTest {
         });
         assertEquals(List.of(idle, active), visited);
     }
+
+    @Test
+    void aFinishedScanUsesTheLastSlotWithoutBeingScheduledAgain() {
+        var queue = new SubscriptionWorkQueue();
+        UUID finished = new UUID(0, 1);
+        UUID waiting = new UUID(0, 2);
+        queue.add(finished);
+        queue.add(waiting);
+        assertEquals(1, queue.drain(1, Long.MAX_VALUE, id -> {
+            assertEquals(finished, id);
+            return SubscriptionWorkQueue.Result.FINISHED;
+        }));
+        assertEquals(1, queue.drain(1, Long.MAX_VALUE, id -> {
+            assertEquals(waiting, id);
+            return SubscriptionWorkQueue.Result.FINISHED;
+        }));
+        assertEquals(0, queue.drain(1, Long.MAX_VALUE, id -> {
+            throw new AssertionError("Finished scan should have left the work queue");
+        }));
+    }
 }

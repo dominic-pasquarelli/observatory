@@ -2,13 +2,14 @@ package dev.observatory.server;
 
 import dev.observatory.ObservatoryConfig;
 import dev.observatory.api.Observation;
+import dev.observatory.api.ScanJob;
+import dev.observatory.api.ScanRequest;
 import dev.observatory.api.ObservatoryServer.InspectResult;
 import dev.observatory.api.ObservatoryServer.InspectStatus;
-import dev.observatory.model.InspectionData.BlockBounds;
+import dev.observatory.api.ObservatoryServer.StartResult;
+import dev.observatory.api.ObservatoryServer.StartStatus;
 import dev.observatory.model.InspectionData.EnclosureRequest;
-import dev.observatory.model.InspectionData.EnclosureStatus;
 import dev.observatory.model.InspectionData.EnclosureView;
-import dev.observatory.model.InspectionData.Point;
 import dev.observatory.model.InspectionData.ScanMode;
 import dev.observatory.model.InspectionData.Snapshot;
 import dev.observatory.model.InspectionData.WorldLayer;
@@ -22,15 +23,12 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Mob;
-import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.network.PacketDistributor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -44,6 +42,8 @@ public final class SubscriptionService {
     private static final Map<UUID, InspectionRateState> RATES = new HashMap<>();
     private static final Map<UUID, Long> LAST_DENIAL = new HashMap<>();
     private static final SubscriptionWorkQueue WORK = new SubscriptionWorkQueue();
+    private static final ScanJobs API_SCANS = new ScanJobs();
+    private static final int WORK_ITEMS_PER_TICK = 4;
     private static final int WORLD_SAMPLE_LIFETIME = 1200;
     private static final int ENCLOSURE_SAMPLE_LIFETIME = 2400;
     private static final long MAX_CACHED_AGE_NANOS = TimeUnit.SECONDS.toNanos(15);
@@ -69,8 +69,8 @@ public final class SubscriptionService {
         if (worldSample != null && (world == null
                 || world.request.requestId() != worldSample.requestId()
                 || world.request.layer() != worldSample.layer()
-                || world.sampledAt != worldSample.sampledAt()
-                || world.radius > ObservatoryConfig.maxRadius.get()
+                || world.plan.sampledAt() != worldSample.sampledAt()
+                || world.plan.radius() > ObservatoryConfig.maxRadius.get()
                 || clock - world.started >= WORLD_SAMPLE_LIFETIME
                 || !mayInspectWorld(viewer, worldSample.layer()))) {
             snapshot = snapshot.withWorld(null);
@@ -79,7 +79,7 @@ public final class SubscriptionService {
         var enclosureSample = snapshot.enclosure();
         if (enclosureSample != null && (enclosure == null
                 || enclosure.requestId() != enclosureSample.requestId()
-                || enclosure.sampledAt() != enclosureSample.sampledAt()
+                || enclosure.plan().sampledAt() != enclosureSample.sampledAt()
                 || enclosure.inspectionRadius() > subscription.radius
                 || clock - enclosure.started() >= ENCLOSURE_SAMPLE_LIFETIME)) {
             snapshot = snapshot.withEnclosure(null);
@@ -107,6 +107,47 @@ public final class SubscriptionService {
             LOGGER.warn("Observatory API inspection failed for {}", viewer.getUUID(), exception);
             return new InspectResult(InspectStatus.UNAVAILABLE, Optional.empty());
         }
+    }
+
+    public static StartResult startScan(ServerPlayer viewer, ScanRequest request) {
+        Objects.requireNonNull(request, "request");
+        if (!connectedViewer(viewer)) return rejected(StartStatus.UNAVAILABLE);
+        if (!allowed(viewer)) return rejected(StartStatus.DENIED);
+        if (request instanceof ScanRequest.World world) {
+            if (world.layer() == WorldLayer.NONE
+                    || world.yOffset() < -InspectionLimits.MAX_WORLD_OFFSET
+                    || world.yOffset() > InspectionLimits.MAX_WORLD_OFFSET
+                    || world.layer() == WorldLayer.GOLEM_SPAWN && world.selectedMob() == null) {
+                return rejected(StartStatus.INVALID_REQUEST);
+            }
+            if (!mayInspectWorld(viewer, world.layer())) return rejected(StartStatus.DENIED);
+        }
+        if (!API_SCANS.canQueue(viewer)) return rejected(StartStatus.BUSY);
+        var rates = RATES.computeIfAbsent(viewer.getUUID(), id -> new InspectionRateState());
+        if (!rates.apiScanDue(clock)) return rejected(StartStatus.RATE_LIMITED);
+        int radius = SubscriptionPolicy.boundedRadius(request.radius(), ObservatoryConfig.maxRadius.get());
+        UUID id = API_SCANS.queue(viewer, request, radius, clock);
+        rates.apiScanQueued(clock);
+        return new StartResult(StartStatus.QUEUED, Optional.of(id));
+    }
+
+    public static Optional<ScanJob> scanStatus(ServerPlayer viewer, UUID id) {
+        Objects.requireNonNull(id, "id");
+        return connectedViewer(viewer) ? API_SCANS.status(viewer, id, clock) : Optional.empty();
+    }
+
+    public static boolean cancelScan(ServerPlayer viewer, UUID id) {
+        Objects.requireNonNull(id, "id");
+        return connectedViewer(viewer) && API_SCANS.cancel(viewer, id, clock);
+    }
+
+    private static StartResult rejected(StartStatus status) {
+        return new StartResult(status, Optional.empty());
+    }
+
+    static boolean canReadJob(ServerPlayer viewer, ScanRequest request) {
+        return connectedViewer(viewer) && allowed(viewer)
+                && (!(request instanceof ScanRequest.World world) || mayInspectWorld(viewer, world.layer()));
     }
 
     private static boolean connectedViewer(ServerPlayer viewer) {
@@ -150,7 +191,15 @@ public final class SubscriptionService {
     public static void tick(MinecraftServer server) {
         clock++;
         long deadline = System.nanoTime() + 2_000_000L;
-        WORK.drain(4, deadline, id -> process(server, id, deadline));
+        if (clock % 20 == 0) API_SCANS.maintain(clock);
+        // Alternate which queue uses the shared budget first.
+        if (clock % 2 == 0) {
+            int used = WORK.drain(WORK_ITEMS_PER_TICK, deadline, id -> process(server, id, deadline));
+            API_SCANS.drain(WORK_ITEMS_PER_TICK - used, deadline, clock);
+        } else {
+            int used = API_SCANS.drain(WORK_ITEMS_PER_TICK, deadline, clock);
+            WORK.drain(WORK_ITEMS_PER_TICK - used, deadline, id -> process(server, id, deadline));
+        }
         LAST_DENIAL.entrySet().removeIf(entry -> SubscriptionPolicy.expired(clock, entry.getValue()));
         RATES.entrySet().removeIf(entry -> !SUBSCRIPTIONS.containsKey(entry.getKey())
                 && entry.getValue().expired(clock));
@@ -184,17 +233,17 @@ public final class SubscriptionService {
         var enclosure = subscription.enclosure;
         if (enclosure != null && (clock - enclosure.started() >= ENCLOSURE_SAMPLE_LIFETIME
                 || enclosure.inspectionRadius() > subscription.radius
-                || enclosure.scan() != null && !withinRadius(player, enclosure.anchor(), subscription.radius))) {
+                || enclosure.plan().scan() != null && !ScanFactory.withinRadius(player, enclosure.anchor(), subscription.radius))) {
             subscription.enclosure = null;
         }
         if (subscription.world != null) {
             var world = subscription.world;
-            if (clock - world.started >= WORLD_SAMPLE_LIFETIME || world.radius > ObservatoryConfig.maxRadius.get()) {
+            if (clock - world.started >= WORLD_SAMPLE_LIFETIME || world.plan.radius() > ObservatoryConfig.maxRadius.get()) {
                 subscription.world = null;
             } else if (world.request.layer() == WorldLayer.SLIME_CHUNKS && !mayInspectWorld(player, world.request.layer())) {
                 // Drop the buffered result before a new snapshot if access was revoked mid-scan.
-                world.scan = null;
-                world.unavailable = "Slime chunk classification is restricted by server settings.";
+                subscription.world = new WorldInspection(world.request, world.plan.withoutScan(ScanFactory.SLIME_DENIED),
+                        world.started);
             }
         }
         boolean scanRunning = subscription.scan != null && !subscription.scan.complete();
@@ -223,9 +272,8 @@ public final class SubscriptionService {
             if (selected == null) subscription.scan = null;
             if (query != null && query.scan() != ScanMode.NONE && selected != null
                     && MobInspector.supportsGroundScan(selected)) {
-                subscription.scan = new GeometryScan(player.serverLevel(), selected,
-                        Math.min(subscription.radius, InspectionLimits.MAX_SCAN_RADIUS),
-                        player.blockPosition(), subscription.radius, query.scan() == ScanMode.OPEN_GATES);
+                subscription.scan = ScanFactory.terrain(player, subscription.radius, selected,
+                        query.scan() == ScanMode.OPEN_GATES);
             }
             if (subscription.scan != null) {
                 if (subscription.scan.origin().distSqr(selected.blockPosition()) > 16
@@ -260,49 +308,27 @@ public final class SubscriptionService {
             subscription.enclosure = null;
             return;
         }
-        var level = player.serverLevel();
-        BlockPos anchor = new BlockPos(request.x(), request.y(), request.z());
-        boolean nearby = withinRadius(player, anchor, subscription.radius);
-        boolean loaded = nearby && MobInspector.loaded(level, anchor);
-        EnclosureScan scan = null;
-        EnclosureView unavailable = null;
-        if (loaded) {
-            double distance = Math.sqrt(player.position().distanceToSqr(Vec3.atCenterOf(anchor)));
-            // A diagonal inside the square must fit the viewer's remaining observation radius.
-            int radius = Math.clamp((int) ((subscription.radius - distance) / Math.sqrt(2)), 0,
-                    InspectionLimits.MAX_ENCLOSURE_RADIUS);
-            if (radius >= 2) {
-                Direction face = request.face() < 0 ? null : Direction.from3DDataValue(request.face());
-                scan = new EnclosureScan(level, anchor, radius, face);
-            }
-        }
-        if (scan == null) {
-            var point = new Point(anchor.getX() + 0.5, anchor.getY(), anchor.getZ() + 0.5);
-            unavailable = new EnclosureView(EnclosureStatus.UNKNOWN, point, List.of(), List.of(), 0,
-                    nearby && !loaded ? "Boundary terrain is unavailable." : "Move closer to scan this enclosure.");
-        }
-        subscription.enclosure = new EnclosureInspection(anchor, subscription.radius, clock,
-                level.getGameTime(), request.requestId(), scan, unavailable);
-    }
-
-    private static boolean withinRadius(ServerPlayer player, BlockPos anchor, int radius) {
-        return player.position().distanceToSqr(Vec3.atCenterOf(anchor)) <= (double) radius * radius;
+        var anchor = new BlockPos(request.x(), request.y(), request.z());
+        Direction face = request.face() < 0 ? null : Direction.from3DDataValue(request.face());
+        var plan = ScanFactory.enclosure(player, subscription.radius, anchor, face);
+        subscription.enclosure = new EnclosureInspection(anchor, subscription.radius, clock, request.requestId(), plan);
     }
 
     private static void advanceScans(Subscription subscription, ServerPlayer player, long deadline) {
         // Give each scanner a turn at the front of the shared tick budget.
+        var level = player.serverLevel();
         for (int step = 0; step < 3 && System.nanoTime() < deadline; step++) {
             switch ((int) ((clock + step) % 3)) {
-                case 0 -> advanceWorld(subscription, player, deadline);
+                case 0 -> {
+                    if (subscription.world != null) subscription.world.plan.advance(level, deadline);
+                }
                 case 1 -> {
                     if (subscription.scan != null && !subscription.scan.complete()) {
-                        subscription.scan.advance(player.serverLevel(), deadline, 64);
+                        subscription.scan.advance(level, deadline, 64);
                     }
                 }
                 case 2 -> {
-                    if (subscription.enclosure != null && subscription.enclosure.running()) {
-                        subscription.enclosure.scan().advance(player.serverLevel(), deadline, 96);
-                    }
+                    if (subscription.enclosure != null) subscription.enclosure.plan().advance(level, deadline);
                 }
                 default -> { }
             }
@@ -310,70 +336,23 @@ public final class SubscriptionService {
     }
 
     private static void applyWorldRequest(Subscription subscription, ServerPlayer player, WorldRequest request) {
-        WorldLayer layer = request.layer();
-        if (layer == WorldLayer.NONE) {
+        if (request.layer() == WorldLayer.NONE) {
             subscription.world = null;
             return;
         }
-        var level = player.serverLevel();
-        BlockPos feet = player.blockPosition();
-        int radius = Math.min(subscription.radius, InspectionLimits.MAX_WORLD_RADIUS);
-        if (layer == WorldLayer.GOLEM_SPAWN) {
-            subscription.world = golemInspection(subscription, player, request);
-            return;
-        }
-        BlockPos origin = feet.atY(Math.clamp(feet.getY() + request.yOffset(), level.getMinBuildHeight(),
-                level.getMaxBuildHeight() - 1));
-        if (layer == WorldLayer.STRUCTURES) {
-            int structureRadius = subscription.radius;
-            subscription.world = new WorldInspection(request, feet, structureRadius, level.getGameTime(),
-                    new StructureAreaScan(level, feet, structureRadius), null, "");
-        } else if (layer == WorldLayer.SPAWNER) {
-            int searchRadius = subscription.radius;
-            subscription.world = new WorldInspection(request, feet, searchRadius, level.getGameTime(),
-                    new SpawnerAreaScan(level, feet, searchRadius, request.yOffset()), null, "");
-        } else if (layer.farmTiles()) {
-            subscription.world = new WorldInspection(request, origin, radius, level.getGameTime(),
-                    new FarmSpawnScan(level, origin, radius, layer), null, "");
-        } else if (mayInspectWorld(player, layer)) {
-            subscription.world = new WorldInspection(request, origin, radius, level.getGameTime(),
-                    new WorldAreaScan(level, origin, radius, layer), null, "");
-        } else {
-            subscription.world = new WorldInspection(request, origin, radius, level.getGameTime(), null,
-                    null, "Slime chunk classification is restricted by server settings.");
-        }
-    }
-
-    private static WorldInspection golemInspection(Subscription subscription, ServerPlayer player, WorldRequest request) {
-        var level = player.serverLevel();
-        BlockPos viewer = player.blockPosition();
-        int radius = InspectionLimits.GOLEM_RADIUS;
-        int vertical = InspectionLimits.GOLEM_VERTICAL_RANGE;
-        var selected = MobInspector.selected(player, subscription.selected, subscription.radius);
-        if (!(selected instanceof Villager villager) || !MobInspector.loaded(level, selected.blockPosition())) {
-            return new WorldInspection(request, viewer, radius, level.getGameTime(), null, null,
-                    "Select a loaded nearby villager to sample its golem attempt area.");
-        }
-        BlockPos anchor = villager.blockPosition();
-        int y = Math.clamp(anchor.getY() + Math.clamp(request.yOffset(), -vertical, vertical),
-                level.getMinBuildHeight(), level.getMaxBuildHeight() - 1);
-        BlockPos origin = anchor.atY(y);
-        var bounds = new BlockBounds(anchor.getX() - radius, anchor.getY() - vertical, anchor.getZ() - radius,
-                anchor.getX() + radius, anchor.getY() + vertical, anchor.getZ() + radius);
-        var scan = new WorldAreaScan(level, origin, radius, request.layer(), anchor.getY(), viewer, subscription.radius);
-        return new WorldInspection(request, origin, radius, level.getGameTime(), scan, bounds, "");
-    }
-
-    private static void advanceWorld(Subscription subscription, ServerPlayer player, long deadline) {
-        if (subscription.world != null && subscription.world.running()) {
-            subscription.world.scan.advance(player.serverLevel(), deadline, 96);
-        }
+        var plan = ScanFactory.world(player, subscription.radius, subscription.selected, request.layer(), request.yOffset());
+        subscription.world = new WorldInspection(request, plan, clock);
     }
 
     public static void remove(UUID player) {
         removeSubscription(player);
+        removeScanJobs(player);
         RATES.remove(player);
         LAST_DENIAL.remove(player);
+    }
+
+    public static void removeScanJobs(UUID player) {
+        API_SCANS.removeViewer(player);
     }
 
     public static void clear() {
@@ -381,6 +360,7 @@ public final class SubscriptionService {
         RATES.clear();
         LAST_DENIAL.clear();
         WORK.clear();
+        API_SCANS.clear();
         clock = 0;
         lastApiSnapshotTick = Long.MIN_VALUE;
     }
@@ -413,7 +393,7 @@ public final class SubscriptionService {
                 server != null && server.isSingleplayerOwner(player.getGameProfile()), false);
     }
 
-    private static boolean mayInspectWorld(ServerPlayer player, WorldLayer layer) {
+    static boolean mayInspectWorld(ServerPlayer player, WorldLayer layer) {
         return SubscriptionPolicy.mayInspectWorld(layer, privileged(player),
                 ObservatoryConfig.allowSlimeChunksForNonOperators.get());
     }
@@ -448,45 +428,13 @@ public final class SubscriptionService {
     private record CachedObservation(ServerPlayer viewer, UUID selected, int radius, long capturedAt, Snapshot snapshot) {}
 
     private record EnclosureInspection(BlockPos anchor, int inspectionRadius, long started,
-            long sampledAt, int requestId, EnclosureScan scan, EnclosureView unavailable) {
-        boolean running() { return scan != null && !scan.complete(); }
-
-        EnclosureView snapshot() {
-            return (scan == null ? unavailable : scan.snapshot()).withRequest(requestId, sampledAt);
-        }
+            int requestId, ScanFactory.EnclosurePlan plan) {
+        boolean running() { return !plan.complete(); }
+        EnclosureView snapshot() { return plan.snapshot(requestId); }
     }
 
-    private static final class WorldInspection {
-        private final WorldRequest request;
-        private final BlockPos origin;
-        private final int radius;
-        private final long started = clock;
-        private final long sampledAt;
-        private final BlockBounds attemptBounds;
-        private WorldScan scan;
-        private String unavailable;
-
-        private WorldInspection(WorldRequest request, BlockPos origin, int radius, long sampledAt, WorldScan scan,
-                BlockBounds attemptBounds, String unavailable) {
-            this.request = request;
-            this.origin = origin;
-            this.radius = radius;
-            this.sampledAt = sampledAt;
-            this.scan = scan;
-            this.attemptBounds = attemptBounds;
-            this.unavailable = unavailable;
-        }
-
-        private boolean running() { return scan != null && !scan.complete(); }
-
-        private WorldOverlay snapshot() {
-            if (scan != null) {
-                WorldOverlay result = scan.snapshot().withRequest(request.requestId(), sampledAt);
-                return attemptBounds == null ? result : result.withAttemptBounds(attemptBounds);
-            }
-            var point = new Point(origin.getX(), origin.getY(), origin.getZ());
-            return new WorldOverlay(request.layer(), point, radius, List.of(), true,
-                    unavailable, request.requestId(), sampledAt);
-        }
+    private record WorldInspection(WorldRequest request, ScanFactory.WorldPlan plan, long started) {
+        boolean running() { return !plan.complete(); }
+        WorldOverlay snapshot() { return plan.snapshot(request.requestId()); }
     }
 }

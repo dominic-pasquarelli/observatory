@@ -10,6 +10,7 @@ final class InspectionRateState {
     private final InspectionRequestBuffer requests = new InspectionRequestBuffer();
     private long nextSnapshot = Long.MIN_VALUE;
     private long nextApiSnapshot = Long.MIN_VALUE;
+    private long nextApiScan = Long.MIN_VALUE;
     private long touched;
 
     void offer(long tick, int radius, UUID selected, ScanMode scan) {
@@ -34,6 +35,7 @@ final class InspectionRateState {
     InspectionRequestBuffer.Query poll(long tick) { return requests.poll(tick); }
     boolean snapshotDue(long tick) { return tick >= nextSnapshot; }
     boolean apiSnapshotDue(long tick) { return tick >= nextApiSnapshot; }
+    boolean apiScanDue(long tick) { return tick >= nextApiScan; }
 
     void snapshotSent(long tick, int refreshTicks) {
         nextSnapshot = nextSnapshotTime(tick, refreshTicks);
@@ -41,6 +43,11 @@ final class InspectionRateState {
 
     void apiSnapshotTaken(long tick, int refreshTicks) {
         nextApiSnapshot = nextSnapshotTime(tick, refreshTicks);
+        touched = tick;
+    }
+
+    void apiScanQueued(long tick) {
+        nextApiScan = nextSnapshotTime(tick, 10);
         touched = tick;
     }
 

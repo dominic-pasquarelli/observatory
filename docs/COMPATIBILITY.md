@@ -31,7 +31,7 @@ This boundary does not make the mod immune to other mods. Changed entity brains,
 
 The client provides selection, the command-opened GUI and world overlays. The logical server collects authoritative state and answers bounded diagnostic requests. The integrated server in singleplayer uses the same request/response protocol as a dedicated server.
 
-Full diagnostics require a compatible Observatory protocol on the inspecting client and server. Use the same build on both sides when testing. Alpha.9 and alpha.10 use protocol 8. The Java integration API starts with alpha.10 and requires the mod on the side calling it. Alpha.7 and alpha.8 use protocol 7. Server permissions govern authoritative inspection in Survival, Creative, Adventure and Spectator. A dedicated server must start without loading client rendering classes. [Server settings](ONBOARDING.md#inspector-controls-and-server-settings)
+Full diagnostics require a compatible Observatory protocol on the inspecting client and server. Use the same build on both sides when testing. Alpha.9 through alpha.11 use protocol 8. The Java integration API starts with alpha.10 and requires the mod on the side calling it. Java scan jobs start with alpha.11 on the server. Alpha.7 and alpha.8 use protocol 7. Server permissions govern authoritative inspection in Survival, Creative, Adventure and Spectator. A dedicated server must start without loading client rendering classes. [Server settings](ONBOARDING.md#inspector-controls-and-server-settings)
 
 ### Session capabilities
 

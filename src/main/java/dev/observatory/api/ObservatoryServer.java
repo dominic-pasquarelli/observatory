@@ -37,6 +37,44 @@ public final class ObservatoryServer {
         return SubscriptionService.inspectNearby(viewer, requestedRadius, selectedMob);
     }
 
+    /**
+     * Queues a scan independent of the viewer's Observatory panel. Call on the owning server thread.
+     * A queued request is identified by its returned UUID.
+     */
+    public static StartResult startScan(ServerPlayer viewer, ScanRequest request) {
+        return SubscriptionService.startScan(viewer, request);
+    }
+
+    /**
+     * Reads progress or a completed sample for a job owned by this viewer. Call on the owning server thread.
+     * Unavailable, expired, and unauthorized handles return empty.
+     */
+    public static Optional<ScanJob> scanStatus(ServerPlayer viewer, UUID id) {
+        return SubscriptionService.scanStatus(viewer, id);
+    }
+
+    /**
+     * Cancels a queued or running job owned by this viewer. Call on the owning server thread.
+     * Returns true if this call cancelled the job.
+     */
+    public static boolean cancelScan(ServerPlayer viewer, UUID id) {
+        return SubscriptionService.cancelScan(viewer, id);
+    }
+
+    public enum StartStatus {
+        QUEUED, DENIED, UNAVAILABLE, INVALID_REQUEST, RATE_LIMITED, BUSY
+    }
+
+    public record StartResult(StartStatus status, Optional<UUID> id) {
+        public StartResult {
+            Objects.requireNonNull(status);
+            Objects.requireNonNull(id);
+            if ((status == StartStatus.QUEUED) != id.isPresent()) {
+                throw new IllegalArgumentException("Only a queued start has a job ID");
+            }
+        }
+    }
+
     /** Result of an on-demand server query. */
     public enum InspectStatus {
         OK, DENIED, UNAVAILABLE, RATE_LIMITED

@@ -14,11 +14,12 @@ This is the architecture contract. [NEXT](NEXT.md) owns implementation coverage 
 | --- | --- |
 | Common models | Typed entity, POI and enclosure snapshots, overlay descriptions, quality labels, and recording formats |
 | Server diagnostics | Observe authoritative state, authorize subscriptions, run budgeted analysis, and emit snapshots |
+| Integration API | Expose immutable observations and server scan jobs to NeoForge mods, and export client snapshots as versioned JSON |
 | Client observation | Read bounded, synchronized state from entities Minecraft already tracks when server data is unavailable |
 | Client interface | Icon tabs, direct layer picker, nearby and enclosure lists, selection, timeline, legends, and display preferences |
 | Client renderer | Batched paths, terrain tiles, outlines, icons, labels, translucent volumes, and elevated perimeter curtains |
 | Platform adapter | NeoForge lifecycle, commands, keybinds, render hooks, networking, and accessors; other loader adapters later |
-| Optional integrations | Mod-specific mechanics, alternate navigation, moving coordinate frames, and future external exports |
+| Optional integrations | Mod-specific mechanics, alternate navigation, and moving coordinate frames |
 
 Singleplayer uses the same logical server inspection and client rendering boundary as multiplayer. Dedicated-server loading must not resolve GUI or renderer classes. NeoForge documents both the [side distinction](https://docs.neoforged.net/docs/1.21.1/concepts/sides/) and [custom payload transport](https://docs.neoforged.net/docs/1.21.1/networking/payload/).
 
@@ -32,7 +33,7 @@ Register diagnostic providers with stable namespaced identifiers such as `observ
 - Refresh policy, cache invalidation triggers, and supported overlays.
 - Whether data is observed, inferred, recorded, or unavailable.
 
-This keeps the first villager implementation from becoming the framework for every unrelated game mechanic. The initial release does not need a public third-party plugin API; internal provider boundaries are sufficient.
+These internal provider boundaries keep individual mechanics separate. Integrations consume the public Java SDK to read observations or manage built-in scans. [Integration API](API.md)
 
 ## Subscription and data quality
 
@@ -63,6 +64,8 @@ The farm layers estimate natural spawn conditions from resident chunks, stored s
 Reading current navigation and memory snapshots is the cheap path. Reachability and route probes are explicit, bounded work. Engine calls must first be checked for mutation of navigation caches, POI reservations, or other AI state. Do not attach a probe route to the live villager.
 
 Collect engine-owned state on the server thread in short budgeted steps. Background work may process immutable captured data, not live world objects. Maintain separate limits for villagers observed, nodes explored, payload size, snapshots per second, and client geometry. Coalesce unchanged state and cancel work when selection changes.
+
+Java integrations submit viewer-owned jobs for terrain, World, and enclosure analysis. The job scheduler shares the server's inspection budget with panel subscriptions and preserves each job's own request and result state. Request admission and continued access apply the viewer's current permissions. Completed results keep the data and quality indicators of the underlying scanners. [Scan jobs](API.md#start-and-manage-scan-jobs) · [ADR 0008](decisions/0008-viewer-owned-scan-jobs.md)
 
 An initial heatmap may use a documented navigability approximation with engine route checks at important destinations. It must remain labeled estimated until its algorithm and edge cases justify stronger claims. A failed bounded path search means no route was found under those limits; it does not prove no route exists anywhere.
 

@@ -6,17 +6,17 @@ updated: 2026-11-28
 
 # Observatory integration API
 
-Observatory alpha.10 provides a read-only Java SDK for NeoForge mods and a versioned JSON snapshot for desktop and web tools. Both surfaces use the same observation data as the inspector.
+Observatory provides a read-only Java SDK for NeoForge mods and a versioned JSON snapshot for desktop and web tools. Alpha.11 adds server-side jobs for terrain, World, and enclosure scans. The SDK and exports use the same observation data as the inspector.
 
 ## Use the Java SDK
 
 Download the **observatory-java-sdk** artifact from a successful [Build Observatory](https://github.com/dominic-pasquarelli/observatory/actions/workflows/build.yml) run or build it with `./gradlew apiJar apiSourcesJar`. The binary and sources are in `build/sdk/`.
 
-Use `observatory-api-0.1.0-alpha.10.jar` as a compile-only dependency in your NeoForge project. At runtime install the Observatory mod JAR. Declare the mod ID `observatory_debug` in your mod metadata when the dependency is required. For an optional integration, check that the mod is loaded before loading classes that call the adapters. The [Java examples](../examples/java/README.md) include a runnable platform-neutral DTO consumer and a separate NeoForge mod. [NeoForge dependency setup](https://docs.neoforged.net/toolchain/docs/dependencies/)
+Use `observatory-api-0.1.0-alpha.11.jar` as a compile-only dependency in your NeoForge project. At runtime install the Observatory mod JAR. Declare the mod ID `observatory_debug` in your mod metadata when the dependency is required. For an optional integration, check that the mod is loaded before loading classes that call the adapters. The [Java examples](../examples/java/README.md) include a runnable platform-neutral DTO consumer and a separate NeoForge mod. [NeoForge dependency setup](https://docs.neoforged.net/toolchain/docs/dependencies/)
 
 ```groovy
 dependencies {
-    compileOnly files('libs/observatory-api-0.1.0-alpha.10.jar')
+    compileOnly files('libs/observatory-api-0.1.0-alpha.11.jar')
 }
 ```
 
@@ -26,7 +26,7 @@ dependencies {
 | `ObservatoryServer.latest(viewer)` | The authorized viewer's recent subscription snapshot, including any available terrain, World and enclosure scans. Call from the viewer's server thread. |
 | `ObservatoryServer.inspectNearby(viewer, radius, selectedMob)` | Fresh nearby mobs and points of interest for a connected player. Call from the server thread. The optional UUID requests selected-mob detail. |
 
-Use `latest` to read an inspection already running through Observatory. It returns an empty `Optional` when the data is no longer usable, such as after a disconnect, permission revocation or dimension change. To consume a terrain, World or enclosure scan, start it through the existing UI and then read the resulting snapshot. Use each scan's status or completion field before acting on the sampled data.
+Use `latest` to read a panel-driven inspection. It returns an empty `Optional` when fresh authorized data is unavailable, such as after a disconnect, permission revocation, or dimension change. The scan job API below has its own result handles and works with the panel closed.
 
 `inspectNearby` can run while the player's Observatory panel is closed, including for an authorized viewer on a server with the mod. Server inspection permissions, radius and mob limits apply. Its `InspectResult` status is `OK` with an observation, `DENIED`, `UNAVAILABLE` or `RATE_LIMITED`. Request on demand or at a bounded rate. A subsequent call can retry after the normal inspection refresh interval.
 
@@ -44,9 +44,55 @@ result.observation().ifPresent(observation ->
 
 Once acquired, `Observation` and the records it holds may be passed to a worker thread. Only the public records in `dev.observatory.api` and `InspectionData` are part of the integration contract. The API adapter methods require the matching NeoForge environment. The observation records can be used in plain Java 21.
 
+## Start and manage scan jobs
+
+Call these methods on the connected viewer's server thread. Keep the returned job UUID and use the same viewer to poll or cancel it. The server applies that viewer's inspection permissions, dimension, radius limits, and World layer restrictions. Jobs share the inspection work budget and have their own state alongside scans started in the panel.
+
+| Entry point | Result |
+| --- | --- |
+| `ObservatoryServer.startScan(viewer, request)` | A `StartResult` with a `StartStatus` and an ID when queued. |
+| `ObservatoryServer.scanStatus(viewer, id)` | An `Optional<ScanJob>` for a visible active or recently finished job. |
+| `ObservatoryServer.cancelScan(viewer, id)` | `true` when an authorized cancellation stops a queued or running job. |
+
+| Request | What it samples | Result |
+| --- | --- | --- |
+| `ScanRequest.Terrain(mob, radius, openGates)` | Estimated ground reachability from a loaded nearby mob. Set `openGates` to compare access with fence gates open. | `ScanResult.Terrain` with an `AreaScan` |
+| `ScanRequest.World(layer, radius, yOffset, selectedMob)` | A [World layer](ONBOARDING.md#world-overlay-controls) anchored when the server begins the scan. Supply a Y offset from −64 to +64 blocks. Iron golem sampling uses a nearby villager UUID. Supply `null` for layers that use the viewer's location. | `ScanResult.World` with a `WorldOverlay` |
+| `ScanRequest.Enclosure(anchor, radius, face)` | The enclosure adjoining a nearby fence, wall, or closed fence gate. Use a `BlockPoint` for the anchor. `ScanRequest.Face.AUTO` lets the scanner choose a side. A horizontal face can select the intended side of a shared boundary. | `ScanResult.Enclosure` with an `EnclosureView` |
+
+`StartStatus.QUEUED` supplies a job ID. `DENIED` means the viewer lacks inspection or layer permission. `UNAVAILABLE` means the viewer is disconnected or otherwise unavailable. `INVALID_REQUEST` covers invalid World parameters, including `WorldLayer.NONE`, an out-of-range Y offset, or a missing villager selection for the golem layer. `RATE_LIMITED` means the viewer recently started a job. `BUSY` means the viewer or server has reached its active job limit. The server checks live targets as the job runs. A target that becomes unusable can end the job as `FAILED`. Poll the accepted job for progress.
+
+Each `ScanJob` reports the request, dimension, submission and last update ticks, status, and number of work slices. Job times use the server scheduler's clock. A slice counts one advance of the scanner. Use the status for lifecycle handling and the slice count to show activity. Status progresses from `QUEUED` to `RUNNING` to `COMPLETED`, or ends at `CANCELLED` or `FAILED`. A fast scan can complete between polls. Use `status().terminal()` to decide when to stop polling. `result()` is populated once the job completes. Use the job UUID for correlation. The `requestId` in World and enclosure samples belongs to the panel protocol. Check the sample's coverage, completion, or enclosure status before acting on it. For example, a completed enclosure scan can report an open or ambiguous boundary. Use enums and structured fields for integration logic. The `message` is human-readable.
+
+The server runs at most one active job per viewer and 24 active jobs overall. Successful submissions start a 10-server-tick cooldown. Active jobs time out after 600 server ticks. Terminal jobs are retained for up to 1,200 server ticks within a 64-job total cap. An empty `scanStatus` covers unknown or expired IDs and jobs that are no longer visible after an identity, permission, dimension, or inspection limit change. Use the original viewer session to read the handle and copy results you need to keep. The immutable job and result records may be handed to a worker thread after acquisition.
+
+```java
+import dev.observatory.api.ObservatoryServer;
+import dev.observatory.api.ScanRequest;
+import dev.observatory.api.ScanResult;
+import dev.observatory.model.InspectionData.WorldLayer;
+
+var start = ObservatoryServer.startScan(viewer,
+        new ScanRequest.World(WorldLayer.BLOCK_LIGHT, 16, 0, null));
+var jobId = start.id().orElseThrow(() -> new IllegalStateException(start.status().name()));
+```
+
+On a later server tick or in a status command, use the saved ID to read the result.
+
+```java
+ObservatoryServer.scanStatus(viewer, jobId).ifPresent(job -> {
+    if (job.result().orElse(null) instanceof ScanResult.World result) {
+        var sample = result.sample();
+        System.out.println(sample.layer() + " sampled " + sample.tiles().size() + " cells");
+    }
+});
+```
+
+Use `ObservatoryServer.cancelScan(viewer, jobId)` when the caller no longer needs the result. [Run the example mod](../examples/java/README.md) to exercise the workflow on a disposable server.
+
 ## Read an export in another program
 
-Start inspection, wait for live data, then choose **Export JSON** or run `/observatory export`. The file is written to `observatory/exports` inside the Minecraft profile. The chat message links to the folder. Each export contains the current observation, so run desired scans and let them finish before exporting.
+Start inspection, wait for live data, then choose **Export JSON** or run `/observatory export`. The file is written to `observatory/exports` inside the Minecraft profile. The chat message links to the folder. Exports contain the client session's current observation, so finish any panel-driven scans you want in that file. Use `scanStatus` to read Java job results.
 
 The document is UTF-8 JSON. It can include player or animal names, entity IDs and in-world coordinates. Review it before sharing.
 

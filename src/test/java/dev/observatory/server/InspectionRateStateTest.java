@@ -76,4 +76,16 @@ class InspectionRateStateTest {
         assertTrue(rates.apiSnapshotDue(120));
         assertFalse(rates.expired(699), "Explicit reads retain their rate state");
     }
+
+    @Test
+    void apiScanCooldownSurvivesPanelPauseAndAllowsNearbyReads() {
+        var rates = new InspectionRateState();
+        assertTrue(rates.apiScanDue(40));
+        rates.apiScanQueued(40);
+        rates.pause(45);
+        assertFalse(rates.apiScanDue(49));
+        assertTrue(rates.apiSnapshotDue(49));
+        assertTrue(rates.snapshotDue(49));
+        assertTrue(rates.apiScanDue(50));
+    }
 }
