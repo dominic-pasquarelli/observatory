@@ -8,6 +8,14 @@ updated: 2026-11-28
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
 
+## 2026-11-28 — Alpha.11 SDK scan jobs
+
+Java 21 `./gradlew check build runGameTestServer` passed locally for Minecraft 1.21.1 and NeoForge 21.1.265, with 54 unit tests and 27 required server GameTests. The added tests verify that a finishing scan uses its work slot and leaves the queue, and that the API scan cooldown survives a paused panel. The Java-only consumer compiled against the SDK and read a completed job.
+
+For commit `5b6fda1`, the [hosted build](https://github.com/dominic-pasquarelli/observatory/actions/runs/46188682697) passed packaging, the exact runtime build, GameTests, SDK examples, CurseForge preview and 23 distribution tests including the Windows installer. The [integrated Survival workflow](https://github.com/dominic-pasquarelli/observatory/actions/runs/46188682657) passed the panel and both JSON export sources against the shared scanner code.
+
+The [dedicated multiplayer workflow](https://github.com/dominic-pasquarelli/observatory/actions/runs/46188682655) connected to a disposable NeoForge server and completed World, terrain and enclosure jobs before opening the panel. It checked invalid requests, denied access, cancellation while queued and running, and stable work after cancellation. The separate example mod polled a World scan through completion while the panel kept its original scan. The test also verified permission revocation and a separate vanilla loopback connection. The full Create/Aeronautics pack remains pending.
+
 ## 2026-11-28 — Alpha.10 Java SDK and JSON export
 
 Java 21 `./gradlew check build runGameTestServer` passed locally for Minecraft 1.21.1 and NeoForge 21.1.265. All 52 Java unit tests and 27 required server GameTests passed. The Java consumer compiled and ran with only the SDK on its classpath. The example NeoForge JAR compiled against the SDK and the game dependencies. The local distribution bundle and SDK checksums were verified.
