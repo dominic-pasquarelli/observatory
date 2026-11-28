@@ -8,6 +8,18 @@ updated: 2026-11-28
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
 
+## 2026-11-28 — Alpha.13 modpack compatibility
+
+For commit `d2aa16d`, [hosted build and installer checks](https://github.com/dominic-pasquarelli/observatory/actions/runs/46192635369) passed on the pinned Minecraft 1.21.1 and NeoForge 21.1.265 target. All 57 Java unit tests, 27 required server GameTests, and 23 distribution tests passed. The [Survival](https://github.com/dominic-pasquarelli/observatory/actions/runs/46192635364) and [dedicated and vanilla multiplayer](https://github.com/dominic-pasquarelli/observatory/actions/runs/46192635357) smoke checks passed. The validated offline Windows bundle matches the source commit and packaged JAR checksum.
+
+A dedicated loopback fixture used the supplied profile's patched Create 6.0.10 and CC: Tweaked 1.120.2, and the pinned Aeronautics 1.3.2 and Sable 2.0.6. It verified permission denial and successful stationary shaft inspection. A second fixture assembled, moved and verified a shaft in Sable's plot coordinates. The SDK returned `UNSUPPORTED_COORDINATE_FRAME` and continued to inspect the stationary shaft. That fixture ran with alpha.12 plus the new integration classes. The guard's compiled instructions and API status matched packaged alpha.13.
+
+A separate graphical run with the profile's Sodium 0.8.13 and Iris 1.8.14 beta 1 passed the Survival and SDK smoke workflow with the supplied shader-off settings. Screenshots verified World heatmap tiles and the structure wireframe. Mod JAR inspection found competing default shortcuts. Alpha.13 chooses Alt+O and Alt+I when Fuel & Water Information is loaded. [Shortcut defaults](ONBOARDING.md#inspector-controls-and-server-settings)
+
+The customized profile's 296 required files and supplied overrides were staged privately for a separate production NeoForge client run with Linux software rendering. The required profile reached its title screen both independently and with the packaged alpha.13 JAR. With alpha.13 the client generated and joined a fresh integrated Survival world. The run preserved the supplied shader-off setting, default resource packs, patched Create JAR and Paxi configuration. The seven optional manifest choices were staged separately. The original playthrough, enabled shaders and a dedicated full-profile multiplayer session remain unverified.
+
+In that world, Alt+O and `/observatory` both opened the panel, and Alt+I activated inspect mode. Plain O opened the pack's fuel and water overlay editor. Nearby displayed naturally spawned chickens, an active movement target and a separately introduced horse. `/observatory export` wrote schema v1 JSON with authoritative data from the integrated server. A Hostile spawn scan completed all 2,401 samples, and the panel's export included the completed scan. In Spectator, Structure borders found `integrated_villages:quark/minka_village` and 20 pieces near the generated village.
+
 ## 2026-11-28 — Alpha.12 client controls and optional Create inspection
 
 For commit `2a69078`, Java 21 `./gradlew check build runGameTestServer` passed locally for Minecraft 1.21.1 and NeoForge 21.1.265, with 57 unit tests and 27 required server GameTests. The SDK-only consumer and the separate example mod compiled. The [hosted build](https://github.com/dominic-pasquarelli/observatory/actions/runs/46190593746) passed packaging and 23 distribution tests, including the Windows installer. The credential-free CurseForge preview verified the same source commit and runtime JAR checksum.
