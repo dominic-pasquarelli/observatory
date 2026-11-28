@@ -14,6 +14,12 @@ The Java 21 run of `./gradlew check build runGameTestServer` passed for Minecraf
 
 All 23 Python and PowerShell distribution tests passed. The offline install tests exercised a pasted profile path, rejection of a profile without CurseForge metadata, read-only preview, and installation preserving the other mod JAR. The uploader preview verified the JAR without credentials or a network call. The Linux host used PowerShell with mocked Windows process discovery.
 
+For commit `f42d8f2`, the [hosted build](https://github.com/dominic-pasquarelli/observatory/actions/runs/46118947862) passed the exact target build, server GameTests, Windows installer tests, bundle validation and credential-free CurseForge preview. No upload or publication was performed.
+
+The [integrated Survival workflow](https://github.com/dominic-pasquarelli/observatory/actions/runs/46118947836) selected a cow from a real pen roster, verified Locate kept the camera steady, and hid the individual marker while retaining the horse pair. A local screenshot of the same flow showed the gold cow marker and both pink horse markers.
+
+The [multiplayer workflow](https://github.com/dominic-pasquarelli/observatory/actions/runs/46118947959) connected over loopback TCP to dedicated NeoForge 21.1.265 and Mojang's vanilla 1.21.1 server in disposable Survival worlds. The dedicated server denied a non-operator, displayed the permission reason, and later accepted a World scan from the same connected player after granting access. The vanilla connection displayed tracked mobs and the missing-compatible-server reason. Both servers used offline test accounts. A normal online-authenticated server, the installed CurseForge app, and the owner's full pack still need validation.
+
 ## 2026-11-28 — Alpha.7 enclosure inspection and session-aware navigation
 
 The Java 21 run of `./gradlew check build runGameTestServer` passed for Minecraft 1.21.1 and NeoForge 21.1.265. All 48 JUnit tests and 25 required server GameTests passed. Added coverage for enclosure intent across keepalives and scan cooldown, payload bounds, closed and open pens, shared fences, unloaded terrain, and goal-based horse ranking.

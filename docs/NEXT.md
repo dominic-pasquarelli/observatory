@@ -15,6 +15,7 @@ Install alpha.8 in a cloned CurseForge profile using the [offline Windows bundle
 | Area | State |
 | --- | --- |
 | Alpha.8 local verification | 48 Java unit tests, 25 dedicated-server GameTests and 23 distribution tests passed. |
+| Alpha.8 hosted verification | Build, Windows installer, credential-free CurseForge preview, Survival graphics and two real multiplayer connections passed. [Build](https://github.com/dominic-pasquarelli/observatory/actions/runs/46118947862) · [Survival](https://github.com/dominic-pasquarelli/observatory/actions/runs/46118947836) · [Multiplayer](https://github.com/dominic-pasquarelli/observatory/actions/runs/46118947959) |
 | Alpha.7 local verification | 48 Java unit tests, 25 dedicated-server GameTests and 20 distribution tests passed. See the [audit log](audit-log.md). |
 | Alpha.7 hosted verification | Linux build, server GameTests, Windows installer and integrated Survival graphical checks passed. The client inspected a pen with a fence click, highlighted a horse pair and exercised Client view with the companion channel disabled for the test. [Build](https://github.com/dominic-pasquarelli/observatory/actions/runs/46117603663) · [Client smoke and screenshots](https://github.com/dominic-pasquarelli/observatory/actions/runs/46117603634) |
 | Alpha.6 local verification | 42 Java unit tests, 22 dedicated-server GameTests and 20 distribution tests passed. See the [audit log](audit-log.md). |
@@ -24,9 +25,9 @@ Install alpha.8 in a cloned CurseForge profile using the [offline Windows bundle
 | Alpha.4 local verification | 34 Java unit tests, 12 dedicated-server GameTests and 20 distribution tests passed. See the [audit log](audit-log.md). |
 | Alpha.4 hosted verification | Linux target build, server GameTests, packaging and Windows installer passed. The integrated Survival client rendered the panel and a completed hostile-spawn heatmap. [Build](https://github.com/dominic-pasquarelli/observatory/actions/runs/46113615502) · [Client smoke and screenshots](https://github.com/dominic-pasquarelli/observatory/actions/runs/46113615434) |
 | Alpha.3 baseline | Linux exact-target build, nine Minecraft server GameTests, packaging and Windows installer tests passed. [Build run](https://github.com/dominic-pasquarelli/observatory/actions/runs/46111331322) |
-| Connection to a dedicated server | The [multiplayer smoke](../.github/workflows/multiplayer-smoke.yml) exercises permission denial, authorized World scans and fallback on a separate vanilla server. Check the [audit log](audit-log.md) for observed results. |
-| CurseForge and full Create/Aeronautics pack | Awaiting the cloned-profile playtest |
-| Native CurseForge automatic updates | Awaiting an author project with an approved Release file. The [Windows updater](TESTING_AND_UPDATES.md#update-a-test-profile-on-windows) delivers verified GitHub builds to a selected profile. |
+| Connection to a dedicated server | Authorized scans and Client view both verified over loopback TCP in disposable Survival worlds. Live online-authenticated and full-pack server sessions remain untested. |
+| CurseForge and full Create/Aeronautics pack | The [Windows bundle](TESTING_AND_UPDATES.md#install-from-a-downloaded-bundle) is ready for the cloned-profile playtest. |
+| Native CurseForge automatic updates | The preview passed. App-managed updates await an author project and published file. See [CurseForge setup](TESTING_AND_UPDATES.md#curseforge-app-managed-updates). |
 | Moving structures, other loaders and future Minecraft versions | Outside this alpha's validation scope |
 
 ## Resume in order
