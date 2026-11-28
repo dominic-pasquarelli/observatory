@@ -13,6 +13,7 @@ import dev.observatory.model.InspectionData.BlockPoint;
 import dev.observatory.model.InspectionData.EnclosureStatus;
 import dev.observatory.model.InspectionData.MobView;
 import dev.observatory.model.InspectionData.WorldLayer;
+import dev.observatory.model.InspectionLimits;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.block.Blocks;
@@ -39,6 +40,8 @@ public final class ServerApiSmoke {
     private static UUID horseId;
     private static BlockPoint fence;
     private static int panelRequestId;
+    private static int cancelledTick;
+    private static int cancelledSlices;
 
     private ServerApiSmoke() {}
 
@@ -57,6 +60,9 @@ public final class ServerApiSmoke {
             case DIRECT_QUERY -> {
                 if (!viewer.hasPermissions(2)) return;
                 MobView horse = verifyDirectQuery(viewer);
+                verifyInvalidWorldRequest(viewer, new ScanRequest.World(WorldLayer.NONE, 24, 0, null));
+                verifyInvalidWorldRequest(viewer, new ScanRequest.World(WorldLayer.BLOCK_LIGHT, 24,
+                        InspectionLimits.MAX_WORLD_OFFSET + 1, null));
                 horseId = horse.id();
                 fence = preparePen(viewer, horse);
                 directQueryTick = event.getServer().getTickCount();
@@ -113,6 +119,31 @@ public final class ServerApiSmoke {
                                 && cancelled.result().isEmpty() && !ObservatoryServer.cancelScan(viewer, headlessJob),
                         "Cancellation should stop a queued job and keep the terminal state readable");
                 LOGGER.info("Observatory smoke SERVER_SCAN_ENCLOSURE_AND_CANCEL");
+                stage = Stage.START_RUNNING_CANCELLATION;
+            }
+            case START_RUNNING_CANCELLATION -> {
+                var next = startWhenReady(viewer, BLOCK_LIGHT);
+                if (next.isEmpty()) return;
+                headlessJob = next.get();
+                stage = Stage.CANCEL_RUNNING;
+            }
+            case CANCEL_RUNNING -> {
+                var job = ObservatoryServer.scanStatus(viewer, headlessJob).orElseThrow();
+                if (job.status() == ScanJob.Status.QUEUED) return;
+                require(job.status() == ScanJob.Status.RUNNING && job.workSlices() > 0 && job.result().isEmpty(),
+                        "The running cancellation fixture should advance at least one slice");
+                cancelledSlices = job.workSlices();
+                cancelledTick = event.getServer().getTickCount();
+                require(ObservatoryServer.cancelScan(viewer, headlessJob), "A running job should be cancellable");
+                stage = Stage.VERIFY_RUNNING_CANCELLATION;
+            }
+            case VERIFY_RUNNING_CANCELLATION -> {
+                if (event.getServer().getTickCount() <= cancelledTick) return;
+                var job = ObservatoryServer.scanStatus(viewer, headlessJob).orElseThrow();
+                require(job.status() == ScanJob.Status.CANCELLED && job.workSlices() == cancelledSlices
+                                && job.result().isEmpty(),
+                        "A cancelled running job should acquire no new work or result on a later tick");
+                LOGGER.info("Observatory smoke SERVER_SCAN_RUNNING_CANCEL");
                 stage = Stage.RESTORE_DENIAL;
                 LOGGER.info("Observatory smoke SERVER_API_DIRECT");
             }
@@ -193,6 +224,12 @@ public final class ServerApiSmoke {
         return started.id();
     }
 
+    private static void verifyInvalidWorldRequest(ServerPlayer viewer, ScanRequest.World request) {
+        var result = ObservatoryServer.startScan(viewer, request);
+        require(result.status() == StartStatus.INVALID_REQUEST && result.id().isEmpty(),
+                "Invalid World requests must be rejected before they acquire a job ID");
+    }
+
     private static Optional<ScanResult> completedScan(ServerPlayer viewer) {
         require(ObservatoryServer.latest(viewer).isEmpty(), "Headless jobs must not open a UI subscription");
         var job = ObservatoryServer.scanStatus(viewer, headlessJob).orElseThrow();
@@ -224,6 +261,7 @@ public final class ServerApiSmoke {
 
     private enum Stage {
         INITIAL_DENIAL, DIRECT_QUERY, HEADLESS_WORLD, HEADLESS_TERRAIN, HEADLESS_ENCLOSURE,
-        RESTORE_DENIAL, WORLD_SCAN, REVOCATION, COMPLETE
+        START_RUNNING_CANCELLATION, CANCEL_RUNNING, VERIFY_RUNNING_CANCELLATION, RESTORE_DENIAL,
+        WORLD_SCAN, REVOCATION, COMPLETE
     }
 }

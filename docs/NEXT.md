@@ -8,7 +8,7 @@ updated: 2026-11-28
 
 ## Active focus
 
-Install alpha.10 in a cloned CurseForge profile using the [offline Windows bundle](TESTING_AND_UPDATES.md#install-from-a-downloaded-bundle). Keep Minecraft 1.21.1 and NeoForge 21.1.265. In a copied world, [export an observation and run the API examples](API.md). Install alpha.10 on each side that calls the Java API. Use the [enclosure playtest](MOB_TERRAIN.md) and [target overlays](MOB_TERRAIN.md#track-movement-and-attack-targets) to validate the actual pack.
+Install alpha.11 in a cloned CurseForge profile using the [offline Windows bundle](TESTING_AND_UPDATES.md#install-from-a-downloaded-bundle). Keep Minecraft 1.21.1 and NeoForge 21.1.265. On a disposable server, [start, inspect and cancel an SDK scan](API.md#start-and-manage-scan-jobs). Use the [enclosure playtest](MOB_TERRAIN.md) and [target overlays](MOB_TERRAIN.md#track-movement-and-attack-targets) to validate the actual pack.
 
 ## Current evidence
 
@@ -48,7 +48,7 @@ Build and install commands are in [onboarding](ONBOARDING.md) and [testing and u
 | Trial spawners and more species' spawn rules | Farm playtests identify the next useful conditions and confirm the current layers' limits |
 | Reachable bed checks, bell behavior and observed golem spawns | The terrain and nominal bell overlays have been validated in-game |
 | Full-day capture and movement density across multiple mobs | The short single-mob recorder has evidence for sampling fidelity and resource use |
-| Programmatic scan jobs and a live external bridge | An integration needs to initiate scans or consume observations continuously. Use the [API](API.md) to validate the data contract first. |
+| Live external bridge | An integration needs observations continuously. Use the [API and JSON exports](API.md) to validate the required data first. |
 | Fabric port; Forge/Quilt qualification | NeoForge's useful inspector is stable |
 | Moving-structure adapter | Exact Aeronautics/Sable versions and an in-pack test case are available |
 | Open-source licensing and public binary release | Owner separately chooses licensing and publishes a reviewed release; public source does not itself grant a license |
