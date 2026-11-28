@@ -1,7 +1,8 @@
 package dev.observatory.client;
 
 import dev.observatory.model.InspectionData.Snapshot;
-import dev.observatory.model.InspectionData.VillagerView;
+import dev.observatory.model.InspectionData.MobView;
+import dev.observatory.model.InspectionData.ScanMode;
 import dev.observatory.network.ObservatoryNetwork;
 import dev.observatory.network.QueryPayload;
 import java.util.LinkedHashSet;
@@ -15,6 +16,7 @@ public final class ClientState {
     public static boolean enabled;
     public static boolean inspect;
     public static boolean paths = true;
+    public static boolean intents = true;
     public static boolean destinations = true;
     public static boolean pois;
     public static boolean terrain = true;
@@ -29,7 +31,8 @@ public final class ClientState {
     private static int ticks;
     private static int lastSentTick = -80;
     private static boolean queryPending;
-    private static boolean scanPending;
+    private static ScanMode pendingScan = ScanMode.NONE;
+    private static String scanMode = "current";
     private static String dimension = "";
 
     private ClientState() {}
@@ -38,8 +41,8 @@ public final class ClientState {
     public static UUID selected() { return selected; }
     public static Set<UUID> pinned() { return Set.copyOf(pinned); }
     public static boolean visible(UUID id) { return showAll || id.equals(selected) || pinned.contains(id); }
-    public static VillagerView selectedView() {
-        return selected == null ? null : snapshot.villagers().stream()
+    public static MobView selectedView() {
+        return selected == null ? null : snapshot.mobs().stream()
                 .filter(view -> view.id().equals(selected)).findFirst().orElse(null);
     }
     public static boolean isFresh() {
@@ -50,7 +53,8 @@ public final class ClientState {
         if ("ok".equals(snapshot.status())) return isFresh() ? "LIVE" : "STALE";
         return snapshot.status().toUpperCase(java.util.Locale.ROOT);
     }
-    public static boolean scanPending() { return scanPending; }
+    public static boolean scanPending() { return pendingScan != ScanMode.NONE; }
+    public static String scanMode() { return scanMode; }
     public static long ageMillis() {
         return receivedNanos == 0 ? -1 : Math.max(0, (System.nanoTime() - receivedNanos) / 1_000_000);
     }
@@ -59,8 +63,9 @@ public final class ClientState {
         receivedNanos = System.nanoTime();
     }
     public static void select(UUID id) {
+        if (!java.util.Objects.equals(selected, id)) pendingScan = ScanMode.NONE;
         selected = id;
-        request(false);
+        request();
     }
     public static void togglePin() {
         if (selected == null) return;
@@ -71,25 +76,32 @@ public final class ClientState {
     }
     public static void setEnabled(boolean value) {
         enabled = value;
-        if (!enabled) { inspect = false; scanPending = false; }
-        request(false);
+        if (!enabled) {
+            inspect = false;
+            pendingScan = ScanMode.NONE;
+        }
+        request();
     }
-    public static void request(boolean scan) {
-        // A screen action can enable inspection, change selection, and request a
-        // scan in the same frame. Merge those actions into one bounded request.
+    public static void request() {
         queryPending = true;
-        scanPending = enabled && (scanPending || scan);
+    }
+    public static void requestScan(boolean openGates) {
+        if (selected == null) return;
+        if (!enabled) setEnabled(true);
+        pendingScan = openGates ? ScanMode.OPEN_GATES : ScanMode.CURRENT;
+        scanMode = openGates ? "open_gates" : "current";
+        request();
     }
     private static void flushQuery() {
         if (!queryPending || ticks - lastSentTick < 8) return;
         if (ObservatoryNetwork.canQuery()) {
-            ObservatoryNetwork.sendQuery(new QueryPayload(enabled, radius, selected, scanPending));
+            ObservatoryNetwork.sendQuery(new QueryPayload(enabled, radius, selected, pendingScan));
         } else if (enabled) {
-            snapshot = Snapshot.message("unavailable", "Server inspection unavailable. Install Observatory on this server.");
+            snapshot = Snapshot.message("unavailable", "Install the matching Observatory build on this server.");
             receivedNanos = 0;
         }
         queryPending = false;
-        scanPending = false;
+        pendingScan = ScanMode.NONE;
         lastSentTick = ticks;
     }
     public static void openScreen() {
@@ -102,7 +114,7 @@ public final class ClientState {
         setInspect(!inspect);
         Minecraft game = Minecraft.getInstance();
         if (game.player != null) game.player.displayClientMessage(Component.literal(inspect
-                ? "Observatory inspect ON: left-click a villager; I to leave inspect mode."
+                ? "Inspect mode active. Left-click a mob to select it."
                 : "Observatory inspect OFF"), true);
     }
     public static void setInspect(boolean value) {
@@ -128,11 +140,11 @@ public final class ClientState {
             pinned.clear();
             snapshot = Snapshot.message("waiting", "Waiting for a server snapshot.");
             receivedNanos = 0;
-            scanPending = false;
-            if (enabled) request(false);
+            pendingScan = ScanMode.NONE;
+            if (enabled) request();
         }
         ticks++;
-        if (enabled && ticks % 80 == 0) request(false);
+        if (enabled && ticks % 80 == 0) request();
         flushQuery();
     }
     public static void reset() {
@@ -146,6 +158,7 @@ public final class ClientState {
         ticks = 0;
         lastSentTick = -80;
         queryPending = false;
-        scanPending = false;
+        pendingScan = ScanMode.NONE;
+        scanMode = "current";
     }
 }

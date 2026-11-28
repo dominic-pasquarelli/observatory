@@ -16,6 +16,7 @@ Start with [NEXT](NEXT.md) to resume work. This small index is maintained by han
 | [Onboarding](ONBOARDING.md) | Cold-start development and testing setup |
 | [Architecture](ARCHITECTURE.md) | Components, module seams, protocol and data-quality semantics |
 | [Villager tools](VILLAGER_TOOLS.md) | Intended user behavior and overlay interpretation |
+| [Mob terrain and enclosures](MOB_TERRAIN.md) | Livestock and mob inspection, gate comparisons, and path design playtest |
 | [Compatibility](COMPATIBILITY.md) | Supported-environment policy and limits |
 | [Testing and updates](TESTING_AND_UPDATES.md) | Validation levels, evidence and installation contract |
 | [Roadmap](ROADMAP.md) | Milestone goals and acceptance criteria |

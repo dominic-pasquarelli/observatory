@@ -10,11 +10,14 @@ public final class InspectionData {
     public record Point(double x, double y, double z) {}
     public record Destination(String kind, String dimension, int x, int y, int z) {}
     public record ScheduleEntry(int tick, String activity) {}
-    public record VillagerView(UUID id, int entityId, String name, String profession,
+    public enum ScanMode { NONE, CURRENT, OPEN_GATES }
+    public record MobView(UUID id, int entityId, String name, String profession,
             Point position, String activity, int age, int inventoryFoodUnits,
             boolean sleeping, boolean canBreed, List<Destination> destinations,
-            List<Point> path, int pathIndex, List<ScheduleEntry> schedule, List<String> notes) {
-        public VillagerView {
+            List<Point> path, int pathIndex, List<ScheduleEntry> schedule, List<String> notes,
+            String type, String category, String navigation, String intent, Point target,
+            float health, float maxHealth) {
+        public MobView {
             destinations = List.copyOf(destinations);
             path = List.copyOf(path);
             schedule = List.copyOf(schedule);
@@ -22,17 +25,18 @@ public final class InspectionData {
         }
     }
     public record PoiView(String kind, int x, int y, int z, int freeTickets) {}
-    /** 0 = estimated connected walking surface, 1 = blocked frontier, 2 = unknown frontier. */
+    /** 0 = connected surface, 1 = blocked frontier, 2 = unknown, 3 = connected with gates open. */
     public record Tile(int x, int y, int z, int status) {}
-    public record AreaScan(UUID villager, Point origin, int radius, List<Tile> tiles,
-            boolean truncated, String note) {
+    public record AreaScan(UUID mob, Point origin, int radius, List<Tile> tiles,
+            boolean truncated, String note, String mode, boolean complete, boolean comparisonAvailable,
+            int connected, int additional, int gates) {
         public AreaScan { tiles = List.copyOf(tiles); }
     }
     public record Snapshot(long gameTick, long dayTime, String dimension,
-            String status, String message, List<VillagerView> villagers,
+            String status, String message, List<MobView> mobs,
             List<PoiView> pois, AreaScan scan) {
         public Snapshot {
-            villagers = List.copyOf(villagers);
+            mobs = List.copyOf(mobs);
             pois = List.copyOf(pois);
         }
         public static Snapshot message(String status, String message) {

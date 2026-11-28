@@ -1,13 +1,14 @@
 package dev.observatory.server;
 
 import dev.observatory.ObservatoryConfig;
+import dev.observatory.model.InspectionData.ScanMode;
 import dev.observatory.model.InspectionData.Snapshot;
 import dev.observatory.model.InspectionLimits;
 import dev.observatory.network.SnapshotPayload;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.entity.npc.Villager;
+import net.minecraft.world.entity.Mob;
 import net.minecraft.world.level.Level;
 import net.neoforged.neoforge.network.PacketDistributor;
 import org.slf4j.Logger;
@@ -29,7 +30,7 @@ public final class SubscriptionService {
     private SubscriptionService() {}
 
     public static void handle(ServerPlayer player, boolean enabled, int radius,
-            UUID selected, boolean scan) {
+            UUID selected, ScanMode scan) {
         if (!enabled) {
             removeSubscription(player.getUUID());
             return;
@@ -105,12 +106,13 @@ public final class SubscriptionService {
                 subscription.initialized = true;
             }
             if (!subscription.initialized) return SubscriptionWorkQueue.Result.IDLE;
-            Villager selected = VillagerInspector.selected(player, subscription.selected, subscription.radius);
+            Mob selected = MobInspector.selected(player, subscription.selected, subscription.radius);
             if (selected == null) subscription.scan = null;
-            if (query != null && query.scan() && selected != null) {
+            if (query != null && query.scan() != ScanMode.NONE && selected != null
+                    && MobInspector.supportsGroundScan(selected)) {
                 subscription.scan = new GeometryScan(player.serverLevel(), selected,
                         Math.min(subscription.radius, InspectionLimits.MAX_SCAN_RADIUS),
-                        player.blockPosition(), subscription.radius);
+                        player.blockPosition(), subscription.radius, query.scan() == ScanMode.OPEN_GATES);
             }
             if (subscription.scan != null) {
                 if (subscription.scan.origin().distSqr(selected.blockPosition()) > 16
@@ -121,8 +123,8 @@ public final class SubscriptionService {
                 }
             }
             if (subscription.rates.snapshotDue(clock)) {
-                send(player, VillagerInspector.snapshot(player, subscription.radius,
-                        ObservatoryConfig.maxVillagers.get(), subscription.selected,
+                send(player, MobInspector.snapshot(player, subscription.radius,
+                        ObservatoryConfig.maxMobs.get(), subscription.selected,
                         subscription.scan == null ? null : subscription.scan.snapshot()));
                 subscription.rates.snapshotSent(clock, ObservatoryConfig.refreshTicks.get());
             }

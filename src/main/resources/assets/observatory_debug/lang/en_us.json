@@ -1,5 +1,6 @@
 {
   "key.categories.observatory_debug": "Observatory",
   "key.observatory_debug.open": "Open Observatory",
-  "key.observatory_debug.inspect": "Toggle villager inspection"
+  "key.observatory_debug.inspect": "Toggle mob inspection",
+  "observatory_debug.inspect_hint": "Inspect mode • Left-click a mob • %s to exit"
 }

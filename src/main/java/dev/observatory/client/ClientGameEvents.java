@@ -4,7 +4,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.npc.Villager;
+import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.projectile.ProjectileUtil;
 import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.Vec3;
@@ -61,17 +61,15 @@ public final class ClientGameEvents {
         if (camera == null) return;
         double reach = ClientState.radius;
         Vec3 origin = camera.getEyePosition(1.0F);
-        Vec3 direction = camera.getViewVector(1.0F).scale(reach);
-        EntityHitResult hit = ProjectileUtil.getEntityHitResult(camera, origin, origin.add(direction),
-                camera.getBoundingBox().expandTowards(direction).inflate(1.0D),
-                candidate -> candidate instanceof Villager && candidate.isAlive(), reach * reach);
+        Vec3 end = camera.pick(reach, 1.0F, false).getLocation();
+        EntityHitResult hit = ProjectileUtil.getEntityHitResult(camera, origin, end,
+                camera.getBoundingBox().expandTowards(end.subtract(origin)).inflate(1.0D),
+                candidate -> candidate instanceof Mob && candidate.isAlive(), origin.distanceToSqr(end));
         if (hit != null) {
             ClientState.select(hit.getEntity().getUUID());
-            game.player.displayClientMessage(Component.literal("Selected " + hit.getEntity().getName().getString()
-                    + " — O opens Observatory"), true);
+            game.player.displayClientMessage(Component.literal("Selected ").append(hit.getEntity().getName()), true);
         } else {
-            game.player.displayClientMessage(Component.literal("No villager under the crosshair within "
-                    + ClientState.radius + " blocks."), true);
+            game.player.displayClientMessage(Component.literal("No visible mob under the crosshair."), true);
         }
     }
 
@@ -92,8 +90,8 @@ public final class ClientGameEvents {
     public static void hud(RenderGuiEvent.Post event) {
         Minecraft game = Minecraft.getInstance();
         if (!ClientState.enabled || game.screen != null || game.options.hideGui) return;
-        String status = ClientState.inspect ? "OBSERVATORY · INSPECT · left-click villager · I to exit" : "OBSERVATORY · O to open";
-        if (!ClientState.isFresh()) status += " · " + ClientState.statusLabel();
-        event.getGuiGraphics().drawString(game.font, status, 8, 8, ClientState.isFresh() ? 0x8DE2D4 : 0xFFD187, true);
+        if (!ClientState.inspect) return;
+        Component hint = Component.translatable("observatory_debug.inspect_hint", ClientModEvents.INSPECT.getTranslatedKeyMessage());
+        event.getGuiGraphics().drawString(game.font, hint, 8, 8, 0xFFFFFF, true);
     }
 }

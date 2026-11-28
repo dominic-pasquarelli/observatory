@@ -2,6 +2,8 @@ package dev.observatory.server;
 
 import org.junit.jupiter.api.Test;
 
+import static dev.observatory.model.InspectionData.ScanMode.*;
+
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -15,10 +17,10 @@ class InspectionRequestBufferTest {
         var buffer = new InspectionRequestBuffer();
         UUID first = new UUID(0, 1);
         UUID latest = new UUID(0, 2);
-        buffer.offer(16, first, false);
+        buffer.offer(16, first, NONE);
         assertEquals(first, buffer.poll(0).selected());
         // Eight client ticks can be only four server ticks on a 10 TPS server.
-        buffer.offer(24, latest, false);
+        buffer.offer(24, latest, NONE);
         assertNull(buffer.poll(4));
         assertTrue(buffer.ready(5));
         var applied = buffer.poll(5);
@@ -31,14 +33,14 @@ class InspectionRequestBufferTest {
     void scanDuringCooldownRemainsPendingAcrossOrdinaryKeepalives() {
         var buffer = new InspectionRequestBuffer();
         UUID selected = new UUID(0, 1);
-        buffer.offer(16, selected, true);
-        assertTrue(buffer.poll(0).scan());
-        buffer.offer(16, selected, true);
+        buffer.offer(16, selected, CURRENT);
+        assertEquals(CURRENT, buffer.poll(0).scan());
+        buffer.offer(16, selected, OPEN_GATES);
         assertNull(buffer.poll(5));
-        buffer.offer(16, selected, false);
+        buffer.offer(16, selected, NONE);
         assertNull(buffer.poll(19));
         assertTrue(buffer.ready(20));
-        assertTrue(buffer.poll(20).scan());
+        assertEquals(OPEN_GATES, buffer.poll(20).scan());
         assertNull(buffer.poll(40));
     }
 
@@ -47,15 +49,15 @@ class InspectionRequestBufferTest {
         var buffer = new InspectionRequestBuffer();
         UUID first = new UUID(0, 1);
         UUID second = new UUID(0, 2);
-        buffer.offer(16, first, true);
-        assertTrue(buffer.poll(0).scan());
-        buffer.offer(20, first, true);
-        buffer.offer(24, second, false);
-        buffer.offer(32, second, false);
+        buffer.offer(16, first, CURRENT);
+        assertEquals(CURRENT, buffer.poll(0).scan());
+        buffer.offer(20, first, CURRENT);
+        buffer.offer(24, second, NONE);
+        buffer.offer(32, second, NONE);
         var applied = buffer.poll(5);
         assertEquals(second, applied.selected());
         assertEquals(32, applied.radius());
-        assertFalse(applied.scan());
+        assertEquals(NONE, applied.scan());
         assertNull(buffer.poll(20));
     }
 
@@ -63,30 +65,30 @@ class InspectionRequestBufferTest {
     void sameSelectionRadiusUpdateKeepsItsScanIntentUntilCooldownElapses() {
         var buffer = new InspectionRequestBuffer();
         UUID selected = new UUID(0, 1);
-        buffer.offer(16, selected, true);
-        assertTrue(buffer.poll(0).scan());
-        buffer.offer(24, selected, true);
+        buffer.offer(16, selected, CURRENT);
+        assertEquals(CURRENT, buffer.poll(0).scan());
+        buffer.offer(24, selected, CURRENT);
         var update = buffer.poll(5);
         assertEquals(24, update.radius());
-        assertFalse(update.scan());
-        buffer.offer(32, selected, false);
+        assertEquals(NONE, update.scan());
+        buffer.offer(32, selected, NONE);
         assertEquals(32, buffer.poll(10).radius());
-        assertTrue(buffer.poll(20).scan());
+        assertEquals(CURRENT, buffer.poll(20).scan());
     }
 
     @Test
     void cancellationOrDimensionResetRemovesPendingAndAppliedStateImmediately() {
         var buffer = new InspectionRequestBuffer();
         UUID selected = new UUID(0, 1);
-        buffer.offer(16, selected, true);
+        buffer.offer(16, selected, CURRENT);
         buffer.poll(0);
-        buffer.offer(24, selected, true);
+        buffer.offer(24, selected, CURRENT);
         buffer.cancelPending();
         assertFalse(buffer.ready(20));
         assertNull(buffer.poll(20));
-        buffer.offer(8, null, false);
+        buffer.offer(8, null, NONE);
         var fresh = buffer.poll(21);
         assertNull(fresh.selected());
-        assertFalse(fresh.scan());
+        assertEquals(NONE, fresh.scan());
     }
 }

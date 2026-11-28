@@ -6,11 +6,11 @@ updated: 2026-11-27
 
 # Observatory
 
-A visual Minecraft debugging toolkit, starting with villager navigation and village design.
+A visual Minecraft debugging toolkit for inspecting mob navigation, testing enclosures and designing villages.
 
 Observatory is intended to make the world's behavior legible: select an entity, choose an overlay, and see its current state, destinations, and relevant mechanics directly in the world. The interface takes inspiration from management-game heatmaps and the breadth of Carpet's technical tools.
 
-**Status: first alpha built and tested in a real headless Minecraft server.** All 21 Java unit tests, 13 distribution tests and three server GameTests pass. The code includes a villager inspector, overlays, permission checks, a bounded terrain estimate and update tooling. Visual-client testing, a real client/server connection, Windows installation and the full modpack remain unverified; see [current evidence](docs/NEXT.md).
+See [current evidence](docs/NEXT.md) for the alpha build, server tests and remaining in-game checks.
 
 To resume development, read [NEXT](docs/NEXT.md), then [onboarding](docs/ONBOARDING.md). Use the [documentation index](docs/README.md) to find a contract without reading the entire project.
 
@@ -29,18 +29,18 @@ To resume development, read [NEXT](docs/NEXT.md), then [onboarding](docs/ONBOARD
 | Display name | Observatory |
 | Technical ID | `observatory_debug` |
 
-Observatory requires Minecraft and NeoForge only. Carpet, Architectury and the owner's other projects are not runtime dependencies. Mods that alter villager AI, collision or coordinates can still affect diagnostic accuracy; see [compatibility](docs/COMPATIBILITY.md).
+Observatory requires Minecraft and NeoForge only. Mods that alter mob AI, collision or coordinates can affect the results. See [compatibility](docs/COMPATIBILITY.md).
 
 ## First inspector workflow
 
-For the first visual playtest:
+For the first visual playtest, use these controls.
 
-1. Install the matching build on the inspecting client and server; singleplayer uses its integrated server. Close Minecraft during installation.
+1. Close Minecraft and install the matching alpha build on the inspecting client and server. Singleplayer uses its integrated server.
 2. Press **O** or enter **`/observatory`** to open the non-pausing panel. Keybinds can be remapped in Controls.
-3. Choose a villager from **Nearby**, or enable **Inspect click**, close the panel and left-click a villager. **I** toggles inspect mode.
-4. Toggle live paths, remembered bed/work/meeting-point links, and markers for observed assigned POIs. Pin selections to keep in-range observations visible when **All nearby** is off.
-5. Use **Scan selected** for a limited collision-surface estimate and scan curtains. It is not the villager's actual pathfinding area.
-6. Use the inspector's time slider for an hourly sampled schedule preview. It does not advance time or simulate movement.
+3. Choose an animal, villager or other mob from **Nearby**. Use the category filter or search to find it. **I** toggles inspect mode in the world so you can left-click a mob to select it.
+4. Use **Inspector** to see its current route, activity and target, and **Overlays** to control what appears in the world. Pin selections to keep their in-range overlays visible when showing only selected and pinned mobs.
+5. For a ground mob, run a terrain scan or compare the hypothetical open-gate layout. See the [enclosure playtest](docs/MOB_TERRAIN.md) to interpret the results and test paths beside excavated ground.
+6. For villagers, inspect remembered beds, workplaces and meeting points. Use the time slider to preview an hourly sample of their schedule while the world clock continues normally.
 
 Normal observation should leave AI behavior, POI reservations, and the world clock unchanged. Spectator mode provides a useful viewpoint; it does not grant permission to inspect server-only information.
 
@@ -53,6 +53,7 @@ For builds, installation commands, server configuration and a first smoke test, 
 | Resume current work; see what has actually passed | [NEXT](docs/NEXT.md) |
 | Set up a development or playthrough testing environment | [Onboarding](docs/ONBOARDING.md) |
 | Understand tool meaning and intended behavior | [Villager tools](docs/VILLAGER_TOOLS.md) |
+| See how livestock can leave a pen or reach a path | [Mob terrain and enclosures](docs/MOB_TERRAIN.md) |
 | Understand client/server and provider boundaries | [Architecture](docs/ARCHITECTURE.md) |
 | Check loader, version and moving-structure limits | [Compatibility](docs/COMPATIBILITY.md) |
 | Test or install an update | [Testing and updates](docs/TESTING_AND_UPDATES.md) |

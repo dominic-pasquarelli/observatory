@@ -8,7 +8,7 @@ import dev.observatory.model.InspectionData.Destination;
 import dev.observatory.model.InspectionData.Point;
 import dev.observatory.model.InspectionData.Snapshot;
 import dev.observatory.model.InspectionData.Tile;
-import dev.observatory.model.InspectionData.VillagerView;
+import dev.observatory.model.InspectionData.MobView;
 import java.util.List;
 import java.util.UUID;
 import net.minecraft.client.Minecraft;
@@ -24,6 +24,8 @@ import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 public final class OverlayRenderer {
     private static final float[] SELECTED_COLOR = {1F, 0.85F, 0.25F};
     private static final float[] REACHABLE_COLOR = {0.15F, 0.95F, 0.6F};
+    private static final float[] GATE_ACCESS_COLOR = {0.1F, 0.85F, 1F};
+    private static final float[] TARGET_COLOR = {1F, 0.4F, 0.85F};
     private static final float[] BLOCKED_COLOR = {1F, 0.3F, 0.25F};
     private static final float[] UNKNOWN_COLOR = {1F, 0.75F, 0.2F};
     private static final float[] HOME_COLOR = {0.3F, 0.6F, 1F};
@@ -60,18 +62,21 @@ public final class OverlayRenderer {
         // to vertices, so overlays also remain usable far from the world origin.
         pose.pushPose();
         try {
-            for (VillagerView villager : snapshot.villagers()) {
-                if (!ClientState.visible(villager.id())) continue;
-                boolean selected = villager.id().equals(ClientState.selected());
-                float[] color = selected ? SELECTED_COLOR : entityColor(villager.id());
-                if (ClientState.paths) drawPath(pose, lines, camera, villager, color, alpha);
+            for (MobView mob : snapshot.mobs()) {
+                if (!ClientState.visible(mob.id())) continue;
+                boolean selected = mob.id().equals(ClientState.selected());
+                float[] color = selected ? SELECTED_COLOR : entityColor(mob.id());
+                if (ClientState.paths) drawPath(pose, lines, camera, mob, color, alpha);
+                if (selected && ClientState.intents && mob.target() != null) {
+                    drawTarget(pose, lines, camera, mob.position(), mob.target(), alpha);
+                }
                 if (ClientState.destinations) {
-                    for (Destination destination : villager.destinations()) {
+                    for (Destination destination : mob.destinations()) {
                         if (!snapshot.dimension().equals(destination.dimension())) continue;
                         float[] destinationColor = destinationColor(destination.kind());
                         Point end = new Point(destination.x() + 0.5, destination.y() + 0.6,
                                 destination.z() + 0.5);
-                        line(pose, lines, camera, above(villager.position(), 1), end,
+                        line(pose, lines, camera, above(mob.position(), 1), end,
                                 destinationColor, alpha * (selected ? 1F : 0.55F));
                         box(pose, lines, camera,
                                 new AABB(destination.x() + 0.08, destination.y() + 0.08,
@@ -81,8 +86,8 @@ public final class OverlayRenderer {
                     }
                 }
                 if (selected) {
-                    Entity entity = minecraft.level.getEntity(villager.entityId());
-                    if (entity != null && entity.getUUID().equals(villager.id())) {
+                    Entity entity = minecraft.level.getEntity(mob.entityId());
+                    if (entity != null && entity.getUUID().equals(mob.id())) {
                         box(pose, lines, camera, entity.getBoundingBox().inflate(0.06), color, alpha);
                     }
                 }
@@ -99,7 +104,7 @@ public final class OverlayRenderer {
             }
 
             AreaScan scan = snapshot.scan();
-            if (scan != null && ClientState.visible(scan.villager())) {
+            if (scan != null && scan.mob().equals(ClientState.selected())) {
                 if (ClientState.terrain) drawTerrain(pose, lines, camera, scan, alpha);
                 if (ClientState.curtains) drawCurtains(pose, lines, camera, scan, alpha,
                         minecraft.level.getMaxBuildHeight());
@@ -112,6 +117,19 @@ public final class OverlayRenderer {
         }
     }
 
+    private static void drawTarget(PoseStack pose, VertexConsumer lines, Vec3 camera,
+            Point position, Point target, float alpha) {
+        Vec3 start = new Vec3(position.x(), position.y() + 0.45, position.z());
+        Vec3 end = new Vec3(target.x(), target.y() + 0.35, target.z());
+        int dashes = Math.clamp((int) Math.ceil(start.distanceTo(end)), 1, 48);
+        for (int i = 0; i < dashes; i++) {
+            Vec3 a = start.lerp(end, (double) i / dashes);
+            Vec3 b = start.lerp(end, (i + 0.55) / dashes);
+            line(pose, lines, camera, a.x, a.y, a.z, b.x, b.y, b.z, TARGET_COLOR, alpha * 0.8F);
+        }
+        box(pose, lines, camera, AABB.ofSize(end, 0.5, 0.5, 0.5), TARGET_COLOR, alpha);
+    }
+
     /** Release the native vertex allocation on client disconnect or shutdown. */
     public static void reset() {
         buffers = null;
@@ -122,18 +140,18 @@ public final class OverlayRenderer {
     }
 
     private static void drawPath(PoseStack pose, VertexConsumer lines, Vec3 camera,
-            VillagerView villager, float[] color, float alpha) {
-        List<Point> path = villager.path();
+            MobView mob, float[] color, float alpha) {
+        List<Point> path = mob.path();
         for (int i = 1; i < path.size(); i++) {
-            float segmentAlpha = i < villager.pathIndex() ? alpha * 0.2F : alpha;
+            float segmentAlpha = i < mob.pathIndex() ? alpha * 0.2F : alpha;
             Point from = path.get(i - 1);
             Point to = path.get(i);
             line(pose, lines, camera, from.x(), from.y() + 0.12, from.z(),
                     to.x(), to.y() + 0.12, to.z(), color, segmentAlpha);
         }
         if (!path.isEmpty()) {
-            int next = Math.clamp(villager.pathIndex(), 0, path.size() - 1);
-            line(pose, lines, camera, above(villager.position(), 0.15), above(path.get(next), 0.12),
+            int next = Math.clamp(mob.pathIndex(), 0, path.size() - 1);
+            line(pose, lines, camera, above(mob.position(), 0.15), above(path.get(next), 0.12),
                     color, alpha);
             Point end = path.getLast();
             box(pose, lines, camera,
@@ -148,6 +166,7 @@ public final class OverlayRenderer {
             float[] color = switch (tile.status()) {
                 case 0 -> REACHABLE_COLOR;
                 case 1 -> BLOCKED_COLOR;
+                case 3 -> GATE_ACCESS_COLOR;
                 default -> UNKNOWN_COLOR;
             };
             double x = tile.x() + 0.04;

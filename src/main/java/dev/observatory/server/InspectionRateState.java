@@ -1,5 +1,6 @@
 package dev.observatory.server;
 
+import dev.observatory.model.InspectionData.ScanMode;
 import java.util.UUID;
 
 /** Per-viewer cooldowns outlive a paused subscription; intents do not. */
@@ -8,7 +9,7 @@ final class InspectionRateState {
     private long nextSnapshot = Long.MIN_VALUE;
     private long touched;
 
-    void offer(long tick, int radius, UUID selected, boolean scan) {
+    void offer(long tick, int radius, UUID selected, ScanMode scan) {
         touched = tick;
         requests.offer(radius, selected, scan);
     }

@@ -18,7 +18,7 @@ Develop with a **64-bit JDK 21**. CI should build distributable JARs and record 
 
 ## Validation gates
 
-1. Start a minimal NeoForge client and inspect controlled villages in singleplayer. Verify selection, paths, destinations, schedule display, disabled overlays, and clean disconnect/reconnect behavior.
+1. Start a minimal NeoForge client and inspect a controlled village and a livestock pen in singleplayer. Verify selection, paths, targets, villager schedules, overlay controls, GUI scaling and reconnect behavior. Follow the [enclosure playtest](MOB_TERRAIN.md) to check gate comparisons and excavation.
 2. Start a dedicated server and connect an inspecting client. Verify client/server class separation, authorization, request bounds, subscription cleanup, and absent/mismatched protocol behavior.
 3. Test the cloned full pack on ordinary terrain. Compare diagnostics against observed behavior, including blocked routes, changed beds/workstations, chunk unloads, and multiple nearby villagers. Record performance with overlays off and on.
 4. Validate spectator selection separately. World-changing actions must require server authorization and explicit UI intent. Schedule preview must not silently change server time.
@@ -62,7 +62,7 @@ Keep `Install-Observatory.ps1` and `ObservatoryDistribution.psm1` together in th
 
 ```powershell
 .\scripts\Install-Observatory.ps1 `
-  -JarPath 'C:\Downloads\observatory-bundle\observatory-1.21.1-neoforge-0.1.0-alpha.1.jar' `
+  -JarPath 'C:\Downloads\observatory-bundle\observatory-1.21.1-neoforge-0.1.0-alpha.2.jar' `
   -ProfilePath 'C:\Games\CurseForge\minecraft\Instances\Observatory Test' `
   -WhatIf
 ```

@@ -52,9 +52,9 @@ public final class ObservatoryGameTests {
         var scheduledNow = villager.getBrain().getSchedule().getActivityAt((int) (dayTime % 24000));
 
         ServerPlayer viewer = viewer(helper, villager.blockPosition());
-        var snapshot = VillagerInspector.snapshot(viewer, 16, 1, villager.getUUID(), null);
-        helper.assertTrue(snapshot.villagers().size() == 1, "Selected villager must be included within cap");
-        var view = snapshot.villagers().getFirst();
+        var snapshot = MobInspector.snapshot(viewer, 16, 1, villager.getUUID(), null);
+        helper.assertTrue(snapshot.mobs().size() == 1, "Selected villager must be included within cap");
+        var view = snapshot.mobs().getFirst();
         helper.assertTrue(view.id().equals(villager.getUUID()), "Collector must preserve entity UUID");
         helper.assertTrue(view.destinations().stream().anyMatch(destination -> destination.kind().equals("home")
                 && destination.x() == home.getX() && destination.y() == home.getY()
@@ -124,11 +124,11 @@ public final class ObservatoryGameTests {
         floor(helper);
         Villager villager = villager(helper, new BlockPos(11, 1, 8));
         ServerPlayer viewer = viewer(helper, helper.absolutePos(new BlockPos(1, 1, 8)));
-        helper.assertTrue(VillagerInspector.selected(viewer, villager.getUUID(), 8) == null,
+        helper.assertTrue(MobInspector.selected(viewer, villager.getUUID(), 8) == null,
                 "Out-of-radius UUID requests must not return the entity");
-        helper.assertTrue(VillagerInspector.selected(viewer, villager.getUUID(), 16) == villager,
+        helper.assertTrue(MobInspector.selected(viewer, villager.getUUID(), 16) == villager,
                 "Loaded in-radius villager should be selectable");
-        helper.assertTrue(VillagerInspector.selected(viewer, UUID.randomUUID(), 16) == null,
+        helper.assertTrue(MobInspector.selected(viewer, UUID.randomUUID(), 16) == null,
                 "Unknown UUID must stay unavailable");
         var scan = new GeometryScan(helper.getLevel(), villager, Integer.MAX_VALUE,
                 villager.blockPosition(), 64);

@@ -17,24 +17,30 @@ public final class SnapshotCodec {
     public static void write(FriendlyByteBuf b, Snapshot s) {
         b.writeLong(s.gameTick()); b.writeLong(s.dayTime());
         text(b, s.dimension()); text(b, s.status()); text(b, s.message());
-        list(b, s.villagers(), InspectionLimits.MAX_VILLAGERS, SnapshotCodec::villager);
+        list(b, s.mobs(), InspectionLimits.MAX_MOBS, SnapshotCodec::mob);
         list(b, s.pois(), InspectionLimits.MAX_POIS, (buf, p) -> {
             text(buf, p.kind()); pos(buf, p.x(), p.y(), p.z()); buf.writeVarInt(p.freeTickets());
         });
         b.writeBoolean(s.scan() != null);
         if (s.scan() != null) {
             var scan = s.scan();
-            b.writeUUID(scan.villager()); point(b, scan.origin()); b.writeVarInt(scan.radius());
+            b.writeUUID(scan.mob()); point(b, scan.origin()); b.writeVarInt(scan.radius());
             b.writeBoolean(scan.truncated()); text(b, scan.note());
             list(b, scan.tiles(), InspectionLimits.MAX_TILES, (buf, t) -> {
                 pos(buf, t.x(), t.y(), t.z()); buf.writeByte(t.status());
             });
+            b.writeBoolean("open_gates".equals(scan.mode()));
+            b.writeBoolean(scan.complete());
+            b.writeBoolean(scan.comparisonAvailable());
+            b.writeVarInt(scan.connected());
+            b.writeVarInt(scan.additional());
+            b.writeVarInt(scan.gates());
         }
     }
     public static Snapshot read(FriendlyByteBuf b) {
         long tick = b.readLong(), day = b.readLong();
         String dimension = text(b), status = text(b), message = text(b);
-        var villagers = list(b, InspectionLimits.MAX_VILLAGERS, SnapshotCodec::villager);
+        var mobs = list(b, InspectionLimits.MAX_MOBS, SnapshotCodec::mob);
         var pois = list(b, InspectionLimits.MAX_POIS, buf -> new PoiView(text(buf), buf.readInt(), buf.readInt(), buf.readInt(), buf.readVarInt()));
         AreaScan scan = null;
         if (b.readBoolean()) {
@@ -43,14 +49,24 @@ public final class SnapshotCodec {
             boolean truncated = b.readBoolean(); String note = text(b);
             var tiles = list(b, InspectionLimits.MAX_TILES, buf -> {
                 int x = buf.readInt(), y = buf.readInt(), z = buf.readInt(), value = buf.readUnsignedByte();
-                if (value > 2) throw new DecoderException("Invalid tile status");
+                if (value > 3) throw new DecoderException("Invalid tile status");
                 return new Tile(x, y, z, value);
             });
-            scan = new AreaScan(id, origin, radius, tiles, truncated, note);
+            String mode = b.readBoolean() ? "open_gates" : "current";
+            boolean complete = b.readBoolean();
+            boolean comparisonAvailable = b.readBoolean();
+            int connected = tileCount(b), additional = tileCount(b), gates = tileCount(b);
+            scan = new AreaScan(id, origin, radius, tiles, truncated, note,
+                    mode, complete, comparisonAvailable, connected, additional, gates);
         }
-        return new Snapshot(tick, day, dimension, status, message, villagers, pois, scan);
+        return new Snapshot(tick, day, dimension, status, message, mobs, pois, scan);
     }
-    private static void villager(FriendlyByteBuf b, VillagerView v) {
+    private static int tileCount(FriendlyByteBuf b) {
+        int count = b.readVarInt();
+        if (count < 0 || count > InspectionLimits.MAX_TILES) throw new DecoderException("Invalid terrain tile count");
+        return count;
+    }
+    private static void mob(FriendlyByteBuf b, MobView v) {
         b.writeUUID(v.id()); b.writeVarInt(v.entityId()); text(b,v.name()); text(b,v.profession()); point(b,v.position());
         text(b,v.activity()); b.writeVarInt(v.age()); b.writeVarInt(v.inventoryFoodUnits());
         b.writeBoolean(v.sleeping()); b.writeBoolean(v.canBreed());
@@ -60,8 +76,12 @@ public final class SnapshotCodec {
         list(b,v.path(),InspectionLimits.MAX_PATH_NODES,SnapshotCodec::point); b.writeVarInt(v.pathIndex());
         list(b,v.schedule(),InspectionLimits.MAX_SCHEDULE,(buf,s)->{buf.writeVarInt(s.tick()); text(buf,s.activity());});
         list(b,v.notes(),InspectionLimits.MAX_NOTES,SnapshotCodec::text);
+        text(b, v.type()); text(b, v.category()); text(b, v.navigation()); text(b, v.intent());
+        b.writeBoolean(v.target() != null);
+        if (v.target() != null) point(b, v.target());
+        b.writeFloat(v.health()); b.writeFloat(v.maxHealth());
     }
-    private static VillagerView villager(FriendlyByteBuf b) {
+    private static MobView mob(FriendlyByteBuf b) {
         UUID id=b.readUUID(); int entity=b.readVarInt(); String name=text(b), profession=text(b); Point position=point(b);
         String activity=text(b); int age=b.readVarInt(),food=b.readVarInt(); boolean sleeping=b.readBoolean(),breed=b.readBoolean();
         var destinations=list(b,InspectionLimits.MAX_DESTINATIONS,buf->new Destination(text(buf),text(buf),buf.readInt(),buf.readInt(),buf.readInt()));
@@ -72,7 +92,13 @@ public final class SnapshotCodec {
             return new ScheduleEntry(tick,text(buf));
         });
         var notes=list(b,InspectionLimits.MAX_NOTES,SnapshotCodec::text);
-        return new VillagerView(id,entity,name,profession,position,activity,age,food,sleeping,breed,destinations,path,index,schedule,notes);
+        String type = text(b), category = text(b), navigation = text(b), intent = text(b);
+        Point target = b.readBoolean() ? point(b) : null;
+        float health = b.readFloat(), maximumHealth = b.readFloat();
+        if (!Float.isFinite(health) || !Float.isFinite(maximumHealth)) throw new DecoderException("Invalid mob health");
+        return new MobView(id, entity, name, profession, position, activity, age, food,
+                sleeping, breed, destinations, path, index, schedule, notes,
+                type, category, navigation, intent, target, health, maximumHealth);
     }
     private static void text(FriendlyByteBuf b,String s){b.writeUtf(InspectionLimits.text(s),InspectionLimits.MAX_TEXT);}
     private static String text(FriendlyByteBuf b){return b.readUtf(InspectionLimits.MAX_TEXT);}
