@@ -1229,7 +1229,7 @@ public final class ObservatoryScreen extends Screen {
                 .withColor(angerColor(warden)));
         if (warden.suspect() != null) {
             var suspect = warden.suspect();
-            lines.add(Component.literal("Highest-anger suspect  " + targetName(suspect) + " · " + coords(suspect.position())));
+            lines.add(Component.literal("Leading suspect  " + targetName(suspect) + " · " + coords(suspect.position())));
         }
         if (warden.disturbance() != null) {
             lines.add(Component.literal("Remembered disturbance  " + coords(warden.disturbance())).withColor(MUTED));

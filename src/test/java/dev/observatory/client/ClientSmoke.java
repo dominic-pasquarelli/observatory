@@ -373,6 +373,7 @@ public final class ClientSmoke {
         return details.contains("Warden anger") && details.contains("Anger 100")
                 && details.contains("Target block  " + fixture.walk().toShortString())
                 && details.contains("Attack target  " + WARDEN_TARGET)
+                && details.contains("Leading suspect  " + WARDEN_TARGET)
                 && details.contains("Remembered disturbance  " + fixture.disturbance().toShortString());
     }
 

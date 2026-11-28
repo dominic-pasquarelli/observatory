@@ -163,7 +163,7 @@ public final class MobInspector {
         Brain<?> brain = mob.getBrain();
         var navigation = mob.getNavigation();
         Path path = navigation == null ? null : navigation.getPath();
-        Path activePath = !mob.isNoAi() && path != null && !path.isDone() ? path : null;
+        Path activePath = path != null && !path.isDone() ? path : null;
         List<Point> points = new ArrayList<>();
         int pathIndex = 0;
         List<String> notes = new ArrayList<>();
