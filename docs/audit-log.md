@@ -8,6 +8,14 @@ updated: 2026-11-29
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
 
+## 2026-11-29 — Alpha.25 browser session continuity
+
+For source commit `323cdcd`, Java 21 passed 95 tests and the SDK consumer through `check build`. The headless `runGameTestServer -x downloadAssets` task passed 30 required GameTests on Minecraft 1.21.1 and NeoForge 21.1.265 using the verified 1.21.1 asset index. All 23 distribution tests, the offline installer and embedded JAR checksums, and the credential-free CurseForge preview passed.
+
+The access tests verified that a copied or replacement save starts without permission to use another save's key. Chromium exercised the packaged assets against a loopback fixture that disconnected and reopened on the same port. It checked that the map retained the camera and layers during a network failure and startup `503`, refreshed optional feeds when the listener run changed, and cleared access after `401`.
+
+The final JAR passed four production dedicated sessions on the pinned target. One Chromium tab stayed open through process shutdown and saved-world restart. The new listener used the same port and bearer, the offline terrain stayed visible, and the tab resumed the Low camera, selected layers, and structure diagnostics. Explicit stop survived another restart. Manual start reused the port with a new key and the old tab reported **Access expired**. A copied save stayed off and rejected both original credentials. The bearer remained in installation-local access storage, outside the world save and mod configuration.
+
 ## 2026-11-29 — Alpha.24 vines and grass
 
 For source commit `dd844c9`, Java 21 passed 90 tests and the SDK consumer through `check build`. The headless `runGameTestServer` task passed all 30 required GameTests on Minecraft 1.21.1 and NeoForge 21.1.265, using the official asset index and omitting client asset downloads. All 23 distribution tests, offline installer checksums, and the credential-free CurseForge preview passed.

@@ -8,12 +8,13 @@ updated: 2026-11-29
 
 ## Active focus
 
-Open the alpha.24 [browser map](WORLD_MAP.md) in a cloned profile on Minecraft 1.21.1 and NeoForge 21.1.265. Orbit a vine-covered wall and a dense tall-grass patch in 3D. Check that wall and terrain textures remain visible through the foliage. The same build includes the fullscreen diagnostics for **Mob paths** and **Structures**. [Install the offline Windows bundle](TESTING_AND_UPDATES.md#install-from-a-downloaded-bundle)
+Open the alpha.25 [browser map](WORLD_MAP.md) in a cloned profile on Minecraft 1.21.1 and NeoForge 21.1.265. Start it once with `/observatory_map`. Leave the tab open while you exit and reopen the save, then check that the map reconnects in the same view. [Install the offline Windows bundle](TESTING_AND_UPDATES.md#install-from-a-downloaded-bundle)
 
 ## Current evidence
 
 | Area | State |
 | --- | --- |
+| Alpha.25 browser session continuity | 95 Java tests, 30 required GameTests and 23 distribution tests passed. A Chromium tab preserved its view and resumed live layers across a pinned dedicated process restart. The fixture also verified explicit stop, key revocation and copied-save access isolation. [Browser map](WORLD_MAP.md#keep-a-tab-open-across-world-restarts) · [Audit log](audit-log.md#2026-11-29--alpha25-browser-session-continuity) |
 | Alpha.24 vine and grass rendering | 90 Java tests, 30 required GameTests and 23 distribution tests passed. Exact dedicated fixtures and Chromium verified wall and ceiling attachments, both grass halves, cutout textures and dense plant batching with and without supplied vanilla assets. [Browser map](WORLD_MAP.md) · [Audit log](audit-log.md#2026-11-29--alpha24-vines-and-grass) |
 | Alpha.23 fullscreen map and live diagnostics | 87 Java tests, 29 required GameTests and 23 distribution tests passed. Dedicated and integrated Survival fixtures verified diagnostics, and Chromium checked recorded routes and structure bounds in both map views. [Browser map](WORLD_MAP.md) · [Audit log](audit-log.md#2026-11-29--alpha23-fullscreen-browser-diagnostics) |
 | Alpha.22 camera and explored coverage | 86 Java tests, 29 required GameTests and 23 distribution tests passed. Chromium verified lower angles and 8,192 archived chunks, and a dedicated fixture verified terrain changes, restart persistence and save isolation. [Browser map](WORLD_MAP.md) · [Audit log](audit-log.md#2026-11-29--alpha22-camera-presets-and-explored-terrain-cache) |
