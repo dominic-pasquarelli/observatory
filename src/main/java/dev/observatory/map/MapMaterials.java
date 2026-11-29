@@ -19,6 +19,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.zip.ZipFile;
 import javax.imageio.ImageIO;
@@ -34,11 +35,12 @@ public final class MapMaterials {
     private static final Logger LOGGER = LoggerFactory.getLogger(MapMaterials.class);
     private static final Gson JSON = new Gson();
     private static final int SIDE = 16;
-    private static final int MAX_LAYERS = 192;
+    private static final int MAX_LAYERS = 256;
     private static final int MAX_STATES = 384;
     private static final int MAX_CACHED_IMAGES = 512;
     private static final int MAX_CACHED_STATES = 1024;
-    private static final int MAX_CACHED_MODELS = 24;
+    private static final int MAX_CACHED_MODELS = 192;
+    private static final int MAX_CACHED_MODEL_TRIANGLES = 32_000;
     private static final int MAX_MODEL_TRIANGLES = 2_400;
     private static final int MAX_BANK_TRIANGLES = 24_000;
     private static final int TRIANGLE_FLOATS = 17;
@@ -50,7 +52,7 @@ public final class MapMaterials {
     private final ResourceSource resources;
     private final Path suppliedPack;
     private final LinkedHashMap<String, Sprite[]> states = new LinkedHashMap<>(64, 0.75f, true);
-    private final LinkedHashMap<String, List<ModelTriangle>> models = new LinkedHashMap<>(16, 0.75f, true);
+    private final LinkedHashMap<String, Optional<List<ModelTriangle>>> models = new LinkedHashMap<>(32, 0.75f, true);
     private final LinkedHashMap<Sprite, byte[]> images = new LinkedHashMap<>(64, 0.75f, true);
     private Map<String, List<Path>> installedRoots;
     private ZipFile packArchive;
@@ -59,6 +61,7 @@ public final class MapMaterials {
     private BlockTextureResolver resolver;
     private List<String> previousKeys;
     private byte[] encoded;
+    private int cachedModelTriangles;
 
     public MapMaterials() {
         this.suppliedPack = configuredPack();
@@ -84,6 +87,7 @@ public final class MapMaterials {
             resolver = new BlockTextureResolver(resources);
             states.clear();
             models.clear();
+            cachedModelTriangles = 0;
             images.clear();
         }
 
@@ -126,9 +130,10 @@ public final class MapMaterials {
         int used = 0;
         for (String key : keys) {
             if (key.length() > 512 || !BlockMaterials.hasPreviewModel(key)) continue;
-            var model = models.computeIfAbsent(key, this::readModel);
-            if (models.size() > MAX_CACHED_MODELS) models.pollFirstEntry();
-            if (model.isEmpty() || model.size() > MAX_BANK_TRIANGLES - used) continue;
+            var cached = cachedModel(key);
+            if (cached.isEmpty()) continue;
+            var model = cached.get();
+            if (model.size() > MAX_BANK_TRIANGLES - used) continue;
             var buffer = ByteBuffer.allocate(model.size() * TRIANGLE_FLOATS * Float.BYTES).order(ByteOrder.LITTLE_ENDIAN);
             for (var triangle : model) {
                 putVertex(buffer, triangle.a());
@@ -138,19 +143,31 @@ public final class MapMaterials {
             }
             shapes.put(key, Base64.getEncoder().encodeToString(buffer.array()));
             used += model.size();
-            if (used == MAX_BANK_TRIANGLES) break;
         }
         return shapes;
     }
 
-    private List<ModelTriangle> readModel(String key) {
+    private Optional<List<ModelTriangle>> cachedModel(String key) {
+        var cached = models.get(key);
+        if (cached != null) return cached;
+        var model = readModel(key);
+        models.put(key, model);
+        cachedModelTriangles += model.map(List::size).orElse(0);
+        while (models.size() > MAX_CACHED_MODELS || cachedModelTriangles > MAX_CACHED_MODEL_TRIANGLES) {
+            cachedModelTriangles -= models.pollFirstEntry().getValue().map(List::size).orElse(0);
+        }
+        return model;
+    }
+
+    private Optional<List<ModelTriangle>> readModel(String key) {
         try {
+            if (resolver.usesOpaqueCube(key)) return Optional.empty();
             var triangles = resolver.modelTriangles(key);
-            if (triangles != null && triangles.size() <= MAX_MODEL_TRIANGLES) return List.copyOf(triangles);
+            if (triangles != null && triangles.size() <= MAX_MODEL_TRIANGLES) return Optional.of(List.copyOf(triangles));
         } catch (RuntimeException unsupportedModel) {
             // Custom model or malformed pack data can still use the existing voxel preview.
         }
-        return List.of();
+        return Optional.empty();
     }
 
     private static void putVertex(ByteBuffer buffer, ModelTriangle.Vertex vertex) {

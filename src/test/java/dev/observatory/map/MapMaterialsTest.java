@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -109,6 +110,28 @@ class MapMaterialsTest {
             }
             assertEquals(0f, data.getFloat(start + 15 * Float.BYTES));
         }
+    }
+
+    @Test
+    void preservesInvisibleRailingsWithoutHidingMissingModels() throws IOException {
+        var fixture = new Assets();
+        fixture.json("i_architecture:blockstates/metal_railing.json", """
+                {"multipart":[{"when":{"north":"true"},"apply":{"model":"test:block/rail"}}]}
+                """);
+        fixture.json("test:models/block/rail.json", """
+                {"textures":{"rail":"test:block/rail"},"elements":[{
+                  "from":[0,4,0],"to":[16,6,2],"faces":{"south":{"texture":"#rail"}}
+                }]}
+                """);
+        fixture.png("test:textures/block/rail.png", 1, 0xffb59c55);
+        String emptyRail = "i_architecture:metal_railing[north=false]";
+        String visibleRail = "i_architecture:metal_railing[north=true]";
+        String missing = "i_architecture:missing_model";
+        var bank = bank(fixture.materials().json(Set.of(emptyRail, visibleRail, missing)));
+        var models = bank.getAsJsonObject("models");
+        assertEquals("", models.get(emptyRail).getAsString());
+        assertTrue(Base64.getDecoder().decode(models.get(visibleRail).getAsString()).length > 0);
+        assertFalse(models.has(missing));
     }
 
     private static JsonObject bank(byte[] json) {

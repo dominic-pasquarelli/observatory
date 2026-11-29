@@ -4,6 +4,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.mojang.math.Transformation;
 import dev.observatory.map.ModelTriangle.Vertex;
 import java.io.IOException;
 import java.io.InputStream;
@@ -14,7 +15,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import net.minecraft.core.BlockMath;
+import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceLocation;
+import org.joml.Quaternionf;
 
 /** Resolves representative block-face sprites from ordinary resource-pack model definitions. */
 final class BlockTextureResolver {
@@ -23,6 +27,7 @@ final class BlockTextureResolver {
     private static final int MAX_MODELS_PER_STATE = 16;
     private static final int MAX_MODELS = 1024;
     private static final int MAX_MODEL_TRIANGLES = 2400;
+    private static final ResourceLocation CUBE_ALL = ResourceLocation.withDefaultNamespace("block/cube_all");
 
     private final ResourceSource resources;
     private final LinkedHashMap<ResourceLocation, Model> models = new LinkedHashMap<>();
@@ -42,7 +47,7 @@ final class BlockTextureResolver {
         }
 
         Map<String, String> properties = parseProperties(stateKey, start);
-        var uses = blockModels(block, properties);
+        var uses = blockModels(block, properties, false);
 
         double[] coverage = new double[faces.length];
         for (var use : uses) {
@@ -73,53 +78,120 @@ final class BlockTextureResolver {
         return faces;
     }
 
+    /** Returns an empty list for an intentional invisible model, or null for unavailable geometry. */
     List<ModelTriangle> modelTriangles(String stateKey) {
         int start = stateKey.indexOf('[');
         var block = location(start < 0 ? stateKey : stateKey.substring(0, start));
-        if (block == null) return List.of();
+        if (block == null) return null;
         var properties = parseProperties(stateKey, start);
-        var uses = MechanicalBlockModels.modelsForPreview(block, properties, blockModels(block, properties));
+        var uses = MechanicalBlockModels.modelsForPreview(block, properties, blockModels(block, properties, true));
         var result = new ArrayList<ModelTriangle>();
+        boolean explicitEmpty = true;
         for (var use : uses) {
             var resolved = model(use.id(), MAX_MODEL_DEPTH);
             var geometry = geometry(use.id());
-            if (resolved == null || geometry == null) continue;
+            if (resolved == null || geometry == null) {
+                explicitEmpty = false;
+                continue;
+            }
             var triangles = new ArrayList<ModelTriangle>();
             if (geometry.has("loader")) {
+                explicitEmpty = false;
                 if ("neoforge:obj".equals(string(geometry.get("loader")))) {
                     triangles.addAll(MechanicalBlockModels.obj(resources, geometry, resolved.textures(), use));
                 }
             } else {
                 var elements = array(geometry.get("elements"));
+                explicitEmpty &= elements.isEmpty();
+                int[] lockedTurns = uvLockTurns(use);
                 for (var element : elements) {
-                    addElement(triangles, object(element), resolved.textures(), block, use);
-                    if (triangles.size() + result.size() > MAX_MODEL_TRIANGLES) return List.of();
+                    addElement(triangles, object(element), resolved.textures(), block, use, lockedTurns);
+                    if (triangles.size() + result.size() > MAX_MODEL_TRIANGLES) return null;
                 }
             }
-            if (triangles.size() + result.size() > MAX_MODEL_TRIANGLES) return List.of();
+            if (triangles.size() + result.size() > MAX_MODEL_TRIANGLES) return null;
             for (var triangle : triangles) {
                 result.add(MechanicalBlockModels.adjust(use, block, properties, triangle));
             }
         }
-        return List.copyOf(result);
+        return result.isEmpty() && !explicitEmpty ? null : List.copyOf(result);
     }
 
-    private List<ModelUse> blockModels(ResourceLocation block, Map<String, String> properties) {
-        var uses = variants(json(resource(block, "blockstates/", ".json")), properties);
-        return uses.isEmpty() ? List.of(new ModelUse(resource(block, "block/", ""), 0, 0)) : uses;
+    /** These ordinary full cubes can keep using the cheaper terrain and craft mesh faces. */
+    boolean usesOpaqueCube(String stateKey) {
+        int start = stateKey.indexOf('[');
+        var block = location(start < 0 ? stateKey : stateKey.substring(0, start));
+        if (block == null || !block.getNamespace().equals("i_architecture")
+                || block.getPath().contains("glass") || block.getPath().contains("window")) return false;
+        var uses = blockModels(block, parseProperties(stateKey, start), true);
+        if (uses.size() != 1 || uses.getFirst().x() != 0 || uses.getFirst().y() != 0) return false;
+        var id = uses.getFirst().id();
+        for (int depth = 0; id != null && depth < MAX_MODEL_DEPTH; depth++) {
+            if (id.equals(CUBE_ALL)) return simpleCube(geometry(id));
+            var source = modelJson(id);
+            if (source == null || source.has("elements") || source.has("loader")) return false;
+            id = location(string(source.get("parent")));
+        }
+        return false;
+    }
+
+    private static boolean simpleCube(JsonObject geometry) {
+        if (geometry == null) return false;
+        var elements = array(geometry.get("elements"));
+        if (elements == null || elements.size() != 1) return false;
+        var element = object(elements.get(0));
+        if (element == null || element.has("rotation") || "false".equals(string(element.get("shade")))) return false;
+        var from = coordinates(element.get("from"), 3);
+        var to = coordinates(element.get("to"), 3);
+        var faces = object(element.get("faces"));
+        if (from == null || to == null || faces == null) return false;
+        for (int axis = 0; axis < 3; axis++) {
+            if (from[axis] != 0 || to[axis] != 16) return false;
+        }
+        for (var direction : Face.values()) {
+            var face = object(faces.get(direction.name().toLowerCase(Locale.ROOT)));
+            if (face == null || quarterTurns(face.get("rotation")) != 0) return false;
+            var uv = coordinates(face.get("uv"), 4);
+            if (face.has("uv") && (uv == null || uv[0] != 0 || uv[1] != 0 || uv[2] != 16 || uv[3] != 16)) return false;
+        }
+        return true;
+    }
+
+    private List<ModelUse> blockModels(ResourceLocation block, Map<String, String> properties, boolean preserveEmpty) {
+        var source = json(resource(block, "blockstates/", ".json"));
+        var uses = variants(source, properties);
+        if (!uses.isEmpty() || preserveEmpty && inactiveMultipart(source, properties)) return uses;
+        return List.of(new ModelUse(resource(block, "block/", ""), 0, 0));
+    }
+
+    private static boolean inactiveMultipart(JsonObject source, Map<String, String> properties) {
+        if (source == null || source.has("variants")) return false;
+        var parts = array(source.get("multipart"));
+        if (parts == null || parts.isEmpty()) return false;
+        for (var value : parts) {
+            var part = object(value);
+            if (part == null || modelUse(part.get("apply")) == null
+                    || condition(part.get("when"), properties, 0) != Condition.NO_MATCH) return false;
+        }
+        return true;
     }
 
     private JsonObject geometry(ResourceLocation id) {
         for (int depth = 0; id != null && depth < MAX_MODEL_DEPTH; depth++) {
-            var source = json(resource(id, "models/", ".json"));
+            var source = modelJson(id);
             if (source == null || source.has("loader") || array(source.get("elements")) != null) return source;
             id = location(string(source.get("parent")));
         }
         return null;
     }
 
+    private JsonObject modelJson(ResourceLocation id) {
+        var installed = json(resource(id, "models/", ".json"));
+        return installed != null ? installed : VanillaModelTemplates.model(id);
+    }
+
     private static void addElement(List<ModelTriangle> result, JsonObject definition, Map<String, String> textures,
-            ResourceLocation block, ModelUse use) {
+            ResourceLocation block, ModelUse use, int[] lockedTurns) {
         if (definition == null) return;
         var from = coordinates(definition.get("from"), 3);
         var to = coordinates(definition.get("to"), 3);
@@ -139,6 +211,11 @@ final class BlockTextureResolver {
             var sprite = new Sprite(asset, number(exposed.get("tintindex")) >= 0 && exposed.has("tintindex")
                     ? tint(block) : 0xffffff);
             int uvTurns = quarterTurns(exposed.get("rotation"));
+            if (lockedTurns != null) {
+                int lock = lockedTurns[face.ordinal()];
+                uv = rotateUvRectangle(uv, lock);
+                uvTurns = Math.floorMod(-uvTurns - lock, 4);
+            }
             var points = face.corners(bounds);
             for (int corner = 0; corner < 4; corner++) {
                 var point = rotation.apply(points[corner]);
@@ -153,6 +230,37 @@ final class BlockTextureResolver {
             result.add(new ModelTriangle(a, points[1], c, sprite, shade));
             result.add(new ModelTriangle(a, c, points[3], sprite, shade));
         }
+    }
+
+    private static int[] uvLockTurns(ModelUse use) {
+        if (!use.uvLocked()) return null;
+        var rotation = new Quaternionf().rotateYXZ((float) (-use.y() * Math.PI / 2),
+                (float) (-use.x() * Math.PI / 2), 0);
+        var transformation = new Transformation(null, rotation, null, null);
+        var turns = new int[Face.values().length];
+        for (var face : Face.values()) {
+            var matrix = BlockMath.getUVLockTransform(transformation, Direction.valueOf(face.name())).getMatrix();
+            turns[face.ordinal()] = Math.floorMod((int) Math.round(Math.atan2(matrix.m01(), matrix.m00()) * 2 / Math.PI), 4);
+        }
+        return turns;
+    }
+
+    private static double[] rotateUvRectangle(double[] uv, int turns) {
+        double[] first = rotateUv(uv[0], uv[1], turns);
+        double[] second = rotateUv(uv[2], uv[3], turns);
+        boolean uForward = Math.signum(uv[2] - uv[0]) == Math.signum(second[0] - first[0]);
+        boolean vForward = Math.signum(uv[3] - uv[1]) == Math.signum(second[1] - first[1]);
+        return new double[]{uForward ? first[0] : second[0], vForward ? first[1] : second[1],
+                uForward ? second[0] : first[0], vForward ? second[1] : first[1]};
+    }
+
+    private static double[] rotateUv(double u, double v, int turns) {
+        return switch (turns) {
+            case 1 -> new double[]{16 - v, u};
+            case 2 -> new double[]{16 - u, 16 - v};
+            case 3 -> new double[]{v, 16 - u};
+            default -> new double[]{u, v};
+        };
     }
 
     private static double[] coordinates(JsonElement value, int size) {
@@ -216,7 +324,7 @@ final class BlockTextureResolver {
             for (JsonElement value : multipart) {
                 if (result.size() >= MAX_MODELS_PER_STATE) break;
                 var part = object(value);
-                if (part == null || !conditionMatches(part.get("when"), properties, 0)) continue;
+                if (part == null || condition(part.get("when"), properties, 0) != Condition.MATCH) continue;
                 var use = modelUse(part.get("apply"));
                 if (use != null) result.add(use);
             }
@@ -234,29 +342,37 @@ final class BlockTextureResolver {
         return true;
     }
 
-    private static boolean conditionMatches(JsonElement condition, Map<String, String> properties, int depth) {
-        if (condition == null) return true;
-        if (!condition.isJsonObject() || depth >= MAX_MODEL_DEPTH) return false;
+    private enum Condition { MATCH, NO_MATCH, UNKNOWN }
+
+    private static Condition condition(JsonElement condition, Map<String, String> properties, int depth) {
+        if (condition == null) return Condition.MATCH;
+        if (!condition.isJsonObject() || depth >= MAX_MODEL_DEPTH) return Condition.UNKNOWN;
+        boolean matches = true;
         for (var entry : condition.getAsJsonObject().entrySet()) {
             String key = entry.getKey();
             var value = entry.getValue();
             if (key.equals("OR") || key.equals("AND")) {
                 var children = array(value);
-                if (children == null) return false;
-                boolean matched = key.equals("AND")
-                        ? children.asList().stream().allMatch(child -> conditionMatches(child, properties, depth + 1))
-                        : children.asList().stream().anyMatch(child -> conditionMatches(child, properties, depth + 1));
-                if (!matched) return false;
+                if (children == null || children.isEmpty()) return Condition.UNKNOWN;
+                boolean and = key.equals("AND");
+                boolean matched = and;
+                for (var child : children) {
+                    var result = condition(child, properties, depth + 1);
+                    if (result == Condition.UNKNOWN) return Condition.UNKNOWN;
+                    matched = and ? matched && result == Condition.MATCH : matched || result == Condition.MATCH;
+                }
+                matches &= matched;
             } else {
                 var expected = string(value);
                 var actual = properties.get(key);
-                if (expected == null || actual == null) return false;
+                if (expected == null || expected.isEmpty() || actual == null) return Condition.UNKNOWN;
                 boolean negate = expected.startsWith("!");
                 if (negate) expected = expected.substring(1);
-                if (List.of(expected.split("\\|")).contains(actual) == negate) return false;
+                if (expected.isEmpty()) return Condition.UNKNOWN;
+                matches &= List.of(expected.split("\\|")).contains(actual) != negate;
             }
         }
-        return true;
+        return matches ? Condition.MATCH : Condition.NO_MATCH;
     }
 
     private static ModelUse modelUse(JsonElement value) {
@@ -275,7 +391,8 @@ final class BlockTextureResolver {
         var model = object(value);
         if (model == null) return null;
         var id = location(string(model.get("model")));
-        return id == null ? null : new ModelUse(id, quarterTurns(model.get("x")), quarterTurns(model.get("y")));
+        return id == null ? null : new ModelUse(id, quarterTurns(model.get("x")), quarterTurns(model.get("y")),
+                "true".equals(string(model.get("uvlock"))));
     }
 
     private static int quarterTurns(JsonElement rotation) {
@@ -288,7 +405,7 @@ final class BlockTextureResolver {
     private Model model(ResourceLocation id, int remaining) {
         if (remaining <= 0) return null;
         if (models.containsKey(id)) return models.get(id);
-        var json = json(resource(id, "models/", ".json"));
+        var json = modelJson(id);
         if (json == null) {
             models.put(id, null);
             trim();
@@ -414,7 +531,11 @@ final class BlockTextureResolver {
     }
 
     record Sprite(ResourceLocation id, int tint) {}
-    record ModelUse(ResourceLocation id, int x, int y) {}
+    record ModelUse(ResourceLocation id, int x, int y, boolean uvLocked) {
+        ModelUse(ResourceLocation id, int x, int y) {
+            this(id, x, y, false);
+        }
+    }
     private record Model(Map<String, String> textures, Map<Face, ElementFace> faces) {}
     private record ElementFace(String texture, double area, boolean tinted) {}
 

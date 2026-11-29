@@ -47,6 +47,8 @@ The map uses textures from the available block states and models and falls back 
 
 The 3D view uses installed model geometry for lily pads, Create fluid pipes and water wheels, and Aeronautics wooden, andesite, and smart propellers. Pipe connections come from the observed block state. Wheel spokes and propeller blades use a fixed preview pose. On a moving craft, those parts follow the craft's live position and rotation.
 
+Create: Industrialized Architecture uses its installed block models and base textures, including connected railing sides, open catwalk grates, stairs, and rust variants. The map batches repeated catwalk models to keep long platforms detailed. Standard brick and plating cubes use the regular texture batches. A dedicated server can draw the add-on's slab, stair, and wall shapes using built-in parent geometry when the vanilla client assets are unavailable. Connected texture patterns and animated doors use static previews.
+
 ## Read map data programmatically
 
 `GET /api/v1/map` accepts the link's fragment key as an `Authorization: Bearer …` header. The browser uses the header and clears the fragment from its address bar. Requests before the initial sample receive `503`. Requests without a valid key receive `401`.
@@ -61,7 +63,7 @@ A dimension's `airshipModels` list contains a craft UUID in `id`, a block state 
 
 `GET /api/v1/materials` accepts the same map authorization header. Its version-one response contains `schemaVersion`, a `materials` object whose keys match the frame palettes, and a `textures` array of Base64 16 × 16 RGBA images. Each material lists six texture indices in the same side order as the hull. An index of `-1` means to use the frame's map color. The atlas covers a bounded set of currently observed block states and can change as the map samples new areas. Resolve each frame palette against the texture response by block state key.
 
-The `models` object maps supported state keys to Base64 little-endian 32-bit floats. Each triangle has three vertices of `[x, y, z, u, v]`, followed by a texture index and a shade multiplier. Positions use block-local units and texture coordinates start at the upper left. Use `-1` to select the fallback color. Reuse a model for each block with the same state key.
+The `models` object maps supported state keys to Base64 little-endian 32-bit floats. Each triangle has three vertices of `[x, y, z, u, v]`, followed by a texture index and a shade multiplier. Positions use block-local units and texture coordinates start at the upper left. Use `-1` to select the fallback color. Reuse a model for each block with the same state key. An empty string represents a deliberately invisible model, such as a railing with all sides disabled.
 
 The map's key provides read access across dimensions. Player-scoped diagnostic jobs use the [Java SDK](API.md#start-and-manage-scan-jobs).
 

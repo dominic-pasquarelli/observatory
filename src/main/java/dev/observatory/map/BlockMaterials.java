@@ -3,13 +3,16 @@ package dev.observatory.map;
 import java.util.Comparator;
 import java.util.Set;
 import java.util.StringJoiner;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.Property;
 
 /** Identifies a block state without depending on either client classes or numeric registry IDs. */
 public final class BlockMaterials {
+    static final String INDUSTRIAL_ARCHITECTURE = "i_architecture";
     private static final Set<ResourceLocation> MODELED_BLOCKS = Set.of(
             ResourceLocation.withDefaultNamespace("lily_pad"),
             ResourceLocation.fromNamespaceAndPath("create", "water_wheel"),
@@ -25,13 +28,15 @@ public final class BlockMaterials {
     private BlockMaterials() {}
 
     public static boolean hasPreviewModel(BlockState state) {
-        return MODELED_BLOCKS.contains(BuiltInRegistries.BLOCK.getKey(state.getBlock()));
+        var id = BuiltInRegistries.BLOCK.getKey(state.getBlock());
+        return MODELED_BLOCKS.contains(id) || id.getNamespace().equals(INDUSTRIAL_ARCHITECTURE)
+                && !state.isSolidRender(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
     }
 
     static boolean hasPreviewModel(String stateKey) {
         int properties = stateKey.indexOf('[');
         var id = ResourceLocation.tryParse(properties < 0 ? stateKey : stateKey.substring(0, properties));
-        return id != null && MODELED_BLOCKS.contains(id);
+        return id != null && (MODELED_BLOCKS.contains(id) || id.getNamespace().equals(INDUSTRIAL_ARCHITECTURE));
     }
 
     public static String key(BlockState state) {

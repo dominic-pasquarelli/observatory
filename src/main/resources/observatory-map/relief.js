@@ -4,6 +4,7 @@ const MAX_SHAPE_BLOCKS = 1024;
 const MAX_SHAPE_FACES = 8192;
 const MAX_TERRAIN_FACES = 4096;
 const MAX_CRAFT_DETAIL_TRIANGLES = 40000;
+const MAX_ARCHITECTURE_TRIANGLES = 49152;
 const MODEL_VERTEX_SIZE = 5;
 const MODEL_TRIANGLE_SIZE = 17;
 const MODEL_MARGIN = 8;
@@ -27,6 +28,7 @@ const VERTEX_SHADER = `#version 300 es
 layout(location = 0) in vec3 a_position;
 layout(location = 1) in vec4 a_color;
 layout(location = 2) in vec4 a_material;
+layout(location = 3) in vec3 a_instanceOffset;
 uniform vec3 u_right;
 uniform vec3 u_up;
 uniform vec3 u_depth;
@@ -37,8 +39,9 @@ out highp vec2 v_uv;
 out float v_shade;
 flat out highp int v_layer;
 void main() {
-    vec3 crossTerm = 2.0 * cross(u_orientation.xyz, a_position);
-    vec3 position = a_position + u_orientation.w * crossTerm
+    vec3 local = a_position + a_instanceOffset;
+    vec3 crossTerm = 2.0 * cross(u_orientation.xyz, local);
+    vec3 position = local + u_orientation.w * crossTerm
         + cross(u_orientation.xyz, crossTerm) + u_translation;
     gl_Position = vec4(dot(position, u_right), dot(position, u_up), dot(position, u_depth), 1.0);
     v_color = a_color;
@@ -239,7 +242,32 @@ function transparentCell(material, models) {
     return material === 0 || !!models?.[material];
 }
 
-function profileVertices(tile, neighbors, layers, models = NO_MODELS, neighborModels = NO_MODELS) {
+class ArchitectureInstances {
+    constructor(palette) {
+        this.palette = palette;
+        this.batches = new Map();
+        this.triangles = 0;
+    }
+
+    uses(material) {
+        return this.palette[material]?.startsWith("i_architecture:");
+    }
+
+    add(material, model, x, y, z, rgb) {
+        if (!model.length) return true;
+        this.triangles += model.length / MODEL_TRIANGLE_SIZE;
+        if (this.triangles > MAX_ARCHITECTURE_TRIANGLES) return false;
+        let batch = this.batches.get(material);
+        if (!batch) {
+            batch = { model, rgb, offsets: [] };
+            this.batches.set(material, batch);
+        }
+        batch.offsets.push(x, y, z);
+        return true;
+    }
+}
+
+function profileVertices(tile, neighbors, layers, models = NO_MODELS, neighborModels = NO_MODELS, instances) {
     const vertices = [];
     const limit = MAX_TERRAIN_FACES * QUAD_INDICES.length * VERTEX_SIZE;
     const { columns, tops, colors } = tile.relief;
@@ -255,9 +283,14 @@ function profileVertices(tile, neighbors, layers, models = NO_MODELS, neighborMo
             const y = top - depth;
             const model = models[material];
             if (model) {
-                if (vertices.length + model.length / MODEL_TRIANGLE_SIZE * 3 * VERTEX_SIZE > limit) return null;
                 const offset = material * 3;
-                appendModel(vertices, model, x, y, z, colors.subarray(offset, offset + 3));
+                const rgb = colors.subarray(offset, offset + 3);
+                if (instances?.uses(material)) {
+                    if (!instances.add(material, model, x, y, z, rgb)) return null;
+                } else {
+                    if (vertices.length + model.length / MODEL_TRIANGLE_SIZE * 3 * VERTEX_SIZE > limit) return null;
+                    appendModel(vertices, model, x, y, z, rgb);
+                }
                 continue;
             }
             if (depth === 0 || transparentCell(column[depth - 1], models)) {
@@ -303,8 +336,9 @@ function profileVertices(tile, neighbors, layers, models = NO_MODELS, neighborMo
 
 function terrainVertices(tile, neighbors, layers, models, neighborModels) {
     if (!tile.relief) return surfaceVertices(tile, neighbors, layers);
-    const detailed = profileVertices(tile, neighbors, layers, models, neighborModels);
-    if (detailed) return detailed;
+    const instances = new ArchitectureInstances(tile.relief.palette);
+    const detailed = profileVertices(tile, neighbors, layers, models, neighborModels, instances);
+    if (detailed) return { vertices: detailed, instances: instances.batches.values() };
     // Fall back for the whole tile so dense cavities or models do not leave missing columns.
     const cubes = models.length ? profileVertices(tile, neighbors, layers) : null;
     return cubes ?? surfaceVertices(tile, neighbors, NO_MATERIALS);
@@ -327,19 +361,34 @@ function shapeVertices(rows) {
     return vertices;
 }
 
-function modelVertices(rows, layers, details, models) {
+function modelVertices(rows, layers, details, models, palette) {
     const vertices = [];
     const replaced = new Set();
+    const instances = new ArchitectureInstances(palette);
+    let architectureFit = true;
     for (const [x, y, z, material] of details ?? []) {
         const model = models[material];
         if (!model) continue;
+        if (instances.uses(material)) {
+            if (!architectureFit || !instances.add(material, model, x, y, z, NEUTRAL_MODEL_COLOR)) {
+                architectureFit = false;
+                continue;
+            }
+            replaced.add(material);
+            continue;
+        }
         if (vertices.length / (3 * VERTEX_SIZE) + model.length / MODEL_TRIANGLE_SIZE > MAX_CRAFT_DETAIL_TRIANGLES) {
             vertices.length = 0;
             replaced.clear();
+            instances.batches.clear();
             break;
         }
         appendModel(vertices, model, x, y, z, NEUTRAL_MODEL_COLOR);
         replaced.add(material);
+    }
+    if (!architectureFit) {
+        instances.batches.clear();
+        for (const material of replaced) if (instances.uses(material)) replaced.delete(material);
     }
     for (const row of rows.slice(0, MAX_SHAPE_FACES)) {
         if (!Array.isArray(row) || row.length < 10 || !row.every(Number.isFinite)) continue;
@@ -354,7 +403,7 @@ function modelVertices(rows, layers, details, models) {
         face(vertices, x, y, z, x + width, y + height, z + depth, side,
             color(red, green, blue, shade), undefined, materialLayer(layers, material, side), shade);
     }
-    return vertices;
+    return { vertices, instances: instances.batches.values() };
 }
 
 function fallbackVertices() {
@@ -483,25 +532,70 @@ export class ReliefRenderer {
         this.layerImages = [];
     }
 
-    createMesh(vertices) {
+    createMesh(data) {
         const gl = this.gl;
+        const vertices = data.vertices ?? data;
         const buffer = gl.createBuffer();
         if (!buffer) throw new Error("Could not allocate map relief geometry");
         gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
         gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(vertices), gl.STATIC_DRAW);
-        return { buffer, count: vertices.length / VERTEX_SIZE };
+        const mesh = { buffer, count: vertices.length / VERTEX_SIZE, batches: [] };
+        try {
+            for (const { model, rgb, offsets } of data.instances ?? []) {
+                const positions = gl.createBuffer();
+                if (!positions) throw new Error("Could not allocate map relief instances");
+                const batch = { positions, instances: offsets.length / 3, mesh: null };
+                mesh.batches.push(batch);
+                gl.bindBuffer(gl.ARRAY_BUFFER, positions);
+                gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(offsets), gl.STATIC_DRAW);
+                const modelVertices = [];
+                appendModel(modelVertices, model, 0, 0, 0, rgb);
+                batch.mesh = this.createMesh(modelVertices);
+            }
+        } catch (error) {
+            this.deleteMesh(mesh);
+            throw error;
+        }
+        return mesh;
     }
 
-    draw(mesh, translation, orientation = IDENTITY) {
-        if (!mesh.count) return;
+    deleteMesh(mesh) {
         const gl = this.gl;
-        gl.uniform3fv(this.uniforms.translation, translation);
-        gl.uniform4fv(this.uniforms.orientation, orientation);
-        gl.bindBuffer(gl.ARRAY_BUFFER, mesh.buffer);
+        gl.deleteBuffer(mesh.buffer);
+        for (const batch of mesh.batches) {
+            gl.deleteBuffer(batch.positions);
+            if (batch.mesh) gl.deleteBuffer(batch.mesh.buffer);
+        }
+    }
+
+    bindMesh(buffer) {
+        const gl = this.gl;
+        gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
         gl.vertexAttribPointer(0, 3, gl.FLOAT, false, STRIDE, 0);
         gl.vertexAttribPointer(1, 4, gl.FLOAT, false, STRIDE, 3 * Float32Array.BYTES_PER_ELEMENT);
         gl.vertexAttribPointer(2, 4, gl.FLOAT, false, STRIDE, 7 * Float32Array.BYTES_PER_ELEMENT);
-        gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
+    }
+
+    draw(mesh, translation, orientation = IDENTITY) {
+        if (!mesh.count && !mesh.batches?.length) return;
+        const gl = this.gl;
+        gl.uniform3fv(this.uniforms.translation, translation);
+        gl.uniform4fv(this.uniforms.orientation, orientation);
+        if (mesh.count) {
+            this.bindMesh(mesh.buffer);
+            gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
+        }
+        if (mesh.batches?.length) {
+            gl.enableVertexAttribArray(3);
+            gl.vertexAttribDivisor(3, 1);
+            for (const batch of mesh.batches) {
+                gl.bindBuffer(gl.ARRAY_BUFFER, batch.positions);
+                gl.vertexAttribPointer(3, 3, gl.FLOAT, false, 0, 0);
+                this.bindMesh(batch.mesh.buffer);
+                gl.drawArraysInstanced(gl.TRIANGLES, 0, batch.mesh.count, batch.instances);
+            }
+            gl.disableVertexAttribArray(3);
+        }
     }
 
     drawTranslucent(vertices) {
@@ -592,7 +686,7 @@ export class ReliefRenderer {
             entry.palette = palette;
             return entry.mesh;
         }
-        if (entry) this.gl.deleteBuffer(entry.mesh.buffer);
+        if (entry) this.deleteMesh(entry.mesh);
         const mesh = this.createMesh(build(layers));
         cache.set(key, { mesh, neighbors, layers, models, table: this.materialTable, palette });
         return mesh;
@@ -664,11 +758,10 @@ export class ReliefRenderer {
     }
 
     drawTerrain(tiles, orientation, camera, view) {
-        const gl = this.gl;
         const active = new Set(tiles.values());
         for (const [tile, entry] of this.terrain) {
             if (active.has(tile)) continue;
-            gl.deleteBuffer(entry.mesh.buffer);
+            this.deleteMesh(entry.mesh);
             this.terrain.delete(tile);
         }
         for (const tile of active) {
@@ -701,26 +794,27 @@ export class ReliefRenderer {
                 const models = details ? this.modelsForPalette(ship.palette) : NO_MODELS;
                 const silhouette = faces || details
                     ? this.cachedMesh(this.shapes, geometry, ship.palette,
-                        layers => modelVertices(faces ?? [], layers, details, models), null, [details, models])
+                        layers => modelVertices(faces ?? [], layers, details, models, ship.palette), null, [details, models])
                     : this.cachedMesh(this.shapes, geometry, null, () => shapeVertices(geometry));
-                if (silhouette.count) mesh = silhouette;
+                if (silhouette.count || silhouette.batches.length
+                    || details?.some(([, , , material]) => models[material]?.length === 0)) mesh = silhouette;
             }
             this.draw(mesh, position(ship.position, camera), rotation(ship.orientation));
         }
         for (const [geometry, entry] of this.shapes) {
             if (active.has(geometry)) continue;
-            this.gl.deleteBuffer(entry.mesh.buffer);
+            this.deleteMesh(entry.mesh);
             this.shapes.delete(geometry);
         }
     }
 
     dispose() {
         const gl = this.gl;
-        for (const { mesh } of this.terrain.values()) gl.deleteBuffer(mesh.buffer);
-        for (const { mesh } of this.shapes.values()) gl.deleteBuffer(mesh.buffer);
+        for (const { mesh } of this.terrain.values()) this.deleteMesh(mesh);
+        for (const { mesh } of this.shapes.values()) this.deleteMesh(mesh);
         this.terrain.clear();
         this.shapes.clear();
-        gl.deleteBuffer(this.fallback.buffer);
+        this.deleteMesh(this.fallback);
         gl.deleteBuffer(this.translucent);
         gl.deleteTexture(this.texture);
         gl.deleteVertexArray(this.vao);

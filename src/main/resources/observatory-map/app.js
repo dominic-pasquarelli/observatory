@@ -452,6 +452,7 @@ function syncMaterials(delay = 0) {
 }
 
 function readBlockModel(encoded, textures, triangleLimit) {
+  if (encoded === "") return new Float32Array();
   const bytes = binary(encoded, triangleBytes, triangleLimit * triangleBytes);
   if (!bytes || bytes.length % triangleBytes !== 0) return null;
   const triangles = new Float32Array(bytes.length / Float32Array.BYTES_PER_ELEMENT);
@@ -491,7 +492,6 @@ function readMaterialTable(source, previous) {
     const modelEntries = Object.entries(data.models);
     let remaining = maximumMaterialTriangles;
     for (const [key, encoded] of modelEntries.slice(0, maximumMaterialStates)) {
-      if (!remaining) break;
       if (!materialKey(key)) continue;
       const triangles = readBlockModel(encoded, textures.length, Math.min(maximumBlockModelTriangles, remaining));
       if (!triangles) continue;
