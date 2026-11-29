@@ -8,12 +8,13 @@ updated: 2026-11-29
 
 ## Active focus
 
-Open the alpha.25 [browser map](WORLD_MAP.md) in a cloned profile on Minecraft 1.21.1 and NeoForge 21.1.265. Start it once with `/observatory_map`. Leave the tab open while you exit and reopen the save, then check that the map reconnects in the same view. [Install the offline Windows bundle](TESTING_AND_UPDATES.md#install-from-a-downloaded-bundle)
+Open the alpha.26 [browser map](WORLD_MAP.md) in a cloned profile on Minecraft 1.21.1 and NeoForge 21.1.265. Set render distance to 32 and let the overview fill in. Move beyond the initial area, then use **Fit** to check that earlier terrain stays visible alongside the new coverage. [Install the offline Windows bundle](TESTING_AND_UPDATES.md#install-from-a-downloaded-bundle)
 
 ## Current evidence
 
 | Area | State |
 | --- | --- |
+| Alpha.26 wide browser map coverage | 96 Java tests, 31 required GameTests and 23 distribution tests passed. The pinned dedicated map reached 32 chunks in each cardinal direction. Moving added coverage that survived restart. Chromium verified 2D and 3D. [Browser map](WORLD_MAP.md#explored-terrain) · [Audit log](audit-log.md#2026-11-29--alpha26-wide-browser-map-coverage) |
 | Alpha.25 browser session continuity | 95 Java tests, 30 required GameTests and 23 distribution tests passed. A Chromium tab preserved its view and resumed live layers across a pinned dedicated process restart. The fixture also verified explicit stop, key revocation and copied-save access isolation. [Browser map](WORLD_MAP.md#keep-a-tab-open-across-world-restarts) · [Audit log](audit-log.md#2026-11-29--alpha25-browser-session-continuity) |
 | Alpha.24 vine and grass rendering | 90 Java tests, 30 required GameTests and 23 distribution tests passed. Exact dedicated fixtures and Chromium verified wall and ceiling attachments, both grass halves, cutout textures and dense plant batching with and without supplied vanilla assets. [Browser map](WORLD_MAP.md) · [Audit log](audit-log.md#2026-11-29--alpha24-vines-and-grass) |
 | Alpha.23 fullscreen map and live diagnostics | 87 Java tests, 29 required GameTests and 23 distribution tests passed. Dedicated and integrated Survival fixtures verified diagnostics, and Chromium checked recorded routes and structure bounds in both map views. [Browser map](WORLD_MAP.md) · [Audit log](audit-log.md#2026-11-29--alpha23-fullscreen-browser-diagnostics) |

@@ -8,6 +8,16 @@ updated: 2026-11-29
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
 
+## 2026-11-29 — Alpha.26 wide browser map coverage
+
+For source commit `c578280`, Java 21 passed 96 tests and the SDK consumer through `check build`. The headless `runGameTestServer -x downloadAssets` task passed 31 required GameTests on Minecraft 1.21.1 and NeoForge 21.1.265. The new terrain case checked overview elevations and colors, transparent blocks, and unloaded chunk preservation. The atlas tests verified that a nearby detailed sample takes precedence and that persisted overview tiles reopen. All 23 distribution tests, offline installer checksums, and the credential-free CurseForge preview passed.
+
+In a pinned production dedicated fixture, changing a stationary client's requested view from 8 to 32 expanded the archive from 257 to 3,461 chunks. The overview reached ±32 in all cardinal directions and respected the rounded view. The detailed map stayed nearby. In a separate session with server view distance 10, moving 768 blocks expanded coverage from 385 to 770 chunks. Chromium rendered the expanded coverage in both modes. The original and new areas retained identical overview tiles after restarting the server, before a player joined. An out-of-view witness chunk stayed unloaded.
+
+Under the same server view-distance setting of 10, the alpha.25 control stopped at 81 chunks within four chunks of the player. Setting `overviewDistance = 6` on alpha.26 produced 157 overview tiles and stopped new sampling at six chunks, even with terrain streamed out to eight chunks.
+
+Chromium exercised synthetic archive growth from 4,096 to 8,192 chunks, including first fit after an empty startup response, 2D and tilted 3D terrain at distant coordinates, nearby detailed geometry, and follow while the wider archive grew. The alpha.25 reconnect replay also passed. The released build has yet to be checked in the owner's customized singleplayer profile.
+
 ## 2026-11-29 — Alpha.25 browser session continuity
 
 For source commit `323cdcd`, Java 21 passed 95 tests and the SDK consumer through `check build`. The headless `runGameTestServer -x downloadAssets` task passed 30 required GameTests on Minecraft 1.21.1 and NeoForge 21.1.265 using the verified 1.21.1 asset index. All 23 distribution tests, the offline installer and embedded JAR checksums, and the credential-free CurseForge preview passed.
