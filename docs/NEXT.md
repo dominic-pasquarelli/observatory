@@ -8,7 +8,7 @@ updated: 2026-11-29
 
 ## Active focus
 
-Open the alpha.18 [browser map](WORLD_MAP.md) in a cloned profile on Minecraft 1.21.1 and NeoForge 21.1.265. Rotate the 3D map around a roof or overhang and compare the underside and supports with your game. [Install the offline Windows bundle](TESTING_AND_UPDATES.md#install-from-a-downloaded-bundle)
+Open the alpha.19 [browser map](WORLD_MAP.md) in a cloned profile on Minecraft 1.21.1 and NeoForge 21.1.265. Compare a lily pad, water wheel, connected pipe and aircraft propeller in 3D with the same blocks in your world. [Install the offline Windows bundle](TESTING_AND_UPDATES.md#install-from-a-downloaded-bundle)
 
 ## Current evidence
 

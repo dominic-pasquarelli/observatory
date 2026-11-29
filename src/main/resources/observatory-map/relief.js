@@ -3,6 +3,10 @@ const VOID_HEIGHT = -32768;
 const MAX_SHAPE_BLOCKS = 1024;
 const MAX_SHAPE_FACES = 8192;
 const MAX_TERRAIN_FACES = 4096;
+const MAX_CRAFT_DETAIL_TRIANGLES = 40000;
+const MODEL_VERTEX_SIZE = 5;
+const MODEL_TRIANGLE_SIZE = 17;
+const MODEL_MARGIN = 8;
 const MAX_TEXTURE_LAYERS = 2048;
 const TEXTURE_LEVELS = 5;
 const IDENTITY = [0, 0, 0, 1];
@@ -13,6 +17,9 @@ const QUAD_INDICES = [0, 1, 2, 0, 2, 3];
 const TRAIL_COLOR = [.49, .95, .81];
 const SHADOW_COLOR = [.025, .052, .061];
 const NO_MATERIALS = new Int16Array();
+const NO_MODELS = [];
+const NEUTRAL_MODEL_COLOR = [136, 136, 136];
+const TEXTURED_MODEL_COLOR = [1, 1, 1];
 const VERTEX_SIZE = 11;
 const STRIDE = VERTEX_SIZE * Float32Array.BYTES_PER_ELEMENT;
 
@@ -216,8 +223,25 @@ function profileFace(vertices, colors, layers, material, side, x, bottom, z, top
         undefined, materialLayer(layers, material, side), shade);
 }
 
-function profileVertices(tile, neighbors, layers) {
+function appendModel(vertices, model, x, y, z, rgb) {
+    for (let start = 0; start < model.length; start += MODEL_TRIANGLE_SIZE) {
+        const layer = model[start + 15];
+        const shade = model[start + 16];
+        const [r, g, b] = layer < 0 ? color(rgb[0], rgb[1], rgb[2], shade) : TEXTURED_MODEL_COLOR;
+        for (let offset = start; offset < start + 15; offset += MODEL_VERTEX_SIZE) {
+            vertices.push(x + model[offset], y + model[offset + 1], z + model[offset + 2], r, g, b, 1,
+                model[offset + 3], model[offset + 4], layer, shade);
+        }
+    }
+}
+
+function transparentCell(material, models) {
+    return material === 0 || !!models?.[material];
+}
+
+function profileVertices(tile, neighbors, layers, models = NO_MODELS, neighborModels = NO_MODELS) {
     const vertices = [];
+    const limit = MAX_TERRAIN_FACES * QUAD_INDICES.length * VERTEX_SIZE;
     const { columns, tops, colors } = tile.relief;
     for (let index = 0; index < columns.length; index++) {
         const column = columns[index];
@@ -229,10 +253,17 @@ function profileVertices(tile, neighbors, layers) {
             const material = column[depth];
             if (material === 0) continue;
             const y = top - depth;
-            if (depth === 0 || column[depth - 1] === 0) {
+            const model = models[material];
+            if (model) {
+                if (vertices.length + model.length / MODEL_TRIANGLE_SIZE * 3 * VERTEX_SIZE > limit) return null;
+                const offset = material * 3;
+                appendModel(vertices, model, x, y, z, colors.subarray(offset, offset + 3));
+                continue;
+            }
+            if (depth === 0 || transparentCell(column[depth - 1], models)) {
                 profileFace(vertices, colors, layers, material, 0, x, y, z, y + 1);
             }
-            if (column[depth + 1] === 0) {
+            if (transparentCell(column[depth + 1], models)) {
                 profileFace(vertices, colors, layers, material, 1, x, y, z, y + 1);
             }
         }
@@ -242,6 +273,7 @@ function profileVertices(tile, neighbors, layers) {
             const nz = z + dz;
             const inside = nx >= 0 && nx < TILE_SIZE && nz >= 0 && nz < TILE_SIZE;
             const adjacent = inside ? tile.relief : neighbors[side]?.relief;
+            const adjacentModels = inside ? models : neighborModels[side];
             const adjacentIndex = ((nz + TILE_SIZE) % TILE_SIZE) * TILE_SIZE + (nx + TILE_SIZE) % TILE_SIZE;
             const adjacentTop = adjacent?.tops[adjacentIndex];
             const adjacentColumn = adjacent?.columns[adjacentIndex];
@@ -249,10 +281,13 @@ function profileVertices(tile, neighbors, layers) {
             let material = 0;
             for (let depth = 0; depth <= column.length; depth++) {
                 const y = top - depth;
-                // Air above a sampled column and explicit air within it expose adjacent blocks.
+                // A model can leave parts of adjoining block faces visible.
                 // Only the top block gets an edge face alongside an unsampled column.
-                const exposed = adjacent ? y > adjacentTop || adjacentColumn?.[adjacentTop - y] === 0 : depth === 0;
-                const next = exposed ? column[depth] ?? 0 : 0;
+                const exposed = adjacent
+                    ? y > adjacentTop || transparentCell(adjacentColumn?.[adjacentTop - y], adjacentModels)
+                    : depth === 0;
+                const cell = column[depth] ?? 0;
+                const next = exposed && !models[cell] ? cell : 0;
                 if (next === material) continue;
                 if (material !== 0) {
                     profileFace(vertices, colors, layers, material, side + 2, x, y + 1, z, top - startDepth + 1);
@@ -261,12 +296,18 @@ function profileVertices(tile, neighbors, layers) {
                 material = next;
             }
         }
-        if (vertices.length > MAX_TERRAIN_FACES * QUAD_INDICES.length * VERTEX_SIZE) {
-            // Fall back for the whole tile so dense cavities do not leave arbitrary missing columns.
-            return surfaceVertices(tile, neighbors, NO_MATERIALS);
-        }
+        if (vertices.length > limit) return null;
     }
     return vertices;
+}
+
+function terrainVertices(tile, neighbors, layers, models, neighborModels) {
+    if (!tile.relief) return surfaceVertices(tile, neighbors, layers);
+    const detailed = profileVertices(tile, neighbors, layers, models, neighborModels);
+    if (detailed) return detailed;
+    // Fall back for the whole tile so dense cavities or models do not leave missing columns.
+    const cubes = models.length ? profileVertices(tile, neighbors, layers) : null;
+    return cubes ?? surfaceVertices(tile, neighbors, NO_MATERIALS);
 }
 
 function shapeVertices(rows) {
@@ -286,12 +327,25 @@ function shapeVertices(rows) {
     return vertices;
 }
 
-function modelVertices(rows, layers) {
+function modelVertices(rows, layers, details, models) {
     const vertices = [];
+    const replaced = new Set();
+    for (const [x, y, z, material] of details ?? []) {
+        const model = models[material];
+        if (!model) continue;
+        if (vertices.length / (3 * VERTEX_SIZE) + model.length / MODEL_TRIANGLE_SIZE > MAX_CRAFT_DETAIL_TRIANGLES) {
+            vertices.length = 0;
+            replaced.clear();
+            break;
+        }
+        appendModel(vertices, model, x, y, z, NEUTRAL_MODEL_COLOR);
+        replaced.add(material);
+    }
     for (const row of rows.slice(0, MAX_SHAPE_FACES)) {
         if (!Array.isArray(row) || row.length < 10 || !row.every(Number.isFinite)) continue;
         const [x, y, z, side, u, v, red, green, blue, material] = row;
         if (!Number.isInteger(side) || side < 0 || side >= FACE_NEIGHBORS.length || u < 1 || v < 1) continue;
+        if (replaced.has(material)) continue;
         // The far bound of the normal axis offsets UP, EAST and SOUTH by one block.
         // The tangent axes span the greedy face's full dimensions and repeat its material.
         const [width, height, depth] = side < 2 ? [u, 1, v]
@@ -392,12 +446,12 @@ function strokeTrail(vertices, trail, orientation, camera, view) {
     }
 }
 
-function visibleTile(x, z, minimum, maximum, orientation, camera, view) {
+function visibleTile(x, z, minimum, maximum, orientation, camera, view, margin = 0) {
     const halfSize = TILE_SIZE / 2;
     const halfHeight = (maximum - minimum) / 2;
     const center = project(orientation, x + halfSize, minimum + halfHeight, z + halfSize, camera, view);
-    const extent = axis => camera.scale * (halfSize * (Math.abs(axis[0]) + Math.abs(axis[2]))
-        + halfHeight * Math.abs(axis[1]));
+    const extent = axis => camera.scale * ((halfSize + margin) * (Math.abs(axis[0]) + Math.abs(axis[2]))
+        + (halfHeight + margin) * Math.abs(axis[1]));
     const width = extent(orientation.right);
     const height = extent(orientation.down);
     return center.x + width >= 0 && center.x - width <= view.width
@@ -419,6 +473,7 @@ export class ReliefRenderer {
         if (!this.vao || !this.translucent) throw new Error("Could not allocate map relief buffers");
         this.terrain = new Map();
         this.ranges = new WeakMap();
+        this.modelPalettes = new WeakMap();
         this.shapes = new Map();
         this.fallback = this.createMesh(fallbackVertices());
         this.materialTable = undefined;
@@ -509,20 +564,37 @@ export class ReliefRenderer {
         return mapping;
     }
 
-    cachedMesh(cache, key, palette, build, neighbors = null) {
+    modelsForPalette(palette) {
+        const source = this.materialTable?.models;
+        if (!palette?.length || !source?.size) return NO_MODELS;
+        const saved = this.modelPalettes.get(palette);
+        if (source === saved?.source) return saved.values;
+        const models = palette.map(key => source.get(key));
+        let values = models.some(Boolean) ? models : NO_MODELS;
+        if (values.length === saved?.values.length && values.every((value, index) => value === saved.values[index])) {
+            values = saved.values;
+        }
+        this.modelPalettes.set(palette, { source, values });
+        return values;
+    }
+
+    cachedMesh(cache, key, palette, build, neighbors = null, models = NO_MODELS) {
         const entry = cache.get(key);
         const sameEdges = entry && (!neighbors || neighbors.every((tile, side) => tile === entry.neighbors[side]));
-        if (sameEdges && entry.table === this.materialTable && entry.palette === palette) return entry.mesh;
+        const sameModels = entry && models.length === entry.models.length
+            && models.every((value, index) => value === entry.models[index]);
+        if (sameEdges && sameModels && entry.table === this.materialTable && entry.palette === palette) return entry.mesh;
         const layers = this.layersForPalette(palette);
         // Asset refreshes replace the whole texture table. A mesh only changes if its layer IDs do.
-        if (sameEdges && layers.length === entry.layers.length && layers.every((layer, i) => layer === entry.layers[i])) {
+        if (sameEdges && sameModels && layers.length === entry.layers.length
+            && layers.every((layer, i) => layer === entry.layers[i])) {
             entry.table = this.materialTable;
             entry.palette = palette;
             return entry.mesh;
         }
         if (entry) this.gl.deleteBuffer(entry.mesh.buffer);
         const mesh = this.createMesh(build(layers));
-        cache.set(key, { mesh, neighbors, layers, table: this.materialTable, palette });
+        cache.set(key, { mesh, neighbors, layers, models, table: this.materialTable, palette });
         return mesh;
     }
 
@@ -605,10 +677,13 @@ export class ReliefRenderer {
             const neighbors = TILE_NEIGHBORS.map(([dx, dz]) => tiles.get(tileId(tile.x + dx, tile.z + dz)));
             const x = tile.x * TILE_SIZE;
             const z = tile.z * TILE_SIZE;
-            if (!visibleTile(x, z, range.minimum, range.maximum, orientation, camera, view)) continue;
-            const vertices = tile.relief ? profileVertices : surfaceVertices;
+            const models = this.modelsForPalette(tile.relief?.palette);
+            if (!visibleTile(x, z, range.minimum, range.maximum, orientation, camera, view,
+                models.length ? MODEL_MARGIN : 0)) continue;
+            const neighborModels = neighbors.map(neighbor => this.modelsForPalette(neighbor?.relief?.palette));
             const mesh = this.cachedMesh(this.terrain, tile, tile.relief?.palette ?? tile.palette,
-                layers => vertices(tile, neighbors, layers), neighbors);
+                layers => terrainVertices(tile, neighbors, layers, models, neighborModels),
+                neighbors, [models, ...neighborModels]);
             this.draw(mesh, [x - camera.x, -camera.y, z - camera.z]);
         }
     }
@@ -619,11 +694,14 @@ export class ReliefRenderer {
             if (!finitePoint(ship.position)) continue;
             let mesh = this.fallback;
             const faces = ship.faces?.length ? ship.faces : null;
-            const geometry = faces ?? ship.blocks;
+            const details = ship.details?.length ? ship.details : null;
+            const geometry = faces ?? details ?? ship.blocks;
             if (geometry?.length) {
                 active.add(geometry);
-                const silhouette = faces
-                    ? this.cachedMesh(this.shapes, faces, ship.palette, layers => modelVertices(faces, layers))
+                const models = details ? this.modelsForPalette(ship.palette) : NO_MODELS;
+                const silhouette = faces || details
+                    ? this.cachedMesh(this.shapes, geometry, ship.palette,
+                        layers => modelVertices(faces ?? [], layers, details, models), null, [details, models])
                     : this.cachedMesh(this.shapes, geometry, null, () => shapeVertices(geometry));
                 if (silhouette.count) mesh = silhouette;
             }

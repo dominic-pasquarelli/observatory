@@ -4,6 +4,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import dev.observatory.map.ModelTriangle.Vertex;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -21,6 +22,7 @@ final class BlockTextureResolver {
     private static final int MAX_MODEL_DEPTH = 16;
     private static final int MAX_MODELS_PER_STATE = 16;
     private static final int MAX_MODELS = 1024;
+    private static final int MAX_MODEL_TRIANGLES = 2400;
 
     private final ResourceSource resources;
     private final LinkedHashMap<ResourceLocation, Model> models = new LinkedHashMap<>();
@@ -40,11 +42,7 @@ final class BlockTextureResolver {
         }
 
         Map<String, String> properties = parseProperties(stateKey, start);
-        var states = json(resource(block, "blockstates/", ".json"));
-        var uses = variants(states, properties);
-        if (uses.isEmpty()) {
-            uses = List.of(new ModelUse(resource(block, "block/", ""), 0, 0));
-        }
+        var uses = blockModels(block, properties);
 
         double[] coverage = new double[faces.length];
         for (var use : uses) {
@@ -75,6 +73,102 @@ final class BlockTextureResolver {
         return faces;
     }
 
+    List<ModelTriangle> modelTriangles(String stateKey) {
+        int start = stateKey.indexOf('[');
+        var block = location(start < 0 ? stateKey : stateKey.substring(0, start));
+        if (block == null) return List.of();
+        var properties = parseProperties(stateKey, start);
+        var uses = MechanicalBlockModels.modelsForPreview(block, properties, blockModels(block, properties));
+        var result = new ArrayList<ModelTriangle>();
+        for (var use : uses) {
+            var resolved = model(use.id(), MAX_MODEL_DEPTH);
+            var geometry = geometry(use.id());
+            if (resolved == null || geometry == null) continue;
+            var triangles = new ArrayList<ModelTriangle>();
+            if (geometry.has("loader")) {
+                if ("neoforge:obj".equals(string(geometry.get("loader")))) {
+                    triangles.addAll(MechanicalBlockModels.obj(resources, geometry, resolved.textures(), use));
+                }
+            } else {
+                var elements = array(geometry.get("elements"));
+                for (var element : elements) {
+                    addElement(triangles, object(element), resolved.textures(), block, use);
+                    if (triangles.size() + result.size() > MAX_MODEL_TRIANGLES) return List.of();
+                }
+            }
+            if (triangles.size() + result.size() > MAX_MODEL_TRIANGLES) return List.of();
+            for (var triangle : triangles) {
+                result.add(MechanicalBlockModels.adjust(use, block, properties, triangle));
+            }
+        }
+        return List.copyOf(result);
+    }
+
+    private List<ModelUse> blockModels(ResourceLocation block, Map<String, String> properties) {
+        var uses = variants(json(resource(block, "blockstates/", ".json")), properties);
+        return uses.isEmpty() ? List.of(new ModelUse(resource(block, "block/", ""), 0, 0)) : uses;
+    }
+
+    private JsonObject geometry(ResourceLocation id) {
+        for (int depth = 0; id != null && depth < MAX_MODEL_DEPTH; depth++) {
+            var source = json(resource(id, "models/", ".json"));
+            if (source == null || source.has("loader") || array(source.get("elements")) != null) return source;
+            id = location(string(source.get("parent")));
+        }
+        return null;
+    }
+
+    private static void addElement(List<ModelTriangle> result, JsonObject definition, Map<String, String> textures,
+            ResourceLocation block, ModelUse use) {
+        if (definition == null) return;
+        var from = coordinates(definition.get("from"), 3);
+        var to = coordinates(definition.get("to"), 3);
+        var faces = object(definition.get("faces"));
+        if (from == null || to == null || faces == null) return;
+
+        var bounds = new Bounds(from[0], from[1], from[2], to[0], to[1], to[2]);
+        var rotation = ElementRotation.read(object(definition.get("rotation")));
+        boolean shaded = !"false".equals(string(definition.get("shade")));
+        for (Face face : GEOMETRY_FACE_ORDER) {
+            var exposed = object(faces.get(face.name().toLowerCase(Locale.ROOT)));
+            if (exposed == null) continue;
+            var asset = texture(textures, string(exposed.get("texture")));
+            if (asset == null) continue;
+            double[] uv = coordinates(exposed.get("uv"), 4);
+            if (uv == null) uv = face.defaultUv(bounds);
+            var sprite = new Sprite(asset, number(exposed.get("tintindex")) >= 0 && exposed.has("tintindex")
+                    ? tint(block) : 0xffffff);
+            int uvTurns = quarterTurns(exposed.get("rotation"));
+            var points = face.corners(bounds);
+            for (int corner = 0; corner < 4; corner++) {
+                var point = rotation.apply(points[corner]);
+                int index = (corner + uvTurns) % 4;
+                points[corner] = new Vertex(point.x(), point.y(), point.z(),
+                        uv[index < 2 ? 0 : 2] / 16, uv[index == 0 || index == 3 ? 1 : 3] / 16)
+                        .rotate(use.x(), use.y());
+            }
+            var a = points[0];
+            var c = points[2];
+            double shade = shaded ? ModelTriangle.shade(a, points[1], c) : 1;
+            result.add(new ModelTriangle(a, points[1], c, sprite, shade));
+            result.add(new ModelTriangle(a, c, points[3], sprite, shade));
+        }
+    }
+
+    private static double[] coordinates(JsonElement value, int size) {
+        var array = array(value);
+        if (array == null || array.size() != size) return null;
+        double[] vector = new double[size];
+        for (int index = 0; index < size; index++) {
+            var coordinate = array.get(index);
+            if (!coordinate.isJsonPrimitive() || !coordinate.getAsJsonPrimitive().isNumber()) return null;
+            double component = coordinate.getAsDouble();
+            if (!Double.isFinite(component) || Math.abs(component) > 64) return null;
+            vector[index] = component;
+        }
+        return vector;
+    }
+
     private static Sprite[] fluidFaces(String name, int tint) {
         var sprite = new Sprite(ResourceLocation.withDefaultNamespace("block/" + name), tint);
         return new Sprite[]{sprite, sprite, sprite, sprite, sprite, sprite};
@@ -84,6 +178,7 @@ final class BlockTextureResolver {
         if (!block.getNamespace().equals("minecraft")) return 0xffffff;
         return switch (block.getPath()) {
             case "grass_block", "short_grass", "tall_grass", "fern", "large_fern", "sugar_cane" -> 0x91bd59;
+            case "lily_pad" -> 0x208030;
             case "spruce_leaves" -> 0x619961;
             case "birch_leaves" -> 0x80a755;
             case "oak_leaves", "jungle_leaves", "acacia_leaves", "dark_oak_leaves", "mangrove_leaves", "vine" -> 0x77ab2f;
@@ -253,7 +348,7 @@ final class BlockTextureResolver {
     }
 
     private static double number(JsonElement value) {
-        if (value.isJsonPrimitive() && value.getAsJsonPrimitive().isNumber()) {
+        if (value != null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isNumber()) {
             double number = value.getAsDouble();
             if (Double.isFinite(number)) return Math.clamp(number, -64, 64);
         }
@@ -268,7 +363,7 @@ final class BlockTextureResolver {
         return null;
     }
 
-    private static ResourceLocation texture(Map<String, String> textures, String value) {
+    static ResourceLocation texture(Map<String, String> textures, String value) {
         for (int depth = 0; depth < MAX_MODEL_DEPTH && value != null; depth++) {
             if (!value.startsWith("#")) return location(value);
             value = textures.get(value.substring(1));
@@ -299,10 +394,10 @@ final class BlockTextureResolver {
         return element != null && element.isJsonArray() ? element.getAsJsonArray() : null;
     }
 
-    private static ResourceLocation location(String value) {
+    static ResourceLocation location(String value) {
         if (value == null || value.length() > 256) return null;
         var id = ResourceLocation.tryParse(value);
-        if (id == null) return null;
+        if (id == null || id.getNamespace().equals(".") || id.getNamespace().equals("..")) return null;
         for (String part : id.getPath().split("/", -1)) {
             if (part.isEmpty() || part.equals(".") || part.equals("..")) return null;
         }
@@ -319,9 +414,42 @@ final class BlockTextureResolver {
     }
 
     record Sprite(ResourceLocation id, int tint) {}
-    private record ModelUse(ResourceLocation id, int x, int y) {}
+    record ModelUse(ResourceLocation id, int x, int y) {}
     private record Model(Map<String, String> textures, Map<Face, ElementFace> faces) {}
     private record ElementFace(String texture, double area, boolean tinted) {}
+
+    private record Bounds(double x0, double y0, double z0, double x1, double y1, double z1) {}
+
+    private record ElementRotation(String axis, double x, double y, double z, double sine, double cosine, double scale) {
+        private static final ElementRotation IDENTITY = new ElementRotation("", 0, 0, 0, 0, 1, 1);
+
+        static ElementRotation read(JsonObject source) {
+            if (source == null) return IDENTITY;
+            var origin = coordinates(source.get("origin"), 3);
+            var axis = string(source.get("axis"));
+            double degrees = number(source.get("angle"));
+            if (origin == null || axis == null || degrees == 0) return IDENTITY;
+            double angle = Math.toRadians(degrees);
+            double cosine = Math.cos(angle);
+            double scale = "true".equals(string(source.get("rescale"))) ? 1 / cosine : 1;
+            return new ElementRotation(axis, origin[0] / 16, origin[1] / 16, origin[2] / 16, Math.sin(angle), cosine, scale);
+        }
+
+        Vertex apply(Vertex point) {
+            double px = point.x() - x, py = point.y() - y, pz = point.z() - z;
+            return switch (axis) {
+                case "x" -> new Vertex(point.x(), y + (py * cosine - pz * sine) * scale,
+                        z + (py * sine + pz * cosine) * scale, 0, 0);
+                case "y" -> new Vertex(x + (px * cosine + pz * sine) * scale, point.y(),
+                        z + (pz * cosine - px * sine) * scale, 0, 0);
+                case "z" -> new Vertex(x + (px * cosine - py * sine) * scale,
+                        y + (px * sine + py * cosine) * scale, point.z(), 0, 0);
+                default -> point;
+            };
+        }
+    }
+
+    private static final List<Face> GEOMETRY_FACE_ORDER = List.of(Face.DOWN, Face.UP, Face.WEST, Face.EAST, Face.NORTH, Face.SOUTH);
 
     // This order matches the map's mesh sides.
     private enum Face {
@@ -335,6 +463,34 @@ final class BlockTextureResolver {
             this.x = x;
             this.y = y;
             this.z = z;
+        }
+
+        Vertex[] corners(Bounds bounds) {
+            double x0 = bounds.x0 / 16, y0 = bounds.y0 / 16, z0 = bounds.z0 / 16;
+            double x1 = bounds.x1 / 16, y1 = bounds.y1 / 16, z1 = bounds.z1 / 16;
+            return switch (this) {
+                case UP -> new Vertex[]{point(x0, y1, z0), point(x0, y1, z1), point(x1, y1, z1), point(x1, y1, z0)};
+                case DOWN -> new Vertex[]{point(x0, y0, z1), point(x0, y0, z0), point(x1, y0, z0), point(x1, y0, z1)};
+                case WEST -> new Vertex[]{point(x0, y1, z0), point(x0, y0, z0), point(x0, y0, z1), point(x0, y1, z1)};
+                case EAST -> new Vertex[]{point(x1, y1, z1), point(x1, y0, z1), point(x1, y0, z0), point(x1, y1, z0)};
+                case NORTH -> new Vertex[]{point(x1, y1, z0), point(x1, y0, z0), point(x0, y0, z0), point(x0, y1, z0)};
+                case SOUTH -> new Vertex[]{point(x0, y1, z1), point(x0, y0, z1), point(x1, y0, z1), point(x1, y1, z1)};
+            };
+        }
+
+        double[] defaultUv(Bounds b) {
+            return switch (this) {
+                case UP -> new double[]{b.x0, b.z0, b.x1, b.z1};
+                case DOWN -> new double[]{b.x0, 16 - b.z1, b.x1, 16 - b.z0};
+                case WEST -> new double[]{b.z0, 16 - b.y1, b.z1, 16 - b.y0};
+                case EAST -> new double[]{16 - b.z1, 16 - b.y1, 16 - b.z0, 16 - b.y0};
+                case NORTH -> new double[]{16 - b.x1, 16 - b.y1, 16 - b.x0, 16 - b.y0};
+                case SOUTH -> new double[]{b.x0, 16 - b.y1, b.x1, 16 - b.y0};
+            };
+        }
+
+        private static Vertex point(double x, double y, double z) {
+            return new Vertex(x, y, z, 0, 0);
         }
 
         Face rotate(int xTurns, int yTurns) {

@@ -181,7 +181,7 @@ public final class MapTerrain {
         private int material(TileView terrain, BlockPos pos) {
             var state = terrain.getBlockState(pos);
             if (state.isAir()) return 0;
-            if (state.getRenderShape() == RenderShape.INVISIBLE) {
+            if (state.getRenderShape() == RenderShape.INVISIBLE && !BlockMaterials.hasPreviewModel(state)) {
                 var fluid = state.getFluidState();
                 if (fluid.isEmpty()) return 0;
                 state = fluid.createLegacyBlock();

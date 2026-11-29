@@ -8,6 +8,8 @@ import dev.observatory.map.BlockTextureResolver.Sprite;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -27,7 +29,7 @@ import net.neoforged.fml.ModList;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-/** Builds a bounded map texture bank from installed resources, without reading the world or packaging sprites. */
+/** Builds a bounded map texture and model bank from installed resources. */
 public final class MapMaterials {
     private static final Logger LOGGER = LoggerFactory.getLogger(MapMaterials.class);
     private static final Gson JSON = new Gson();
@@ -36,6 +38,10 @@ public final class MapMaterials {
     private static final int MAX_STATES = 384;
     private static final int MAX_CACHED_IMAGES = 512;
     private static final int MAX_CACHED_STATES = 1024;
+    private static final int MAX_CACHED_MODELS = 24;
+    private static final int MAX_MODEL_TRIANGLES = 2_400;
+    private static final int MAX_BANK_TRIANGLES = 24_000;
+    private static final int TRIANGLE_FLOATS = 17;
     private static final int MAX_PNG_BYTES = 4 * 1024 * 1024;
     private static final long MAX_SOURCE_PIXELS = 4L * 1024 * 1024;
     private static final byte[] MISSING = new byte[0];
@@ -44,6 +50,7 @@ public final class MapMaterials {
     private final ResourceSource resources;
     private final Path suppliedPack;
     private final LinkedHashMap<String, Sprite[]> states = new LinkedHashMap<>(64, 0.75f, true);
+    private final LinkedHashMap<String, List<ModelTriangle>> models = new LinkedHashMap<>(16, 0.75f, true);
     private final LinkedHashMap<Sprite, byte[]> images = new LinkedHashMap<>(64, 0.75f, true);
     private Map<String, List<Path>> installedRoots;
     private ZipFile packArchive;
@@ -76,6 +83,7 @@ public final class MapMaterials {
             generation = active;
             resolver = new BlockTextureResolver(resources);
             states.clear();
+            models.clear();
             images.clear();
         }
 
@@ -96,6 +104,8 @@ public final class MapMaterials {
         var materials = new LinkedHashMap<String, int[]>();
         var textures = new ArrayList<String>();
         var layers = new HashMap<Sprite, Integer>();
+        // Reserve their actual sprite layers before allocating the remaining cube textures.
+        var shapes = modelBank(keys, layers, textures);
         for (String key : keys) {
             if (key.isEmpty() || key.length() > 512) continue;
             var faces = states.computeIfAbsent(key, resolver::blockFaces);
@@ -108,7 +118,44 @@ public final class MapMaterials {
             }
             if (textured) materials.put(key, indices);
         }
-        return new TextureBank(1, materials, textures);
+        return new TextureBank(1, materials, textures, shapes);
+    }
+
+    private Map<String, String> modelBank(List<String> keys, Map<Sprite, Integer> layers, List<String> textures) {
+        var shapes = new LinkedHashMap<String, String>();
+        int used = 0;
+        for (String key : keys) {
+            if (key.length() > 512 || !BlockMaterials.hasPreviewModel(key)) continue;
+            var model = models.computeIfAbsent(key, this::readModel);
+            if (models.size() > MAX_CACHED_MODELS) models.pollFirstEntry();
+            if (model.isEmpty() || model.size() > MAX_BANK_TRIANGLES - used) continue;
+            var buffer = ByteBuffer.allocate(model.size() * TRIANGLE_FLOATS * Float.BYTES).order(ByteOrder.LITTLE_ENDIAN);
+            for (var triangle : model) {
+                putVertex(buffer, triangle.a());
+                putVertex(buffer, triangle.b());
+                putVertex(buffer, triangle.c());
+                buffer.putFloat(layer(triangle.sprite(), layers, textures)).putFloat((float) triangle.shade());
+            }
+            shapes.put(key, Base64.getEncoder().encodeToString(buffer.array()));
+            used += model.size();
+            if (used == MAX_BANK_TRIANGLES) break;
+        }
+        return shapes;
+    }
+
+    private List<ModelTriangle> readModel(String key) {
+        try {
+            var triangles = resolver.modelTriangles(key);
+            if (triangles != null && triangles.size() <= MAX_MODEL_TRIANGLES) return List.copyOf(triangles);
+        } catch (RuntimeException unsupportedModel) {
+            // Custom model or malformed pack data can still use the existing voxel preview.
+        }
+        return List.of();
+    }
+
+    private static void putVertex(ByteBuffer buffer, ModelTriangle.Vertex vertex) {
+        buffer.putFloat((float) vertex.x()).putFloat((float) vertex.y()).putFloat((float) vertex.z())
+                .putFloat((float) vertex.u()).putFloat((float) vertex.v());
     }
 
     private int layer(Sprite sprite, Map<Sprite, Integer> layers, List<String> textures) {
@@ -277,5 +324,6 @@ public final class MapMaterials {
 
     private record ClientResources(ResourceManager manager) {}
     private record SpriteFrame(int x, int y, int width, int height) {}
-    private record TextureBank(int schemaVersion, Map<String, int[]> materials, List<String> textures) {}
+    private record TextureBank(int schemaVersion, Map<String, int[]> materials, List<String> textures,
+            Map<String, String> models) {}
 }

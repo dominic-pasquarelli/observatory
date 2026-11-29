@@ -11,6 +11,8 @@ import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Base64;
@@ -81,6 +83,32 @@ class MapMaterialsTest {
         assertEquals(16 * 16 * 4, rgba.length);
         assertArrayEquals(new byte[]{(byte) 0xe8, (byte) 0xc7, 0x30, (byte) 0xff}, Arrays.copyOf(rgba, 4));
         assertArrayEquals(Arrays.copyOf(rgba, 4), Arrays.copyOfRange(rgba, rgba.length - 4, rgba.length));
+    }
+
+    @Test
+    void publishesInstalledLilyPadAsATexturedPlaneInBlockCoordinates() throws IOException {
+        var fixture = new Assets();
+        fixture.json("minecraft:blockstates/lily_pad.json", """
+                {"variants":{"":{"model":"test:block/pad"}}}
+                """);
+        fixture.json("test:models/block/pad.json", """
+                {"textures":{"pad":"test:block/pad"},"elements":[{
+                  "from":[0,0.25,0],"to":[16,0.25,16],
+                  "faces":{"up":{"texture":"#pad"},"down":{"texture":"#pad"}}
+                }]}
+                """);
+        fixture.png("test:textures/block/pad.png", 1, 0xff3c762f);
+        var bank = bank(fixture.materials().json(Set.of("minecraft:lily_pad")));
+        var model = bank.getAsJsonObject("models").get("minecraft:lily_pad").getAsString();
+        var data = ByteBuffer.wrap(Base64.getDecoder().decode(model)).order(ByteOrder.LITTLE_ENDIAN);
+        assertEquals(4 * 17 * Float.BYTES, data.remaining());
+        for (int triangle = 0; triangle < 4; triangle++) {
+            int start = triangle * 17 * Float.BYTES;
+            for (int vertex = 0; vertex < 3; vertex++) {
+                assertEquals(1f / 64, data.getFloat(start + (vertex * 5 + 1) * Float.BYTES));
+            }
+            assertEquals(0f, data.getFloat(start + 15 * Float.BYTES));
+        }
     }
 
     private static JsonObject bank(byte[] json) {

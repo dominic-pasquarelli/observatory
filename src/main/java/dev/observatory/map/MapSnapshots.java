@@ -67,6 +67,14 @@ final class MapSnapshots {
                 tuple.add(face.b());
                 tuple.add(face.material());
                 return tuple;
+            }).registerTypeAdapter(SableMapGeometry.Detail.class,
+            (JsonSerializer<SableMapGeometry.Detail>) (detail, type, context) -> {
+                var tuple = new JsonArray(4);
+                tuple.add(detail.x());
+                tuple.add(detail.y());
+                tuple.add(detail.z());
+                tuple.add(detail.material());
+                return tuple;
             }).create();
 
     private final MapMaterials materials = new MapMaterials();
@@ -273,15 +281,22 @@ final class MapSnapshots {
                     }
                 }
             }
-            var terrain = new TreeSet<String>();
+            var detailed = new TreeSet<String>();
             for (Dimension dimension : frame.dimensions()) {
                 for (var tile : dimension.tiles().reversed()) {
-                    collectTerrainMaterials(terrain, hull, tile.palette());
+                    if (tile.relief() == null) continue;
+                    collectTerrainMaterials(detailed, hull, tile.relief().palette(), true);
+                }
+            }
+            var terrain = new TreeSet<>(detailed);
+            for (Dimension dimension : frame.dimensions()) {
+                for (var tile : dimension.tiles().reversed()) {
+                    collectTerrainMaterials(terrain, hull, tile.palette(), false);
                 }
             }
             for (Dimension dimension : frame.dimensions()) {
                 for (var tile : dimension.tiles().reversed()) {
-                    if (tile.relief() != null) collectTerrainMaterials(terrain, hull, tile.relief().palette());
+                    if (tile.relief() != null) collectTerrainMaterials(terrain, hull, tile.relief().palette(), false);
                 }
             }
             // Sort each part so unchanged state coverage keeps its atlas indices as tile recency rotates.
@@ -291,10 +306,13 @@ final class MapSnapshots {
             return materialKeys;
         }
 
-        private static void collectTerrainMaterials(Set<String> terrain, Set<String> hull, List<String> palette) {
+        private static void collectTerrainMaterials(Set<String> terrain, Set<String> hull, List<String> palette,
+                boolean detailedOnly) {
             for (String key : palette) {
                 if (terrain.size() + hull.size() >= MAX_MATERIAL_STATES) return;
-                if (validMaterial(key) && !hull.contains(key)) terrain.add(key);
+                if (validMaterial(key) && !hull.contains(key) && (!detailedOnly || BlockMaterials.hasPreviewModel(key))) {
+                    terrain.add(key);
+                }
             }
         }
 

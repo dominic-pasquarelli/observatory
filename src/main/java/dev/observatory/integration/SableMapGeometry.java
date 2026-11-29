@@ -42,6 +42,7 @@ public final class SableMapGeometry {
     private static final int MAX_BATCH_CELLS = 131_072;
     private static final int MAX_SURFACE_CELLS = 98_304;
     private static final int MAX_FACES = 8_192;
+    private static final int MAX_DETAILS = 1_024;
     private static final int MAX_MATERIALS = 1_024;
     private static final int UNCOLORED_RGB = 0x708090;
     private static final Direction[] SIDES = {
@@ -84,11 +85,12 @@ public final class SableMapGeometry {
         return List.copyOf(models);
     }
 
-    public record Model(String id, List<Block> blocks, List<String> palette, List<Face> faces) {
+    public record Model(String id, List<Block> blocks, List<String> palette, List<Face> faces, List<Detail> details) {
         public Model {
             blocks = List.copyOf(blocks);
             palette = List.copyOf(palette);
             faces = List.copyOf(faces);
+            details = List.copyOf(details);
         }
     }
 
@@ -98,36 +100,51 @@ public final class SableMapGeometry {
     /** Greedy face rectangle at its starting block's lower corner, with a palette material index. */
     public record Face(double x, double y, double z, int side, int u, int v, int r, int g, int b, int material) {}
 
+    /** An installed block model anchored in the same pivot-local coordinates as a cube. */
+    public record Detail(double x, double y, double z, int material) {}
+
     private static Model mesh(PlotView view, Plot plot, UUID id) {
         var blocks = new ArrayList<Block>(Math.min(plot.cellCount(), MAX_LEGACY_BLOCKS));
+        var details = new ArrayList<Detail>();
         var materials = new LinkedHashMap<String, Integer>();
         var states = new HashMap<BlockState, Integer>();
+        var previewStates = new HashMap<BlockState, Boolean>();
         var planes = new ArrayList<TreeMap<Integer, TreeMap<Long, Paint>>>(SIDES.length);
         for (int side = 0; side < SIDES.length; side++) planes.add(new TreeMap<>());
         var pos = new BlockPos.MutableBlockPos();
         var neighbor = new BlockPos.MutableBlockPos();
         int occupied = 0;
         int surfaceCells = 0;
+        boolean detailsFit = true;
         for (Region region : plot.regions()) {
             for (int y = region.minY(); y <= region.maxY(); y++) {
                 for (int z = region.minZ(); z <= region.maxZ(); z++) {
                     for (int x = region.minX(); x <= region.maxX(); x++) {
                         pos.set(x, y, z);
                         BlockState state = region.chunk().getBlockState(pos);
-                        if (!modeled(state)) continue;
+                        if (state.isAir() || state.getBlock() instanceof LiquidBlock) continue;
+                        boolean detailed = previewStates.computeIfAbsent(state, BlockMaterials::hasPreviewModel);
+                        if (state.getRenderShape() == RenderShape.INVISIBLE && !detailed) continue;
                         boolean includeLegacy = ++occupied <= MAX_LEGACY_BLOCKS;
                         if (occupied == MAX_LEGACY_BLOCKS + 1) blocks.clear();
-                        int sides = exposedSides(view, pos, neighbor);
-                        if (sides == 0 && !includeLegacy) continue;
+                        int sides = exposedSides(view, pos, neighbor, detailed, previewStates);
+                        if (detailed && detailsFit && details.size() == MAX_DETAILS) {
+                            details.clear();
+                            detailsFit = false;
+                        }
+                        boolean includeDetail = detailed && detailsFit;
+                        if (sides == 0 && !includeLegacy && !includeDetail) continue;
                         int rgb = color(view, pos, state);
                         if (includeLegacy) blocks.add(new Block(x - plot.pivotX(), y - plot.pivotY(), z - plot.pivotZ(),
                                 rgb >> 16 & 255, rgb >> 8 & 255, rgb & 255));
-                        if (sides == 0) continue;
+                        if (sides == 0 && !includeDetail) continue;
                         surfaceCells += Integer.bitCount(sides);
                         if (surfaceCells > MAX_SURFACE_CELLS) return null;
                         int material = states.computeIfAbsent(state, value ->
                                 materials.computeIfAbsent(BlockMaterials.key(value), key -> materials.size()));
                         if (materials.size() > MAX_MATERIALS) return null;
+                        if (includeDetail) details.add(new Detail(x - plot.pivotX(), y - plot.pivotY(), z - plot.pivotZ(),
+                                material));
                         Paint paint = new Paint(rgb, material);
                         for (int index = 0; index < SIDES.length; index++) {
                             if ((sides & 1 << index) == 0) continue;
@@ -147,21 +164,24 @@ public final class SableMapGeometry {
                 if (!merge(faces, plot, side, plane.getKey(), plane.getValue())) return null;
             }
         }
-        return faces.isEmpty() ? null : new Model(id.toString(), blocks, new ArrayList<>(materials.keySet()), faces);
+        return faces.isEmpty() ? null : new Model(id.toString(), blocks, new ArrayList<>(materials.keySet()), faces,
+                details);
     }
 
-    private static boolean modeled(BlockState state) {
-        return !state.isAir() && state.getRenderShape() != RenderShape.INVISIBLE
-                && !(state.getBlock() instanceof LiquidBlock);
-    }
-
-    private static int exposedSides(PlotView view, BlockPos pos, BlockPos.MutableBlockPos neighbor) {
+    private static int exposedSides(PlotView view, BlockPos pos, BlockPos.MutableBlockPos neighbor, boolean detailed,
+            Map<BlockState, Boolean> previewStates) {
         int exposed = 0;
         for (int index = 0; index < SIDES.length; index++) {
             Direction side = SIDES[index];
             neighbor.set(pos.getX() + side.getStepX(), pos.getY() + side.getStepY(), pos.getZ() + side.getStepZ());
-            // The browser treats a modeled block as a solid unit voxel. Shared voxel faces are internal.
-            if (!modeled(view.getBlockState(neighbor))) exposed |= 1 << index;
+            var state = view.getBlockState(neighbor);
+            if (state.isAir() || state.getBlock() instanceof LiquidBlock) {
+                exposed |= 1 << index;
+                continue;
+            }
+            boolean neighborDetailed = previewStates.computeIfAbsent(state, BlockMaterials::hasPreviewModel);
+            // A regular cube's face can be visible behind the smaller model next to it.
+            if (neighborDetailed ? !detailed : state.getRenderShape() == RenderShape.INVISIBLE) exposed |= 1 << index;
         }
         return exposed;
     }

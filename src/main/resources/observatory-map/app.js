@@ -21,9 +21,14 @@ const maximumShips = 96;
 const maximumModels = 8;
 const maximumModelBlocks = 1024;
 const maximumModelFaces = 8192;
+const maximumModelDetails = 1024;
 const maximumModelMaterials = 1024;
 const maximumTextures = 256;
 const maximumMaterialStates = 4096;
+const maximumBlockModelTriangles = 2400;
+const maximumMaterialTriangles = 24000;
+const triangleComponents = 17;
+const triangleBytes = triangleComponents * Float32Array.BYTES_PER_ELEMENT;
 const maximumTrail = 300;
 const tileColumns = 16 * 16;
 const maximumReliefDepth = 32;
@@ -282,6 +287,13 @@ function validFace(face, paletteLength) {
   });
 }
 
+function validDetail(detail, palette) {
+  if (!Array.isArray(detail) || detail.length !== 4) return false;
+  const [x, y, z, index] = detail;
+  return [x, y, z].every(value => Number.isFinite(value) && Math.abs(value) <= 30_000_001)
+    && Number.isInteger(index) && index >= 0 && !!palette[index];
+}
+
 function sameGeometry(previous, next) {
   return previous?.length === next.length && next.every((tuple, index) => sameList(previous[index], tuple));
 }
@@ -293,16 +305,19 @@ function readModels(source, previous) {
     const palette = readPalette(item.palette, maximumModelMaterials);
     const faces = Array.isArray(item.faces) && item.faces.length <= maximumModelFaces
       && item.faces.every(face => validFace(face, palette.length)) ? item.faces : [];
+    const details = Array.isArray(item.details) && item.details.length <= maximumModelDetails
+      && item.details.every(detail => validDetail(detail, palette)) ? item.details : [];
     const blocks = (Array.isArray(item.blocks) ? item.blocks : []).slice(0, maximumModelBlocks).filter(block => Array.isArray(block)
       && block.length === 6 && block.every((value, axis) => axis < 3
         ? Number.isFinite(value) && Math.abs(value) <= 4096
         : Number.isInteger(value) && value >= 0 && value <= 255));
-    if (!faces.length && !blocks.length) continue;
+    if (!faces.length && !blocks.length && !details.length) continue;
     const id = "sable:" + item.id;
     const saved = previous?.get(id);
     models.set(id, {
       blocks: sameGeometry(saved?.blocks, blocks) ? saved.blocks : blocks,
       faces: sameGeometry(saved?.faces, faces) ? saved.faces : faces,
+      details: sameGeometry(saved?.details, details) ? saved.details : details,
       palette: sameList(saved?.palette, palette) ? saved.palette : palette
     });
   }
@@ -334,7 +349,7 @@ function readDimension(source, previous) {
   }
   const center = Number.isFinite(source.center?.x) && Number.isFinite(source.center.z) ? source.center : { x: 0, z: 0 };
   const models = readModels(source.airshipModels, previous?.models);
-  for (const model of models.values()) if (model.faces.length) {
+  for (const model of models.values()) if (model.faces.length || model.details.length) {
     for (const key of model.palette) if (key) materialKeys.add(key);
   }
   return { center, tiles, markers, models, materialKeys, lowest, highest };
@@ -436,7 +451,28 @@ function syncMaterials(delay = 0) {
   }
 }
 
-function readMaterialTable(source) {
+function readBlockModel(encoded, textures, triangleLimit) {
+  const bytes = binary(encoded, triangleBytes, triangleLimit * triangleBytes);
+  if (!bytes || bytes.length % triangleBytes !== 0) return null;
+  const triangles = new Float32Array(bytes.length / Float32Array.BYTES_PER_ELEMENT);
+  const raw = new DataView(bytes.buffer);
+  for (let start = 0; start < triangles.length; start += triangleComponents) {
+    for (let vertex = start; vertex < start + 15; vertex++) {
+      const value = raw.getFloat32(vertex * Float32Array.BYTES_PER_ELEMENT, true);
+      if (!Number.isFinite(value) || Math.abs(value) > 8) return null;
+      triangles[vertex] = value;
+    }
+    const layer = raw.getFloat32((start + 15) * Float32Array.BYTES_PER_ELEMENT, true);
+    const shade = raw.getFloat32((start + 16) * Float32Array.BYTES_PER_ELEMENT, true);
+    if (!Number.isInteger(layer) || layer < -1 || layer >= textures
+        || !Number.isFinite(shade) || shade < 0 || shade > Math.fround(1.2)) return null;
+    triangles[start + 15] = layer;
+    triangles[start + 16] = shade;
+  }
+  return triangles;
+}
+
+function readMaterialTable(source, previous) {
   const data = JSON.parse(source);
   if (data?.schemaVersion !== 1 || !Array.isArray(data.textures) || data.textures.length > maximumTextures
       || !data.materials || typeof data.materials !== "object" || Array.isArray(data.materials)) return null;
@@ -450,7 +486,21 @@ function readMaterialTable(source) {
         && faces.every(face => Number.isInteger(face) && face >= -1 && face < textures.length)
         && faces.some(face => face >= 0)) materials.set(key, faces);
   }
-  return { materials, textures };
+  const models = new Map();
+  if (data.models && typeof data.models === "object" && !Array.isArray(data.models)) {
+    const modelEntries = Object.entries(data.models);
+    let remaining = maximumMaterialTriangles;
+    for (const [key, encoded] of modelEntries.slice(0, maximumMaterialStates)) {
+      if (!remaining) break;
+      if (!materialKey(key)) continue;
+      const triangles = readBlockModel(encoded, textures.length, Math.min(maximumBlockModelTriangles, remaining));
+      if (!triangles) continue;
+      const saved = previous?.models?.get(key);
+      models.set(key, sameList(saved, triangles) ? saved : triangles);
+      remaining -= triangles.length / triangleComponents;
+    }
+  }
+  return { materials, textures, models };
 }
 
 async function pollMaterials() {
@@ -465,7 +515,7 @@ async function pollMaterials() {
     if (!response.ok) return;
     const source = await response.text();
     if (source === materialFeed.source || !wantsMaterials()) return;
-    const table = readMaterialTable(source);
+    const table = readMaterialTable(source, materialFeed.table);
     if (!table) return;
     materialFeed.source = source;
     materialFeed.table = table;
@@ -778,7 +828,9 @@ function updateEntities(dimension) {
   elements["selected-model"].hidden = !showModel;
   if (showModel) {
     let description = "Position only";
-    if (model?.faces.length) description = "Hull geometry";
+    if (model?.faces.length || model?.details.some(detail => materialFeed.table?.models.has(model.palette[detail[3]]))) {
+      description = "Hull geometry";
+    }
     else if (model?.blocks.length) description = "Sampled hull · " + number.format(model.blocks.length) + " blocks";
     setText(elements["selected-model"], description);
   }
