@@ -28,9 +28,9 @@ public final class ObservatoryConfig {
         builder.pop();
         builder.comment("The read-only browser map listens on server loopback. Use observatory_map to manage access.")
                 .push("browserMap");
-        autoStartDedicatedMap = builder.comment("Start the map when a dedicated server world opens.")
+        autoStartDedicatedMap = builder.comment("Start the map by default for dedicated worlds without a saved map setting.")
                 .define("autoStartDedicated", false);
-        mapPort = builder.comment("Loopback HTTP port. Zero selects an available port at startup.")
+        mapPort = builder.comment("Loopback HTTP port. Zero selects an available port on first start and remembers it.")
                 .defineInRange("port", 0, 0, 65535);
         builder.pop();
         SPEC = builder.build();

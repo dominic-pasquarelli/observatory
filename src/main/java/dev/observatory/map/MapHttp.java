@@ -44,6 +44,7 @@ public final class MapHttp implements AutoCloseable {
     private final ThreadPoolExecutor workers;
     private final int port;
     private final String key;
+    private final String run = UUID.randomUUID().toString();
     private final byte[] expectedAuthorization;
     private final byte[] telemetryAuthorization;
     private final Supplier<byte[]> frames;
@@ -55,7 +56,7 @@ public final class MapHttp implements AutoCloseable {
 
     private MapHttp(HttpServer server, ThreadPoolExecutor workers, Supplier<byte[]> frames, Supplier<byte[]> materials,
             Supplier<MapAtlas.Snapshot> atlas, Function<MapDiagnostics.Query, byte[]> diagnostics,
-            Map<String, Resource> assets, Telemetry telemetry, String telemetryToken) {
+            Map<String, Resource> assets, Telemetry telemetry, String telemetryToken, String key) {
         this.server = server;
         this.workers = workers;
         this.port = server.getAddress().getPort();
@@ -66,10 +67,14 @@ public final class MapHttp implements AutoCloseable {
         this.assets = assets;
         this.telemetry = telemetry;
         this.telemetryAuthorization = telemetryToken == null ? null : utf8("Bearer " + telemetryToken);
+        this.key = key;
+        this.expectedAuthorization = utf8("Bearer " + key);
+    }
+
+    static String newKey() {
         byte[] random = new byte[32];
         new SecureRandom().nextBytes(random);
-        this.key = Base64.getUrlEncoder().withoutPadding().encodeToString(random);
-        this.expectedAuthorization = utf8("Bearer " + key);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(random);
     }
 
     public static MapHttp start(int port, Supplier<byte[]> frames) throws IOException {
@@ -107,7 +112,14 @@ public final class MapHttp implements AutoCloseable {
     static MapHttp start(int port, Supplier<byte[]> frames, Supplier<byte[]> materials,
             Supplier<MapAtlas.Snapshot> atlas, Function<MapDiagnostics.Query, byte[]> diagnostics,
             Telemetry telemetry, String telemetryToken) throws IOException {
+        return start(port, frames, materials, atlas, diagnostics, telemetry, telemetryToken, newKey());
+    }
+
+    static MapHttp start(int port, Supplier<byte[]> frames, Supplier<byte[]> materials,
+            Supplier<MapAtlas.Snapshot> atlas, Function<MapDiagnostics.Query, byte[]> diagnostics,
+            Telemetry telemetry, String telemetryToken, String key) throws IOException {
         Objects.requireNonNull(frames, "frames");
+        if (!MapAccess.validKey(key)) throw new IOException("Invalid Observatory map key.");
         if (telemetryToken != null && !TELEMETRY_TOKEN.matcher(telemetryToken).matches()) {
             throw new IOException("OBSERVATORY_TELEMETRY_TOKEN must contain 32 to 128 base64url characters.");
         }
@@ -121,7 +133,7 @@ public final class MapHttp implements AutoCloseable {
         var workers = new ThreadPoolExecutor(WORKERS, WORKERS, 0, TimeUnit.MILLISECONDS,
                 new ArrayBlockingQueue<>(QUEUE_CAPACITY), Thread.ofPlatform().daemon().name("Observatory map ", 1).factory());
         try {
-            var http = new MapHttp(server, workers, frames, materials, atlas, diagnostics, assets, telemetry, telemetryToken);
+            var http = new MapHttp(server, workers, frames, materials, atlas, diagnostics, assets, telemetry, telemetryToken, key);
             server.setExecutor(workers);
             server.createContext("/", http::handle);
             server.start();
@@ -200,6 +212,7 @@ public final class MapHttp implements AutoCloseable {
 
     private void serveMapData(HttpExchange exchange, Supplier<byte[]> source, String waiting) throws IOException {
         if (!authorize(exchange, false)) return;
+        exchange.getResponseHeaders().set("X-Observatory-Run", run);
         byte[] frame = source.get();
         if (frame == null) {
             exchange.getResponseHeaders().set("Retry-After", "2");

@@ -10,7 +10,7 @@ Observatory publishes the pose and recent observed flight path of loaded Sable s
 
 ## Connect a desktop or web integration
 
-Start `/observatory_map` in singleplayer or `observatory_map start` in the dedicated server console. HTTP uses the [browser map listener and port](WORLD_MAP.md#open-the-map). Clients send an `Authorization: Bearer …` header. The session key from the map link works for both the map and telemetry.
+Start `/observatory_map` in singleplayer or `observatory_map start` in the dedicated server console. HTTP uses the browser map listener and port. Clients send an `Authorization: Bearer …` header. The map link's key works for both the map and telemetry and is restored with the same save. [Browser map access](WORLD_MAP.md#open-the-map)
 
 For an unattended integration, set a fixed listener port and supply `OBSERVATORY_TELEMETRY_TOKEN` to the Minecraft server process before it starts. Use a random 32–128 character Base64URL value. For example, `python -c 'import secrets; print(secrets.token_urlsafe(32))'` generates one. Give the consumer the same value through its secret configuration. This credential lasts across listener and server restarts and grants access to the telemetry routes below. The listener stays on loopback. Use the [port forwarding setup](WORLD_MAP.md#open-the-map) if the consumer runs on another machine.
 

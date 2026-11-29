@@ -12,9 +12,19 @@ Observatory serves a read-only browser map from the logical Minecraft server. Th
 
 In singleplayer, enter `/observatory_map` as the world owner and follow the link from chat. The command is available to the owner with cheats disabled. When switching to the browser pauses the world, resume the game or toggle **Pause on lost focus** with **F3+P** for second-screen use.
 
-On a dedicated server, run `observatory_map start` from the server console. A level-four operator can run `/observatory_map start` in game. Use `observatory_map link` to retrieve the current link and `observatory_map stop` to close the map and revoke its key. Starting again issues a new key and reopens the world's explored terrain cache.
+On a dedicated server, run `observatory_map start` from the server console. A level-four operator can run `/observatory_map start` in game. Use `observatory_map link` to retrieve the current link.
 
-The listener binds to `127.0.0.1` on the machine running Minecraft. For remote use, set a fixed port in the loaded world's `serverconfig/observatory_debug-server.toml`. This example uses port `8214` and an SSH account that already has access to the server host.
+### Keep a tab open across world restarts
+
+Start the map once in this version. The same save automatically restores its listener, address, and access key when it reopens, including after Minecraft or the dedicated server exits. Keep the map tab open. While the world is closed, it shows the last map and retries. The live view resumes with the same camera and layer settings when samples return. The world must be open and ticking for live data.
+
+Use `/observatory_map stop` to close the listener, disable the automatic restart, and revoke the current link. An explicit start issues a fresh key and reopens the explored terrain cache. The saved permission and key stay in this Minecraft installation. A copy of the save in another folder or installation has its own map access.
+
+With port `0`, the first start chooses an available port and remembers it. If that port is busy when the world reopens, free it and run `/observatory_map start` to restore the same link. To choose a different port, edit the installation's `config/observatory_debug-server.toml` or the save's override at `serverconfig/observatory_debug-server.toml`. After reopening the world, use `/observatory_map link` for the updated address.
+
+### Connect to a dedicated server remotely
+
+The listener binds to `127.0.0.1` on the machine running Minecraft. For remote use, set a fixed port in the server configuration. This example uses port `8214` and an SSH account that already has access to the server host.
 
 ```toml
 [browserMap]
@@ -26,7 +36,7 @@ port = 8214
 ssh -N -L 127.0.0.1:8214:127.0.0.1:8214 user@server
 ```
 
-Keep the tunnel open and use the same link in your local browser. Set `autoStartDedicated = true` to start the listener with the dedicated world. Port `0` selects an available port each time. The link grants access to the map, including current player locations. Share it only with trusted viewers. A console-issued link also appears in the server console log. [OpenSSH forwarding reference](https://man.openbsd.org/ssh.1)
+Keep the tunnel open and use the same link in your local browser. Set `autoStartDedicated = true` to enable the map by default for a dedicated world with no saved map setting. The link grants read access to the map, including current player locations, and stays valid until revoked. Share it only with trusted viewers. A console-issued link also appears in the server console log. [OpenSSH forwarding reference](https://man.openbsd.org/ssh.1)
 
 ## Explore
 
@@ -69,6 +79,8 @@ Vines follow their attached wall and ceiling faces. Short grass, tall grass, and
 ## Read map data programmatically
 
 `GET /api/v1/map` accepts the link's fragment key as an `Authorization: Bearer …` header. The browser uses the header and clears the fragment from its address bar. Requests before the initial sample receive `503`. Requests without a valid key receive `401`.
+
+Authenticated map responses carry `X-Observatory-Run`. This value identifies the current listener run so consumers can refresh live subscriptions and sequence counters after a reconnect.
 
 The version-one frame contains `schemaVersion`, `sampledAt` in Unix milliseconds, `dimensions`, and `integrations`. A dimension contains its registry `id`, a world-space `center`, `tiles`, and `markers`. Each tile contains integer chunk `x` and `z`, plus `rgb` with 768 Base64-encoded RGB bytes for a 16 × 16 grid. Rows increase along Z and columns increase along X. Markers include `id`, `kind`, `label`, and world-space `x`, `y`, and `z`, with `yaw` in Minecraft degrees when available. The Aeronautics integration reports `available`, `missing`, or `unavailable`.
 

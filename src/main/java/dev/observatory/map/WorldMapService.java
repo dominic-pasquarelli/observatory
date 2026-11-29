@@ -3,6 +3,7 @@ package dev.observatory.map;
 import com.mojang.brigadier.context.CommandContext;
 import dev.observatory.ObservatoryConfig;
 import java.io.IOException;
+import java.net.BindException;
 import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
@@ -12,6 +13,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.storage.LevelResource;
+import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
@@ -36,9 +38,13 @@ public final class WorldMapService {
 
     public static void onStarted(ServerStartedEvent event) {
         MinecraftServer server = event.getServer();
-        if (!server.isDedicatedServer() || !ObservatoryConfig.autoStartDedicatedMap.get()) return;
         try {
-            Session session = start(server);
+            var access = access(server);
+            var stored = access.load();
+            boolean enabled = stored == null ? server.isDedicatedServer() && ObservatoryConfig.autoStartDedicatedMap.get()
+                    : stored.enabled();
+            if (!enabled) return;
+            Session session = start(server, access, stored);
             LOGGER.info("Observatory World Map is listening on loopback port {}. Use observatory_map link to get the link.",
                     session.http().port());
         } catch (IOException | RuntimeException | LinkageError failure) {
@@ -46,7 +52,7 @@ public final class WorldMapService {
         }
     }
 
-    public static void onStopping(ServerStoppingEvent event) { stop(event.getServer()); }
+    public static void onStopping(ServerStoppingEvent event) { close(event.getServer()); }
 
     public static void tick(MinecraftServer server) {
         Session session = SESSIONS.get(server);
@@ -65,7 +71,13 @@ public final class WorldMapService {
     private static int startFromCommand(CommandContext<CommandSourceStack> context) {
         CommandSourceStack source = context.getSource();
         try {
-            showLink(source, start(source.getServer()));
+            var server = source.getServer();
+            Session session = SESSIONS.get(server);
+            if (session == null) {
+                var access = access(server);
+                session = start(server, access, access.load());
+            }
+            showLink(source, session);
             return 1;
         } catch (IOException | RuntimeException | LinkageError failure) {
             LOGGER.warn("Observatory could not start the browser map", failure);
@@ -74,22 +86,34 @@ public final class WorldMapService {
         }
     }
 
-    private static Session start(MinecraftServer server) throws IOException {
-        Session session = SESSIONS.get(server);
-        if (session != null) return session;
+    private static MapAccess access(MinecraftServer server) {
+        return new MapAccess(server.getWorldPath(LevelResource.ROOT), FMLPaths.GAMEDIR.get().resolve(".observatory/map-access"));
+    }
+
+    private static Session start(MinecraftServer server, MapAccess access, MapAccess.State stored) throws IOException {
+        boolean resume = stored != null && stored.enabled();
+        int port = ObservatoryConfig.mapPort.get();
+        if (port == 0 && stored != null) port = stored.port();
+        String key = resume ? stored.key() : MapHttp.newKey();
         var atlas = new MapAtlas(server.getWorldPath(LevelResource.ROOT));
+        MapHttp http = null;
         try {
             var snapshots = new MapSnapshots(atlas);
             var diagnostics = new MapDiagnostics();
-            var http = MapHttp.start(ObservatoryConfig.mapPort.get(), snapshots::json, snapshots::materialsJson,
-                    atlas::snapshot, diagnostics::json, new AirshipHttpApi(server), System.getenv("OBSERVATORY_TELEMETRY_TOKEN"));
-            session = new Session(snapshots, atlas, diagnostics, http);
+            http = MapHttp.start(port, snapshots::json, snapshots::materialsJson, atlas::snapshot, diagnostics::json,
+                    new AirshipHttpApi(server), System.getenv("OBSERVATORY_TELEMETRY_TOKEN"), key);
+            if (!resume || http.port() != stored.port()) access.enable(http.port(), key);
+            var session = new Session(snapshots, atlas, diagnostics, http);
+            SESSIONS.put(server, session);
+            return session;
         } catch (IOException | RuntimeException | Error failure) {
+            if (http != null) http.close();
             atlas.close();
+            if (failure instanceof BindException) {
+                throw new IOException("Observatory could not bind to loopback port " + port + ".", failure);
+            }
             throw failure;
         }
-        SESSIONS.put(server, session);
-        return session;
     }
 
     private static int linkFromCommand(CommandContext<CommandSourceStack> context) {
@@ -117,23 +141,39 @@ public final class WorldMapService {
 
     private static int stopFromCommand(CommandContext<CommandSourceStack> context) {
         CommandSourceStack source = context.getSource();
-        if (!stop(source.getServer())) {
-            source.sendFailure(Component.literal("The Observatory browser map is already stopped."));
+        var server = source.getServer();
+        try {
+            var access = access(server);
+            var session = SESSIONS.get(server);
+            if (session == null) {
+                var stored = access.load();
+                if (stored != null ? !stored.enabled()
+                        : !server.isDedicatedServer() || !ObservatoryConfig.autoStartDedicatedMap.get()) {
+                    source.sendFailure(Component.literal("The Observatory browser map is already stopped."));
+                    return 0;
+                }
+                access.disable(stored == null ? 0 : stored.port());
+            } else {
+                access.disable(session.http().port());
+            }
+        } catch (IOException | RuntimeException failure) {
+            LOGGER.warn("Observatory could not disable the browser map", failure);
+            source.sendFailure(Component.literal("Could not save the map stop setting. Check the server log."));
             return 0;
         }
-        source.sendSuccess(() -> Component.literal("Observatory browser map stopped."), false);
+        close(server);
+        source.sendSuccess(() -> Component.literal("Observatory browser map stopped. Start it again for a new link."), false);
         return 1;
     }
 
-    private static boolean stop(MinecraftServer server) {
+    private static void close(MinecraftServer server) {
         Session session = SESSIONS.remove(server);
-        if (session == null) return false;
+        if (session == null) return;
         try {
             session.http().close();
         } finally {
             session.atlas().close();
         }
-        return true;
     }
 
     private record Session(MapSnapshots snapshots, MapAtlas atlas, MapDiagnostics diagnostics, MapHttp http) {}

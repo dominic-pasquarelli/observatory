@@ -96,6 +96,33 @@ class MapHttpTest {
     }
 
     @Test
+    void restoringTheMapKeepsCredentialsAndPortButIdentifiesEachRunningListener() throws Exception {
+        String key = MapHttp.newKey();
+        int port;
+        String run;
+        try (var client = HttpClient.newHttpClient()) {
+            try (var map = MapHttp.start(0, () -> null, null, null, null, new Fixture(), null, key)) {
+                port = map.port();
+                assertEquals(key, key(map));
+                var denied = get(client, map, API, null);
+                assertEquals(401, denied.statusCode());
+                assertTrue(denied.headers().firstValue("X-Observatory-Run").isEmpty());
+                var waiting = get(client, map, API, key);
+                assertEquals(503, waiting.statusCode());
+                run = waiting.headers().firstValue("X-Observatory-Run").orElseThrow();
+                UUID.fromString(run);
+            }
+            try (var map = MapHttp.start(port, () -> utf8(FRAME), null, null, null, new Fixture(), null, key)) {
+                assertEquals(key, key(map));
+                assertEquals(port, map.port());
+                var fresh = get(client, map, API, key);
+                assertEquals(200, fresh.statusCode());
+                assertNotEquals(run, fresh.headers().firstValue("X-Observatory-Run").orElseThrow());
+            }
+        }
+    }
+
+    @Test
     void telemetryCredentialsHaveTheirOwnScopeWhileMapSessionsCanReadAllRoutes() throws Exception {
         String stableToken = "flow_key-" + "a".repeat(23);
         var data = new Fixture();

@@ -85,6 +85,8 @@ const key = readAccessKey();
 let pollTimer;
 let request;
 let denied = false;
+let worldReady = false;
+let worldRun = null;
 
 function readAccessKey() {
   const fragment = new URLSearchParams(location.hash.slice(1));
@@ -455,10 +457,15 @@ function readDimension(source, previous) {
   return { center, tiles, markers, models, materialKeys, lowest, highest };
 }
 
-function receiveSnapshot(data) {
+function receiveSnapshot(data, run) {
   if (data?.schemaVersion !== 1 || !Array.isArray(data.dimensions) || !Number.isFinite(data.sampledAt)) {
     throw new Error("Unsupported map response");
   }
+  if (state.mapSampledAt !== null && (!worldReady || run && worldRun && run !== worldRun)) {
+    resetWorldFeeds();
+  }
+  worldReady = true;
+  worldRun = run;
   const next = new Map();
   for (const entry of data.dimensions) {
     if (typeof entry?.id !== "string" || !Array.isArray(entry.tiles) || !Array.isArray(entry.markers)) continue;
@@ -494,6 +501,32 @@ function receiveSnapshot(data) {
   syncAtlas();
 }
 
+function resetWorldFeeds() {
+  for (const feed of [live, materialFeed, atlasFeed]) {
+    stopFeed(feed);
+    feed.available = true;
+  }
+  live.current = live.previous = live.trail = live.requestedTrail = null;
+  stopFeed(diagnostics);
+  diagnostics.scope = diagnostics.sample = null;
+  diagnostics.unavailable = diagnostics.delayed = false;
+}
+
+function waitForWorld(starting) {
+  if (worldReady) {
+    worldReady = false;
+    syncTelemetry();
+    syncMaterials();
+    syncAtlas();
+    updateDiagnosticsScope();
+    invalidateMap();
+  }
+  setStatus(starting ? "pending" : "offline", starting ? "World starting" : "Reconnecting");
+  if (!state.dimensions.size) {
+    setMessage("Waiting for Observatory", "The map will reconnect automatically when the world is ready.");
+  }
+}
+
 async function poll() {
   if (!key || denied || request || document.hidden) return;
   const controller = new AbortController();
@@ -501,22 +534,28 @@ async function poll() {
   const timeout = setTimeout(() => controller.abort(), 10000);
   try {
     const response = await fetchLocal("/api/v1/map", controller.signal);
+    if (request !== controller || document.hidden) return;
     if (response.status === 401 || response.status === 403) {
       loseAccess();
       return;
     }
+    if (response.status === 503) {
+      waitForWorld(true);
+      return;
+    }
     if (!response.ok) throw new Error("Map request failed");
     const data = await response.json();
-    if (!denied && !document.hidden) receiveSnapshot(data);
-  } catch {
-    if (!denied && !document.hidden) {
-      setStatus("offline", state.dimensions.size ? "Reconnecting" : "Server unavailable");
-      if (!state.dimensions.size) setMessage("Waiting for Observatory", "The map will retry while this tab is open.");
+    if (request === controller && !denied && !document.hidden) {
+      receiveSnapshot(data, response.headers.get("X-Observatory-Run"));
     }
+  } catch {
+    if (request === controller && !denied && !document.hidden) waitForWorld(false);
   } finally {
     clearTimeout(timeout);
-    request = null;
-    if (!denied && !document.hidden) pollTimer = setTimeout(poll, pollInterval);
+    if (request === controller) {
+      request = null;
+      if (!denied && !document.hidden) pollTimer = setTimeout(poll, pollInterval);
+    }
   }
 }
 
@@ -549,7 +588,8 @@ function updateDiagnosticsStatus() {
   let message = "";
   if (layers && key && !denied) {
     const sample = currentDiagnostics();
-    if (diagnostics.unavailable) message = "Diagnostics unavailable on this server.";
+    if (!worldReady) message = sample ? "Reconnecting · showing last sample" : "Waiting for world data…";
+    else if (diagnostics.unavailable) message = "Diagnostics unavailable on this server.";
     else if (!state.dimension) message = "Waiting for world data…";
     else if (state.camera.scale < diagnosticsMinScale) message = "Zoom in to see nearby diagnostics.";
     else if (sample && Date.now() - sample.sampledAt > diagnosticsMaxAge) {
@@ -579,11 +619,11 @@ function updateDiagnosticsStatus() {
   setText(status, message);
 }
 
-function stopDiagnostics() {
-  clearTimeout(diagnostics.timer);
-  diagnostics.timer = null;
-  diagnostics.request?.abort();
-  diagnostics.request = null;
+function stopFeed(feed) {
+  clearTimeout(feed.timer);
+  feed.timer = null;
+  feed.request?.abort();
+  feed.request = null;
 }
 
 function updateDiagnosticsScope() {
@@ -591,11 +631,11 @@ function updateDiagnosticsScope() {
   const { x: cameraX, z: cameraZ, scale } = state.camera;
   const coordinate = value => Math.max(-29_999_936, Math.min(29_999_936, Math.round(value / diagnosticsCell) * diagnosticsCell));
   const x = coordinate(cameraX), z = coordinate(cameraZ);
-  const scope = layers && key && !denied && !diagnostics.unavailable && !document.hidden && state.dimension
+  const scope = layers && worldReady && !denied && !diagnostics.unavailable && !document.hidden && state.dimension
       && scale >= diagnosticsMinScale ? { dimension: state.dimension, x, z, layers } : null;
   if (scope) scope.key = [scope.dimension, x, z, layers].join("/");
   if (scope?.key !== diagnostics.scope?.key) {
-    stopDiagnostics();
+    stopFeed(diagnostics);
     diagnostics.scope = scope;
     diagnostics.delayed = false;
     if (scope) diagnostics.timer = setTimeout(pollDiagnostics, 180);
@@ -675,14 +715,12 @@ async function pollDiagnostics() {
 }
 
 function wantsAtlas() {
-  return atlasFeed.available && !!key && !denied && !document.hidden && state.mapSampledAt !== null;
+  return atlasFeed.available && worldReady && !denied && !document.hidden;
 }
 
 function syncAtlas(delay = 0) {
   if (!wantsAtlas()) {
-    clearTimeout(atlasFeed.timer);
-    atlasFeed.timer = null;
-    atlasFeed.request?.abort();
+    stopFeed(atlasFeed);
   } else if (atlasFeed.timer === null && !atlasFeed.request) {
     atlasFeed.timer = setTimeout(pollAtlas, delay);
   }
@@ -697,11 +735,12 @@ async function pollAtlas() {
   let delay = atlasInterval;
   try {
     const response = await fetchLocal("/api/v1/atlas", controller.signal, atlasFeed.etag);
+    if (atlasFeed.request !== controller) return;
     if (response.status === 404) atlasFeed.available = false;
     if (response.status === 503) delay = pollInterval;
     if (!response.ok) return; // Includes an unchanged 304 response and a temporary 503 while loading.
     const source = await response.text();
-    if (!wantsAtlas() || source.length > maximumArchiveBytes) return;
+    if (atlasFeed.request !== controller || !wantsAtlas() || source.length > maximumArchiveBytes) return;
     const etag = response.headers.get("ETag");
     if (source === atlasFeed.source) {
       atlasFeed.etag = etag;
@@ -719,8 +758,10 @@ async function pollAtlas() {
     // Recent terrain stays usable when the optional archive is unavailable.
   } finally {
     clearTimeout(timeout);
-    atlasFeed.request = null;
-    syncAtlas(delay);
+    if (atlasFeed.request === controller) {
+      atlasFeed.request = null;
+      syncAtlas(delay);
+    }
   }
 }
 
@@ -737,16 +778,14 @@ function updateMaterialKey() {
 }
 
 function wantsMaterials() {
-  return materialFeed.available && !!key && !denied && !document.hidden && state.mode === "3d"
+  return materialFeed.available && worldReady && !denied && !document.hidden && state.mode === "3d"
     && !!currentDimension()?.materialKeys.size;
 }
 
 function syncMaterials(delay = 0) {
   updateMaterialKey();
   if (!wantsMaterials()) {
-    clearTimeout(materialFeed.timer);
-    materialFeed.timer = null;
-    materialFeed.request?.abort();
+    stopFeed(materialFeed);
   } else if (materialFeed.timer === null && !materialFeed.request) {
     materialFeed.timer = setTimeout(pollMaterials, delay);
   }
@@ -812,10 +851,11 @@ async function pollMaterials() {
   const timeout = setTimeout(() => controller.abort(), 5000);
   try {
     const response = await fetchLocal("/api/v1/materials", controller.signal);
+    if (materialFeed.request !== controller) return;
     if (response.status === 404) materialFeed.available = false;
     if (!response.ok) return;
     const source = await response.text();
-    if (source === materialFeed.source || !wantsMaterials()) return;
+    if (materialFeed.request !== controller || source === materialFeed.source || !wantsMaterials()) return;
     const table = readMaterialTable(source, materialFeed.table);
     if (!table) return;
     materialFeed.source = source;
@@ -825,8 +865,10 @@ async function pollMaterials() {
     // Keep rendering with the last material table or the map palette when this optional feed is unavailable.
   } finally {
     clearTimeout(timeout);
-    materialFeed.request = null;
-    syncMaterials(materialInterval);
+    if (materialFeed.request === controller) {
+      materialFeed.request = null;
+      syncMaterials(materialInterval);
+    }
   }
 }
 
@@ -854,15 +896,13 @@ function loseAccess() {
 }
 
 function wantsTelemetry() {
-  return live.available && !!key && !denied && !document.hidden && state.mode === "3d" && !!state.dimension
+  return live.available && worldReady && !denied && !document.hidden && state.mode === "3d" && !!state.dimension
     && elements.airships.checked;
 }
 
 function syncTelemetry(delay = 0) {
   if (!wantsTelemetry()) {
-    clearTimeout(live.timer);
-    live.timer = null;
-    live.request?.abort();
+    stopFeed(live);
     live.current = live.previous = live.trail = live.requestedTrail = null;
   } else if (live.timer === null && !live.request) {
     live.timer = setTimeout(pollTelemetry, delay);
@@ -943,6 +983,7 @@ async function pollTelemetry() {
   if (needsTrail) live.requestedTrail = { id, dimension, at: started };
   async function read(path, receive, optionalFeed) {
     const response = await fetchLocal(path, controller.signal);
+    if (live.request !== controller) return;
     if (response.status === 401 || response.status === 403) return loseAccess();
     if (response.status === 404 && optionalFeed) {
       live.available = false;
@@ -952,7 +993,7 @@ async function pollTelemetry() {
     }
     if (response.ok) {
       const data = await response.json();
-      if (wantsTelemetry()) receive(data);
+      if (live.request === controller && wantsTelemetry()) receive(data);
     }
   }
   try {
@@ -962,13 +1003,15 @@ async function pollTelemetry() {
     ]);
   } finally {
     clearTimeout(timeout);
-    live.request = null;
-    if (live.current && performance.now() - live.current.received > maximumLiveDelay) {
-      live.current = live.previous = null;
-      updateEntities(currentDimension());
-      invalidateMap();
+    if (live.request === controller) {
+      live.request = null;
+      if (live.current && performance.now() - live.current.received > maximumLiveDelay) {
+        live.current = live.previous = null;
+        updateEntities(currentDimension());
+        invalidateMap();
+      }
+      syncTelemetry(Math.max(0, telemetryInterval - (performance.now() - started)));
     }
-    syncTelemetry(Math.max(0, telemetryInterval - (performance.now() - started)));
   }
 }
 
@@ -1520,7 +1563,7 @@ function drawStructure(id, edges, faded) {
 function drawDiagnostics(sample) {
   state.drawnStructures.clear();
   if (!sample) return;
-  const faded = Date.now() - sample.sampledAt > diagnosticsMaxAge;
+  const faded = !worldReady || Date.now() - sample.sampledAt > diagnosticsMaxAge;
   context.save();
   context.lineJoin = context.lineCap = "round";
   if (elements.structures.checked) {
@@ -1625,7 +1668,7 @@ function drawMap(now) {
   for (const [id, marker] of [...(dimension?.markers ?? []), ...(sample?.mobs ?? [])]) {
     if (isVisible(marker)) state.drawnMarkers.set(id, displayMarker(marker, now));
   }
-  if (state.mode === "3d" && state.following) {
+  if (worldReady && state.mode === "3d" && state.following) {
     const marker = state.drawnMarkers.get(state.selected);
     if (marker) Object.assign(state.camera, { x: marker.x, y: marker.y, z: marker.z });
   }
@@ -1887,8 +1930,10 @@ elements.follow.addEventListener("click", () => {
 
 document.addEventListener("visibilitychange", () => {
   clearTimeout(pollTimer);
-  if (document.hidden) request?.abort();
-  else poll();
+  if (document.hidden) {
+    request?.abort();
+    request = null;
+  } else poll();
   syncTelemetry();
   syncMaterials();
   syncAtlas();
