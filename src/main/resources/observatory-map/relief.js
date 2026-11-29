@@ -4,7 +4,7 @@ const MAX_SHAPE_BLOCKS = 1024;
 const MAX_SHAPE_FACES = 8192;
 const MAX_TERRAIN_FACES = 4096;
 const MAX_CRAFT_DETAIL_TRIANGLES = 40000;
-const MAX_ARCHITECTURE_TRIANGLES = 49152;
+const MAX_INSTANCED_TRIANGLES = 49152;
 const MODEL_VERTEX_SIZE = 5;
 const MODEL_TRIANGLE_SIZE = 17;
 const MODEL_MARGIN = 8;
@@ -21,6 +21,9 @@ const NO_MATERIALS = new Int16Array();
 const NO_MODELS = [];
 const NEUTRAL_MODEL_COLOR = [136, 136, 136];
 const TEXTURED_MODEL_COLOR = [1, 1, 1];
+const WATER_KEY = "minecraft:water[level=0]";
+const WATER_COLOR = [63 / 255, 118 / 255, 228 / 255];
+const WATER_OPACITY = .62;
 const VERTEX_SIZE = 11;
 const STRIDE = VERTEX_SIZE * Float32Array.BYTES_PER_ELEMENT;
 
@@ -169,9 +172,10 @@ function faceCorners(x0, y0, z0, x1, y1, z1, side) {
     }
 }
 
-function face(vertices, x0, y0, z0, x1, y1, z1, side, light, dark, layer = -1, shade = 1, shadeBottom = shade) {
+function face(vertices, x0, y0, z0, x1, y1, z1, side, light, dark, layer = -1, shade = 1, shadeBottom = shade,
+    alpha = 1) {
     const surface = layer < 0 ? undefined : { side, x: x0, y: y1, z: z0, layer, shade, shadeBottom };
-    quad(vertices, faceCorners(x0, y0, z0, x1, y1, z1, side), light, 1, dark, surface);
+    quad(vertices, faceCorners(x0, y0, z0, x1, y1, z1, side), light, alpha, dark, surface);
 }
 
 function tileId(x, z) {
@@ -238,11 +242,24 @@ function appendModel(vertices, model, x, y, z, rgb) {
     }
 }
 
-function transparentCell(material, models) {
-    return material === 0 || !!models?.[material];
+function transparentCell(material, models, water) {
+    return material === 0 || !!models?.[material] || !!water?.[material];
 }
 
-class ArchitectureInstances {
+function waterPalette(palette, models) {
+    return palette?.map((key, index) => key === "minecraft:water" || key.startsWith("minecraft:water[")
+        || !!models?.[index] && (/^minecraft:kelp(?:_plant)?(?:\[|$)/.test(key)
+            || /(?:\[|,)waterlogged=true(?:,|\])/.test(key)));
+}
+
+function waterFace(vertices, side, x, bottom, z, top, stillWaterLayer) {
+    const shade = side === 0 ? 1 : FACE_SHADE[side];
+    const tint = WATER_COLOR.map(channel => channel * shade);
+    face(vertices, x, bottom, z, x + 1, top, z + 1, side,
+        tint, undefined, stillWaterLayer, shade, shade, WATER_OPACITY);
+}
+
+class ModelInstances {
     constructor(palette) {
         this.palette = palette;
         this.batches = new Map();
@@ -250,13 +267,16 @@ class ArchitectureInstances {
     }
 
     uses(material) {
-        return this.palette[material]?.startsWith("i_architecture:");
+        const key = this.palette[material];
+        return key?.startsWith("i_architecture:")
+            || /^(?:minecraft|create|quark|copycats):(?:[a-z_]+_)?ladder(?:\[|$)/.test(key)
+            || /^minecraft:(?:[a-z_]+_fence(?:_gate)?|kelp(?:_plant)?|(?:[a-z_]+_)?torch)(?:\[|$)/.test(key);
     }
 
     add(material, model, x, y, z, rgb) {
         if (!model.length) return true;
         this.triangles += model.length / MODEL_TRIANGLE_SIZE;
-        if (this.triangles > MAX_ARCHITECTURE_TRIANGLES) return false;
+        if (this.triangles > MAX_INSTANCED_TRIANGLES) return false;
         let batch = this.batches.get(material);
         if (!batch) {
             batch = { model, rgb, offsets: [] };
@@ -267,10 +287,14 @@ class ArchitectureInstances {
     }
 }
 
-function profileVertices(tile, neighbors, layers, models = NO_MODELS, neighborModels = NO_MODELS, instances) {
+function profileVertices(tile, neighbors, layers, models = NO_MODELS, neighborModels = NO_MODELS, instances,
+    stillWaterLayer = -1) {
     const vertices = [];
+    const water = [];
     const limit = MAX_TERRAIN_FACES * QUAD_INDICES.length * VERTEX_SIZE;
-    const { columns, tops, colors } = tile.relief;
+    const { columns, tops, colors, palette } = tile.relief;
+    const wet = waterPalette(palette, models);
+    const neighborWater = neighbors.map((neighbor, side) => waterPalette(neighbor?.relief?.palette, neighborModels[side]));
     for (let index = 0; index < columns.length; index++) {
         const column = columns[index];
         if (!column?.length) continue;
@@ -282,6 +306,16 @@ function profileVertices(tile, neighbors, layers, models = NO_MODELS, neighborMo
             if (material === 0) continue;
             const y = top - depth;
             const model = models[material];
+            const above = column[depth - 1];
+            const below = column[depth + 1];
+            if (wet[material]) {
+                if (depth === 0 || !wet[above] && transparentCell(above, models)) {
+                    waterFace(water, 0, x, y, z, y + 1, stillWaterLayer);
+                }
+                if (!wet[below] && transparentCell(below, models)) {
+                    waterFace(water, 1, x, y, z, y + 1, stillWaterLayer);
+                }
+            }
             if (model) {
                 const offset = material * 3;
                 const rgb = colors.subarray(offset, offset + 3);
@@ -293,10 +327,11 @@ function profileVertices(tile, neighbors, layers, models = NO_MODELS, neighborMo
                 }
                 continue;
             }
-            if (depth === 0 || transparentCell(column[depth - 1], models)) {
+            if (wet[material]) continue;
+            if (depth === 0 || transparentCell(above, models, wet)) {
                 profileFace(vertices, colors, layers, material, 0, x, y, z, y + 1);
             }
-            if (transparentCell(column[depth + 1], models)) {
+            if (transparentCell(below, models, wet)) {
                 profileFace(vertices, colors, layers, material, 1, x, y, z, y + 1);
             }
         }
@@ -307,6 +342,7 @@ function profileVertices(tile, neighbors, layers, models = NO_MODELS, neighborMo
             const inside = nx >= 0 && nx < TILE_SIZE && nz >= 0 && nz < TILE_SIZE;
             const adjacent = inside ? tile.relief : neighbors[side]?.relief;
             const adjacentModels = inside ? models : neighborModels[side];
+            const adjacentWet = inside ? wet : neighborWater[side];
             const adjacentIndex = ((nz + TILE_SIZE) % TILE_SIZE) * TILE_SIZE + (nx + TILE_SIZE) % TILE_SIZE;
             const adjacentTop = adjacent?.tops[adjacentIndex];
             const adjacentColumn = adjacent?.columns[adjacentIndex];
@@ -314,33 +350,40 @@ function profileVertices(tile, neighbors, layers, models = NO_MODELS, neighborMo
             let material = 0;
             for (let depth = 0; depth <= column.length; depth++) {
                 const y = top - depth;
+                const cell = column[depth] ?? 0;
+                const other = adjacentColumn?.[adjacentTop - y];
                 // A model can leave parts of adjoining block faces visible.
                 // Only the top block gets an edge face alongside an unsampled column.
                 const exposed = adjacent
-                    ? y > adjacentTop || transparentCell(adjacentColumn?.[adjacentTop - y], adjacentModels)
+                    ? y > adjacentTop || (wet[cell] ? !adjacentWet?.[other] && transparentCell(other, adjacentModels)
+                        : transparentCell(other, adjacentModels, adjacentWet))
                     : depth === 0;
-                const cell = column[depth] ?? 0;
-                const next = exposed && !models[cell] ? cell : 0;
+                const next = exposed && (wet[cell] || !models[cell]) ? cell : 0;
                 if (next === material) continue;
                 if (material !== 0) {
-                    profileFace(vertices, colors, layers, material, side + 2, x, y + 1, z, top - startDepth + 1);
+                    if (wet[material]) {
+                        waterFace(water, side + 2, x, y + 1, z, top - startDepth + 1, stillWaterLayer);
+                    } else {
+                        profileFace(vertices, colors, layers, material, side + 2, x, y + 1, z, top - startDepth + 1);
+                    }
                 }
                 startDepth = depth;
                 material = next;
             }
         }
-        if (vertices.length > limit) return null;
+        if (vertices.length + water.length > limit) return null;
     }
-    return vertices;
+    return { vertices, water, instances: instances?.batches.values() };
 }
 
-function terrainVertices(tile, neighbors, layers, models, neighborModels) {
+function terrainVertices(tile, neighbors, layers, models, neighborModels, stillWaterLayer) {
     if (!tile.relief) return surfaceVertices(tile, neighbors, layers);
-    const instances = new ArchitectureInstances(tile.relief.palette);
-    const detailed = profileVertices(tile, neighbors, layers, models, neighborModels, instances);
-    if (detailed) return { vertices: detailed, instances: instances.batches.values() };
+    const instances = new ModelInstances(tile.relief.palette);
+    const detailed = profileVertices(tile, neighbors, layers, models, neighborModels, instances, stillWaterLayer);
+    if (detailed) return detailed;
     // Fall back for the whole tile so dense cavities or models do not leave missing columns.
-    const cubes = models.length ? profileVertices(tile, neighbors, layers) : null;
+    const cubes = models.length ? profileVertices(tile, neighbors, layers, NO_MODELS, NO_MODELS,
+        undefined, stillWaterLayer) : null;
     return cubes ?? surfaceVertices(tile, neighbors, NO_MATERIALS);
 }
 
@@ -364,14 +407,14 @@ function shapeVertices(rows) {
 function modelVertices(rows, layers, details, models, palette) {
     const vertices = [];
     const replaced = new Set();
-    const instances = new ArchitectureInstances(palette);
-    let architectureFit = true;
+    const instances = new ModelInstances(palette);
+    let instancesFit = true;
     for (const [x, y, z, material] of details ?? []) {
         const model = models[material];
         if (!model) continue;
         if (instances.uses(material)) {
-            if (!architectureFit || !instances.add(material, model, x, y, z, NEUTRAL_MODEL_COLOR)) {
-                architectureFit = false;
+            if (!instancesFit || !instances.add(material, model, x, y, z, NEUTRAL_MODEL_COLOR)) {
+                instancesFit = false;
                 continue;
             }
             replaced.add(material);
@@ -386,7 +429,7 @@ function modelVertices(rows, layers, details, models, palette) {
         appendModel(vertices, model, x, y, z, NEUTRAL_MODEL_COLOR);
         replaced.add(material);
     }
-    if (!architectureFit) {
+    if (!instancesFit) {
         instances.batches.clear();
         for (const material of replaced) if (instances.uses(material)) replaced.delete(material);
     }
@@ -541,6 +584,7 @@ export class ReliefRenderer {
         gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(vertices), gl.STATIC_DRAW);
         const mesh = { buffer, count: vertices.length / VERTEX_SIZE, batches: [] };
         try {
+            if (data.water?.length) mesh.water = this.createMesh(data.water);
             for (const { model, rgb, offsets } of data.instances ?? []) {
                 const positions = gl.createBuffer();
                 if (!positions) throw new Error("Could not allocate map relief instances");
@@ -562,6 +606,7 @@ export class ReliefRenderer {
     deleteMesh(mesh) {
         const gl = this.gl;
         gl.deleteBuffer(mesh.buffer);
+        if (mesh.water) this.deleteMesh(mesh.water);
         for (const batch of mesh.batches) {
             gl.deleteBuffer(batch.positions);
             if (batch.mesh) gl.deleteBuffer(batch.mesh.buffer);
@@ -658,6 +703,19 @@ export class ReliefRenderer {
         return mapping;
     }
 
+    stillWaterLayer() {
+        const materials = this.materialTable?.materials;
+        if (!materials) return -1;
+        const source = materials.get(WATER_KEY)?.[0];
+        if (this.layerImages[source]) return source;
+        for (const [key, faces] of materials) {
+            if ((key === "minecraft:water" || key.startsWith("minecraft:water[")) && this.layerImages[faces[0]]) {
+                return faces[0];
+            }
+        }
+        return -1;
+    }
+
     modelsForPalette(palette) {
         const source = this.materialTable?.models;
         if (!palette?.length || !source?.size) return NO_MODELS;
@@ -739,12 +797,13 @@ export class ReliefRenderer {
         for (const tile of tiles) {
             if (tile.heights?.length === 256 && tile.colors?.length === 768) byLocation.set(tileId(tile.x, tile.z), tile);
         }
-        this.drawTerrain(byLocation, orientation, camera, view);
+        const water = this.drawTerrain(byLocation, orientation, camera, view);
         this.drawShips(ships, camera);
 
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
         gl.depthMask(false);
+        for (const { mesh, translation } of water) this.draw(mesh, translation);
         const shadows = [];
         for (const ship of ships) {
             if (finitePoint(ship.position)) shipShadow(shadows, ship.position, byLocation, camera);
@@ -759,6 +818,8 @@ export class ReliefRenderer {
 
     drawTerrain(tiles, orientation, camera, view) {
         const active = new Set(tiles.values());
+        const water = [];
+        const stillWaterLayer = this.stillWaterLayer();
         for (const [tile, entry] of this.terrain) {
             if (active.has(tile)) continue;
             this.deleteMesh(entry.mesh);
@@ -775,10 +836,13 @@ export class ReliefRenderer {
                 models.length ? MODEL_MARGIN : 0)) continue;
             const neighborModels = neighbors.map(neighbor => this.modelsForPalette(neighbor?.relief?.palette));
             const mesh = this.cachedMesh(this.terrain, tile, tile.relief?.palette ?? tile.palette,
-                layers => terrainVertices(tile, neighbors, layers, models, neighborModels),
-                neighbors, [models, ...neighborModels]);
-            this.draw(mesh, [x - camera.x, -camera.y, z - camera.z]);
+                layers => terrainVertices(tile, neighbors, layers, models, neighborModels, stillWaterLayer),
+                neighbors, [models, ...neighborModels, stillWaterLayer]);
+            const translation = [x - camera.x, -camera.y, z - camera.z];
+            this.draw(mesh, translation);
+            if (mesh.water) water.push({ mesh: mesh.water, translation });
         }
+        return water;
     }
 
     drawShips(ships, camera) {

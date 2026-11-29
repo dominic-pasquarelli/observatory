@@ -84,6 +84,14 @@ final class BlockTextureResolver {
         var block = location(start < 0 ? stateKey : stateKey.substring(0, start));
         if (block == null) return null;
         var properties = parseProperties(stateKey, start);
+        if (CopycatLadderPreview.isLadder(block)) {
+            var model = new ModelUse(block, 0, CopycatLadderPreview.turns(properties));
+            var triangles = new ArrayList<ModelTriangle>();
+            for (var element : CopycatLadderPreview.elements(properties)) {
+                addElement(triangles, object(element), Map.of(), block, model, null);
+            }
+            return List.copyOf(triangles);
+        }
         var uses = MechanicalBlockModels.modelsForPreview(block, properties, blockModels(block, properties, true));
         var result = new ArrayList<ModelTriangle>();
         boolean explicitEmpty = true;
@@ -159,7 +167,7 @@ final class BlockTextureResolver {
 
     private List<ModelUse> blockModels(ResourceLocation block, Map<String, String> properties, boolean preserveEmpty) {
         var source = json(resource(block, "blockstates/", ".json"));
-        var uses = variants(source, properties);
+        var uses = source == null ? VanillaModelTemplates.stateModels(block, properties) : variants(source, properties);
         if (!uses.isEmpty() || preserveEmpty && inactiveMultipart(source, properties)) return uses;
         return List.of(new ModelUse(resource(block, "block/", ""), 0, 0));
     }

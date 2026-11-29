@@ -108,21 +108,30 @@ public final class MapMaterials {
         var materials = new LinkedHashMap<String, int[]>();
         var textures = new ArrayList<String>();
         var layers = new HashMap<Sprite, Integer>();
+        if (keys.stream().anyMatch(BlockMaterials::sharesWaterCell)) {
+            collectMaterial(BlockMaterials.WATER_SURFACE, materials, layers, textures);
+        }
         // Reserve their actual sprite layers before allocating the remaining cube textures.
         var shapes = modelBank(keys, layers, textures);
         for (String key : keys) {
-            if (key.isEmpty() || key.length() > 512) continue;
-            var faces = states.computeIfAbsent(key, resolver::blockFaces);
-            if (states.size() > MAX_CACHED_STATES) states.pollFirstEntry();
-            int[] indices = new int[faces.length];
-            boolean textured = false;
-            for (int side = 0; side < faces.length; side++) {
-                indices[side] = layer(faces[side], layers, textures);
-                textured |= indices[side] >= 0;
+            if (!key.isEmpty() && key.length() <= 512 && !materials.containsKey(key)) {
+                collectMaterial(key, materials, layers, textures);
             }
-            if (textured) materials.put(key, indices);
         }
         return new TextureBank(1, materials, textures, shapes);
+    }
+
+    private void collectMaterial(String key, Map<String, int[]> materials, Map<Sprite, Integer> layers,
+            List<String> textures) {
+        var faces = states.computeIfAbsent(key, resolver::blockFaces);
+        if (states.size() > MAX_CACHED_STATES) states.pollFirstEntry();
+        int[] indices = new int[faces.length];
+        boolean textured = false;
+        for (int side = 0; side < faces.length; side++) {
+            indices[side] = layer(faces[side], layers, textures);
+            textured |= indices[side] >= 0;
+        }
+        if (textured) materials.put(key, indices);
     }
 
     private Map<String, String> modelBank(List<String> keys, Map<Sprite, Integer> layers, List<String> textures) {

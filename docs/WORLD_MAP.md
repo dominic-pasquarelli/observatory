@@ -49,6 +49,10 @@ The 3D view uses installed model geometry for lily pads, Create fluid pipes and 
 
 Create: Industrialized Architecture uses its installed block models and base textures, including connected railing sides, open catwalk grates, stairs, and rust variants. The map batches repeated catwalk models to keep long platforms detailed. Standard brick and plating cubes use the regular texture batches. A dedicated server can draw the add-on's slab, stair, and wall shapes using built-in parent geometry when the vanilla client assets are unavailable. Connected texture patterns and animated doors use static previews.
 
+Ladders and torches with installed model assets retain their thin shapes and facing. Hanging Create and Quark ladders show the same rungs as mounted ones. Fences and gates use their connection and opening states. In the 3D preview, kelp retains its plant shape beneath the water surface. Create mechanical pumps show their collars and cog in the observed direction at a fixed spin angle.
+
+The Copycats+ ladder preview uses its rail and step states, including when the ladder stands without a backing block. It uses the default Copycats+ texture for both parts.
+
 ## Read map data programmatically
 
 `GET /api/v1/map` accepts the link's fragment key as an `Authorization: Bearer …` header. The browser uses the header and clears the fragment from its address bar. Requests before the initial sample receive `503`. Requests without a valid key receive `401`.

@@ -7,7 +7,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 
 class BlockModelGeometryTest {
@@ -126,6 +128,53 @@ class BlockModelGeometryTest {
         assertTrue(resolver.usesOpaqueCube("i_architecture:sample_plate"));
         assertFalse(resolver.usesOpaqueCube("i_architecture:sample_glass"));
         assertFalse(resolver.usesOpaqueCube("i_architecture:sample_slab"));
+    }
+
+    @Test
+    void headlessLadderKeepsItsRungsOpenAndRotatesThemToTheObservedSide() {
+        var resolver = resolver(Map.of());
+        var north = resolver.modelTriangles("minecraft:ladder[facing=north,waterlogged=false]");
+        var east = resolver.modelTriangles("minecraft:ladder[facing=east,waterlogged=false]");
+        assertFalse(north.isEmpty());
+        assertEquals(north.size(), east.size());
+        assertTrue(vertices(north).allMatch(point -> point.z() == .95));
+        assertTrue(vertices(east).allMatch(point -> Math.abs(point.x() - .05) < 1e-9));
+        var center = north.stream().filter(triangle -> Stream.of(triangle.a(), triangle.b(), triangle.c())
+                .allMatch(point -> point.x() >= .25 && point.x() <= .75)).toList();
+        assertFalse(center.isEmpty());
+        assertTrue(vertices(center).allMatch(point -> point.y() > 0 && point.y() < 1));
+    }
+
+    @Test
+    void headlessWallTorchUsesItsMountAndUnlitSpriteAndKelpStaysNarrow() {
+        var resolver = resolver(Map.of());
+        var torch = resolver.modelTriangles("minecraft:redstone_wall_torch[facing=north,lit=false]");
+        assertFalse(torch.isEmpty());
+        assertTrue(torch.stream().allMatch(triangle -> triangle.sprite().id().getPath().equals("block/redstone_torch_off")));
+        assertTrue(vertices(torch).allMatch(point -> point.x() >= 7.0 / 16 && point.x() <= 9.0 / 16));
+        assertTrue(vertices(torch).mapToDouble(ModelTriangle.Vertex::y).min().orElseThrow() > 0);
+
+        var kelp = resolver.modelTriangles("minecraft:kelp_plant");
+        assertFalse(kelp.isEmpty());
+        assertTrue(vertices(kelp).allMatch(point -> point.x() > .25 && point.x() < .75 && point.z() > .25 && point.z() < .75));
+        assertEquals(1.0, vertices(kelp).mapToDouble(ModelTriangle.Vertex::y).max().orElseThrow());
+    }
+
+    @Test
+    void headlessFencesAndGatesUseOnlyTheirActualConnections() {
+        var resolver = resolver(Map.of());
+        var fence = resolver.modelTriangles("minecraft:oak_fence[east=true,north=true,south=false,waterlogged=true,west=false]");
+        assertTrue(vertices(fence).anyMatch(point -> point.x() == 1));
+        assertTrue(vertices(fence).anyMatch(point -> point.z() == 0));
+        assertTrue(vertices(fence).allMatch(point -> point.x() >= 6.0 / 16 && point.z() <= 10.0 / 16));
+
+        var gate = resolver.modelTriangles("minecraft:oak_fence_gate[facing=south,in_wall=true,open=true,powered=false]");
+        assertTrue(vertices(gate).allMatch(point -> point.x() <= 2.0 / 16 || point.x() >= 14.0 / 16));
+        assertEquals(13.0 / 16, vertices(gate).mapToDouble(ModelTriangle.Vertex::y).max().orElseThrow());
+    }
+
+    private static Stream<ModelTriangle.Vertex> vertices(List<ModelTriangle> triangles) {
+        return triangles.stream().flatMap(triangle -> Stream.of(triangle.a(), triangle.b(), triangle.c()));
     }
 
     private static BlockTextureResolver resolver(Map<String, String> definitions) {

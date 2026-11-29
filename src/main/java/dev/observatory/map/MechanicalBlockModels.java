@@ -26,13 +26,17 @@ final class MechanicalBlockModels {
     private MechanicalBlockModels() {}
 
     static List<ModelUse> modelsForPreview(ResourceLocation block, Map<String, String> properties, List<ModelUse> chosen) {
-        if (chosen.isEmpty()) return chosen;
         String path = block.getPath();
         String namespace = block.getNamespace();
-        if (namespace.equals("create") && path.equals("water_wheel")) {
-            return append(chosen, use(chosen.getFirst(), namespace, "water_wheel/wheel"));
-        }
         if (namespace.equals("create") && path.equals("fluid_pipe")) return pipe(chosen, properties);
+        if (chosen.isEmpty()) return chosen;
+        if (namespace.equals("create")) {
+            return switch (path) {
+                case "water_wheel" -> append(chosen, use(chosen.getFirst(), namespace, "water_wheel/wheel"));
+                case "mechanical_pump" -> append(chosen, pumpCog(properties.getOrDefault("facing", "south")));
+                default -> chosen;
+            };
+        }
         if (!namespace.equals("aeronautics")) return chosen;
         String blades = "true".equals(properties.get("reversed")) ? "/propeller_reversed" : "/propeller";
         return switch (path) {
@@ -44,6 +48,19 @@ final class MechanicalBlockModels {
         };
     }
 
+    private static ModelUse pumpCog(String facing) {
+        // Create's cog partial faces south in its authored pose. The pump housing faces up.
+        var model = ResourceLocation.fromNamespaceAndPath("create", "block/mechanical_pump/cog");
+        return switch (facing) {
+            case "up" -> new ModelUse(model, 1, 0);
+            case "down" -> new ModelUse(model, 3, 0);
+            case "north" -> new ModelUse(model, 0, 2);
+            case "west" -> new ModelUse(model, 0, 1);
+            case "east" -> new ModelUse(model, 0, 3);
+            default -> new ModelUse(model, 0, 0);
+        };
+    }
+
     private static List<ModelUse> pipe(List<ModelUse> chosen, Map<String, String> properties) {
         var result = new ArrayList<>(chosen);
         // The blockstate multipart describes the center. Connected arms are separate partials.
@@ -52,7 +69,7 @@ final class MechanicalBlockModels {
                 result.add(new ModelUse(ResourceLocation.fromNamespaceAndPath("create", "block/fluid_pipe/connection/" + side), 0, 0));
             }
         }
-        if (chosen.size() == 1 && chosen.getFirst().id().getPath().equals("block/fluid_pipe")) {
+        if (chosen.isEmpty() || chosen.size() == 1 && chosen.getFirst().id().getPath().equals("block/fluid_pipe")) {
             result.add(new ModelUse(ResourceLocation.fromNamespaceAndPath("create", "block/fluid_pipe/core_y"), 0, 0));
         }
         return result;

@@ -206,6 +206,9 @@ public final class MapTerrain {
     }
 
     private static int fallbackColor(TileView terrain, BlockPos pos, BlockState state) {
+        if (state.is(Blocks.KELP) || state.is(Blocks.KELP_PLANT)) {
+            return MapColor.PLANT.calculateRGBColor(MapColor.Brightness.NORMAL);
+        }
         try {
             var color = state.getMapColor(terrain, pos);
             if (color != null && color != MapColor.NONE) return color.calculateRGBColor(MapColor.Brightness.NORMAL);

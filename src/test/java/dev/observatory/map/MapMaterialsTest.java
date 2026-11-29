@@ -134,6 +134,15 @@ class MapMaterialsTest {
         assertFalse(models.has(missing));
     }
 
+    @Test
+    void exposesStillWaterWhenAKelpCellReplacesTheOnlyObservedWaterBlock() throws IOException {
+        var fixture = new Assets();
+        fixture.png("minecraft:textures/block/water_still.png", 1, 0xb0adbbc8);
+        var bank = bank(fixture.materials().json(Set.of("minecraft:kelp[age=17]")));
+        assertArrayEquals(new int[]{0, 0, 0, 0, 0, 0}, sides(bank, "minecraft:water[level=0]"));
+        assertEquals(0xb0, Byte.toUnsignedInt(sprite(bank, 0)[3]));
+    }
+
     private static JsonObject bank(byte[] json) {
         return JsonParser.parseString(new String(json, StandardCharsets.UTF_8)).getAsJsonObject();
     }

@@ -39,6 +39,7 @@ Develop with a **64-bit JDK 21**. CI should build distributable JARs and record 
 19. Open the [browser map](WORLD_MAP.md) in 3D. Compare vanilla and modded surfaces with the active resource pack. Orbit an overhang with a solid roof and a different wall material, including across a chunk seam. Check the open space, the underside, and the wall's own texture. Follow a loaded Aeronautics craft through a turn and check that its hull and openings remain visible. On a dedicated server, compare installed mod textures with and without a supplied vanilla asset source.
 20. In the 3D map, compare a lily pad on water, both sizes of Create water wheel, and a pipe junction with the loaded blocks. Follow an Aeronautics craft with wooden, andesite, or smart propellers and check that the blade models stay attached through a turn.
 21. With Create: Industrialized Architecture installed, orbit a catwalk spanning a chunk boundary. Check its underside and open grating, a two-sided railing, stair orientation, and adjoining wall blocks. Compare standard and rusted variants and repeat on a moving craft.
+22. Compare a Create ladder hanging below a supported rung, a wall torch, a connected fence with an open and closed gate, and kelp beneath the water surface. Check Create mechanical pumps on horizontal and vertical axes, and repeat with a ladder and pump on a moving craft.
 
 Only report checks actually run. Where diagnostics estimate reachability or future behavior, validate their labels and limits as well as their rendering.
 
