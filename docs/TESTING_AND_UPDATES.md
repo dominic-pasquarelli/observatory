@@ -1,7 +1,7 @@
 ---
 title: Testing and update workflow
 status: living
-updated: 2026-11-28
+updated: 2026-11-29
 ---
 
 # Testing and update workflow
@@ -36,6 +36,7 @@ Develop with a **64-bit JDK 21**. CI should build distributable JARs and record 
 16. Confirm the **Local world**, **Server data**, and **Client view** labels in their respective setups. In Client view, choose a tracked mob and record a route, then verify the server-only actions stay disabled. Test recovery when a matching server grants permission again. Record whether the no-channel check was simulated inside the graphical fixture or tested against a separate server.
 17. Enable **Move targets** and **Attack targets**, then switch between **All nearby** and **Selected + pinned**. Check a mob with a path request and an attack target at the same time. Compare the magenta block and orange entity marker with the Inspector coordinates. For a Warden, check its anger score and stage, and distinguish a tracked suspect, an active attack target, and a remembered disturbance. Confirm Client view still shows synchronized anger with server-only targets disabled.
 18. Build the standalone Java SDK and run its consumer checks through `./gradlew check`. Verify authorized and denied server API queries, then start, poll, and cancel scan jobs with the separate example mod on a dedicated server. Check that panel scans still complete in the same session. Export each client observation source as versioned JSON. Follow the [API guide](API.md) for the example mod and Python reader.
+19. Open the [browser map](WORLD_MAP.md) in 3D. Compare vanilla and modded surface blocks with the active resource pack. Follow a loaded Aeronautics craft across a turn and check that its hull stays connected and real openings remain visible. On a dedicated server, compare installed mod textures with and without a supplied vanilla asset source.
 
 Only report checks actually run. Where diagnostics estimate reachability or future behavior, validate their labels and limits as well as their rendering.
 

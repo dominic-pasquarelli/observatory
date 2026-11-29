@@ -1,7 +1,7 @@
 ---
 title: Architecture and extension model
 status: living
-updated: 2026-11-28
+updated: 2026-11-29
 ---
 
 # Architecture and extension model
@@ -88,7 +88,7 @@ The Inspector's time slider previews the villager schedule. The Routes timeline 
 
 The logical server captures the poses and available physics velocities of loaded sub-levels. The browser map uses those same frames for the parent-world pivot and heading. The Java SDK and scoped HTTP routes expose full orientation and recent observed trajectories. Frame-aware paths, POIs, selections and scans on a moving structure need their own geometry and validation. [Airship telemetry](AIRSHIP_TELEMETRY.md) · [ADR 0011](decisions/0011-published-airship-telemetry.md)
 
-The browser pairs optional exterior geometry with live telemetry by sub-level UUID. Geometry scanners read resident plot chunks and publish model-space bounds independently of the faster physics stream. The browser rotates the sampled blocks around the physics pivot into the parent world. [Browser map contract](WORLD_MAP.md#read-map-data-programmatically)
+The browser pairs optional exterior geometry with live telemetry by sub-level UUID. The geometry scanner reads resident plot chunks and publishes combined exterior faces independently of the faster physics stream. The browser rotates the faces around the physics pivot into the parent world. An authenticated material feed resolves the published block state keys against installed assets, without reading world state on the HTTP workers. [Browser map contract](WORLD_MAP.md#read-map-data-programmatically)
 
 Possible later modules include more species-specific spawn rules, trial spawners, hostile detection, POI assignment conflicts, redstone state, farm throughput and measured tick cost. External integrations can use the same read-only telemetry contract as the browser map.
 

@@ -1,0 +1,121 @@
+package dev.observatory.map;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.Map;
+import java.util.Set;
+import javax.imageio.ImageIO;
+import org.junit.jupiter.api.Test;
+
+class MapMaterialsTest {
+    @Test
+    void assignsInheritedBlockTexturesToRotatedFacesAndSharesSpriteLayers() throws IOException {
+        var fixture = new Assets();
+        fixture.json("test:blockstates/log.json", """
+                {"variants":{
+                  "axis=y":{"model":"test:block/log"},
+                  "axis=x":{"model":"test:block/log","x":90,"y":90}
+                }}
+                """);
+        fixture.json("test:models/block/log.json", """
+                {"parent":"test:block/column","textures":{"end":"#cap","cap":"test:block/cap","side":"test:block/bark"}}
+                """);
+        fixture.json("test:models/block/column.json", """
+                {"elements":[{"from":[0,0,0],"to":[16,16,16],"faces":{
+                  "up":{"texture":"#end"},"down":{"texture":"#end"},
+                  "west":{"texture":"#side"},"east":{"texture":"#side"},
+                  "north":{"texture":"#side"},"south":{"texture":"#side"}
+                }}]}
+                """);
+        fixture.png("test:textures/block/bark.png", 1, 0xff856432);
+        fixture.png("test:textures/block/cap.png", 1, 0xd0bf823e);
+
+        var map = fixture.materials();
+        var keys = new LinkedHashSet<>(Arrays.asList("test:log[axis=x]", "test:log[axis=y]", "test:absent"));
+        byte[] encoded = map.json(keys);
+        var bank = bank(encoded);
+        assertSame(encoded, map.json(keys));
+        assertEquals(1, bank.get("schemaVersion").getAsInt());
+        assertEquals(2, bank.getAsJsonArray("textures").size());
+        assertArrayEquals(new int[]{0, 0, 1, 1, 0, 0}, sides(bank, "test:log[axis=x]"));
+        assertArrayEquals(new int[]{1, 1, 0, 0, 0, 0}, sides(bank, "test:log[axis=y]"));
+        assertArrayEquals(new byte[]{(byte) 0xbf, (byte) 0x82, 0x3e, (byte) 0xd0},
+                Arrays.copyOf(sprite(bank, 1), 4));
+        assertFalse(bank.getAsJsonObject("materials").has("test:absent"));
+    }
+
+    @Test
+    void usesMatchingMultipartAndCropsDeclaredAnimationFrame() throws IOException {
+        var fixture = new Assets();
+        fixture.json("test:blockstates/lamp.json", """
+                {"multipart":[
+                  {"when":{"lit":"false"},"apply":{"model":"test:block/unlit"}},
+                  {"when":{"AND":[{"lit":"true"},{"facing":"east|west"}]},"apply":[{"model":"test:block/lit"}]}
+                ]}
+                """);
+        fixture.json("test:models/block/lit.json", """
+                {"textures":{"particle":"test:block/lit"}}
+                """);
+        fixture.json("test:textures/block/lit.png.mcmeta", """
+                {"animation":{"frames":[{"index":1,"time":2},0]}}
+                """);
+        fixture.png("test:textures/block/lit.png", 2, 0xff524437, 0xffe8c730);
+
+        var bank = bank(fixture.materials().json(Set.of("test:lamp[facing=east,lit=true]")));
+        assertArrayEquals(new int[]{0, 0, 0, 0, 0, 0}, sides(bank, "test:lamp[facing=east,lit=true]"));
+        var rgba = sprite(bank, 0);
+        assertEquals(16 * 16 * 4, rgba.length);
+        assertArrayEquals(new byte[]{(byte) 0xe8, (byte) 0xc7, 0x30, (byte) 0xff}, Arrays.copyOf(rgba, 4));
+        assertArrayEquals(Arrays.copyOf(rgba, 4), Arrays.copyOfRange(rgba, rgba.length - 4, rgba.length));
+    }
+
+    private static JsonObject bank(byte[] json) {
+        return JsonParser.parseString(new String(json, StandardCharsets.UTF_8)).getAsJsonObject();
+    }
+
+    private static int[] sides(JsonObject bank, String key) {
+        return bank.getAsJsonObject("materials").getAsJsonArray(key).asList().stream()
+                .mapToInt(element -> element.getAsInt()).toArray();
+    }
+
+    private static byte[] sprite(JsonObject bank, int index) {
+        return Base64.getDecoder().decode(bank.getAsJsonArray("textures").get(index).getAsString());
+    }
+
+    private static final class Assets {
+        private final Map<String, byte[]> files = new HashMap<>();
+
+        void json(String id, String json) {
+            files.put(id, json.getBytes(StandardCharsets.UTF_8));
+        }
+
+        void png(String id, int height, int... colors) throws IOException {
+            var image = new BufferedImage(1, height, BufferedImage.TYPE_INT_ARGB);
+            for (int y = 0; y < height; y++) image.setRGB(0, y, colors[y]);
+            var bytes = new ByteArrayOutputStream();
+            ImageIO.write(image, "png", bytes);
+            files.put(id, bytes.toByteArray());
+        }
+
+        MapMaterials materials() {
+            return new MapMaterials(id -> {
+                byte[] data = files.get(id.toString());
+                return data == null ? null : new ByteArrayInputStream(data);
+            });
+        }
+    }
+}

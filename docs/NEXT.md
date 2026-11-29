@@ -1,14 +1,14 @@
 ---
 title: Current work and resume point
 status: living
-updated: 2026-11-28
+updated: 2026-11-29
 ---
 
 # Current work and resume point
 
 ## Active focus
 
-Open the alpha.16 [browser map](WORLD_MAP.md) in a cloned profile on Minecraft 1.21.1 and NeoForge 21.1.265. Compare the tilted and overhead views, then follow a loaded Aeronautics craft and check its exterior blocks during a turn. [Install the offline Windows bundle](TESTING_AND_UPDATES.md#install-from-a-downloaded-bundle)
+Open the alpha.17 [browser map](WORLD_MAP.md) in a cloned profile on Minecraft 1.21.1 and NeoForge 21.1.265. Compare the 3D textures with your game and check a large Aeronautics hull during a turn. [Install the offline Windows bundle](TESTING_AND_UPDATES.md#install-from-a-downloaded-bundle)
 
 ## Current evidence
 

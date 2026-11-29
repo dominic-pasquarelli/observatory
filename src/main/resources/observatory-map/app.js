@@ -5,7 +5,7 @@ const elements = Object.fromEntries([
   "empty", "empty-title", "empty-detail", "coords", "scale", "coverage", "players", "airships",
   "integration", "entities", "count", "entity-empty", "selection", "selected-name",
   "selected-position", "selected-model", "follow", "relief", "view-2d", "view-3d", "rotate",
-  "rotate-left", "rotate-right", "map-help", "trajectory-key"
+  "rotate-left", "rotate-right", "map-help", "trajectory-key", "material-key"
 ].map(id => [id, document.getElementById(id)]));
 const canvas = elements.map;
 const context = canvas.getContext("2d");
@@ -13,12 +13,17 @@ const keyStorage = "observatory.map.key";
 const pollInterval = 2500;
 const telemetryInterval = 250;
 const trajectoryInterval = 1000;
+const materialInterval = 6000;
 const maximumSnapshotGap = 12000;
 const maximumLiveDelay = 2250;
 const defaultTilt = Math.PI * .30;
 const maximumShips = 96;
 const maximumModels = 8;
 const maximumModelBlocks = 1024;
+const maximumModelFaces = 8192;
+const maximumModelMaterials = 1024;
+const maximumTextures = 256;
+const maximumMaterialStates = 4096;
 const maximumTrail = 300;
 const missingHeight = -32768;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -43,6 +48,7 @@ const state = {
 const live = {
   current: null, previous: null, trail: null, requestedTrail: null, timer: null, request: null, available: true
 };
+const materialFeed = { table: null, source: null, timer: null, request: null, available: true };
 let relief = null;
 let reliefUnavailable = false;
 
@@ -138,6 +144,19 @@ function binary(encoded, length) {
   }
 }
 
+function materialKey(value) {
+  return typeof value === "string" && value.length > 0 && value.length <= 512;
+}
+
+function readPalette(source, limit) {
+  if (!Array.isArray(source) || source.length > limit) return [];
+  return source.map(key => materialKey(key) ? key : "");
+}
+
+function sameList(first, second) {
+  return first?.length === second.length && second.every((value, index) => first[index] === value);
+}
+
 function tileRaster(rgb) {
   const raster = document.createElement("canvas");
   raster.width = raster.height = 16;
@@ -154,7 +173,9 @@ function tileRaster(rgb) {
 }
 
 function readTile(item, saved) {
-  if (saved?.rgb === item.rgb && saved.height === item.height) return saved;
+  const palette = readPalette(item.palette, 257);
+  const savedMaterials = saved && saved.materials === item.materials && sameList(saved.palette, palette);
+  if (saved?.rgb === item.rgb && saved.height === item.height && savedMaterials) return saved;
   const colors = saved?.rgb === item.rgb ? saved.colors : binary(item.rgb, 768);
   if (!colors) return null;
   const bytes = binary(item.height, 512);
@@ -170,24 +191,62 @@ function readTile(item, saved) {
       highest = Math.max(highest, y);
     }
   }
+  let materialIndices = saved?.materialIndices ?? null;
+  if (!savedMaterials) {
+    materialIndices = null;
+    const materialBytes = palette.length > 1 ? binary(item.materials, 512) : null;
+    if (materialBytes) {
+      palette[0] = "";
+      const raw = new DataView(materialBytes.buffer);
+      materialIndices = new Uint16Array(256);
+      for (let index = 0; index < materialIndices.length; index++) {
+        const material = raw.getUint16(index * 2, true);
+        if (material < palette.length) materialIndices[index] = material;
+      }
+    }
+  }
   const raster = saved?.rgb === item.rgb ? saved.raster : tileRaster(colors);
-  return { x: item.x, z: item.z, rgb: item.rgb, height: item.height, colors, heights, lowest, highest, raster };
+  return {
+    x: item.x, z: item.z, rgb: item.rgb, height: item.height, materials: item.materials,
+    palette, materialIndices, colors, heights, lowest, highest, raster
+  };
+}
+
+function validFace(face, paletteLength) {
+  if (!Array.isArray(face) || face.length !== 10) return false;
+  return face.every((value, index) => {
+    if (index < 3) return Number.isFinite(value) && Math.abs(value) <= 30_000_001;
+    if (!Number.isInteger(value)) return false;
+    if (index === 3) return value >= 0 && value < 6;
+    if (index < 6) return value >= 1 && value <= 4096;
+    if (index < 9) return value >= 0 && value <= 255;
+    return value >= 0 && value < paletteLength;
+  });
+}
+
+function sameGeometry(previous, next) {
+  return previous?.length === next.length && next.every((tuple, index) => sameList(previous[index], tuple));
 }
 
 function readModels(source, previous) {
   const models = new Map();
   for (const item of (Array.isArray(source) ? source : []).slice(0, maximumModels)) {
-    if (typeof item?.id !== "string" || !uuid.test(item.id) || !Array.isArray(item.blocks)) continue;
-    const blocks = item.blocks.slice(0, maximumModelBlocks).filter(block => Array.isArray(block)
+    if (typeof item?.id !== "string" || !uuid.test(item.id)) continue;
+    const palette = readPalette(item.palette, maximumModelMaterials);
+    const faces = Array.isArray(item.faces) && item.faces.length <= maximumModelFaces
+      && item.faces.every(face => validFace(face, palette.length)) ? item.faces : [];
+    const blocks = (Array.isArray(item.blocks) ? item.blocks : []).slice(0, maximumModelBlocks).filter(block => Array.isArray(block)
       && block.length === 6 && block.every((value, axis) => axis < 3
         ? Number.isFinite(value) && Math.abs(value) <= 4096
         : Number.isInteger(value) && value >= 0 && value <= 255));
-    if (!blocks.length) continue;
+    if (!faces.length && !blocks.length) continue;
     const id = "sable:" + item.id;
     const saved = previous?.get(id);
-    const reuse = saved?.blocks.length === blocks.length
-      && blocks.every((block, index) => block.every((value, axis) => value === saved.blocks[index][axis]));
-    models.set(id, { blocks: reuse ? saved.blocks : blocks });
+    models.set(id, {
+      blocks: sameGeometry(saved?.blocks, blocks) ? saved.blocks : blocks,
+      faces: sameGeometry(saved?.faces, faces) ? saved.faces : faces,
+      palette: sameList(saved?.palette, palette) ? saved.palette : palette
+    });
   }
   return models;
 }
@@ -195,6 +254,7 @@ function readModels(source, previous) {
 function readDimension(source, previous) {
   const tiles = new Map();
   const markers = new Map();
+  const materialKeys = new Set();
   let lowest = Infinity, highest = -Infinity;
   for (const item of source.tiles.slice(0, 384)) {
     if (!Number.isSafeInteger(item?.x) || !Number.isSafeInteger(item.z) || typeof item.rgb !== "string"
@@ -203,6 +263,7 @@ function readDimension(source, previous) {
     const tile = readTile(item, previous?.tiles.get(id));
     if (!tile) continue;
     tiles.set(id, tile);
+    if (tile.materialIndices) for (const key of tile.palette) if (key) materialKeys.add(key);
     lowest = Math.min(lowest, tile.lowest);
     highest = Math.max(highest, tile.highest);
   }
@@ -214,7 +275,10 @@ function readDimension(source, previous) {
   }
   const center = Number.isFinite(source.center?.x) && Number.isFinite(source.center.z) ? source.center : { x: 0, z: 0 };
   const models = readModels(source.airshipModels, previous?.models);
-  return { center, tiles, markers, models, lowest, highest };
+  for (const model of models.values()) if (model.faces.length) {
+    for (const key of model.palette) if (key) materialKeys.add(key);
+  }
+  return { center, tiles, markers, models, materialKeys, lowest, highest };
 }
 
 function receiveSnapshot(data) {
@@ -285,6 +349,77 @@ function fetchLocal(path, signal) {
   });
 }
 
+function updateMaterialKey() {
+  const keys = currentDimension()?.materialKeys;
+  const legend = elements["material-key"];
+  legend.hidden = state.mode !== "3d" || !keys?.size;
+  if (legend.hidden) return;
+  const textures = materialFeed.table?.materials;
+  const textured = !!textures && [...keys].some(key => textures.has(key));
+  legend.dataset.textured = String(textured);
+  legend.title = textured ? "Block textures with map colors for unresolved materials" : "Block textures unavailable";
+  setText(legend, textured ? "Block textures" : "Map colors");
+}
+
+function wantsMaterials() {
+  return materialFeed.available && !!key && !denied && !document.hidden && state.mode === "3d"
+    && !!currentDimension()?.materialKeys.size;
+}
+
+function syncMaterials(delay = 0) {
+  updateMaterialKey();
+  if (!wantsMaterials()) {
+    clearTimeout(materialFeed.timer);
+    materialFeed.timer = null;
+    materialFeed.request?.abort();
+  } else if (materialFeed.timer === null && !materialFeed.request) {
+    materialFeed.timer = setTimeout(pollMaterials, delay);
+  }
+}
+
+function readMaterialTable(source) {
+  const data = JSON.parse(source);
+  if (data?.schemaVersion !== 1 || !Array.isArray(data.textures) || data.textures.length > maximumTextures
+      || !data.materials || typeof data.materials !== "object" || Array.isArray(data.materials)) return null;
+  const textures = data.textures.map(texture => binary(texture, 16 * 16 * 4));
+  if (textures.some(texture => !texture)) return null;
+  const entries = Object.entries(data.materials);
+  if (entries.length > maximumMaterialStates) return null;
+  const materials = new Map();
+  for (const [key, faces] of entries) {
+    if (materialKey(key) && Array.isArray(faces) && faces.length === 6
+        && faces.every(face => Number.isInteger(face) && face >= -1 && face < textures.length)
+        && faces.some(face => face >= 0)) materials.set(key, faces);
+  }
+  return { materials, textures };
+}
+
+async function pollMaterials() {
+  materialFeed.timer = null;
+  if (!wantsMaterials() || materialFeed.request) return;
+  const controller = new AbortController();
+  materialFeed.request = controller;
+  const timeout = setTimeout(() => controller.abort(), 5000);
+  try {
+    const response = await fetchLocal("/api/v1/materials", controller.signal);
+    if (response.status === 404) materialFeed.available = false;
+    if (!response.ok) return;
+    const source = await response.text();
+    if (source === materialFeed.source || !wantsMaterials()) return;
+    const table = readMaterialTable(source);
+    if (!table) return;
+    materialFeed.source = source;
+    materialFeed.table = table;
+    invalidateMap();
+  } catch {
+    // Keep rendering with the last material table or the map palette when this optional feed is unavailable.
+  } finally {
+    clearTimeout(timeout);
+    materialFeed.request = null;
+    syncMaterials(materialInterval);
+  }
+}
+
 function loseAccess() {
   if (denied) return;
   denied = true;
@@ -296,6 +431,7 @@ function loseAccess() {
     // A new link can still authorize this tab.
   }
   state.dimensions.clear();
+  materialFeed.table = materialFeed.source = null;
   elements.updated.hidden = true;
   selectDimension(null);
   updateDimensions();
@@ -511,6 +647,7 @@ function updateViewMode(dimension) {
     }
   }
   syncTelemetry();
+  syncMaterials();
 }
 
 function selectViewMode(mode) {
@@ -580,8 +717,12 @@ function updateEntities(dimension) {
   const model = selected?.orientation && dimension?.models.get(selected.id);
   const showModel = state.mode === "3d" && selected?.kind === "aeronautics";
   elements["selected-model"].hidden = !showModel;
-  if (showModel) setText(elements["selected-model"], model
-    ? "Sampled hull · " + number.format(model.blocks.length) + " blocks" : "Position only");
+  if (showModel) {
+    let description = "Position only";
+    if (model?.faces.length) description = "Hull geometry";
+    else if (model?.blocks.length) description = "Sampled hull · " + number.format(model.blocks.length) + " blocks";
+    setText(elements["selected-model"], description);
+  }
   elements.selection.hidden = !selected;
 }
 
@@ -826,12 +967,15 @@ function drawMap(now) {
     const ships = [];
     for (const marker of state.drawnMarkers.values()) {
       if (marker.kind !== "aeronautics") continue;
-      ships.push({ id: marker.id, position: marker, orientation: marker.orientation,
-        blocks: marker.orientation ? dimension.models.get(marker.id)?.blocks : undefined });
+      const model = marker.orientation ? dimension.models.get(marker.id) : null;
+      ships.push({ id: marker.id, position: marker, orientation: marker.orientation, ...model });
     }
     trail = selectedTrail();
     try {
-      relief.render({ tiles: dimension.tiles.values(), ships, trail, camera: state.camera, view: state.view });
+      relief.render({
+        tiles: dimension.tiles.values(), ships, trail, materials: materialFeed.table,
+        camera: state.camera, view: state.view
+      });
       context.clearRect(0, 0, width, height);
     } catch {
       disableRelief();
@@ -1025,6 +1169,7 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden) request?.abort();
   else poll();
   syncTelemetry();
+  syncMaterials();
   invalidateMap();
 });
 

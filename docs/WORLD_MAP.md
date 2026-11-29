@@ -1,7 +1,7 @@
 ---
 title: Browser world map
 status: living
-updated: 2026-11-28
+updated: 2026-11-29
 ---
 
 # Browser world map
@@ -35,8 +35,14 @@ Keep the tunnel open and use the same link in your local browser. Set `autoStart
 - In 3D, rotate with the toolbar or **Q** and **E**. Shift-drag to change the tilt and angle.
 - Use the dimension selector and the Players or Aeronautics layer toggles. Select a marker to see coordinates. **Follow** keeps it centered.
 - Terrain comes from loaded chunks near players and loaded sub-levels, with world spawn as a fallback. The map holds up to 384 recent tiles in memory and refreshes nearby terrain while the world ticks. Gaps mark areas with no surface sample. Ceiling dimensions such as the Nether can show markers with no terrain background.
-- An Aeronautics craft uses its real altitude and full orientation in the parent world. The browser can render a model made from sampled exterior blocks and their map colors. A selected craft can show its recent observed flight path. The layer also includes other loaded Sable contraptions.
-- Terrain relief uses one visible surface per block column. The map samples one loaded craft model per update, retaining up to eight models with up to 1,024 exterior blocks each. Large or unsupported shapes use an orientation-aware symbol. Lighting, colors, and block shape use a simplified voxel style.
+- An Aeronautics craft uses its real altitude and full orientation in the parent world. The browser draws adjoining exterior faces as a continuous hull and keeps actual openings in the voxel geometry. A selected craft can show its recent observed flight path. The layer also includes other loaded Sable contraptions.
+- Terrain relief uses one visible surface per block column. The map samples one loaded craft model per update and retains up to eight. Each model can include up to 8,192 combined faces from a scan of up to 131,072 candidate cells. Shapes exceeding the capture limits use an orientation-aware symbol.
+
+### Block textures
+
+Singleplayer uses the active client resources, including resource packs. A dedicated server reads assets from installed mod files. To add vanilla or resource pack textures on a dedicated server, set `OBSERVATORY_TEXTURE_PACK` to a local Minecraft 1.21.1 client JAR, resource pack ZIP, or unpacked resource pack directory before starting the server. The supplied archive or directory should contain the `assets` folder at its root.
+
+The map uses textures from the available block states and models and falls back to map colors when a texture is unavailable. Textures use a 16 × 16 preview. Slabs, stairs, special mod models, biome color, water, and lighting can look different from the in-game renderer. Terrain relief textures the sampled surface block's top and exposed sides. Deeper cliff faces use shaded map colors.
 
 ## Read map data programmatically
 
@@ -44,7 +50,11 @@ Keep the tunnel open and use the same link in your local browser. Set `autoStart
 
 The version-one frame contains `schemaVersion`, `sampledAt` in Unix milliseconds, `dimensions`, and `integrations`. A dimension contains its registry `id`, a world-space `center`, `tiles`, and `markers`. Each tile contains integer chunk `x` and `z`, plus `rgb` with 768 Base64-encoded RGB bytes for a 16 × 16 grid. Rows increase along Z and columns increase along X. Markers include `id`, `kind`, `label`, and world-space `x`, `y`, and `z`, with `yaw` in Minecraft degrees when available. The Aeronautics integration reports `available`, `missing`, or `unavailable`.
 
-Alpha.16 adds `height` to tiles and `airshipModels` to dimensions. The height grid uses the same order as `rgb` and encodes 256 signed little-endian 16-bit surface heights in Base64. The signed value `-32768` marks a column with no surface sample. Each model contains a craft UUID in `id` and `blocks` tuples in `[x, y, z, red, green, blue]` order. Block coordinates identify the lower corner of a unit cube relative to the physics pivot in the local craft axes. Use the craft's live position and quaternion from telemetry to place the model in the parent world.
+The `height` grid uses the same order as `rgb` and encodes 256 signed little-endian 16-bit surface heights in Base64. The signed value `-32768` marks a column with no surface sample. The `materials` grid encodes 256 unsigned little-endian 16-bit indices into the tile's `palette` of block state keys. Index zero represents an absent material.
+
+A dimension's `airshipModels` list contains a craft UUID in `id`, a block state `palette`, and `faces` in `[x, y, z, side, u, v, red, green, blue, materialIndex]` order. Coordinates mark the starting block's lower corner relative to the physics pivot in the local craft axes. Sides 0 through 5 are up, down, west, east, north, and south. The dimensions `u` and `v` measure a face rectangle along X/Z for up and down, Z/Y for west and east, and X/Y for north and south. Use the craft's live position and quaternion from telemetry to place the model in the parent world. The legacy `blocks` array supplies complete unit cubes in `[x, y, z, red, green, blue]` order for models with at most 1,024 occupied cells.
+
+`GET /api/v1/materials` accepts the same map authorization header. Its version-one response contains `schemaVersion`, a `materials` object whose keys match the frame palettes, and a `textures` array of Base64 16 × 16 RGBA images. Each material lists six texture indices in the same side order as the hull. An index of `-1` means to use the frame's map color. The atlas covers a bounded set of currently observed block states and can change as the map samples new areas. Resolve each frame palette against the texture response by block state key.
 
 The map's key provides read access across dimensions. Player-scoped diagnostic jobs use the [Java SDK](API.md#start-and-manage-scan-jobs).
 

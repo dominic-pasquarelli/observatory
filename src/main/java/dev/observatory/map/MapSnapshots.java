@@ -11,12 +11,15 @@ import dev.observatory.model.InspectionLimits;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceKey;
@@ -34,6 +37,8 @@ final class MapSnapshots {
     private static final int MAX_ANCHORS = 12;
     private static final int MAX_PLAYERS = 128;
     private static final int MAX_MODELS = 8;
+    private static final int MAX_MATERIAL_STATES = 384;
+    private static final int MAX_HULL_MATERIAL_STATES = MAX_MATERIAL_STATES / 2;
     private static final int MAX_ATTEMPTS_PER_TICK = 12;
     private static final int MAX_SAMPLES_PER_TICK = 2;
     private static final long SAMPLE_NANOS = 1_000_000;
@@ -48,8 +53,23 @@ final class MapSnapshots {
                 tuple.add(block.g());
                 tuple.add(block.b());
                 return tuple;
+            }).registerTypeAdapter(SableMapGeometry.Face.class,
+            (JsonSerializer<SableMapGeometry.Face>) (face, type, context) -> {
+                var tuple = new JsonArray(10);
+                tuple.add(face.x());
+                tuple.add(face.y());
+                tuple.add(face.z());
+                tuple.add(face.side());
+                tuple.add(face.u());
+                tuple.add(face.v());
+                tuple.add(face.r());
+                tuple.add(face.g());
+                tuple.add(face.b());
+                tuple.add(face.material());
+                return tuple;
             }).create();
 
+    private final MapMaterials materials = new MapMaterials();
     private final LinkedHashMap<TileKey, CachedTile> tiles = new LinkedHashMap<>(64, 0.75f, true);
     private final ArrayDeque<Sample> pending = new ArrayDeque<>();
     private final LinkedHashMap<ModelTarget, SableMapGeometry.Model> models = new LinkedHashMap<>();
@@ -73,6 +93,11 @@ final class MapSnapshots {
     byte[] json() {
         Publication publication = published;
         return publication == null ? null : publication.json();
+    }
+
+    byte[] materialsJson() {
+        Publication publication = published;
+        return publication == null ? null : materials.json(publication.materialKeys());
     }
 
     private void refresh(MinecraftServer server) {
@@ -228,12 +253,44 @@ final class MapSnapshots {
     private static final class Publication {
         private final Frame frame;
         private byte[] encoded;
+        private Set<String> materialKeys;
 
         private Publication(Frame frame) { this.frame = frame; }
 
         synchronized byte[] json() {
             if (encoded == null) encoded = JSON.toJson(frame).getBytes(StandardCharsets.UTF_8);
             return encoded;
+        }
+
+        synchronized Set<String> materialKeys() {
+            if (materialKeys != null) return materialKeys;
+            var hull = new TreeSet<String>();
+            for (Dimension dimension : frame.dimensions()) {
+                for (var model : dimension.airshipModels()) {
+                    for (String key : model.palette()) {
+                        if (hull.size() >= MAX_HULL_MATERIAL_STATES) break;
+                        if (validMaterial(key)) hull.add(key);
+                    }
+                }
+            }
+            var terrain = new TreeSet<String>();
+            for (Dimension dimension : frame.dimensions()) {
+                for (var tile : dimension.tiles().reversed()) {
+                    for (String key : tile.palette()) {
+                        if (terrain.size() + hull.size() >= MAX_MATERIAL_STATES) break;
+                        if (validMaterial(key) && !hull.contains(key)) terrain.add(key);
+                    }
+                }
+            }
+            // Sort each part so unchanged state coverage keeps its atlas indices as tile recency rotates.
+            var keys = new LinkedHashSet<>(hull);
+            keys.addAll(terrain);
+            materialKeys = Collections.unmodifiableSet(keys);
+            return materialKeys;
+        }
+
+        private static boolean validMaterial(String key) {
+            return !key.isEmpty() && key.length() <= 512;
         }
     }
 }

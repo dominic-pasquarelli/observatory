@@ -22,6 +22,7 @@ import org.junit.jupiter.api.Test;
 
 class MapHttpTest {
     private static final String API = "/api/v1/map";
+    private static final String MATERIALS = "/api/v1/materials";
     private static final String FRAME = "{\"schemaVersion\":1,\"dimensions\":[]}";
     private static final String CAPABILITIES = "/api/v1/capabilities";
     private static final String AIRSHIPS = "/api/v1/airships";
@@ -96,13 +97,25 @@ class MapHttpTest {
     void telemetryCredentialsHaveTheirOwnScopeWhileMapSessionsCanReadAllRoutes() throws Exception {
         String stableToken = "flow_key-" + "a".repeat(23);
         var data = new Fixture();
-        try (var map = MapHttp.start(0, () -> utf8(FRAME), data, stableToken); var client = HttpClient.newHttpClient()) {
+        var materials = new AtomicReference<byte[]>();
+        try (var map = MapHttp.start(0, () -> utf8(FRAME), materials::get, data, stableToken);
+                var client = HttpClient.newHttpClient()) {
             var unauthorized = get(client, map, CAPABILITIES, null);
             assertEquals(401, unauthorized.statusCode());
             assertEquals("Bearer", unauthorized.headers().firstValue("WWW-Authenticate").orElseThrow());
             assertEquals(401, get(client, map, DETAIL, stableToken + "x").statusCode());
             assertEquals(401, get(client, map, API, stableToken).statusCode());
             assertEquals(200, get(client, map, API, key(map)).statusCode());
+            assertEquals(401, get(client, map, MATERIALS, null).statusCode());
+            assertEquals(401, get(client, map, MATERIALS, stableToken).statusCode());
+            assertEquals(404, get(client, map, MATERIALS + "?state=minecraft:stone", key(map)).statusCode());
+            assertEquals(503, get(client, map, MATERIALS, key(map)).statusCode());
+            String atlas = "{\"schemaVersion\":1,\"materials\":{},\"textures\":[]}";
+            materials.set(utf8(atlas));
+            var materialResponse = get(client, map, MATERIALS, key(map));
+            assertEquals(200, materialResponse.statusCode());
+            assertEquals(atlas, materialResponse.body());
+            assertEquals("no-store", materialResponse.headers().firstValue("Cache-Control").orElseThrow());
             assertFalse(map.url().contains(stableToken));
             assertFalse(get(client, map, "/", null).body().contains(stableToken));
 

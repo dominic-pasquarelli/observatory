@@ -1,15 +1,18 @@
 package dev.observatory.integration;
 
+import dev.observatory.map.BlockMaterials;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Random;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import net.minecraft.core.BlockPos;
@@ -29,16 +32,21 @@ import org.joml.Vector3dc;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-/** Bounded, read-only block silhouettes for Sable sub-levels already loaded in a parent level. */
+/** Bounded, read-only exterior meshes for Sable sub-levels already loaded in a parent level. */
 public final class SableMapGeometry {
     private static final Logger LOGGER = LoggerFactory.getLogger(SableMapGeometry.class);
     private static final AtomicBoolean WARNED = new AtomicBoolean();
     private static final int MAX_MODELS = 8;
-    private static final int MAX_BLOCKS = 1_024;
-    private static final int MAX_PLOT_CHUNKS = 32;
-    private static final int MAX_BATCH_CELLS = 24_576;
+    private static final int MAX_LEGACY_BLOCKS = 1_024;
+    private static final int MAX_PLOT_CHUNKS = 128;
+    private static final int MAX_BATCH_CELLS = 131_072;
+    private static final int MAX_SURFACE_CELLS = 98_304;
+    private static final int MAX_FACES = 8_192;
+    private static final int MAX_MATERIALS = 1_024;
     private static final int UNCOLORED_RGB = 0x708090;
-    private static final Direction[] SIDES = Direction.values();
+    private static final Direction[] SIDES = {
+            Direction.UP, Direction.DOWN, Direction.WEST, Direction.EAST, Direction.NORTH, Direction.SOUTH
+    };
 
     private SableMapGeometry() {}
 
@@ -62,8 +70,8 @@ public final class SableMapGeometry {
                     if (plot == null) continue;
                     remainingCells -= plot.cellCount();
                     var view = new PlotView(plot.chunks(), level.getMinBuildHeight(), level.getHeight());
-                    var blocks = sample(view, plot, id);
-                    if (!blocks.isEmpty()) models.add(new Model(id.toString(), blocks));
+                    var model = mesh(view, plot, id);
+                    if (model != null) models.add(model);
                 } catch (RuntimeException | LinkageError failure) {
                     // One plot's incompatible block state should not take down other shapes.
                     warnUnavailable(failure);
@@ -76,49 +84,136 @@ public final class SableMapGeometry {
         return List.copyOf(models);
     }
 
-    public record Model(String id, List<Block> blocks) {
-        public Model { blocks = List.copyOf(blocks); }
+    public record Model(String id, List<Block> blocks, List<String> palette, List<Face> faces) {
+        public Model {
+            blocks = List.copyOf(blocks);
+            palette = List.copyOf(palette);
+            faces = List.copyOf(faces);
+        }
     }
 
     /** Lower corner of a unit block, in local axes relative to the current Sable physics pivot. */
     public record Block(double x, double y, double z, int r, int g, int b) {}
 
-    private static List<Block> sample(PlotView view, Plot plot, UUID id) {
-        var blocks = new ArrayList<Block>(Math.min(plot.cellCount(), MAX_BLOCKS));
-        // Keep the exterior sample stable across refreshes when the plot contents are unchanged.
-        var random = new Random(id.getMostSignificantBits() ^ id.getLeastSignificantBits());
+    /** Greedy face rectangle at its starting block's lower corner, with a palette material index. */
+    public record Face(double x, double y, double z, int side, int u, int v, int r, int g, int b, int material) {}
+
+    private static Model mesh(PlotView view, Plot plot, UUID id) {
+        var blocks = new ArrayList<Block>(Math.min(plot.cellCount(), MAX_LEGACY_BLOCKS));
+        var materials = new LinkedHashMap<String, Integer>();
+        var states = new HashMap<BlockState, Integer>();
+        var planes = new ArrayList<TreeMap<Integer, TreeMap<Long, Paint>>>(SIDES.length);
+        for (int side = 0; side < SIDES.length; side++) planes.add(new TreeMap<>());
         var pos = new BlockPos.MutableBlockPos();
         var neighbor = new BlockPos.MutableBlockPos();
-        int visible = 0;
+        int occupied = 0;
+        int surfaceCells = 0;
         for (Region region : plot.regions()) {
             for (int y = region.minY(); y <= region.maxY(); y++) {
                 for (int z = region.minZ(); z <= region.maxZ(); z++) {
                     for (int x = region.minX(); x <= region.maxX(); x++) {
                         pos.set(x, y, z);
                         BlockState state = region.chunk().getBlockState(pos);
-                        if (state.isAir() || state.getRenderShape() == RenderShape.INVISIBLE
-                                || state.getBlock() instanceof LiquidBlock || !exposed(view, pos, neighbor)) continue;
-                        int index = ++visible <= MAX_BLOCKS ? visible - 1 : random.nextInt(visible);
-                        if (index >= MAX_BLOCKS) continue;
+                        if (!modeled(state)) continue;
+                        boolean includeLegacy = ++occupied <= MAX_LEGACY_BLOCKS;
+                        if (occupied == MAX_LEGACY_BLOCKS + 1) blocks.clear();
+                        int sides = exposedSides(view, pos, neighbor);
+                        if (sides == 0 && !includeLegacy) continue;
                         int rgb = color(view, pos, state);
-                        var block = new Block(x - plot.pivotX(), y - plot.pivotY(), z - plot.pivotZ(),
-                                rgb >> 16 & 255, rgb >> 8 & 255, rgb & 255);
-                        if (index == blocks.size()) blocks.add(block);
-                        else blocks.set(index, block);
+                        if (includeLegacy) blocks.add(new Block(x - plot.pivotX(), y - plot.pivotY(), z - plot.pivotZ(),
+                                rgb >> 16 & 255, rgb >> 8 & 255, rgb & 255));
+                        if (sides == 0) continue;
+                        surfaceCells += Integer.bitCount(sides);
+                        if (surfaceCells > MAX_SURFACE_CELLS) return null;
+                        int material = states.computeIfAbsent(state, value ->
+                                materials.computeIfAbsent(BlockMaterials.key(value), key -> materials.size()));
+                        if (materials.size() > MAX_MATERIALS) return null;
+                        Paint paint = new Paint(rgb, material);
+                        for (int index = 0; index < SIDES.length; index++) {
+                            if ((sides & 1 << index) == 0) continue;
+                            var axis = SIDES[index].getAxis();
+                            int plane = coordinate(axis, x, y, z);
+                            int u = axis == Direction.Axis.X ? z : x;
+                            int v = axis == Direction.Axis.Y ? z : y;
+                            planes.get(index).computeIfAbsent(plane, key -> new TreeMap<>()).put(cell(u, v), paint);
+                        }
                     }
                 }
             }
         }
-        return blocks;
+        var faces = new ArrayList<Face>();
+        for (int side = 0; side < SIDES.length; side++) {
+            for (var plane : planes.get(side).entrySet()) {
+                if (!merge(faces, plot, side, plane.getKey(), plane.getValue())) return null;
+            }
+        }
+        return faces.isEmpty() ? null : new Model(id.toString(), blocks, new ArrayList<>(materials.keySet()), faces);
     }
 
-    private static boolean exposed(PlotView view, BlockPos pos, BlockPos.MutableBlockPos neighbor) {
-        for (var side : SIDES) {
-            neighbor.set(pos.getX() + side.getStepX(), pos.getY() + side.getStepY(), pos.getZ() + side.getStepZ());
-            if (!view.getBlockState(neighbor).isSolidRender(view, neighbor)) return true;
-        }
-        return false;
+    private static boolean modeled(BlockState state) {
+        return !state.isAir() && state.getRenderShape() != RenderShape.INVISIBLE
+                && !(state.getBlock() instanceof LiquidBlock);
     }
+
+    private static int exposedSides(PlotView view, BlockPos pos, BlockPos.MutableBlockPos neighbor) {
+        int exposed = 0;
+        for (int index = 0; index < SIDES.length; index++) {
+            Direction side = SIDES[index];
+            neighbor.set(pos.getX() + side.getStepX(), pos.getY() + side.getStepY(), pos.getZ() + side.getStepZ());
+            // The browser treats a modeled block as a solid unit voxel. Shared voxel faces are internal.
+            if (!modeled(view.getBlockState(neighbor))) exposed |= 1 << index;
+        }
+        return exposed;
+    }
+
+    private static boolean merge(List<Face> faces, Plot plot, int side, int plane, TreeMap<Long, Paint> remaining) {
+        var axis = SIDES[side].getAxis();
+        while (!remaining.isEmpty()) {
+            if (faces.size() == MAX_FACES) return false;
+            var first = remaining.firstEntry();
+            int u = (int) (long) first.getKey() ^ Integer.MIN_VALUE;
+            int v = (int) (first.getKey() >> 32);
+            Paint paint = first.getValue();
+            int width = 1;
+            while (paint.equals(remaining.get(cell(u + width, v)))) width++;
+            int height = 1;
+            while (matches(remaining, paint, u, v + height, width)) height++;
+            for (int row = 0; row < height; row++) {
+                for (int column = 0; column < width; column++) remaining.remove(cell(u + column, v + row));
+            }
+
+            // Inverse of the axis projection. Positive faces stay attached to the same lower-corner cell.
+            int x = axis == Direction.Axis.X ? plane : u;
+            int y = axis == Direction.Axis.Y ? plane : v;
+            int z = axis == Direction.Axis.Z ? plane : axis == Direction.Axis.Y ? v : u;
+            int rgb = paint.rgb();
+            faces.add(new Face(x - plot.pivotX(), y - plot.pivotY(), z - plot.pivotZ(), side, width, height,
+                    rgb >> 16 & 255, rgb >> 8 & 255, rgb & 255, paint.material()));
+        }
+        return true;
+    }
+
+    private static boolean matches(Map<Long, Paint> remaining, Paint paint, int u, int v, int width) {
+        for (int column = 0; column < width; column++) {
+            if (!paint.equals(remaining.get(cell(u + column, v)))) return false;
+        }
+        return true;
+    }
+
+    private static long cell(int u, int v) {
+        // Natural key order visits signed V then signed U. Traversal and output remain stable.
+        return (long) v << 32 | Integer.toUnsignedLong(u ^ Integer.MIN_VALUE);
+    }
+
+    private static int coordinate(Direction.Axis axis, int x, int y, int z) {
+        return switch (axis) {
+            case X -> x;
+            case Y -> y;
+            case Z -> z;
+        };
+    }
+
+    private record Paint(int rgb, int material) {}
 
     private static int color(PlotView view, BlockPos pos, BlockState state) {
         try {
@@ -192,6 +287,7 @@ public final class SableMapGeometry {
                 cells += region.cells();
                 regions.add(region);
             }
+            regions.sort(Comparator.comparingInt(Region::minX).thenComparingInt(Region::minZ));
             return new Plot(pivot.x(), pivot.y(), pivot.z(), chunks, regions, cells);
         }
     }

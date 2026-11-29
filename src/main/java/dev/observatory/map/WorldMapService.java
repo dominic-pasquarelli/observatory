@@ -74,7 +74,8 @@ public final class WorldMapService {
         Session session = SESSIONS.get(server);
         if (session != null) return session;
         var snapshots = new MapSnapshots();
-        var http = MapHttp.start(ObservatoryConfig.mapPort.get(), snapshots::json, new AirshipHttpApi(server));
+        var http = MapHttp.start(ObservatoryConfig.mapPort.get(), snapshots::json, snapshots::materialsJson,
+                new AirshipHttpApi(server));
         session = new Session(snapshots, http);
         SESSIONS.put(server, session);
         return session;

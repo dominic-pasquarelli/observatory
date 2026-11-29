@@ -23,6 +23,7 @@ import java.util.regex.Pattern;
 /** A loopback-only HTTP endpoint for immutable snapshots published by the server thread. */
 public final class MapHttp implements AutoCloseable {
     private static final String MAP_PATH = "/api/v1/map";
+    private static final String MATERIALS_PATH = "/api/v1/materials";
     private static final String CAPABILITIES_PATH = "/api/v1/capabilities";
     private static final String AIRSHIPS_PATH = "/api/v1/airships";
     private static final Pattern AIRSHIP_PATH = Pattern.compile(AIRSHIPS_PATH
@@ -43,15 +44,17 @@ public final class MapHttp implements AutoCloseable {
     private final byte[] expectedAuthorization;
     private final byte[] telemetryAuthorization;
     private final Supplier<byte[]> frames;
+    private final Supplier<byte[]> materials;
     private final Telemetry telemetry;
     private final Map<String, Resource> assets;
 
-    private MapHttp(HttpServer server, ThreadPoolExecutor workers, Supplier<byte[]> frames,
+    private MapHttp(HttpServer server, ThreadPoolExecutor workers, Supplier<byte[]> frames, Supplier<byte[]> materials,
             Map<String, Resource> assets, Telemetry telemetry, String telemetryToken) {
         this.server = server;
         this.workers = workers;
         this.port = server.getAddress().getPort();
         this.frames = frames;
+        this.materials = materials;
         this.assets = assets;
         this.telemetry = telemetry;
         this.telemetryAuthorization = telemetryToken == null ? null : utf8("Bearer " + telemetryToken);
@@ -62,15 +65,24 @@ public final class MapHttp implements AutoCloseable {
     }
 
     public static MapHttp start(int port, Supplier<byte[]> frames) throws IOException {
-        return start(port, frames, null, null);
+        return start(port, frames, null, null, null);
     }
 
     public static MapHttp start(int port, Supplier<byte[]> frames, Telemetry telemetry) throws IOException {
+        return start(port, frames, null, telemetry);
+    }
+
+    static MapHttp start(int port, Supplier<byte[]> frames, Supplier<byte[]> materials, Telemetry telemetry) throws IOException {
         Objects.requireNonNull(telemetry, "telemetry");
-        return start(port, frames, telemetry, System.getenv("OBSERVATORY_TELEMETRY_TOKEN"));
+        return start(port, frames, materials, telemetry, System.getenv("OBSERVATORY_TELEMETRY_TOKEN"));
     }
 
     static MapHttp start(int port, Supplier<byte[]> frames, Telemetry telemetry, String telemetryToken) throws IOException {
+        return start(port, frames, null, telemetry, telemetryToken);
+    }
+
+    static MapHttp start(int port, Supplier<byte[]> frames, Supplier<byte[]> materials, Telemetry telemetry,
+            String telemetryToken) throws IOException {
         Objects.requireNonNull(frames, "frames");
         if (telemetryToken != null && !TELEMETRY_TOKEN.matcher(telemetryToken).matches()) {
             throw new IOException("OBSERVATORY_TELEMETRY_TOKEN must contain 32 to 128 base64url characters.");
@@ -85,7 +97,7 @@ public final class MapHttp implements AutoCloseable {
         var workers = new ThreadPoolExecutor(WORKERS, WORKERS, 0, TimeUnit.MILLISECONDS,
                 new ArrayBlockingQueue<>(QUEUE_CAPACITY), Thread.ofPlatform().daemon().name("Observatory map ", 1).factory());
         try {
-            var http = new MapHttp(server, workers, frames, assets, telemetry, telemetryToken);
+            var http = new MapHttp(server, workers, frames, materials, assets, telemetry, telemetryToken);
             server.setExecutor(workers);
             server.createContext("/", http::handle);
             server.start();
@@ -133,7 +145,9 @@ public final class MapHttp implements AutoCloseable {
             } else if (target.getRawQuery() != null) {
                 sendText(exchange, 404, "Not found");
             } else if (MAP_PATH.equals(target.getRawPath())) {
-                serveMap(exchange);
+                serveMapData(exchange, frames, "Waiting for the first map snapshot");
+            } else if (materials != null && MATERIALS_PATH.equals(target.getRawPath())) {
+                serveMapData(exchange, materials, "Waiting for the first material snapshot");
             } else if (!serveTelemetry(exchange, target.getRawPath())) {
                 var asset = assets.get(target.getRawPath());
                 if (asset == null) sendText(exchange, 404, "Not found");
@@ -156,12 +170,12 @@ public final class MapHttp implements AutoCloseable {
         return headers.containsKey("Transfer-Encoding") || (lengths != null && !lengths.equals(List.of("0")));
     }
 
-    private void serveMap(HttpExchange exchange) throws IOException {
+    private void serveMapData(HttpExchange exchange, Supplier<byte[]> source, String waiting) throws IOException {
         if (!authorize(exchange, false)) return;
-        byte[] frame = frames.get();
+        byte[] frame = source.get();
         if (frame == null) {
             exchange.getResponseHeaders().set("Retry-After", "2");
-            sendText(exchange, 503, "Waiting for the first map snapshot");
+            sendText(exchange, 503, waiting);
             return;
         }
         send(exchange, 200, JSON, frame);

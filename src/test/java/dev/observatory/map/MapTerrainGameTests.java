@@ -44,8 +44,15 @@ public final class MapTerrainGameTests {
             helper.assertTrue(tile.x() == home.x && tile.z() == home.z, "Tile should carry its chunk coordinates");
             byte[] pixels = Base64.getDecoder().decode(tile.rgb());
             var heights = ByteBuffer.wrap(Base64.getDecoder().decode(tile.height())).order(ByteOrder.LITTLE_ENDIAN);
+            var materials = ByteBuffer.wrap(Base64.getDecoder().decode(tile.materials())).order(ByteOrder.LITTLE_ENDIAN);
             helper.assertTrue(pixels.length == 768, "A tile should contain 256 RGB pixels");
             helper.assertTrue(heights.remaining() == 512, "The heightfield should have 256 signed samples");
+            helper.assertTrue(materials.remaining() == 512 && tile.palette().getFirst().isEmpty(),
+                    "The material grid has 256 indices and reserves zero for absence");
+            helper.assertTrue(tile.palette().get(Short.toUnsignedInt(materials.getShort(2 * (4 * 16 + 2))))
+                    .equals("minecraft:red_wool"), "The wool material should align to the surface through glass");
+            helper.assertTrue(tile.palette().get(Short.toUnsignedInt(materials.getShort(2 * (2 * 16 + 4))))
+                    .equals("minecraft:lapis_block"), "The lapis material should follow the terrain's column order");
             helper.assertTrue(heights.getShort(2 * (4 * 16 + 2)) == y + 1,
                     "The heightfield should align to the colored wool face under transparent glass");
             helper.assertTrue(channel(pixels, 2, 4, 0) > 2 * channel(pixels, 2, 4, 2),

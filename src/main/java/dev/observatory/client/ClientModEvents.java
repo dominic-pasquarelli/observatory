@@ -1,16 +1,19 @@
 package dev.observatory.client;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import dev.observatory.map.MapMaterials;
 import dev.observatory.network.ObservatoryNetwork;
 import dev.observatory.network.QueryPayload;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
+import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.ModList;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
+import net.neoforged.neoforge.client.event.RegisterClientReloadListenersEvent;
 import net.neoforged.neoforge.client.settings.KeyConflictContext;
 import net.neoforged.neoforge.client.settings.KeyModifier;
 import net.neoforged.neoforge.network.PacketDistributor;
@@ -34,6 +37,11 @@ public final class ClientModEvents {
     public static void keys(RegisterKeyMappingsEvent event) {
         event.register(OPEN);
         event.register(INSPECT);
+    }
+
+    @SubscribeEvent
+    public static void mapTextures(RegisterClientReloadListenersEvent event) {
+        event.registerReloadListener((ResourceManagerReloadListener) MapMaterials::setClientResources);
     }
 
     @SubscribeEvent

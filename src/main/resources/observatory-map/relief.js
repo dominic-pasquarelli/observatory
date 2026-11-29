@@ -1,6 +1,9 @@
 const TILE_SIZE = 16;
 const VOID_HEIGHT = -32768;
 const MAX_SHAPE_BLOCKS = 1024;
+const MAX_SHAPE_FACES = 8192;
+const MAX_TEXTURE_LAYERS = 2048;
+const TEXTURE_LEVELS = 5;
 const IDENTITY = [0, 0, 0, 1];
 const TILE_NEIGHBORS = [[-1, 0], [1, 0], [0, -1], [0, 1]];
 const FACE_NEIGHBORS = [[0, 1, 0], [0, -1, 0], [-1, 0, 0], [1, 0, 0], [0, 0, -1], [0, 0, 1]];
@@ -8,31 +11,50 @@ const FACE_SHADE = [1.05, .46, .72, .56, .66, .82];
 const QUAD_INDICES = [0, 1, 2, 0, 2, 3];
 const TRAIL_COLOR = [.49, .95, .81];
 const SHADOW_COLOR = [.025, .052, .061];
-const STRIDE = 7 * Float32Array.BYTES_PER_ELEMENT;
+const NO_MATERIALS = new Int16Array();
+const VERTEX_SIZE = 11;
+const STRIDE = VERTEX_SIZE * Float32Array.BYTES_PER_ELEMENT;
 
 const VERTEX_SHADER = `#version 300 es
 layout(location = 0) in vec3 a_position;
 layout(location = 1) in vec4 a_color;
+layout(location = 2) in vec4 a_material;
 uniform vec3 u_right;
 uniform vec3 u_up;
 uniform vec3 u_depth;
 uniform vec3 u_translation;
 uniform vec4 u_orientation;
 out vec4 v_color;
+out highp vec2 v_uv;
+out float v_shade;
+flat out highp int v_layer;
 void main() {
     vec3 crossTerm = 2.0 * cross(u_orientation.xyz, a_position);
     vec3 position = a_position + u_orientation.w * crossTerm
         + cross(u_orientation.xyz, crossTerm) + u_translation;
     gl_Position = vec4(dot(position, u_right), dot(position, u_up), dot(position, u_depth), 1.0);
     v_color = a_color;
+    v_uv = a_material.xy;
+    v_layer = int(a_material.z);
+    v_shade = a_material.w;
 }`;
 
 const FRAGMENT_SHADER = `#version 300 es
 precision mediump float;
+uniform highp sampler2DArray u_textures;
 in vec4 v_color;
+in highp vec2 v_uv;
+in float v_shade;
+flat in highp int v_layer;
 out vec4 outColor;
 void main() {
-    outColor = v_color;
+    if (v_layer < 0) {
+        outColor = v_color;
+    } else {
+        vec4 material = texture(u_textures, vec3(v_uv, float(v_layer)));
+        if (material.a < 0.5) discard;
+        outColor = vec4(material.rgb * v_shade, v_color.a);
+    }
 }`;
 
 function axes(camera) {
@@ -110,11 +132,18 @@ function color(red, green, blue, shade = 1) {
     return [red, green, blue].map(channel => clamp(channel * shade / 255, 0, 1));
 }
 
-function quad(vertices, corners, light, alpha = 1, dark = light) {
+function quad(vertices, corners, light, alpha = 1, dark = light, surface) {
     for (const index of QUAD_INDICES) {
         const [x, y, z] = corners[index];
         const [r, g, b] = index < 2 ? dark : light;
         vertices.push(x, y, z, r, g, b, alpha);
+        if (!surface) {
+            vertices.push(0, 0, -1, 1);
+            continue;
+        }
+        const u = surface.side === 2 || surface.side === 3 ? z - surface.z : x - surface.x;
+        const v = surface.side < 2 ? z - surface.z : surface.y - y;
+        vertices.push(u, v, surface.layer, index < 2 ? surface.shadeBottom : surface.shade);
     }
 }
 
@@ -129,8 +158,9 @@ function faceCorners(x0, y0, z0, x1, y1, z1, side) {
     }
 }
 
-function face(vertices, x0, y0, z0, x1, y1, z1, side, light, dark) {
-    quad(vertices, faceCorners(x0, y0, z0, x1, y1, z1, side), light, 1, dark);
+function face(vertices, x0, y0, z0, x1, y1, z1, side, light, dark, layer = -1, shade = 1, shadeBottom = shade) {
+    const surface = layer < 0 ? undefined : { side, x: x0, y: y1, z: z0, layer, shade, shadeBottom };
+    quad(vertices, faceCorners(x0, y0, z0, x1, y1, z1, side), light, 1, dark, surface);
 }
 
 function tileId(x, z) {
@@ -141,7 +171,11 @@ function tileHeight(tile, x, z) {
     return tile?.heights[z * TILE_SIZE + x] ?? VOID_HEIGHT;
 }
 
-function terrainVertices(tile, neighbors) {
+function materialLayer(layers, paletteIndex, side) {
+    return layers[paletteIndex * FACE_NEIGHBORS.length + side] ?? -1;
+}
+
+function terrainVertices(tile, neighbors, layers) {
     const vertices = [];
     for (let index = 0; index < tile.heights.length; index++) {
         const top = tile.heights[index];
@@ -151,7 +185,9 @@ function terrainVertices(tile, neighbors) {
         const red = tile.colors[index * 3];
         const green = tile.colors[index * 3 + 1];
         const blue = tile.colors[index * 3 + 2];
-        face(vertices, x, top, z, x + 1, top, z + 1, 0, color(red, green, blue));
+        const material = tile.materialIndices?.[index] ?? 0;
+        const topLayer = materialLayer(layers, material, 0);
+        face(vertices, x, top, z, x + 1, top, z + 1, 0, color(red, green, blue), undefined, topLayer);
         for (let side = 0; side < TILE_NEIGHBORS.length; side++) {
             const [dx, dz] = TILE_NEIGHBORS[side];
             const nx = x + dx;
@@ -162,9 +198,22 @@ function terrainVertices(tile, neighbors) {
             if (adjacent >= top) continue;
             // A one-block edge marks an unsampled neighbor without inventing a height through the void.
             const bottom = adjacent !== VOID_HEIGHT ? adjacent : top - 1;
-            const shade = FACE_SHADE[side + 2];
-            face(vertices, x, bottom, z, x + 1, top, z + 1, side + 2,
-                color(red, green, blue, shade), color(red, green, blue, shade * .76));
+            const faceSide = side + 2;
+            const shade = FACE_SHADE[faceSide];
+            const layer = materialLayer(layers, material, faceSide);
+            const cliffColor = color(red, green, blue, shade);
+            if (layer < 0) {
+                face(vertices, x, bottom, z, x + 1, top, z + 1, faceSide,
+                    cliffColor, color(red, green, blue, shade * .76));
+                continue;
+            }
+            // Only the highest occupied block has a sampled material. The cliff below keeps its shaded map color.
+            face(vertices, x, top - 1, z, x + 1, top, z + 1, faceSide,
+                cliffColor, cliffColor, layer, shade);
+            if (bottom < top - 1) {
+                face(vertices, x, bottom, z, x + 1, top - 1, z + 1, faceSide,
+                    cliffColor, color(red, green, blue, shade * .76));
+            }
         }
     }
     return vertices;
@@ -183,6 +232,23 @@ function shapeVertices(rows) {
             if (occupied.has(key(x + dx, y + dy, z + dz))) continue;
             face(vertices, x, y, z, x + 1, y + 1, z + 1, side, color(red, green, blue, FACE_SHADE[side]));
         }
+    }
+    return vertices;
+}
+
+function modelVertices(rows, layers) {
+    const vertices = [];
+    for (const row of rows.slice(0, MAX_SHAPE_FACES)) {
+        if (!Array.isArray(row) || row.length < 10 || !row.every(Number.isFinite)) continue;
+        const [x, y, z, side, u, v, red, green, blue, material] = row;
+        if (!Number.isInteger(side) || side < 0 || side >= FACE_NEIGHBORS.length || u < 1 || v < 1) continue;
+        // The far bound of the normal axis offsets UP, EAST and SOUTH by one block.
+        // The tangent axes span the greedy face's full dimensions and repeat its material.
+        const [width, height, depth] = side < 2 ? [u, 1, v]
+            : side < 4 ? [1, v, u] : [u, v, 1];
+        const shade = FACE_SHADE[side];
+        face(vertices, x, y, z, x + width, y + height, z + depth, side,
+            color(red, green, blue, shade), undefined, materialLayer(layers, material, side), shade);
     }
     return vertices;
 }
@@ -296,7 +362,7 @@ export class ReliefRenderer {
         this.canvas = canvas;
         this.gl = gl;
         this.program = reliefProgram(gl);
-        this.uniforms = Object.fromEntries(["right", "up", "depth", "translation", "orientation"]
+        this.uniforms = Object.fromEntries(["right", "up", "depth", "translation", "orientation", "textures"]
             .map(name => [name, gl.getUniformLocation(this.program, "u_" + name)]));
         this.vao = gl.createVertexArray();
         this.translucent = gl.createBuffer();
@@ -305,6 +371,11 @@ export class ReliefRenderer {
         this.ranges = new WeakMap();
         this.shapes = new Map();
         this.fallback = this.createMesh(fallbackVertices());
+        this.materialTable = undefined;
+        this.texture = null;
+        this.textureCapacity = 0;
+        this.textureLimit = Math.min(MAX_TEXTURE_LAYERS, gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS));
+        this.layerImages = [];
     }
 
     createMesh(vertices) {
@@ -313,7 +384,7 @@ export class ReliefRenderer {
         if (!buffer) throw new Error("Could not allocate map relief geometry");
         gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
         gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(vertices), gl.STATIC_DRAW);
-        return { buffer, count: vertices.length / 7 };
+        return { buffer, count: vertices.length / VERTEX_SIZE };
     }
 
     draw(mesh, translation, orientation = IDENTITY) {
@@ -324,6 +395,7 @@ export class ReliefRenderer {
         gl.bindBuffer(gl.ARRAY_BUFFER, mesh.buffer);
         gl.vertexAttribPointer(0, 3, gl.FLOAT, false, STRIDE, 0);
         gl.vertexAttribPointer(1, 4, gl.FLOAT, false, STRIDE, 3 * Float32Array.BYTES_PER_ELEMENT);
+        gl.vertexAttribPointer(2, 4, gl.FLOAT, false, STRIDE, 7 * Float32Array.BYTES_PER_ELEMENT);
         gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
     }
 
@@ -332,7 +404,76 @@ export class ReliefRenderer {
         const gl = this.gl;
         gl.bindBuffer(gl.ARRAY_BUFFER, this.translucent);
         gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(vertices), gl.STREAM_DRAW);
-        this.draw({ buffer: this.translucent, count: vertices.length / 7 }, [0, 0, 0]);
+        this.draw({ buffer: this.translucent, count: vertices.length / VERTEX_SIZE }, [0, 0, 0]);
+    }
+
+    uploadMaterials(table) {
+        const gl = this.gl;
+        const images = table?.textures ?? [];
+        const count = Math.min(images.length, this.textureLimit);
+        if (!this.texture || count > this.textureCapacity) {
+            const capacity = Math.min(2 ** Math.ceil(Math.log2(Math.max(count, 1))), this.textureLimit);
+            const texture = gl.createTexture();
+            if (!texture) throw new Error("Could not allocate relief material textures");
+            gl.deleteTexture(this.texture);
+            this.texture = texture;
+            this.textureCapacity = capacity;
+            this.layerImages = [];
+            gl.bindTexture(gl.TEXTURE_2D_ARRAY, texture);
+            gl.texStorage3D(gl.TEXTURE_2D_ARRAY, TEXTURE_LEVELS, gl.RGBA8, TILE_SIZE, TILE_SIZE, capacity);
+            gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+            gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.NEAREST_MIPMAP_LINEAR);
+            gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.REPEAT);
+            gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.REPEAT);
+        }
+        let changed = false;
+        for (let index = 0; index < count; index++) {
+            const image = images[index];
+            const valid = image instanceof Uint8Array && image.length === TILE_SIZE * TILE_SIZE * 4;
+            if (valid && image !== this.layerImages[index]) {
+                gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, index, TILE_SIZE, TILE_SIZE, 1,
+                    gl.RGBA, gl.UNSIGNED_BYTE, image);
+                changed = true;
+            }
+            this.layerImages[index] = valid ? image : null;
+        }
+        this.layerImages.length = count;
+        if (changed) gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
+        this.materialTable = table;
+    }
+
+    layersForPalette(palette) {
+        if (!palette?.length || !this.materialTable) return NO_MATERIALS;
+        const mapping = new Int16Array(palette.length * FACE_NEIGHBORS.length).fill(-1);
+        for (let index = 0; index < palette.length; index++) {
+            if (!palette[index]) continue;
+            const faces = this.materialTable.materials.get(palette[index]);
+            if (!faces) continue;
+            for (let side = 0; side < FACE_NEIGHBORS.length; side++) {
+                const layer = faces[side];
+                if (Number.isInteger(layer) && this.layerImages[layer]) {
+                    mapping[index * FACE_NEIGHBORS.length + side] = layer;
+                }
+            }
+        }
+        return mapping;
+    }
+
+    cachedMesh(cache, key, palette, build, neighbors = null) {
+        const entry = cache.get(key);
+        const sameEdges = entry && (!neighbors || neighbors.every((tile, side) => tile === entry.neighbors[side]));
+        if (sameEdges && entry.table === this.materialTable && entry.palette === palette) return entry.mesh;
+        const layers = this.layersForPalette(palette);
+        // Asset refreshes replace the whole texture table. A mesh only changes if its layer IDs do.
+        if (sameEdges && layers.length === entry.layers.length && layers.every((layer, i) => layer === entry.layers[i])) {
+            entry.table = this.materialTable;
+            entry.palette = palette;
+            return entry.mesh;
+        }
+        if (entry) this.gl.deleteBuffer(entry.mesh.buffer);
+        const mesh = this.createMesh(build(layers));
+        cache.set(key, { mesh, neighbors, layers, table: this.materialTable, palette });
+        return mesh;
     }
 
     range(tile) {
@@ -349,7 +490,7 @@ export class ReliefRenderer {
         return this.ranges.get(tile);
     }
 
-    render({ tiles, ships = [], trail = [], camera, view }) {
+    render({ tiles, ships = [], trail = [], camera, view, materials = null }) {
         if (view.width <= 0 || view.height <= 0 || camera.scale <= 0) return;
         const gl = this.gl;
         if (gl.isContextLost()) throw new Error("WebGL2 context was lost");
@@ -366,6 +507,11 @@ export class ReliefRenderer {
         gl.bindVertexArray(this.vao);
         gl.enableVertexAttribArray(0);
         gl.enableVertexAttribArray(1);
+        gl.enableVertexAttribArray(2);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.texture);
+        if (materials !== this.materialTable) this.uploadMaterials(materials);
+        gl.uniform1i(this.uniforms.textures, 0);
         const orientation = axes(camera);
         const depth = Math.max(4096, 3 * Math.max(view.width, view.height) / camera.scale);
         gl.uniform3fv(this.uniforms.right, orientation.right.map(value => value * 2 * camera.scale / view.width));
@@ -411,13 +557,9 @@ export class ReliefRenderer {
             const x = tile.x * TILE_SIZE;
             const z = tile.z * TILE_SIZE;
             if (!visibleTile(x, z, minimum, range.maximum, orientation, camera, view)) continue;
-            let entry = this.terrain.get(tile);
-            if (!entry || neighbors.some((neighbor, side) => neighbor !== entry.neighbors[side])) {
-                if (entry) gl.deleteBuffer(entry.mesh.buffer);
-                entry = { neighbors, mesh: this.createMesh(terrainVertices(tile, neighbors)) };
-                this.terrain.set(tile, entry);
-            }
-            this.draw(entry.mesh, [x - camera.x, -camera.y, z - camera.z]);
+            const mesh = this.cachedMesh(this.terrain, tile, tile.palette,
+                layers => terrainVertices(tile, neighbors, layers), neighbors);
+            this.draw(mesh, [x - camera.x, -camera.y, z - camera.z]);
         }
     }
 
@@ -426,29 +568,33 @@ export class ReliefRenderer {
         for (const ship of ships) {
             if (!finitePoint(ship.position)) continue;
             let mesh = this.fallback;
-            if (ship.blocks?.length) {
-                active.add(ship.blocks);
-                if (!this.shapes.has(ship.blocks)) this.shapes.set(ship.blocks, this.createMesh(shapeVertices(ship.blocks)));
-                const silhouette = this.shapes.get(ship.blocks);
+            const faces = ship.faces?.length ? ship.faces : null;
+            const geometry = faces ?? ship.blocks;
+            if (geometry?.length) {
+                active.add(geometry);
+                const silhouette = faces
+                    ? this.cachedMesh(this.shapes, faces, ship.palette, layers => modelVertices(faces, layers))
+                    : this.cachedMesh(this.shapes, geometry, null, () => shapeVertices(geometry));
                 if (silhouette.count) mesh = silhouette;
             }
             this.draw(mesh, position(ship.position, camera), rotation(ship.orientation));
         }
-        for (const [blocks, mesh] of this.shapes) {
-            if (active.has(blocks)) continue;
-            this.gl.deleteBuffer(mesh.buffer);
-            this.shapes.delete(blocks);
+        for (const [geometry, entry] of this.shapes) {
+            if (active.has(geometry)) continue;
+            this.gl.deleteBuffer(entry.mesh.buffer);
+            this.shapes.delete(geometry);
         }
     }
 
     dispose() {
         const gl = this.gl;
         for (const { mesh } of this.terrain.values()) gl.deleteBuffer(mesh.buffer);
-        for (const mesh of this.shapes.values()) gl.deleteBuffer(mesh.buffer);
+        for (const { mesh } of this.shapes.values()) gl.deleteBuffer(mesh.buffer);
         this.terrain.clear();
         this.shapes.clear();
         gl.deleteBuffer(this.fallback.buffer);
         gl.deleteBuffer(this.translucent);
+        gl.deleteTexture(this.texture);
         gl.deleteVertexArray(this.vao);
         gl.deleteProgram(this.program);
     }

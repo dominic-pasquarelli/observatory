@@ -260,9 +260,11 @@ button:enabled, select:enabled { cursor: pointer; }
 }
 
 .map-legend { display: flex; justify-content: end; gap: 6px 13px; flex-wrap: wrap; }
-.missing-key, .trajectory-key { display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; }
+.missing-key, .trajectory-key, .material-key { display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; }
 .missing-key i { width: 11px; height: 11px; border: 1px solid #48626d; border-radius: 2px; background: repeating-linear-gradient(135deg, #141e25 0 3px, #263842 3px 4px); }
 .trajectory-key i { width: 11px; height: 2px; border-radius: 2px; background: #7df2cf; }
+.material-key::before { content: ""; width: 11px; height: 11px; border: 1px solid #48626d; border-radius: 2px; background: #374b55; }
+.material-key[data-textured="true"]::before { background: conic-gradient(#567f74 25%, #233b3b 25% 50%, #567f74 50% 75%, #233b3b 75%); }
 
 .sidebar { display: flex; flex-direction: column; align-self: stretch; }
 .side-section { padding: 14px; }

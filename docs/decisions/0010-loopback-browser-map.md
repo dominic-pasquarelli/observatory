@@ -10,7 +10,9 @@ A browser map should work in integrated singleplayer and on a dedicated server. 
 
 ## Decision
 
-Use an opt-in loopback listener with a per-session bearer key. The logical server owns its commands and lifecycle. Remote administration can use an existing authenticated tunnel. Serve versioned, immutable frames to the browser. Sample loaded terrain on the owning tick thread under a bounded budget. Obtain optional Sable poses through an isolated runtime adapter.
+Use an opt-in loopback listener with a per-session bearer key. The logical server owns its commands and lifecycle. Remote administration can use an existing authenticated tunnel. Serve versioned, immutable frames to the browser. Sample loaded terrain on the owning tick thread under a bounded budget. Obtain optional Sable poses and model geometry through isolated runtime adapters.
+
+Publish block state palettes with those frames. Resolve only observed palette keys into a bounded texture atlas from installed resources and serve it on a separate map-authorized route. A periodic map poll can then reuse textures. The mod carries no game or pack assets, and resource lookups run without reading the world.
 
 ## Consequences
 
