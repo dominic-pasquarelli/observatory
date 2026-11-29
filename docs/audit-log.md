@@ -8,6 +8,14 @@ updated: 2026-11-29
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
 
+## 2026-11-29 — Alpha.24 vines and grass
+
+For source commit `dd844c9`, Java 21 passed 90 tests and the SDK consumer through `check build`. The headless `runGameTestServer` task passed all 30 required GameTests on Minecraft 1.21.1 and NeoForge 21.1.265, using the official asset index and omitting client asset downloads. All 23 distribution tests, offline installer checksums, and the credential-free CurseForge preview passed.
+
+The model resolver checked 46 states against the official Minecraft client resources, including all 32 vine attachment combinations. Two production dedicated fixtures with the packaged JAR checked 20 plant states across 36 targeted placements, including wall, ceiling and corner vines, grass and fern halves, and berry and stem variants. A separate dense tile contained 256 double-height grass plants. The fixtures covered both supplied vanilla assets and the geometry-only fallback.
+
+Chromium replayed both production captures using the packaged assets and drew all 512 grass halves with zero WebGL errors. In an isolated stock tall-grass quad, the two camera directions each matched all 256 texture samples and preserved the same 90 opaque texels as vanilla. The owner's full modpack and resource combination remain outside this run.
+
 ## 2026-11-29 — Alpha.23 fullscreen browser diagnostics
 
 For source commit `366cc76`, Java 21 passed 87 tests and the SDK consumer through `check build`, plus 29 required GameTests through `runGameTestServer` on Minecraft 1.21.1 and NeoForge 21.1.265. The GameTests checked path cursor and destination parity, unchanged mob navigation, loaded outer structure bounds, and unloaded-start handling. All 23 distribution tests, offline installer checksums, and the credential-free CurseForge preview passed. The installer contained the verified JAR and the four matching browser assets.

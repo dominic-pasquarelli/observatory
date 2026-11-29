@@ -8,12 +8,13 @@ updated: 2026-11-29
 
 ## Active focus
 
-Open the alpha.23 [browser map](WORLD_MAP.md) in a cloned profile on Minecraft 1.21.1 and NeoForge 21.1.265. Enable **Mob paths** and **Structures** near a loaded village. Select a moving mob, follow it through a turn, and switch between overhead and tilted views to compare the route and nearby bounds. [Install the offline Windows bundle](TESTING_AND_UPDATES.md#install-from-a-downloaded-bundle)
+Open the alpha.24 [browser map](WORLD_MAP.md) in a cloned profile on Minecraft 1.21.1 and NeoForge 21.1.265. Orbit a vine-covered wall and a dense tall-grass patch in 3D. Check that wall and terrain textures remain visible through the foliage. The same build includes the fullscreen diagnostics for **Mob paths** and **Structures**. [Install the offline Windows bundle](TESTING_AND_UPDATES.md#install-from-a-downloaded-bundle)
 
 ## Current evidence
 
 | Area | State |
 | --- | --- |
+| Alpha.24 vine and grass rendering | 90 Java tests, 30 required GameTests and 23 distribution tests passed. Exact dedicated fixtures and Chromium verified wall and ceiling attachments, both grass halves, cutout textures and dense plant batching with and without supplied vanilla assets. [Browser map](WORLD_MAP.md) · [Audit log](audit-log.md#2026-11-29--alpha24-vines-and-grass) |
 | Alpha.23 fullscreen map and live diagnostics | 87 Java tests, 29 required GameTests and 23 distribution tests passed. Dedicated and integrated Survival fixtures verified diagnostics, and Chromium checked recorded routes and structure bounds in both map views. [Browser map](WORLD_MAP.md) · [Audit log](audit-log.md#2026-11-29--alpha23-fullscreen-browser-diagnostics) |
 | Alpha.22 camera and explored coverage | 86 Java tests, 29 required GameTests and 23 distribution tests passed. Chromium verified lower angles and 8,192 archived chunks, and a dedicated fixture verified terrain changes, restart persistence and save isolation. [Browser map](WORLD_MAP.md) · [Audit log](audit-log.md#2026-11-29--alpha22-camera-presets-and-explored-terrain-cache) |
 | Alpha.21 ladders, torches, kelp and pumps | 80 Java tests, 29 required GameTests and 23 distribution tests passed. A dedicated fixture and Chromium checked unsupported ladders, torch cutouts, submerged kelp, connected fences and directional pumps on terrain and a turning craft. [Browser map](WORLD_MAP.md) · [Audit log](audit-log.md#2026-11-29--alpha21-ladders-torches-plants-and-pumps) |
