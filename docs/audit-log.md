@@ -8,6 +8,14 @@ updated: 2026-11-29
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
 
+## 2026-11-29 — Alpha.21 ladders, torches, plants and pumps
+
+For source commit `e076548`, Java 21 passed 80 tests and 29 required GameTests on Minecraft 1.21.1 and NeoForge 21.1.265. All 23 distribution tests, offline bundle checksums, and the credential-free CurseForge preview passed.
+
+The pinned dedicated fixture used Create 6.0.10, Aeronautics 1.3.2, Sable 2.0.6, Quark 4.1-488, Zeta 1.1-40, and Copycats+ 3.0.11. It verified 57 stationary placements, including 13 unsupported ladder positions, and published 37 distinct block models. All six pump directions, torches, kelp at the surface and underwater, fences, and open and closed gates were observed. Twelve model placements stayed fixed in the local axes of a craft through a 90-degree turn. The fixture also verified the 37 models without a supplied vanilla asset pack. A separate asset probe checked 590 vanilla state keys.
+
+Chromium consumed the packaged browser assets and captured final fixture data. It verified continuous blended water, underwater kelp pixels, legacy snapshots and the 2D view with zero WebGL errors. The previous Industrialized Architecture fixture also passed. Pump cogs use a fixed spin angle. Copycats+ ladders use the installed base texture for both parts. The owner's full pack remains outside these checks.
+
 ## 2026-11-29 — Alpha.20 Industrialized Architecture
 
 For source commit `ef5bc96`, Java 21 passed 76 tests and 29 required GameTests on Minecraft 1.21.1 and NeoForge 21.1.265. All 23 distribution tests, offline bundle checksums, and the credential-free CurseForge preview passed.

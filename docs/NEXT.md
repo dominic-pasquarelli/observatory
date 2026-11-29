@@ -14,6 +14,7 @@ Open the alpha.21 [browser map](WORLD_MAP.md) in a cloned profile on Minecraft 1
 
 | Area | State |
 | --- | --- |
+| Alpha.21 ladders, torches, kelp and pumps | 80 Java tests, 29 required GameTests and 23 distribution tests passed. A dedicated fixture and Chromium checked unsupported ladders, torch cutouts, submerged kelp, connected fences and directional pumps on terrain and a turning craft. [Browser map](WORLD_MAP.md) · [Audit log](audit-log.md#2026-11-29--alpha21-ladders-torches-plants-and-pumps) |
 | Alpha.20 Industrialized Architecture | 76 Java tests, 29 required GameTests and 23 distribution tests passed. A dedicated fixture covered all 164 add-on block IDs and Chromium drew dense catwalks, railing variants and architecture blocks on a turning craft. [Browser map](WORLD_MAP.md) · [Audit log](audit-log.md#2026-11-29--alpha20-industrialized-architecture) |
 | Alpha.19 detailed block models | 72 Java tests, 29 required GameTests and 23 distribution tests passed. The pinned dedicated fixture and Chromium verified lily pads, connected pipes, Create water wheels and propellers on a moving craft. [Browser map](WORLD_MAP.md) · [Audit log](audit-log.md#2026-11-29--alpha19-detailed-mechanical-blocks-and-lily-pads) |
 | Alpha.18 sampled terrain relief | 69 Java tests, 29 required GameTests and 23 distribution tests passed. Dedicated and Chromium fixtures verified an open overhang across chunks, textured supports and a moving Aeronautics hull. [Browser map](WORLD_MAP.md) · [Audit log](audit-log.md#2026-11-29--alpha18-sampled-overhangs-and-walls) |
