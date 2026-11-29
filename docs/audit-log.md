@@ -8,6 +8,16 @@ updated: 2026-11-29
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
 
+## 2026-11-29 — Alpha.23 fullscreen browser diagnostics
+
+For source commit `366cc76`, Java 21 passed 87 tests and the SDK consumer through `check build`, plus 29 required GameTests through `runGameTestServer` on Minecraft 1.21.1 and NeoForge 21.1.265. The GameTests checked path cursor and destination parity, unchanged mob navigation, loaded outer structure bounds, and unloaded-start handling. All 23 distribution tests, offline installer checksums, and the credential-free CurseForge preview passed. The installer contained the verified JAR and the four matching browser assets.
+
+A pinned dedicated fixture with Create 6.0.10, Aeronautics 1.3.2 and Sable 2.0.6 returned an active ten-node zombie path and the whole generated plains village bounds. The diagnostics endpoint rejected a missing map key and the telemetry token, validated the query, reported unloaded chunks and left the world's 559 generated chunk slots unchanged. An integrated Survival fixture opened the map as its owner with cheats disabled, read an idle cow and loaded swamp hut bounds, rejected an unauthenticated request, and closed the listener before saving.
+
+Chromium connected to the packaged map on the pinned dedicated server. At 1440 × 900 and 390 × 844 it verified the edge-to-edge 2D and 3D map, the layer drawer, route and bound selection, mob follow, independent layer toggles, right-drag, textured terrain, and the live airship marker with zero WebGL errors.
+
+The browser shows active navigation for loaded mobs and whole generated structure bounds around the view center. The owner's full All of Create playthrough remains a separate check.
+
 ## 2026-11-29 — Alpha.22 camera presets and explored terrain cache
 
 For source commit `1bdc03e`, Java 21 passed 86 tests and 29 required GameTests on Minecraft 1.21.1 and NeoForge 21.1.265. All 23 distribution tests, offline bundle checksums, and the credential-free CurseForge preview passed.

@@ -8,12 +8,13 @@ updated: 2026-11-29
 
 ## Active focus
 
-Open the alpha.22 [browser map](WORLD_MAP.md) in a cloned profile on Minecraft 1.21.1 and NeoForge 21.1.265. Select the **Low** camera in 3D, then explore outside the detailed area and reopen the world to check preserved coverage. [Install the offline Windows bundle](TESTING_AND_UPDATES.md#install-from-a-downloaded-bundle)
+Open the alpha.23 [browser map](WORLD_MAP.md) in a cloned profile on Minecraft 1.21.1 and NeoForge 21.1.265. Enable **Mob paths** and **Structures** near a loaded village. Select a moving mob, follow it through a turn, and switch between overhead and tilted views to compare the route and nearby bounds. [Install the offline Windows bundle](TESTING_AND_UPDATES.md#install-from-a-downloaded-bundle)
 
 ## Current evidence
 
 | Area | State |
 | --- | --- |
+| Alpha.23 fullscreen map and live diagnostics | 87 Java tests, 29 required GameTests and 23 distribution tests passed. Dedicated and integrated Survival fixtures verified diagnostics, and Chromium checked recorded routes and structure bounds in both map views. [Browser map](WORLD_MAP.md) · [Audit log](audit-log.md#2026-11-29--alpha23-fullscreen-browser-diagnostics) |
 | Alpha.22 camera and explored coverage | 86 Java tests, 29 required GameTests and 23 distribution tests passed. Chromium verified lower angles and 8,192 archived chunks, and a dedicated fixture verified terrain changes, restart persistence and save isolation. [Browser map](WORLD_MAP.md) · [Audit log](audit-log.md#2026-11-29--alpha22-camera-presets-and-explored-terrain-cache) |
 | Alpha.21 ladders, torches, kelp and pumps | 80 Java tests, 29 required GameTests and 23 distribution tests passed. A dedicated fixture and Chromium checked unsupported ladders, torch cutouts, submerged kelp, connected fences and directional pumps on terrain and a turning craft. [Browser map](WORLD_MAP.md) · [Audit log](audit-log.md#2026-11-29--alpha21-ladders-torches-plants-and-pumps) |
 | Alpha.20 Industrialized Architecture | 76 Java tests, 29 required GameTests and 23 distribution tests passed. A dedicated fixture covered all 164 add-on block IDs and Chromium drew dense catwalks, railing variants and architecture blocks on a turning craft. [Browser map](WORLD_MAP.md) · [Audit log](audit-log.md#2026-11-29--alpha20-industrialized-architecture) |
@@ -60,7 +61,7 @@ Build and install commands are in [onboarding](ONBOARDING.md) and [testing and u
 | Trial spawners and more species' spawn rules | Farm playtests identify the next useful conditions and confirm the current layers' limits |
 | Reachable bed checks, bell behavior and observed golem spawns | The terrain and nominal bell overlays have been validated in-game |
 | Full-day capture and movement density across multiple mobs | The short single-mob recorder has evidence for sampling fidelity and resource use |
-| Browser map atlas and additional diagnostic layers | The bounded live map has in-pack evidence and an integration needs persistent coverage or detailed diagnostic results. [Map contract](WORLD_MAP.md) |
+| Additional browser diagnostic layers | In-pack portal testing identifies the next views to expose, such as village points of interest or spawner conditions. [Map contract](WORLD_MAP.md) |
 | Continuous diagnostics beyond the map and airship telemetry | An integration needs another observed data type. Use the [API and JSON exports](API.md) to define that data first. |
 | Fabric port; Forge/Quilt qualification | NeoForge's useful inspector is stable |
 | Moving-structure adapter | Exact Aeronautics/Sable versions and an in-pack test case are available |
