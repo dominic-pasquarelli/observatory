@@ -1,12 +1,22 @@
 ---
 title: Validation and audit evidence
 status: living
-updated: 2026-11-28
+updated: 2026-11-29
 ---
 
 # Validation and audit evidence
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
+
+## 2026-11-29 — Alpha.17 textured browser map and continuous hulls
+
+For source commit `836021e`, `check build` passed 69 Java tests and the standalone SDK consumer on Java 21, Minecraft 1.21.1 and NeoForge 21.1.265. `runGameTestServer` passed all 28 required GameTests, including terrain material index order and unloaded chunk preservation. All 23 distribution tests passed with PowerShell 7.5.4. The installer ZIP, packaged JAR checksums and credential-free CurseForge preview passed.
+
+The hosted [build and Windows installer](https://github.com/dominic-pasquarelli/observatory/actions/runs/46286268204), [Survival client](https://github.com/dominic-pasquarelli/observatory/actions/runs/46286268202), and [dedicated and vanilla multiplayer](https://github.com/dominic-pasquarelli/observatory/actions/runs/46286268156) workflows passed.
+
+A disposable integrated Survival world opened the map with cheats disabled. The materials response matched both expected tinted RGBA colors from the active test resource pack's custom grass texture. The full graphical Survival smoke also passed its inspector, SDK controls, and export checks. On the production dedicated fixture, Create 6.0.10, Aeronautics 1.3.2 and Sable 2.0.6 assembled a 1,722-block craft across plot chunks. Its 36 combined rectangles reproduced all 3,462 exposed unit faces, including the six-block opening. The fixture resolved textures for vanilla wool, a rotated log, and Create andesite casing. Translation and a quarter turn preserved the local mesh and UUID. Removal cleared the model. The map and materials routes rejected the separate telemetry credential.
+
+Chromium with WebGL2 and SwiftShader verified terrain texture and hull pixels, repetition across merged faces, rotation, legacy snapshots, palette fallback, and the 2D fallback on WebGL context loss. The captured dedicated payloads rendered all 36 textured hull faces before and after the movement and quarter turn, with zero WebGL errors. The owner's full modpack and playthrough hull remain the next visual comparison.
 
 ## 2026-11-28 — Alpha.16 tilted map and craft geometry
 
