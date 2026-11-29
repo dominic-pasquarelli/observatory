@@ -8,6 +8,14 @@ updated: 2026-11-29
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
 
+## 2026-11-29 — Alpha.18 sampled overhangs and walls
+
+For source commit `675c9b2`, Java 21 passed all 69 Java tests and 29 required GameTests through `check build runGameTestServer` on Minecraft 1.21.1 and NeoForge 21.1.265. The new GameTest verified the gap beneath a ledge, the actual material of its support, the sampling depth and unchanged world blocks. All 23 distribution tests, the offline bundle checksums and the credential-free CurseForge preview passed.
+
+The exact dedicated fixture sampled a yellow wool roof across a chunk boundary, ten air blocks beneath it, stone and wood supports, and Create brass casing. Replaying equivalent terrain through Chromium reproduced a yellow curtain in alpha.17. Alpha.18 drew the textured roof and underside, correct support materials, and open space beneath the roof. The new mesh had no shared face inside the roof at the chunk boundary. Chromium verified the overhead map and older frame compatibility with zero WebGL errors.
+
+With the packaged JAR, the dedicated Sable 2.0.6, Create 6.0.10 and Aeronautics 1.3.2 fixture preserved all 3,462 exposed faces on a 1,722-block moving craft before and after a turn. The owner's playthrough and the exact structures in the screenshot remain unverified.
+
 ## 2026-11-29 — Alpha.17 textured browser map and continuous hulls
 
 For source commit `836021e`, `check build` passed 69 Java tests and the standalone SDK consumer on Java 21, Minecraft 1.21.1 and NeoForge 21.1.265. `runGameTestServer` passed all 28 required GameTests, including terrain material index order and unloaded chunk preservation. All 23 distribution tests passed with PowerShell 7.5.4. The installer ZIP, packaged JAR checksums and credential-free CurseForge preview passed.
