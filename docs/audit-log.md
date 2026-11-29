@@ -8,6 +8,16 @@ updated: 2026-11-29
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
 
+## 2026-11-29 — Alpha.20 Industrialized Architecture
+
+For source commit `ef5bc96`, Java 21 passed 76 tests and 29 required GameTests on Minecraft 1.21.1 and NeoForge 21.1.265. All 23 distribution tests, offline bundle checksums, and the credential-free CurseForge preview passed.
+
+The installed asset resolver checked 164 Industrialized Architecture 0.1.1b block IDs across 6,028 model-state rules, with and without vanilla client assets. Texture rotations were compared with Minecraft UV locking over 768 cases. The fallback geometry matched the occupied volume and exposed faces of nine vanilla parent templates.
+
+A dedicated fixture with Create 6.0.10, Aeronautics 1.3.2, and Sable 2.0.6 placed all 164 add-on blocks at 544 positions. Its materials endpoint provided 220 detailed shapes, 39 textured cubes and four intentionally empty railings across 263 distinct states without a supplied vanilla asset pack. Chromium verified all 256 catwalk instances on a single tile, every visible railing-side combination, a cross-chunk run, seven architecture details through a craft turn, and the 2D view. WebGL reported zero errors. Previous overhang and mechanical block replays also passed.
+
+Connected textures use their base patterns. Foggy glass uses the cutout shader and door geometry uses the block state pose. The owner's full pack remains outside these checks.
+
 ## 2026-11-29 — Alpha.19 detailed mechanical blocks and lily pads
 
 For source commit `838bf57`, Java 21 passed 72 tests and 29 required GameTests on Minecraft 1.21.1 and NeoForge 21.1.265. All 23 distribution tests, offline bundle checksums and the credential-free CurseForge preview passed.
