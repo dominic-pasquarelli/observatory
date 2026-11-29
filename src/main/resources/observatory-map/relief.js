@@ -370,6 +370,10 @@ function waterFace(vertices, side, x, bottom, z, top, stillWaterLayer) {
         tint, undefined, stillWaterLayer, shade, shade, WATER_OPACITY);
 }
 
+function isCutoutPlant(key) {
+    return /^minecraft:(?:vine|(?:cave|twisting|weeping)_vines(?:_plant)?|(?:short|tall)_grass|(?:large_)?fern)(?:\[|$)/.test(key);
+}
+
 class ModelInstances {
     constructor(palette) {
         this.palette = palette;
@@ -381,7 +385,8 @@ class ModelInstances {
         const key = this.palette[material];
         return key?.startsWith("i_architecture:")
             || /^(?:minecraft|create|quark|copycats):(?:[a-z_]+_)?ladder(?:\[|$)/.test(key)
-            || /^minecraft:(?:[a-z_]+_fence(?:_gate)?|kelp(?:_plant)?|(?:[a-z_]+_)?torch)(?:\[|$)/.test(key);
+            || /^minecraft:(?:[a-z_]+_fence(?:_gate)?|kelp(?:_plant)?|(?:[a-z_]+_)?torch)(?:\[|$)/.test(key)
+            || isCutoutPlant(key);
     }
 
     add(material, model, x, y, z, rgb) {
@@ -390,7 +395,7 @@ class ModelInstances {
         if (this.triangles > MAX_INSTANCED_TRIANGLES) return false;
         let batch = this.batches.get(material);
         if (!batch) {
-            batch = { model, rgb, offsets: [] };
+            batch = { model, rgb, offsets: [], cullBackFaces: isCutoutPlant(this.palette[material]) };
             this.batches.set(material, batch);
         }
         batch.offsets.push(x, y, z);
@@ -699,10 +704,10 @@ export class ReliefRenderer {
         const mesh = { buffer, count: vertices.length / VERTEX_SIZE, batches: [] };
         try {
             if (data.water?.length) mesh.water = this.createMesh(data.water);
-            for (const { model, rgb, offsets } of data.instances ?? []) {
+            for (const { model, rgb, offsets, cullBackFaces } of data.instances ?? []) {
                 const positions = gl.createBuffer();
                 if (!positions) throw new Error("Could not allocate map relief instances");
-                const batch = { positions, instances: offsets.length / 3, mesh: null };
+                const batch = { positions, instances: offsets.length / 3, cullBackFaces, mesh: null };
                 mesh.batches.push(batch);
                 gl.bindBuffer(gl.ARRAY_BUFFER, positions);
                 gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(offsets), gl.STATIC_DRAW);
@@ -751,7 +756,10 @@ export class ReliefRenderer {
                 gl.bindBuffer(gl.ARRAY_BUFFER, batch.positions);
                 gl.vertexAttribPointer(3, 3, gl.FLOAT, false, 0, 0);
                 this.bindMesh(batch.mesh.buffer);
+                // Opposite plant faces can share a plane with different cutout masks.
+                if (batch.cullBackFaces) gl.enable(gl.CULL_FACE);
                 gl.drawArraysInstanced(gl.TRIANGLES, 0, batch.mesh.count, batch.instances);
+                if (batch.cullBackFaces) gl.disable(gl.CULL_FACE);
             }
             gl.disableVertexAttribArray(3);
         }

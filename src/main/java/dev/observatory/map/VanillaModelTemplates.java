@@ -17,6 +17,7 @@ import net.minecraft.resources.ResourceLocation;
 final class VanillaModelTemplates {
     private static final Set<String> FENCE_WOODS = Set.of("oak", "spruce", "birch", "jungle", "acacia", "dark_oak",
             "mangrove", "cherry", "bamboo", "crimson", "warped");
+    private static final List<String> HORIZONTAL_SIDES = List.of("north", "east", "south", "west");
 
     private VanillaModelTemplates() {}
 
@@ -35,12 +36,33 @@ final class VanillaModelTemplates {
             case "wall_torch", "soul_wall_torch" -> List.of(use(path, Math.floorMod(facing - 1, 4), false));
             case "redstone_torch", "redstone_wall_torch" -> List.of(use("false".equals(properties.get("lit"))
                     ? path + "_off" : path, path.contains("wall") ? Math.floorMod(facing - 1, 4) : 0, false));
+            case "vine" -> vineStates(properties);
+            case "tall_grass", "large_fern" -> List.of(use(path + ("upper".equals(properties.get("half"))
+                    ? "_top" : "_bottom"), 0, false));
+            case "cave_vines", "cave_vines_plant" -> List.of(use(path + ("true".equals(properties.get("berries"))
+                    ? "_lit" : ""), 0, false));
             default -> fenceStates(path, properties, facing);
         };
     }
 
     private static ModelUse use(String path, int yTurns, boolean uvLocked) {
         return new ModelUse(ResourceLocation.withDefaultNamespace("block/" + path), 0, yTurns, uvLocked);
+    }
+
+    private static List<ModelUse> vineStates(Map<String, String> properties) {
+        var parts = new ArrayList<ModelUse>();
+        for (int turn = 0; turn < HORIZONTAL_SIDES.size(); turn++) {
+            if ("true".equals(properties.get(HORIZONTAL_SIDES.get(turn)))) parts.add(use("vine", turn, turn != 0));
+        }
+        boolean ceiling = "true".equals(properties.get("up"));
+        if (parts.isEmpty() && !ceiling && HORIZONTAL_SIDES.stream().allMatch(side -> "false".equals(properties.get(side)))
+                && "false".equals(properties.get("up"))) {
+            // The vanilla model shows every attachment face for the all-false state.
+            for (int turn = 0; turn < HORIZONTAL_SIDES.size(); turn++) parts.add(use("vine", turn, turn != 0));
+            ceiling = true;
+        }
+        if (ceiling) parts.add(new ModelUse(ResourceLocation.withDefaultNamespace("block/vine"), 3, 0, true));
+        return parts;
     }
 
     private static List<ModelUse> fenceStates(String path, Map<String, String> properties, int facing) {
@@ -55,9 +77,8 @@ final class VanillaModelTemplates {
         if (!path.endsWith("_fence")) return List.of();
         var parts = new ArrayList<ModelUse>();
         parts.add(use(path + "_post", 0, false));
-        var sides = List.of("north", "east", "south", "west");
-        for (int turn = 0; turn < sides.size(); turn++) {
-            if ("true".equals(properties.get(sides.get(turn)))) parts.add(use(path + "_side", turn, true));
+        for (int turn = 0; turn < HORIZONTAL_SIDES.size(); turn++) {
+            if ("true".equals(properties.get(HORIZONTAL_SIDES.get(turn)))) parts.add(use(path + "_side", turn, true));
         }
         return parts;
     }
@@ -108,6 +129,12 @@ final class VanillaModelTemplates {
                 textures.addProperty("cross", "minecraft:" + id.getPath());
                 kelp(elements, id.getPath().equals("block/kelp_plant"));
             }
+            case "block/vine" -> wallVine(elements, textures);
+            case "block/short_grass", "block/fern", "block/tall_grass_bottom", "block/tall_grass_top",
+                 "block/large_fern_bottom", "block/large_fern_top", "block/cave_vines", "block/cave_vines_lit",
+                 "block/cave_vines_plant", "block/cave_vines_plant_lit", "block/weeping_vines",
+                 "block/weeping_vines_plant", "block/twisting_vines", "block/twisting_vines_plant" ->
+                    crossedPlant(elements, textures, id.getPath());
             default -> {
                 if (!fenceModel(id.getPath(), elements, textures)) return null;
             }
@@ -156,6 +183,38 @@ final class VanillaModelTemplates {
                 elements.add(leaf);
             }
         }
+    }
+
+    private static void wallVine(JsonArray elements, JsonObject textures) {
+        textures.addProperty("plant", "minecraft:block/vine");
+        elements.add(plantPiece(7, 2, 9, 16, .8));
+        elements.add(plantPiece(3, 11, 7, 14, .8));
+        elements.add(plantPiece(9, 7, 14, 10, .8));
+        elements.add(plantPiece(4, 3, 7, 6, .8));
+    }
+
+    private static void crossedPlant(JsonArray elements, JsonObject textures, String path) {
+        textures.addProperty("plant", "minecraft:" + path);
+        boolean compact = path.equals("block/short_grass") || path.equals("block/fern");
+        int height = compact ? 10 : 16;
+        for (int angle : new int[]{-45, 45}) {
+            for (var strip : List.of(plantPiece(7, 0, 9, height, 8), plantPiece(4, 3, 7, 6, 8),
+                    plantPiece(9, 5, 12, 8, 8))) {
+                rotate(strip, 8, 8, 8, "y", angle);
+                elements.add(strip);
+            }
+        }
+    }
+
+    private static JsonObject plantPiece(double left, double bottom, double right, double top, double depth) {
+        // Leave gaps in the silhouette even on a server without vanilla cutout textures.
+        var element = box(left, bottom, depth, right, top, depth, side -> "#plant",
+                side -> side == Direction.NORTH || side == Direction.SOUTH);
+        element.addProperty("shade", false);
+        for (var face : element.getAsJsonObject("faces").entrySet()) {
+            face.getValue().getAsJsonObject().addProperty("tintindex", 0);
+        }
+        return element;
     }
 
     private static void rotate(JsonObject element, double x, double y, double z, String axis, double angle) {

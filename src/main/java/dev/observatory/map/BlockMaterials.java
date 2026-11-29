@@ -14,6 +14,10 @@ import net.minecraft.world.level.block.state.properties.Property;
 public final class BlockMaterials {
     static final String INDUSTRIAL_ARCHITECTURE = "i_architecture";
     static final String WATER_SURFACE = "minecraft:water[level=0]";
+    private static final Set<String> VANILLA_PLANT_MODELS = Set.of(
+            "vine", "short_grass", "tall_grass", "fern", "large_fern",
+            "cave_vines", "cave_vines_plant", "weeping_vines", "weeping_vines_plant",
+            "twisting_vines", "twisting_vines_plant");
     private static final Set<ResourceLocation> MODELED_BLOCKS = Set.of(
             ResourceLocation.withDefaultNamespace("lily_pad"),
             ResourceLocation.withDefaultNamespace("kelp"),
@@ -45,7 +49,8 @@ public final class BlockMaterials {
 
     private static boolean listedModel(ResourceLocation id) {
         String path = id.getPath();
-        return MODELED_BLOCKS.contains(id) || path.equals("ladder") || path.endsWith("_ladder")
+        return MODELED_BLOCKS.contains(id) || id.getNamespace().equals("minecraft") && VANILLA_PLANT_MODELS.contains(path)
+                || path.equals("ladder") || path.endsWith("_ladder")
                 || path.equals("torch") || path.endsWith("_torch")
                 || path.endsWith("_fence") || path.endsWith("_fence_gate");
     }

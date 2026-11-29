@@ -12,6 +12,8 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
@@ -115,6 +117,48 @@ public final class MapTerrainGameTests {
                     "Sampling should preserve roof, gap, wall and neighboring floor blocks");
         } finally {
             previous.forEach((pos, state) -> level.setBlock(pos, state, Block.UPDATE_NONE));
+        }
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty")
+    public static void terrainReliefPreservesVineFacesAndTallPlantHalves(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var home = new ChunkPos(helper.absolutePos(BlockPos.ZERO));
+        int y = level.getMaxBuildHeight() - 4;
+        var vine = new BlockPos(home.getMinBlockX() + 8, y, home.getMinBlockZ() + 6);
+        var tallGrass = vine.offset(3, 0, 3);
+        var shortGrass = tallGrass.east();
+        var corner = Blocks.VINE.defaultBlockState().setValue(BlockStateProperties.NORTH, true)
+                .setValue(BlockStateProperties.EAST, true).setValue(BlockStateProperties.UP, true);
+        var lower = Blocks.TALL_GRASS.defaultBlockState().setValue(BlockStateProperties.DOUBLE_BLOCK_HALF, DoubleBlockHalf.LOWER);
+        var upper = lower.setValue(BlockStateProperties.DOUBLE_BLOCK_HALF, DoubleBlockHalf.UPPER);
+        Map<BlockPos, BlockState> fixture = Map.of(
+                vine.north(), Blocks.STONE.defaultBlockState(), vine.east(), Blocks.STONE.defaultBlockState(),
+                vine.above(), Blocks.STONE.defaultBlockState(), vine, corner,
+                tallGrass.below(), Blocks.GRASS_BLOCK.defaultBlockState(), tallGrass, lower, tallGrass.above(), upper,
+                shortGrass.below(), Blocks.GRASS_BLOCK.defaultBlockState(), shortGrass, Blocks.SHORT_GRASS.defaultBlockState());
+        int placementFlags = Block.UPDATE_NONE | Block.UPDATE_KNOWN_SHAPE;
+        var previous = new LinkedHashMap<BlockPos, BlockState>();
+        try {
+            fixture.forEach((pos, state) -> {
+                previous.put(pos, level.getBlockState(pos));
+                level.setBlock(pos, state, placementFlags);
+            });
+            var tile = MapTerrain.sample(level, home.x, home.z).orElseThrow();
+            helper.assertTrue("minecraft:vine[east=true,north=true,south=false,up=true,west=false]".equals(profile(tile, 8, 6).get(y)),
+                    "Relief should keep all sides of the attached vine");
+            var tall = profile(tile, 11, 9);
+            helper.assertTrue("minecraft:tall_grass[half=lower]".equals(tall.get(y))
+                            && "minecraft:tall_grass[half=upper]".equals(tall.get(y + 1)),
+                    "Relief should preserve both tall grass halves at their own heights");
+            helper.assertTrue("minecraft:short_grass".equals(profile(tile, 12, 9).get(y)),
+                    "Relief should keep short grass above its supporting block");
+            helper.assertTrue(BlockMaterials.hasPreviewModel(corner) && BlockMaterials.hasPreviewModel(lower)
+                            && BlockMaterials.hasPreviewModel(upper) && BlockMaterials.hasPreviewModel(Blocks.SHORT_GRASS.defaultBlockState()),
+                    "Terrain and craft collection should recognize these states as detailed models");
+        } finally {
+            previous.forEach((pos, state) -> level.setBlock(pos, state, placementFlags));
         }
         helper.succeed();
     }

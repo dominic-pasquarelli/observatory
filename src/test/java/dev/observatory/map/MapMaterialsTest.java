@@ -143,6 +143,36 @@ class MapMaterialsTest {
         assertEquals(0xb0, Byte.toUnsignedInt(sprite(bank, 0)[3]));
     }
 
+    @Test
+    void publishesTintedCutoutGeometryFromAnInstalledVineModel() throws IOException {
+        var fixture = new Assets();
+        fixture.json("minecraft:blockstates/vine.json", """
+                {"multipart":[
+                  {"when":{"north":"true"},"apply":{"model":"test:block/plant"}},
+                  {"when":{"east":"true"},"apply":{"model":"test:block/plant","y":90}}
+                ]}
+                """);
+        fixture.json("test:models/block/plant.json", """
+                {"elements":[{"from":[0,0,1],"to":[16,16,1],"shade":false,
+                  "faces":{"north":{"texture":"test:block/cutout","tintindex":0},
+                           "south":{"texture":"test:block/cutout","tintindex":0}}}]}
+                """);
+        fixture.png("test:textures/block/cutout.png", 2, 0x00ffffff, 0xffffffff);
+        var key = "minecraft:vine[east=true,north=false,south=false,up=false,west=false]";
+        var bank = bank(fixture.materials().json(Set.of(key)));
+        var model = bank.getAsJsonObject("models").get(key).getAsString();
+        var data = ByteBuffer.wrap(Base64.getDecoder().decode(model)).order(ByteOrder.LITTLE_ENDIAN);
+        assertEquals(4 * 17 * Float.BYTES, data.remaining());
+        for (int triangle = 0; triangle < 4; triangle++) {
+            int offset = triangle * 17 * Float.BYTES;
+            for (int vertex = 0; vertex < 3; vertex++) assertEquals(15f / 16, data.getFloat(offset + vertex * 5 * Float.BYTES));
+            assertEquals(0f, data.getFloat(offset + 15 * Float.BYTES));
+        }
+        var rgba = sprite(bank, 0);
+        assertEquals(0, rgba[3]);
+        assertArrayEquals(new byte[]{0x77, (byte) 0xab, 0x2f, (byte) 0xff}, Arrays.copyOfRange(rgba, rgba.length - 4, rgba.length));
+    }
+
     private static JsonObject bank(byte[] json) {
         return JsonParser.parseString(new String(json, StandardCharsets.UTF_8)).getAsJsonObject();
     }

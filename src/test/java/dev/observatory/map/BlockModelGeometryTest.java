@@ -173,6 +173,48 @@ class BlockModelGeometryTest {
         assertEquals(13.0 / 16, vertices(gate).mapToDouble(ModelTriangle.Vertex::y).max().orElseThrow());
     }
 
+    @Test
+    void headlessVinesUseTheirObservedAttachmentPlanes() {
+        var resolver = resolver(Map.of());
+        String corner = "minecraft:vine[east=true,north=true,south=false,up=true,west=false]";
+        var triangles = resolver.modelTriangles(corner);
+        long north = triangles.stream().filter(triangle -> vertices(List.of(triangle))
+                .allMatch(point -> Math.abs(point.z() - .05) < 1e-9)).count();
+        long east = triangles.stream().filter(triangle -> vertices(List.of(triangle))
+                .allMatch(point -> Math.abs(point.x() - .95) < 1e-9)).count();
+        long ceiling = triangles.stream().filter(triangle -> vertices(List.of(triangle))
+                .allMatch(point -> Math.abs(point.y() - .95) < 1e-9)).count();
+        assertTrue(north > 0);
+        assertEquals(north, east);
+        assertEquals(north, ceiling);
+        assertEquals(north + east + ceiling, triangles.size());
+        assertTrue(triangles.stream().allMatch(triangle -> triangle.sprite().tint() == 0x77ab2f));
+
+        String noAttachment = "minecraft:vine[east=false,north=false,south=false,up=false,west=false]";
+        assertEquals(north * 5, resolver.modelTriangles(noAttachment).size());
+    }
+
+    @Test
+    void crossedPlantFallbackUsesNarrowPlanesAndTheObservedHalfOrBerries() {
+        var resolver = resolver(Map.of());
+        var sprites = Map.of("short_grass", "short_grass", "fern", "fern",
+                "tall_grass[half=lower]", "tall_grass_bottom", "tall_grass[half=upper]", "tall_grass_top",
+                "large_fern[half=lower]", "large_fern_bottom", "large_fern[half=upper]", "large_fern_top",
+                "cave_vines[age=1,berries=true]", "cave_vines_lit", "cave_vines_plant[berries=false]", "cave_vines_plant",
+                "weeping_vines", "weeping_vines", "twisting_vines_plant", "twisting_vines_plant");
+        sprites.forEach((state, sprite) -> {
+            var key = "minecraft:" + state;
+            assertTrue(BlockMaterials.hasPreviewModel(key), key);
+            var triangles = resolver.modelTriangles(key);
+            assertFalse(triangles.isEmpty(), key);
+            assertTrue(triangles.stream().allMatch(triangle -> triangle.sprite().id().getPath().equals("block/" + sprite)));
+            assertTrue(vertices(triangles).allMatch(point -> point.x() > .25 && point.x() < .75
+                    && point.z() > .25 && point.z() < .75), key);
+        });
+        assertFalse(BlockMaterials.hasPreviewModel("test:vine"));
+        assertFalse(BlockMaterials.hasPreviewModel("minecraft:grass_block[snowy=false]"));
+    }
+
     private static Stream<ModelTriangle.Vertex> vertices(List<ModelTriangle> triangles) {
         return triangles.stream().flatMap(triangle -> Stream.of(triangle.a(), triangle.b(), triangle.c()));
     }

@@ -64,6 +64,8 @@ Ladders and torches with installed model assets retain their thin shapes and fac
 
 The Copycats+ ladder preview uses its rail and step states, including when the ladder stands without a backing block. It uses the default Copycats+ texture for both parts.
 
+Vines follow their attached wall and ceiling faces. Short grass, tall grass, and ferns use crossed plant models with transparent textures. Each half of a tall plant uses its own sprite. The map also draws cave, weeping, and twisting vines, including cave vine berries when present. Dense patches reuse the same model across blocks. Without vanilla assets on a dedicated server, foliage uses simplified silhouettes and map colors.
+
 ## Read map data programmatically
 
 `GET /api/v1/map` accepts the link's fragment key as an `Authorization: Bearer …` header. The browser uses the header and clears the fragment from its address bar. Requests before the initial sample receive `503`. Requests without a valid key receive `401`.
