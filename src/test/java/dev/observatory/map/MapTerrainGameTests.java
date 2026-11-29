@@ -3,12 +3,15 @@ package dev.observatory.map;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Base64;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
@@ -59,6 +62,8 @@ public final class MapTerrainGameTests {
                     "The wool under transparent glass should appear red in its own pixel");
             helper.assertTrue(channel(pixels, 4, 2, 2) > 2 * channel(pixels, 4, 2, 0),
                     "The lapis should appear blue in its own pixel");
+            helper.assertTrue("minecraft:glass".equals(profile(tile, 2, 4).get(y + 1)),
+                    "Relief should include glass above the overhead map's colored surface");
             helper.assertTrue(level.getBlockState(glass).is(Blocks.GLASS), "Sampling should preserve the glass");
         } finally {
             level.setBlock(red, oldRed, Block.UPDATE_NONE);
@@ -66,6 +71,72 @@ public final class MapTerrainGameTests {
             level.setBlock(blue, oldBlue, Block.UPDATE_NONE);
         }
         helper.succeed();
+    }
+
+    @GameTest(template = "empty")
+    public static void terrainReliefPreservesAnOverhangGapAndItsSupport(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var home = new ChunkPos(helper.absolutePos(BlockPos.ZERO));
+        int y = level.getMaxBuildHeight() - 3;
+        var ledge = new BlockPos(home.getMinBlockX() + 6, y, home.getMinBlockZ() + 11);
+        var support = ledge.west();
+        var lowerTop = ledge.east().below();
+        Map<BlockPos, BlockState> fixture = Map.of(
+                ledge, Blocks.YELLOW_WOOL.defaultBlockState(),
+                support, Blocks.YELLOW_WOOL.defaultBlockState(),
+                support.below(), Blocks.STONE.defaultBlockState(),
+                ledge.below(), Blocks.AIR.defaultBlockState(),
+                ledge.below(2), Blocks.AIR.defaultBlockState(),
+                ledge.below(3), Blocks.OAK_PLANKS.defaultBlockState(),
+                ledge.below(32), Blocks.BEDROCK.defaultBlockState(),
+                lowerTop, Blocks.LAPIS_BLOCK.defaultBlockState());
+        var previous = new LinkedHashMap<BlockPos, BlockState>();
+        try {
+            fixture.forEach((pos, state) -> {
+                previous.put(pos, level.getBlockState(pos));
+                level.setBlock(pos, state, Block.UPDATE_NONE);
+            });
+            var tile = MapTerrain.sample(level, home.x, home.z).orElseThrow();
+            var overhang = profile(tile, 6, 11);
+            helper.assertTrue("minecraft:yellow_wool".equals(overhang.get(y)), "Relief keeps the ledge's own block");
+            helper.assertTrue("".equals(overhang.get(y - 1)) && "".equals(overhang.get(y - 2)),
+                    "Relief keeps the actual two-block air gap under the ledge");
+            helper.assertTrue("minecraft:oak_planks".equals(overhang.get(y - 3)),
+                    "Relief reaches the wood floor below the overhang");
+            helper.assertTrue("minecraft:stone".equals(profile(tile, 5, 11).get(y - 1)),
+                    "A neighboring support uses its actual material below the yellow cap");
+            helper.assertTrue("minecraft:lapis_block".equals(profile(tile, 7, 11).get(y - 1)),
+                    "A lower adjacent column keeps its independent elevation");
+            helper.assertTrue(overhang.size() == 32 && !overhang.containsKey(y - 32),
+                    "The scan ends after 32 blocks, independently of deeper blocks");
+            helper.assertTrue(Base64.getDecoder().decode(tile.relief().rgb()).length == tile.relief().palette().size() * 3,
+                    "One fallback RGB color accompanies each material index");
+            helper.assertTrue(fixture.entrySet().stream().allMatch(entry -> level.getBlockState(entry.getKey()).equals(entry.getValue())),
+                    "Sampling should preserve roof, gap, wall and neighboring floor blocks");
+        } finally {
+            previous.forEach((pos, state) -> level.setBlock(pos, state, Block.UPDATE_NONE));
+        }
+        helper.succeed();
+    }
+
+    private static Map<Integer, String> profile(MapTerrain.Tile tile, int x, int z) {
+        var relief = tile.relief();
+        var data = ByteBuffer.wrap(Base64.getDecoder().decode(relief.columns())).order(ByteOrder.LITTLE_ENDIAN);
+        int column = z * 16 + x;
+        for (int i = 0; i < column; i++) {
+            data.getShort();
+            int runs = Byte.toUnsignedInt(data.get());
+            data.position(data.position() + runs * 3);
+        }
+        int y = data.getShort();
+        int runs = Byte.toUnsignedInt(data.get());
+        var result = new LinkedHashMap<Integer, String>();
+        for (int i = 0; i < runs; i++) {
+            int length = Byte.toUnsignedInt(data.get());
+            String key = relief.palette().get(Short.toUnsignedInt(data.getShort()));
+            for (int j = 0; j < length; j++) result.put(y--, key);
+        }
+        return result;
     }
 
     private static int channel(byte[] pixels, int x, int z, int component) {

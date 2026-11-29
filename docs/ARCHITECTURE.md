@@ -18,7 +18,7 @@ This is the architecture contract. [NEXT](NEXT.md) owns implementation coverage 
 | Client observation | Read bounded, synchronized state from entities Minecraft already tracks when server data is unavailable |
 | Client interface | Icon tabs, direct layer picker, nearby and enclosure lists, selection, timeline, legends, and display preferences |
 | Client renderer | Batched paths, terrain tiles, outlines, icons, labels, translucent volumes, and elevated perimeter curtains |
-| Browser map | Publish immutable terrain, marker and optional craft model frames over loopback HTTP. Render pixels overhead or height and model geometry in a tilted browser view. |
+| Browser map | Publish immutable terrain, marker and optional craft model frames over loopback HTTP. Render pixels overhead or sampled terrain and model geometry in a tilted browser view. |
 | Platform adapter | NeoForge lifecycle, commands, keybinds, render hooks, networking, and accessors; other loader adapters later |
 | Optional integrations | Mod-specific mechanics, alternate navigation, and moving coordinate frames |
 

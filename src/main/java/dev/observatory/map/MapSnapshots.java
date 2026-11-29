@@ -276,10 +276,12 @@ final class MapSnapshots {
             var terrain = new TreeSet<String>();
             for (Dimension dimension : frame.dimensions()) {
                 for (var tile : dimension.tiles().reversed()) {
-                    for (String key : tile.palette()) {
-                        if (terrain.size() + hull.size() >= MAX_MATERIAL_STATES) break;
-                        if (validMaterial(key) && !hull.contains(key)) terrain.add(key);
-                    }
+                    collectTerrainMaterials(terrain, hull, tile.palette());
+                }
+            }
+            for (Dimension dimension : frame.dimensions()) {
+                for (var tile : dimension.tiles().reversed()) {
+                    if (tile.relief() != null) collectTerrainMaterials(terrain, hull, tile.relief().palette());
                 }
             }
             // Sort each part so unchanged state coverage keeps its atlas indices as tile recency rotates.
@@ -287,6 +289,13 @@ final class MapSnapshots {
             keys.addAll(terrain);
             materialKeys = Collections.unmodifiableSet(keys);
             return materialKeys;
+        }
+
+        private static void collectTerrainMaterials(Set<String> terrain, Set<String> hull, List<String> palette) {
+            for (String key : palette) {
+                if (terrain.size() + hull.size() >= MAX_MATERIAL_STATES) return;
+                if (validMaterial(key) && !hull.contains(key)) terrain.add(key);
+            }
         }
 
         private static boolean validMaterial(String key) {

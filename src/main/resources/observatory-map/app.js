@@ -25,6 +25,11 @@ const maximumModelMaterials = 1024;
 const maximumTextures = 256;
 const maximumMaterialStates = 4096;
 const maximumTrail = 300;
+const tileColumns = 16 * 16;
+const maximumReliefDepth = 32;
+const maximumReliefMaterials = 512;
+const profileHeaderBytes = 3;
+const profileRunBytes = 3;
 const missingHeight = -32768;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const compassNeedle = document.querySelector(".compass i");
@@ -133,11 +138,12 @@ function updateIntegration(integrations) {
   setText(elements.integration, description ?? "");
 }
 
-function binary(encoded, length) {
-  if (typeof encoded !== "string" || encoded.length !== Math.ceil(length / 3) * 4) return null;
+function binary(encoded, minimum, maximum = minimum) {
+  if (typeof encoded !== "string" || encoded.length < Math.ceil(minimum / 3) * 4
+      || encoded.length > Math.ceil(maximum / 3) * 4) return null;
   try {
     const raw = atob(encoded);
-    if (raw.length !== length) return null;
+    if (raw.length < minimum || raw.length > maximum) return null;
     return Uint8Array.from(raw, char => char.charCodeAt(0));
   } catch {
     return null;
@@ -155,6 +161,53 @@ function readPalette(source, limit) {
 
 function sameList(first, second) {
   return first?.length === second.length && second.every((value, index) => first[index] === value);
+}
+
+function sameReliefSource(first, second) {
+  if (!first || !second) return first === second;
+  return first.rgb === second.rgb && first.columns === second.columns
+    && Array.isArray(second.palette) && sameList(first.palette, second.palette);
+}
+
+function readRelief(source) {
+  if (source?.palette?.[0] !== "") return null;
+  const palette = readPalette(source.palette, maximumReliefMaterials);
+  if (!palette.length) return null;
+  const colors = binary(source.rgb, palette.length * 3);
+  const bytes = binary(source.columns, tileColumns * profileHeaderBytes,
+    tileColumns * (profileHeaderBytes + maximumReliefDepth * profileRunBytes));
+  if (!colors || !bytes) return null;
+
+  const tops = new Int16Array(tileColumns);
+  const columns = new Array(tileColumns).fill(null);
+  const cells = new Uint16Array(maximumReliefDepth);
+  const raw = new DataView(bytes.buffer);
+  let offset = 0, lowest = Infinity, highest = -Infinity;
+  for (let column = 0; column < tileColumns; column++) {
+    if (offset + profileHeaderBytes > bytes.length) return null;
+    const top = raw.getInt16(offset, true);
+    const runs = raw.getUint8(offset + 2);
+    offset += profileHeaderBytes;
+    if ((runs === 0) !== (top === missingHeight) || runs > maximumReliefDepth
+        || offset + runs * profileRunBytes > bytes.length) return null;
+    tops[column] = top;
+    let depth = 0;
+    for (let run = 0; run < runs; run++) {
+      const length = raw.getUint8(offset);
+      const material = raw.getUint16(offset + 1, true);
+      offset += profileRunBytes;
+      const end = depth + length;
+      if (!length || end > maximumReliefDepth || material >= palette.length) return null;
+      cells.fill(material, depth, end);
+      if (material) {
+        lowest = Math.min(lowest, top - end + 1);
+        highest = Math.max(highest, top - depth + 1);
+      }
+      depth = end;
+    }
+    if (depth) columns[column] = cells.slice(0, depth);
+  }
+  return offset === bytes.length ? { palette, colors, tops, columns, lowest, highest } : null;
 }
 
 function tileRaster(rgb) {
@@ -175,7 +228,9 @@ function tileRaster(rgb) {
 function readTile(item, saved) {
   const palette = readPalette(item.palette, 257);
   const savedMaterials = saved && saved.materials === item.materials && sameList(saved.palette, palette);
-  if (saved?.rgb === item.rgb && saved.height === item.height && savedMaterials) return saved;
+  const reliefSource = item.relief ?? null;
+  const savedRelief = sameReliefSource(saved?.reliefSource, reliefSource);
+  if (saved?.rgb === item.rgb && saved.height === item.height && savedMaterials && savedRelief) return saved;
   const colors = saved?.rgb === item.rgb ? saved.colors : binary(item.rgb, 768);
   if (!colors) return null;
   const bytes = binary(item.height, 512);
@@ -206,9 +261,12 @@ function readTile(item, saved) {
     }
   }
   const raster = saved?.rgb === item.rgb ? saved.raster : tileRaster(colors);
+  const terrainRelief = savedRelief ? saved?.relief : readRelief(reliefSource);
   return {
     x: item.x, z: item.z, rgb: item.rgb, height: item.height, materials: item.materials,
-    palette, materialIndices, colors, heights, lowest, highest, raster
+    palette, materialIndices, colors, heights, raster,
+    relief: terrainRelief, reliefSource: terrainRelief ? reliefSource : null,
+    lowest: terrainRelief?.lowest ?? lowest, highest: terrainRelief?.highest ?? highest
   };
 }
 
@@ -263,7 +321,8 @@ function readDimension(source, previous) {
     const tile = readTile(item, previous?.tiles.get(id));
     if (!tile) continue;
     tiles.set(id, tile);
-    if (tile.materialIndices) for (const key of tile.palette) if (key) materialKeys.add(key);
+    const palette = tile.relief?.palette ?? (tile.materialIndices ? tile.palette : []);
+    for (const key of palette) if (key) materialKeys.add(key);
     lowest = Math.min(lowest, tile.lowest);
     highest = Math.max(highest, tile.highest);
   }

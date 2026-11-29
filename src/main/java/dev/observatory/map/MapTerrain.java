@@ -1,5 +1,7 @@
 package dev.observatory.map;
 
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
@@ -11,6 +13,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -18,16 +21,22 @@ import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.level.material.MapColor;
 
-/** Samples one resident chunk as a north-up, one-pixel-per-block surface tile. */
+/** Samples the overhead surface and bounded relief of one resident chunk. */
 public final class MapTerrain {
     private static final int SIDE = 16;
     private static final int NO_SURFACE = Integer.MIN_VALUE;
     private static final int MAX_SURFACE_BLOCKS = 32;
+    private static final int RELIEF_DEPTH = 32;
+    private static final int MAX_RELIEF_MATERIALS = 512;
+    private static final int UNCOLORED = 0x8a8a8a;
 
     private MapTerrain() {}
 
-    /** RGB, signed LE heights and unsigned LE material indices in the same column order. */
-    public record Tile(int x, int z, String rgb, String height, List<String> palette, String materials) {}
+    /** Overhead RGB, signed LE heights, unsigned LE material indices, and optional block profiles. */
+    public record Tile(int x, int z, String rgb, String height, List<String> palette, String materials, Relief relief) {}
+
+    /** Actual block states and air runs under each column's top, with one fallback RGB per material. */
+    public record Relief(List<String> palette, String rgb, String columns) {}
 
     /** Must run on the owning server thread. A dimension with a ceiling has no usable surface tile. */
     public static Optional<Tile> sample(ServerLevel level, int chunkX, int chunkZ) {
@@ -54,6 +63,8 @@ public final class MapTerrain {
         var palette = new ArrayList<String>();
         palette.add("");
         var indices = new IdentityHashMap<BlockState, Integer>();
+        var relief = terrain.getMinBuildHeight() > Short.MIN_VALUE && chunk.getMaxBuildHeight() - 1 <= Short.MAX_VALUE
+                ? new ReliefCapture() : null;
         int offset = 0;
         int heightOffset = 0;
         for (int z = 0; z < SIDE; z++) {
@@ -93,11 +104,20 @@ public final class MapTerrain {
                 heights[heightOffset++] = (byte) (elevation >> 8);
                 northRow[x] = height;
                 west = height;
+                if (relief != null) {
+                    pos.setY(top);
+                    try {
+                        if (!relief.column(terrain, pos)) relief = null;
+                    } catch (RuntimeException unsupportedReliefContext) {
+                        // Keep the overhead tile if a mod cannot supply a render state in this view.
+                        relief = null;
+                    }
+                }
             }
         }
         var encoder = Base64.getEncoder();
         return Optional.of(new Tile(chunkX, chunkZ, encoder.encodeToString(pixels), encoder.encodeToString(heights),
-                List.copyOf(palette), encoder.encodeToString(materials)));
+                List.copyOf(palette), encoder.encodeToString(materials), relief == null ? null : relief.finish(encoder)));
     }
 
     private static Surface surface(BlockGetter terrain, BlockPos.MutableBlockPos pos) {
@@ -117,6 +137,83 @@ public final class MapTerrain {
     }
 
     private record Surface(BlockState state, MapColor color) {}
+
+    private static final class ReliefCapture {
+        // Three header bytes per column, then at most one three-byte run per sampled block.
+        private final ByteBuffer columns = ByteBuffer.allocate(SIDE * SIDE * (3 + 3 * RELIEF_DEPTH))
+                .order(ByteOrder.LITTLE_ENDIAN);
+        private final ArrayList<String> palette = new ArrayList<>(List.of(""));
+        private final IdentityHashMap<BlockState, Integer> indices = new IdentityHashMap<>();
+        private final byte[] colors = new byte[MAX_RELIEF_MATERIALS * 3];
+
+        private boolean column(TileView terrain, BlockPos.MutableBlockPos pos) {
+            int top = pos.getY();
+            if (top < terrain.getMinBuildHeight()) {
+                columns.putShort(Short.MIN_VALUE).put((byte) 0);
+                return true;
+            }
+
+            columns.putShort((short) top);
+            int countOffset = columns.position();
+            columns.put((byte) 0);
+            int floor = Math.max(terrain.getMinBuildHeight(), top - RELIEF_DEPTH + 1);
+            int runs = 0;
+            int previous = -1;
+            int length = 0;
+            for (int y = top; y >= floor; y--) {
+                pos.setY(y);
+                int material = material(terrain, pos);
+                if (material < 0) return false;
+                if (material == previous) {
+                    length++;
+                } else {
+                    if (length > 0) columns.put((byte) length).putShort((short) previous);
+                    previous = material;
+                    length = 1;
+                    runs++;
+                }
+            }
+            columns.put((byte) length).putShort((short) previous);
+            columns.put(countOffset, (byte) runs);
+            return true;
+        }
+
+        private int material(TileView terrain, BlockPos pos) {
+            var state = terrain.getBlockState(pos);
+            if (state.isAir()) return 0;
+            if (state.getRenderShape() == RenderShape.INVISIBLE) {
+                var fluid = state.getFluidState();
+                if (fluid.isEmpty()) return 0;
+                state = fluid.createLegacyBlock();
+            }
+            Integer existing = indices.get(state);
+            if (existing != null) return existing;
+            int next = palette.size();
+            if (next == MAX_RELIEF_MATERIALS) return -1;
+            palette.add(BlockMaterials.key(state));
+            indices.put(state, next);
+            int abgr = fallbackColor(terrain, pos, state);
+            colors[next * 3] = (byte) abgr;
+            colors[next * 3 + 1] = (byte) (abgr >>> 8);
+            colors[next * 3 + 2] = (byte) (abgr >>> 16);
+            return next;
+        }
+
+        private Relief finish(Base64.Encoder encoder) {
+            return new Relief(List.copyOf(palette), encoder.encodeToString(Arrays.copyOf(colors, palette.size() * 3)),
+                    encoder.encodeToString(Arrays.copyOf(columns.array(), columns.position())));
+        }
+    }
+
+    private static int fallbackColor(TileView terrain, BlockPos pos, BlockState state) {
+        try {
+            var color = state.getMapColor(terrain, pos);
+            if (color != null && color != MapColor.NONE) return color.calculateRGBColor(MapColor.Brightness.NORMAL);
+        } catch (RuntimeException unsupportedColorContext) {
+            // The block still has an observed shape and material when a color hook needs more context.
+        }
+        return UNCOLORED;
+    }
 
     private static MapColor.Brightness slopeBrightness(int height, int north, int west) {
         if (height == NO_SURFACE) return MapColor.Brightness.NORMAL;

@@ -2,6 +2,7 @@ const TILE_SIZE = 16;
 const VOID_HEIGHT = -32768;
 const MAX_SHAPE_BLOCKS = 1024;
 const MAX_SHAPE_FACES = 8192;
+const MAX_TERRAIN_FACES = 4096;
 const MAX_TEXTURE_LAYERS = 2048;
 const TEXTURE_LEVELS = 5;
 const IDENTITY = [0, 0, 0, 1];
@@ -175,7 +176,7 @@ function materialLayer(layers, paletteIndex, side) {
     return layers[paletteIndex * FACE_NEIGHBORS.length + side] ?? -1;
 }
 
-function terrainVertices(tile, neighbors, layers) {
+function surfaceVertices(tile, neighbors, layers) {
     const vertices = [];
     for (let index = 0; index < tile.heights.length; index++) {
         const top = tile.heights[index];
@@ -196,24 +197,73 @@ function terrainVertices(tile, neighbors, layers) {
             const adjacent = inside ? tileHeight(tile, nx, nz)
                 : tileHeight(neighbors[side], (nx + TILE_SIZE) % TILE_SIZE, (nz + TILE_SIZE) % TILE_SIZE);
             if (adjacent >= top) continue;
-            // A one-block edge marks an unsampled neighbor without inventing a height through the void.
-            const bottom = adjacent !== VOID_HEIGHT ? adjacent : top - 1;
             const faceSide = side + 2;
             const shade = FACE_SHADE[faceSide];
             const layer = materialLayer(layers, material, faceSide);
-            const cliffColor = color(red, green, blue, shade);
-            if (layer < 0) {
-                face(vertices, x, bottom, z, x + 1, top, z + 1, faceSide,
-                    cliffColor, color(red, green, blue, shade * .76));
-                continue;
-            }
-            // Only the highest occupied block has a sampled material. The cliff below keeps its shaded map color.
+            // Older tiles only identify one block per column.
             face(vertices, x, top - 1, z, x + 1, top, z + 1, faceSide,
-                cliffColor, cliffColor, layer, shade);
-            if (bottom < top - 1) {
-                face(vertices, x, bottom, z, x + 1, top - 1, z + 1, faceSide,
-                    cliffColor, color(red, green, blue, shade * .76));
+                color(red, green, blue, shade), undefined, layer, shade);
+        }
+    }
+    return vertices;
+}
+
+function profileFace(vertices, colors, layers, material, side, x, bottom, z, top) {
+    const shade = side === 0 ? 1 : FACE_SHADE[side];
+    const offset = material * 3;
+    face(vertices, x, bottom, z, x + 1, top, z + 1, side,
+        color(colors[offset], colors[offset + 1], colors[offset + 2], shade),
+        undefined, materialLayer(layers, material, side), shade);
+}
+
+function profileVertices(tile, neighbors, layers) {
+    const vertices = [];
+    const { columns, tops, colors } = tile.relief;
+    for (let index = 0; index < columns.length; index++) {
+        const column = columns[index];
+        if (!column?.length) continue;
+        const top = tops[index];
+        const x = index % TILE_SIZE;
+        const z = Math.floor(index / TILE_SIZE);
+        for (let depth = 0; depth < column.length; depth++) {
+            const material = column[depth];
+            if (material === 0) continue;
+            const y = top - depth;
+            if (depth === 0 || column[depth - 1] === 0) {
+                profileFace(vertices, colors, layers, material, 0, x, y, z, y + 1);
             }
+            if (column[depth + 1] === 0) {
+                profileFace(vertices, colors, layers, material, 1, x, y, z, y + 1);
+            }
+        }
+        for (let side = 0; side < TILE_NEIGHBORS.length; side++) {
+            const [dx, dz] = TILE_NEIGHBORS[side];
+            const nx = x + dx;
+            const nz = z + dz;
+            const inside = nx >= 0 && nx < TILE_SIZE && nz >= 0 && nz < TILE_SIZE;
+            const adjacent = inside ? tile.relief : neighbors[side]?.relief;
+            const adjacentIndex = ((nz + TILE_SIZE) % TILE_SIZE) * TILE_SIZE + (nx + TILE_SIZE) % TILE_SIZE;
+            const adjacentTop = adjacent?.tops[adjacentIndex];
+            const adjacentColumn = adjacent?.columns[adjacentIndex];
+            let startDepth = 0;
+            let material = 0;
+            for (let depth = 0; depth <= column.length; depth++) {
+                const y = top - depth;
+                // Air above a sampled column and explicit air within it expose adjacent blocks.
+                // Only the top block gets an edge face alongside an unsampled column.
+                const exposed = adjacent ? y > adjacentTop || adjacentColumn?.[adjacentTop - y] === 0 : depth === 0;
+                const next = exposed ? column[depth] ?? 0 : 0;
+                if (next === material) continue;
+                if (material !== 0) {
+                    profileFace(vertices, colors, layers, material, side + 2, x, y + 1, z, top - startDepth + 1);
+                }
+                startDepth = depth;
+                material = next;
+            }
+        }
+        if (vertices.length > MAX_TERRAIN_FACES * QUAD_INDICES.length * VERTEX_SIZE) {
+            // Fall back for the whole tile so dense cavities do not leave arbitrary missing columns.
+            return surfaceVertices(tile, neighbors, NO_MATERIALS);
         }
     }
     return vertices;
@@ -477,12 +527,13 @@ export class ReliefRenderer {
     }
 
     range(tile) {
+        if (tile.relief) return { minimum: tile.relief.lowest, maximum: tile.relief.highest };
         if (!this.ranges.has(tile)) {
             let minimum = Infinity;
             let maximum = -Infinity;
             for (const height of tile.heights) {
                 if (height === VOID_HEIGHT) continue;
-                minimum = Math.min(minimum, height);
+                minimum = Math.min(minimum, height - 1);
                 maximum = Math.max(maximum, height);
             }
             this.ranges.set(tile, { minimum, maximum });
@@ -552,13 +603,12 @@ export class ReliefRenderer {
             const range = this.range(tile);
             if (!Number.isFinite(range.maximum)) continue;
             const neighbors = TILE_NEIGHBORS.map(([dx, dz]) => tiles.get(tileId(tile.x + dx, tile.z + dz)));
-            const minimum = Math.min(range.minimum - 1, ...neighbors.map(neighbor => neighbor
-                ? this.range(neighbor).minimum : Infinity));
             const x = tile.x * TILE_SIZE;
             const z = tile.z * TILE_SIZE;
-            if (!visibleTile(x, z, minimum, range.maximum, orientation, camera, view)) continue;
-            const mesh = this.cachedMesh(this.terrain, tile, tile.palette,
-                layers => terrainVertices(tile, neighbors, layers), neighbors);
+            if (!visibleTile(x, z, range.minimum, range.maximum, orientation, camera, view)) continue;
+            const vertices = tile.relief ? profileVertices : surfaceVertices;
+            const mesh = this.cachedMesh(this.terrain, tile, tile.relief?.palette ?? tile.palette,
+                layers => vertices(tile, neighbors, layers), neighbors);
             this.draw(mesh, [x - camera.x, -camera.y, z - camera.z]);
         }
     }
