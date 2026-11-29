@@ -79,6 +79,40 @@ class MapAtlasTest {
     }
 
     @Test
+    void overviewFillsNewTerrainAndRetainsFullSurfaceObservations() throws InterruptedException {
+        Path world = saves.resolve("world");
+        String dimension = "minecraft:overworld";
+        try (var atlas = new MapAtlas(world)) {
+            assertFalse(atlas.contains(dimension, 4, -2));
+            atlas.observeOverview(dimension, overview(4, -2));
+            assertTrue(atlas.contains(dimension, 4, -2));
+            assertFalse(atlas.contains("minecraft:the_end", 4, -2));
+            atlas.observe(dimension, sample(4, -2));
+            atlas.observe(dimension, sample(5, -2));
+            atlas.observeOverview(dimension, overview(5, -2));
+            atlas.observeOverview(dimension, overview(6, -2));
+        }
+
+        try (var atlas = new MapAtlas(world)) {
+            var snapshot = loaded(atlas);
+            assertEquals(List.of(4, 5, 6), xCoordinates(snapshot));
+            var tiles = frame(snapshot).getAsJsonArray("dimensions").get(0).getAsJsonObject().getAsJsonArray("tiles");
+            assertEquals(50, decoded(tiles.get(0).getAsJsonObject(), "rgb")[0]);
+            assertEquals(50, decoded(tiles.get(1).getAsJsonObject(), "rgb")[0]);
+            assertEquals(70, decoded(tiles.get(2).getAsJsonObject(), "rgb")[0]);
+            assertEquals(-42, ByteBuffer.wrap(decoded(tiles.get(2).getAsJsonObject(), "height"))
+                    .order(ByteOrder.LITTLE_ENDIAN).getShort());
+            assertTrue(atlas.contains(dimension, 4, -2));
+            atlas.observeOverview(dimension, overview(4, -2));
+        }
+
+        try (var atlas = new MapAtlas(world)) {
+            var tiles = frame(loaded(atlas)).getAsJsonArray("dimensions").get(0).getAsJsonObject().getAsJsonArray("tiles");
+            assertEquals(50, decoded(tiles.get(0).getAsJsonObject(), "rgb")[0]);
+        }
+    }
+
+    @Test
     void ignoresMalformedArchivesAndDoesNotPersistInvalidObservations() throws Exception {
         Path world = saves.resolve("world");
         Path archive = world.resolve("observatory-map/atlas-v1.bin");
@@ -141,6 +175,15 @@ class MapAtlasTest {
 
     private static byte[] decoded(JsonObject tile, String key) {
         return Base64.getDecoder().decode(tile.get(key).getAsString());
+    }
+
+    private static MapAtlas.Tile overview(int x, int z) {
+        byte[] colors = new byte[48];
+        colors[0] = 70;
+        var heights = ByteBuffer.allocate(32).order(ByteOrder.LITTLE_ENDIAN);
+        heights.putShort((short) -42);
+        while (heights.hasRemaining()) heights.putShort(Short.MIN_VALUE);
+        return new MapAtlas.Tile(x, z, colors, heights.array());
     }
 
     private static MapTerrain.Tile sample(int x, int z) {

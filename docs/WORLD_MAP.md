@@ -45,7 +45,7 @@ Keep the tunnel open and use the same link in your local browser. Set `autoStart
 - Drag to pan and scroll to zoom. With the map focused, use arrow keys, **+** or **−**, and **F** to fit the visible coverage.
 - In 3D, right-drag or Shift-drag to orbit and tilt. The toolbar and **Q** and **E** rotate in steps. Select **Low** for a shallower view across terrain and structures. **Isometric**, **Classic**, and **Steep** provide higher angles.
 - Use the dimension selector and the Players or Aeronautics layer toggles. Select a marker to see coordinates. **Follow** keeps it centered.
-- Terrain comes from loaded chunks near players and loaded sub-levels, with world spawn as a fallback. The map holds up to 384 recent detailed tiles in memory and refreshes nearby terrain while the world ticks. Ceiling dimensions such as the Nether can show markers with no terrain background.
+- The 3D map keeps detailed terrain within four chunks of players and loaded sub-levels, with world spawn as a fallback. It keeps up to 384 recent detailed tiles in memory. The wider overview fills in as the world ticks. Ceiling dimensions such as the Nether can show markers with no terrain background.
 - An Aeronautics craft uses its real altitude and full orientation in the parent world. The browser draws adjoining exterior faces as a continuous hull and keeps actual openings in the voxel geometry. A selected craft can show its recent observed flight path. The layer also includes other loaded Sable contraptions.
 - The overhead map uses one visible surface per block column. The 3D view samples up to 32 blocks down from each column's top in loaded chunks, so roofs and ledges can show the actual walls and air below. Deeper geometry is outside this preview.
 - The map samples one loaded craft model per update and retains up to eight. Each model can include up to 8,192 combined faces from a scan of up to 131,072 candidate cells. Shapes exceeding the capture limits use an orientation-aware symbol.
@@ -58,7 +58,11 @@ Keep the tunnel open and use the same link in your local browser. Set `autoStart
 
 ### Explored terrain
 
-While the map service runs, it adds observed terrain to `observatory-map/atlas-v1.bin` in the world save. The cache holds up to 8,192 chunks across dimensions and survives restarting the map or game. It keeps coarser color and elevation samples for wider coverage. Recent detailed terrain takes precedence, and revisiting an area refreshes its sample. The map learns coverage from chunks loaded during play, so gaps remain until those areas are sampled.
+While the map runs, it samples a wider overview using loaded chunks around players. Coverage fills in gradually. With the default `[browserMap] overviewDistance = 0`, singleplayer follows the in-game render distance. On a dedicated server, each player's requested view is capped by the server's `view-distance`. The map uses server view distance around spawn when there are no players in a surface dimension.
+
+Set `overviewDistance` to a fixed radius from `1` to `32` in the server configuration to choose the overview's reach. This setting controls the browser sampling radius. Terrain still has to be loaded by Minecraft. **Fit** shows all current coverage, including terrain from earlier in the session.
+
+The map stores overview color and elevation samples in `observatory-map/atlas-v1.bin` in the world save. It keeps up to 8,192 chunks across dimensions and grows beyond the current view as you explore. The cache survives map and game restarts. Nearby detailed observations refresh the cache and take precedence on the map. Gaps remain where terrain is unavailable or the map has yet to sample it.
 
 ### Block textures
 

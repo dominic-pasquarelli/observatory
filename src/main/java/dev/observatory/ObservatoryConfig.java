@@ -11,6 +11,7 @@ public final class ObservatoryConfig {
     public static final ModConfigSpec.IntValue refreshTicks;
     public static final ModConfigSpec.BooleanValue autoStartDedicatedMap;
     public static final ModConfigSpec.IntValue mapPort;
+    public static final ModConfigSpec.IntValue mapOverviewDistance;
 
     static {
         var builder = new ModConfigSpec.Builder();
@@ -32,6 +33,9 @@ public final class ObservatoryConfig {
                 .define("autoStartDedicated", false);
         mapPort = builder.comment("Loopback HTTP port. Zero selects an available port on first start and remembers it.")
                 .defineInRange("port", 0, 0, 65535);
+        mapOverviewDistance = builder.comment("Browser overview radius in chunks. Zero follows the effective player view distance.",
+                "A fixed radius samples only chunks already loaded by the game.")
+                .defineInRange("overviewDistance", 0, 0, 32);
         builder.pop();
         SPEC = builder.build();
     }

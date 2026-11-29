@@ -751,9 +751,13 @@ async function pollAtlas() {
     const initialView = atlasFeed.initialView;
     const fit = !state.following && (initialView ? initialView.dimension === state.dimension
       && Object.entries(state.camera).every(([axis, value]) => value === initialView[axis]) : state.firstFit);
-    Object.assign(atlasFeed, { dimensions, etag, source, loaded: true, initialView: null });
+    const hasCoverage = dimensions.has(state.dimension);
+    // An empty startup snapshot should not consume the initial fit for an untouched camera.
+    Object.assign(atlasFeed, {
+      dimensions, etag, source, loaded: true, initialView: fit && !hasCoverage ? initialView : null
+    });
     updatePanels();
-    if (fit && currentArchive()?.tiles.size) fitMap();
+    if (fit && hasCoverage) fitMap();
   } catch {
     // Recent terrain stays usable when the optional archive is unavailable.
   } finally {

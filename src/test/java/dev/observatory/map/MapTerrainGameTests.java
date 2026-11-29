@@ -76,6 +76,48 @@ public final class MapTerrainGameTests {
     }
 
     @GameTest(template = "empty")
+    public static void overviewSamplesCoarseSurfaceInCoordinateOrderWithoutLoading(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var home = new ChunkPos(helper.absolutePos(BlockPos.ZERO));
+        var distant = new ChunkPos(-1_250_001, 1_250_001);
+        var chunks = level.getChunkSource();
+        helper.assertTrue(chunks.getChunkNow(distant.x, distant.z) == null, "The distant chunk should start unloaded");
+        helper.assertTrue(MapTerrain.sampleOverview(level, distant.x, distant.z).isEmpty(),
+                "The overview should skip an unloaded chunk");
+        helper.assertTrue(chunks.getChunkNow(distant.x, distant.z) == null,
+                "Reading the overview should leave that chunk unloaded");
+
+        int y = level.getMaxBuildHeight() - 2;
+        var red = new BlockPos(home.getMinBlockX() + 2, y, home.getMinBlockZ() + 6);
+        var glass = red.above();
+        var blue = new BlockPos(home.getMinBlockX() + 6, y - 1, home.getMinBlockZ() + 2);
+        Map<BlockPos, BlockState> fixture = Map.of(red, Blocks.RED_WOOL.defaultBlockState(),
+                glass, Blocks.GLASS.defaultBlockState(), blue, Blocks.LAPIS_BLOCK.defaultBlockState());
+        var previous = new LinkedHashMap<BlockPos, BlockState>();
+        try {
+            fixture.forEach((pos, state) -> {
+                previous.put(pos, level.getBlockState(pos));
+                level.setBlock(pos, state, Block.UPDATE_NONE);
+            });
+            var tile = MapTerrain.sampleOverview(level, home.x, home.z).orElseThrow();
+            helper.assertTrue(tile.x() == home.x && tile.z() == home.z, "The overview should carry the chunk coordinates");
+            byte[] pixels = tile.rgb();
+            var heights = ByteBuffer.wrap(tile.height()).order(ByteOrder.LITTLE_ENDIAN);
+            helper.assertTrue(pixels.length == 48 && heights.remaining() == 32,
+                    "The overview should contain 16 RGB and 16 signed elevation samples");
+            helper.assertTrue(heights.getShort(4 * 2) == y + 1 && heights.getShort(1 * 2) == y,
+                    "Overview heights should follow Z-row and X-column order and pass through transparent glass");
+            helper.assertTrue(Byte.toUnsignedInt(pixels[4 * 3]) > 2 * Byte.toUnsignedInt(pixels[4 * 3 + 2]),
+                    "The wool under glass should appear red");
+            helper.assertTrue(Byte.toUnsignedInt(pixels[1 * 3 + 2]) > 2 * Byte.toUnsignedInt(pixels[1 * 3]),
+                    "The lapis should appear blue in its own cell");
+        } finally {
+            previous.forEach((pos, state) -> level.setBlock(pos, state, Block.UPDATE_NONE));
+        }
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty")
     public static void terrainReliefPreservesAnOverhangGapAndItsSupport(GameTestHelper helper) {
         var level = helper.getLevel();
         var home = new ChunkPos(helper.absolutePos(BlockPos.ZERO));

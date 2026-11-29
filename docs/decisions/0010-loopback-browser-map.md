@@ -14,7 +14,7 @@ Use an opt-in loopback listener with a per-save bearer key. The logical server o
 
 Publish block state palettes with those frames. Resolve only observed palette keys into a bounded texture atlas from installed resources and serve it on a separate map-authorized route. A periodic map poll can then reuse textures. The mod carries no game or pack assets, and resource lookups run without reading the world.
 
-Keep a separate world-local explored terrain atlas. Derive its coarse surface data from the same observed chunk samples and save it asynchronously. Serve it with the map key and an HTTP validator so the browser can keep its copy between updates. The browser draws recent detailed samples over their archived equivalents.
+Keep a separate world-local explored terrain atlas. Populate it both from nearby detail and from a low-cost background survey of resident terrain at the effective player view distance. The survey reads one column per four-by-four block cell and fills missing coverage. Detailed observations refresh the saved surface. Save asynchronously and serve the atlas with the map key and an HTTP validator so the browser can keep its copy between updates. The browser draws recent detailed samples over their archived equivalents.
 
 Collect optional browser diagnostics on demand within a bounded view. Use the same map key. HTTP workers publish requests and encode immutable results. The server tick reads active mob paths and loaded structure metadata under the existing inspection limits without triggering chunk loads or refreshing mob navigation.
 

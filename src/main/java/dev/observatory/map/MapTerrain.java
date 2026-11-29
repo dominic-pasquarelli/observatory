@@ -24,6 +24,7 @@ import net.minecraft.world.level.material.MapColor;
 /** Samples the overhead surface and bounded relief of one resident chunk. */
 public final class MapTerrain {
     private static final int SIDE = 16;
+    static final int OVERVIEW_SIDE = 4;
     private static final int NO_SURFACE = Integer.MIN_VALUE;
     private static final int MAX_SURFACE_BLOCKS = 32;
     private static final int RELIEF_DEPTH = 32;
@@ -40,15 +41,8 @@ public final class MapTerrain {
 
     /** Must run on the owning server thread. A dimension with a ceiling has no usable surface tile. */
     public static Optional<Tile> sample(ServerLevel level, int chunkX, int chunkZ) {
-        if (!level.getServer().isSameThread()) {
-            throw new IllegalStateException("Terrain sampling requires the owning server thread");
-        }
-        if (level.dimensionType().hasCeiling()) return Optional.empty();
-
-        var chunk = level.getChunkSource().getChunkNow(chunkX, chunkZ);
-        if (chunk == null || chunk.isEmpty() || !chunk.hasPrimedHeightmap(Heightmap.Types.WORLD_SURFACE)) {
-            return Optional.empty();
-        }
+        var chunk = loadedSurfaceChunk(level, chunkX, chunkZ);
+        if (chunk == null) return Optional.empty();
 
         var terrain = new TileView(chunk);
         var pos = new BlockPos.MutableBlockPos();
@@ -82,17 +76,14 @@ public final class MapTerrain {
                 MapColor color = surface.color();
                 if (color == null) return Optional.empty();
                 int height = surface.state() == null ? NO_SURFACE : pos.getY();
-                MapColor.Brightness brightness = color == MapColor.WATER && hasOceanFloor
-                        ? waterBrightness(height - chunk.getHeight(Heightmap.Types.OCEAN_FLOOR, x, z), x + z)
-                        : slopeBrightness(height, northRow[x], west);
+                var brightness = surfaceBrightness(chunk, color, hasOceanFloor, height, x, z, northRow[x], west);
                 // Minecraft's packed color is ABGR. The browser expects RGB bytes.
                 int abgr = color.calculateRGBColor(brightness);
                 pixels[offset++] = (byte) abgr;
                 pixels[offset++] = (byte) (abgr >>> 8);
                 pixels[offset++] = (byte) (abgr >>> 16);
                 // Record the elevation of the same visible face as the color. Reserve MIN_VALUE for void.
-                int elevation = height == NO_SURFACE ? Short.MIN_VALUE
-                        : Math.clamp(height + 1, Short.MIN_VALUE + 1, Short.MAX_VALUE);
+                int elevation = encodedElevation(height);
                 int material = surface.state() == null ? 0 : indices.computeIfAbsent(surface.state(), state -> {
                     int index = palette.size();
                     palette.add(BlockMaterials.key(state));
@@ -118,6 +109,75 @@ public final class MapTerrain {
         var encoder = Base64.getEncoder();
         return Optional.of(new Tile(chunkX, chunkZ, encoder.encodeToString(pixels), encoder.encodeToString(heights),
                 List.copyOf(palette), encoder.encodeToString(materials), relief == null ? null : relief.finish(encoder)));
+    }
+
+    /** Captures one visible column per 4 × 4 block cell without building a live relief mesh input. */
+    static Optional<MapAtlas.Tile> sampleOverview(ServerLevel level, int chunkX, int chunkZ) {
+        var chunk = loadedSurfaceChunk(level, chunkX, chunkZ);
+        if (chunk == null) return Optional.empty();
+
+        var terrain = new TileView(chunk);
+        var pos = new BlockPos.MutableBlockPos();
+        int minX = chunk.getPos().getMinBlockX();
+        int minZ = chunk.getPos().getMinBlockZ();
+        boolean hasOceanFloor = chunk.hasPrimedHeightmap(Heightmap.Types.OCEAN_FLOOR);
+        int step = SIDE / OVERVIEW_SIDE;
+        var northRow = new int[OVERVIEW_SIDE];
+        Arrays.fill(northRow, NO_SURFACE);
+        byte[] pixels = new byte[OVERVIEW_SIDE * OVERVIEW_SIDE * 3];
+        var heights = ByteBuffer.allocate(OVERVIEW_SIDE * OVERVIEW_SIDE * Short.BYTES).order(ByteOrder.LITTLE_ENDIAN);
+        boolean visible = false;
+        int offset = 0;
+        for (int row = 0; row < OVERVIEW_SIDE; row++) {
+            int z = row * step + step / 2;
+            int west = NO_SURFACE;
+            for (int column = 0; column < OVERVIEW_SIDE; column++) {
+                int x = column * step + step / 2;
+                pos.set(minX + x, chunk.getHeight(Heightmap.Types.WORLD_SURFACE, x, z), minZ + z);
+                Surface surface;
+                try {
+                    surface = surface(terrain, pos);
+                } catch (RuntimeException unsupportedColorContext) {
+                    return Optional.empty();
+                }
+                if (surface.color() == null) return Optional.empty();
+                int height = surface.state() == null ? NO_SURFACE : pos.getY();
+                if (height != NO_SURFACE) {
+                    visible = true;
+                    var brightness = surfaceBrightness(chunk, surface.color(), hasOceanFloor, height,
+                            x, z, northRow[column], west);
+                    int abgr = surface.color().calculateRGBColor(brightness);
+                    pixels[offset] = (byte) abgr;
+                    pixels[offset + 1] = (byte) (abgr >>> 8);
+                    pixels[offset + 2] = (byte) (abgr >>> 16);
+                }
+                heights.putShort((short) encodedElevation(height));
+                offset += 3;
+                northRow[column] = height;
+                west = height;
+            }
+        }
+        return visible ? Optional.of(new MapAtlas.Tile(chunkX, chunkZ, pixels, heights.array())) : Optional.empty();
+    }
+
+    private static LevelChunk loadedSurfaceChunk(ServerLevel level, int chunkX, int chunkZ) {
+        if (!level.getServer().isSameThread()) {
+            throw new IllegalStateException("Terrain sampling requires the owning server thread");
+        }
+        if (level.dimensionType().hasCeiling()) return null;
+        var chunk = level.getChunkSource().getChunkNow(chunkX, chunkZ);
+        return chunk == null || chunk.isEmpty() || !chunk.hasPrimedHeightmap(Heightmap.Types.WORLD_SURFACE) ? null : chunk;
+    }
+
+    private static MapColor.Brightness surfaceBrightness(LevelChunk chunk, MapColor color, boolean hasOceanFloor,
+            int height, int x, int z, int north, int west) {
+        return color == MapColor.WATER && hasOceanFloor
+                ? waterBrightness(height - chunk.getHeight(Heightmap.Types.OCEAN_FLOOR, x, z), x + z)
+                : slopeBrightness(height, north, west);
+    }
+
+    private static int encodedElevation(int height) {
+        return height == NO_SURFACE ? Short.MIN_VALUE : Math.clamp(height + 1, Short.MIN_VALUE + 1, Short.MAX_VALUE);
     }
 
     private static Surface surface(BlockGetter terrain, BlockPos.MutableBlockPos pos) {

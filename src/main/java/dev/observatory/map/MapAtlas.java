@@ -13,6 +13,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
@@ -20,8 +21,8 @@ import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Set;
 import java.util.TreeMap;
-import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -29,7 +30,7 @@ import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-/** A durable overview made only from immutable tiles already captured by the live map. */
+/** A durable overview built from surface observations of resident chunks. */
 final class MapAtlas implements AutoCloseable {
     private static final Logger LOGGER = LoggerFactory.getLogger(MapAtlas.class);
     private static final Gson JSON = new Gson();
@@ -39,7 +40,7 @@ final class MapAtlas implements AutoCloseable {
     private static final int MAX_PENDING = 512;
     private static final int MAX_DIMENSION_LENGTH = 256;
     private static final int MAX_CHUNK_COORDINATE = 1_875_000;
-    private static final int SIDE = 4;
+    private static final int SIDE = MapTerrain.OVERVIEW_SIDE;
     private static final int INPUT_SIDE = 16;
     private static final int INPUT_COLOR_BYTES = INPUT_SIDE * INPUT_SIDE * 3;
     private static final int INPUT_HEIGHT_BYTES = INPUT_SIDE * INPUT_SIDE * 2;
@@ -56,7 +57,9 @@ final class MapAtlas implements AutoCloseable {
     private final int maxChunks;
     private final Object lease = new Object();
     private final FileGate gate;
-    private final ArrayBlockingQueue<Observation> pending = new ArrayBlockingQueue<>(MAX_PENDING);
+    private final ArrayDeque<Observation> pending = new ArrayDeque<>(MAX_PENDING);
+    private final Set<Key> archived = ConcurrentHashMap.newKeySet();
+    private final Set<Key> queuedOverview = ConcurrentHashMap.newKeySet();
     private final ScheduledThreadPoolExecutor worker;
     // Access order drives eviction. Only the atlas worker reads or changes these entries.
     private final LinkedHashMap<Key, Tile> tiles = new LinkedHashMap<>(128, 0.75f, true);
@@ -89,13 +92,29 @@ final class MapAtlas implements AutoCloseable {
 
     /** Called on the owning tick thread. Disk IO and downsampling stay on the worker. */
     void observe(String dimension, MapTerrain.Tile raw) {
-        var observation = new Observation(new Key(dimension, raw.x(), raw.z()), raw.rgb(), raw.height());
+        enqueue(new DetailedObservation(new Key(dimension, raw.x(), raw.z()), raw.rgb(), raw.height()));
+    }
+
+    boolean contains(String dimension, int x, int z) {
+        var key = new Key(dimension, x, z);
+        return archived.contains(key) || queuedOverview.contains(key);
+    }
+
+    /** Coarse observations fill unexplored cells. Live detail alone can replace a cached tile. */
+    void observeOverview(String dimension, Tile tile) {
+        var key = new Key(dimension, tile.x(), tile.z());
+        enqueue(new OverviewObservation(key, tile));
+    }
+
+    private void enqueue(Observation observation) {
         synchronized (pending) {
             if (closed) return;
-            if (!pending.offer(observation)) {
-                pending.poll();
-                pending.offer(observation);
+            if (observation instanceof OverviewObservation
+                    && (archived.contains(observation.key()) || !queuedOverview.add(observation.key()))) return;
+            if (pending.size() == MAX_PENDING && pending.removeFirst() instanceof OverviewObservation discarded) {
+                queuedOverview.remove(discarded.key());
             }
+            pending.addLast(observation);
         }
     }
 
@@ -123,6 +142,7 @@ final class MapAtlas implements AutoCloseable {
             synchronized (gate) {
                 if (gate.owner == lease && Files.isRegularFile(file)) read();
             }
+            archived.addAll(tiles.keySet());
         } catch (IOException | RuntimeException failure) {
             tiles.clear();
             LOGGER.warn("Ignoring an unreadable Observatory atlas at {}: {}", file, failure.toString());
@@ -153,10 +173,20 @@ final class MapAtlas implements AutoCloseable {
     }
 
     private void refresh(boolean checkpoint) {
-        var batch = new ArrayList<Observation>();
-        pending.drainTo(batch);
+        List<Observation> batch;
+        synchronized (pending) {
+            batch = new ArrayList<>(pending);
+            pending.clear();
+        }
         boolean changed = false;
-        for (var observation : batch) changed |= accept(observation);
+        for (var observation : batch) {
+            if (observation instanceof OverviewObservation overview) {
+                changed |= acceptOverview(overview);
+                queuedOverview.remove(overview.key());
+            } else if (observation instanceof DetailedObservation detailed) {
+                changed |= acceptDetail(detailed);
+            }
+        }
         if (changed) {
             dirty = true;
             publish();
@@ -172,7 +202,18 @@ final class MapAtlas implements AutoCloseable {
         }
     }
 
-    private boolean accept(Observation observation) {
+    private boolean acceptOverview(OverviewObservation observation) {
+        var key = observation.key();
+        if (!key.valid() || tiles.containsKey(key)) return false;
+        var tile = observation.tile();
+        if (tile.rgb.length != COLOR_BYTES || tile.height.length != HEIGHT_BYTES) return false;
+        tiles.put(key, tile);
+        archived.add(key);
+        trim();
+        return true;
+    }
+
+    private boolean acceptDetail(DetailedObservation observation) {
         var key = observation.key();
         if (!key.valid()) return false;
         String rgb = observation.rgb();
@@ -190,14 +231,18 @@ final class MapAtlas implements AutoCloseable {
         }
         if (colors.length != INPUT_COLOR_BYTES || heights.length != INPUT_HEIGHT_BYTES) return false;
         var tile = coarsen(key, colors, heights);
-        if (tile == null) return tiles.remove(key) != null;
+        if (tile == null) {
+            archived.remove(key);
+            return tiles.remove(key) != null;
+        }
         var older = tiles.put(key, tile);
+        archived.add(key);
         trim();
-        return older == null || !Arrays.equals(tile.rgb(), older.rgb()) || !Arrays.equals(tile.height(), older.height());
+        return older == null || !Arrays.equals(tile.rgb, older.rgb) || !Arrays.equals(tile.height, older.height);
     }
 
     private void trim() {
-        while (tiles.size() > maxChunks) tiles.pollFirstEntry();
+        while (tiles.size() > maxChunks) archived.remove(tiles.pollFirstEntry().getKey());
     }
 
     private static Tile coarsen(Key key, byte[] rgb, byte[] height) {
@@ -251,8 +296,8 @@ final class MapAtlas implements AutoCloseable {
                     output.writeUTF(key.dimension());
                     output.writeInt(key.x());
                     output.writeInt(key.z());
-                    output.write(tile.rgb());
-                    output.write(tile.height());
+                    output.write(tile.rgb);
+                    output.write(tile.height);
                 }
             }
             synchronized (gate) {
@@ -275,7 +320,7 @@ final class MapAtlas implements AutoCloseable {
         for (var entry : tiles.entrySet()) {
             var tile = entry.getValue();
             groups.computeIfAbsent(entry.getKey().dimension(), ignored -> new ArrayList<>())
-                    .add(new WireTile(tile.x(), tile.z(), encoder.encodeToString(tile.rgb()), encoder.encodeToString(tile.height())));
+                    .add(new WireTile(tile.x(), tile.z(), encoder.encodeToString(tile.rgb), encoder.encodeToString(tile.height)));
         }
         var dimensions = new ArrayList<Dimension>();
         groups.forEach((id, group) -> {
@@ -307,8 +352,18 @@ final class MapAtlas implements AutoCloseable {
         }
     }
 
-    private record Observation(Key key, String rgb, String height) {}
-    private record Tile(int x, int z, byte[] rgb, byte[] height) {}
+    private sealed interface Observation permits DetailedObservation, OverviewObservation { Key key(); }
+    private record DetailedObservation(Key key, String rgb, String height) implements Observation {}
+    private record OverviewObservation(Key key, Tile tile) implements Observation {}
+    record Tile(int x, int z, byte[] rgb, byte[] height) {
+        Tile {
+            rgb = rgb.clone();
+            height = height.clone();
+        }
+
+        @Override public byte[] rgb() { return rgb.clone(); }
+        @Override public byte[] height() { return height.clone(); }
+    }
     private record WireTile(int x, int z, String rgb, String height) {}
     private record Dimension(String id, List<WireTile> tiles) {}
     private record Frame(int schemaVersion, List<Dimension> dimensions) {}

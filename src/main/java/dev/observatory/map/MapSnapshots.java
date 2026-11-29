@@ -4,6 +4,7 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonSerializer;
+import dev.observatory.ObservatoryConfig;
 import dev.observatory.api.AirshipTelemetry.State;
 import dev.observatory.api.ObservatoryAirships;
 import dev.observatory.integration.SableMapGeometry;
@@ -24,6 +25,7 @@ import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ChunkTrackingView;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
@@ -79,6 +81,7 @@ final class MapSnapshots {
 
     private final MapMaterials materials = new MapMaterials();
     private final MapAtlas atlas;
+    private final MapCoverage coverage;
     private final LinkedHashMap<TileKey, CachedTile> tiles = new LinkedHashMap<>(64, 0.75f, true);
     private final ArrayDeque<Sample> pending = new ArrayDeque<>();
     private final LinkedHashMap<ModelTarget, SableMapGeometry.Model> models = new LinkedHashMap<>();
@@ -88,7 +91,10 @@ final class MapSnapshots {
     private int modelCursor;
     private volatile Publication published;
 
-    MapSnapshots(MapAtlas atlas) { this.atlas = atlas; }
+    MapSnapshots(MapAtlas atlas) {
+        this.atlas = atlas;
+        this.coverage = new MapCoverage(atlas);
+    }
 
     void tick(MinecraftServer server) {
         boolean publish = tick++ % FRAME_TICKS == 0;
@@ -96,6 +102,7 @@ final class MapSnapshots {
             refresh(server);
         }
         sample();
+        coverage.sample(tick);
         if (publish) {
             published = new Publication(frame());
         }
@@ -114,6 +121,7 @@ final class MapSnapshots {
     private void refresh(MinecraftServer server) {
         var currentWorlds = new ArrayList<WorldView>();
         var anchors = new ArrayList<Anchor>();
+        var coverageAnchors = new ArrayList<MapCoverage.Anchor>();
         var shipAnchors = new ArrayList<Anchor>();
         var modelTargets = new ArrayList<ModelTarget>(MAX_MODELS);
         var activeDimensions = new HashSet<ResourceKey<Level>>();
@@ -124,6 +132,8 @@ final class MapSnapshots {
                 shipsByDimension.computeIfAbsent(ship.dimension(), key -> new ArrayList<>()).add(ship);
             }
         });
+        int overviewDistance = ObservatoryConfig.mapOverviewDistance.get();
+        int serverDistance = Math.clamp(server.getPlayerList().getViewDistance(), 2, MapCoverage.MAX_DISTANCE);
         int playerCount = 0;
         for (ServerLevel level : server.getAllLevels()) {
             activeDimensions.add(level.dimension());
@@ -139,7 +149,20 @@ final class MapSnapshots {
                 markers.add(new Marker("player:" + player.getUUID(), "player",
                         InspectionLimits.text(player.getGameProfile().getName()), x, y, z,
                         Double.isFinite(yaw) ? yaw : null));
-                if (surface) anchors.add(new Anchor(level, new ChunkPos(player.blockPosition())));
+                if (surface) {
+                    var chunk = new ChunkPos(player.blockPosition());
+                    anchors.add(new Anchor(level, chunk));
+                    int distance = overviewDistance;
+                    if (distance == 0) {
+                        if (player.getChunkTrackingView() instanceof ChunkTrackingView.Positioned tracked) {
+                            chunk = tracked.center();
+                            distance = Math.clamp(tracked.viewDistance(), 2, MapCoverage.MAX_DISTANCE);
+                        } else {
+                            distance = Math.clamp(player.requestedViewDistance(), 2, serverDistance);
+                        }
+                    }
+                    coverageAnchors.add(new MapCoverage.Anchor(level, player.getUUID(), chunk, distance));
+                }
                 playerCount++;
             }
             var ships = shipsByDimension.getOrDefault(level.dimension().location().toString(), List.of());
@@ -161,7 +184,12 @@ final class MapSnapshots {
         }
         if (anchors.isEmpty()) {
             ServerLevel overworld = server.overworld();
-            anchors.add(new Anchor(overworld, new ChunkPos(overworld.getSharedSpawnPos())));
+            var spawn = new ChunkPos(overworld.getSharedSpawnPos());
+            anchors.add(new Anchor(overworld, spawn));
+            if (!overworld.dimensionType().hasCeiling()) {
+                coverageAnchors.add(new MapCoverage.Anchor(overworld, null, spawn,
+                        overviewDistance == 0 ? serverDistance : overviewDistance));
+            }
         }
         anchors.addAll(shipAnchors);
         tiles.keySet().removeIf(key -> !activeDimensions.contains(key.dimension()));
@@ -169,6 +197,7 @@ final class MapSnapshots {
         aeronautics = new Integration("aeronautics", telemetry.map(frame -> frame.availability()).orElse("unavailable"));
         refreshOneModel(modelTargets);
         schedule(anchors);
+        coverage.refresh(coverageAnchors, tick / FRAME_TICKS);
     }
 
     private void refreshOneModel(List<ModelTarget> targets) {
