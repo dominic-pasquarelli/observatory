@@ -23,8 +23,8 @@ public final class MapTerrain {
 
     private MapTerrain() {}
 
-    /** Chunk coordinates and base64 RGB bytes, one row per Z coordinate and increasing X within a row. */
-    public record Tile(int x, int z, String rgb) {}
+    /** Chunk coordinates, base64 RGB and signed little-endian surface heights in the same column order. */
+    public record Tile(int x, int z, String rgb, String height) {}
 
     /** Must run on the owning server thread. A dimension with a ceiling has no usable surface tile. */
     public static Optional<Tile> sample(ServerLevel level, int chunkX, int chunkZ) {
@@ -46,7 +46,9 @@ public final class MapTerrain {
         var northRow = new int[SIDE];
         Arrays.fill(northRow, NO_SURFACE);
         byte[] pixels = new byte[SIDE * SIDE * 3];
+        byte[] heights = new byte[SIDE * SIDE * Short.BYTES];
         int offset = 0;
+        int heightOffset = 0;
         for (int z = 0; z < SIDE; z++) {
             int west = NO_SURFACE;
             for (int x = 0; x < SIDE; x++) {
@@ -69,11 +71,17 @@ public final class MapTerrain {
                 pixels[offset++] = (byte) abgr;
                 pixels[offset++] = (byte) (abgr >>> 8);
                 pixels[offset++] = (byte) (abgr >>> 16);
+                // Record the elevation of the same visible face as the color. Reserve MIN_VALUE for void.
+                int surface = height == NO_SURFACE ? Short.MIN_VALUE
+                        : Math.clamp(height + 1, Short.MIN_VALUE + 1, Short.MAX_VALUE);
+                heights[heightOffset++] = (byte) surface;
+                heights[heightOffset++] = (byte) (surface >> 8);
                 northRow[x] = height;
                 west = height;
             }
         }
-        return Optional.of(new Tile(chunkX, chunkZ, Base64.getEncoder().encodeToString(pixels)));
+        var encoder = Base64.getEncoder();
+        return Optional.of(new Tile(chunkX, chunkZ, encoder.encodeToString(pixels), encoder.encodeToString(heights)));
     }
 
     private static MapColor surfaceColor(BlockGetter terrain, BlockPos.MutableBlockPos pos) {

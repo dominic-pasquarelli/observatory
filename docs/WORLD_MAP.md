@@ -30,16 +30,21 @@ Keep the tunnel open and use the same link in your local browser. Set `autoStart
 
 ## Explore
 
+- The **3D** view shows tilted terrain relief and loaded craft. Use **2D** for a north-up overhead map. The 3D view uses WebGL2 and works with the same map link.
 - Drag to pan and scroll to zoom. With the map focused, use arrow keys, **+** or **−**, and **F** to fit the visible coverage.
+- In 3D, rotate with the toolbar or **Q** and **E**. Shift-drag to change the tilt and angle.
 - Use the dimension selector and the Players or Aeronautics layer toggles. Select a marker to see coordinates. **Follow** keeps it centered.
 - Terrain comes from loaded chunks near players and loaded sub-levels, with world spawn as a fallback. The map holds up to 384 recent tiles in memory and refreshes nearby terrain while the world ticks. Gaps mark areas with no surface sample. Ceiling dimensions such as the Nether can show markers with no terrain background.
-- An Aeronautics marker shows a loaded Sable sub-level's physics pivot and heading in the parent world. Its label uses the Sable name when present. Other Sable contraptions can appear on that layer alongside airships. Moving ship geometry and diagnostic overlays remain [follow-on work](ROADMAP.md#7-browser-world-map).
+- An Aeronautics craft uses its real altitude and full orientation in the parent world. The browser can render a model made from sampled exterior blocks and their map colors. A selected craft can show its recent observed flight path. The layer also includes other loaded Sable contraptions.
+- Terrain relief uses one visible surface per block column. The map samples one loaded craft model per update, retaining up to eight models with up to 1,024 exterior blocks each. Large or unsupported shapes use an orientation-aware symbol. Lighting, colors, and block shape use a simplified voxel style.
 
 ## Read map data programmatically
 
 `GET /api/v1/map` accepts the link's fragment key as an `Authorization: Bearer …` header. The browser uses the header and clears the fragment from its address bar. Requests before the initial sample receive `503`. Requests without a valid key receive `401`.
 
 The version-one frame contains `schemaVersion`, `sampledAt` in Unix milliseconds, `dimensions`, and `integrations`. A dimension contains its registry `id`, a world-space `center`, `tiles`, and `markers`. Each tile contains integer chunk `x` and `z`, plus `rgb` with 768 Base64-encoded RGB bytes for a 16 × 16 grid. Rows increase along Z and columns increase along X. Markers include `id`, `kind`, `label`, and world-space `x`, `y`, and `z`, with `yaw` in Minecraft degrees when available. The Aeronautics integration reports `available`, `missing`, or `unavailable`.
+
+Alpha.16 adds `height` to tiles and `airshipModels` to dimensions. The height grid uses the same order as `rgb` and encodes 256 signed little-endian 16-bit surface heights in Base64. The signed value `-32768` marks a column with no surface sample. Each model contains a craft UUID in `id` and `blocks` tuples in `[x, y, z, red, green, blue]` order. Block coordinates identify the lower corner of a unit cube relative to the physics pivot in the local craft axes. Use the craft's live position and quaternion from telemetry to place the model in the parent world.
 
 The map's key provides read access across dimensions. Player-scoped diagnostic jobs use the [Java SDK](API.md#start-and-manage-scan-jobs).
 

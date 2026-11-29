@@ -1,8 +1,12 @@
 package dev.observatory.map;
 
 import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonSerializer;
 import dev.observatory.api.AirshipTelemetry.State;
 import dev.observatory.api.ObservatoryAirships;
+import dev.observatory.integration.SableMapGeometry;
 import dev.observatory.model.InspectionLimits;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
@@ -12,6 +16,8 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Set;
+import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
@@ -27,17 +33,30 @@ final class MapSnapshots {
     private static final int MAX_TILES = 384;
     private static final int MAX_ANCHORS = 12;
     private static final int MAX_PLAYERS = 128;
+    private static final int MAX_MODELS = 8;
     private static final int MAX_ATTEMPTS_PER_TICK = 12;
     private static final int MAX_SAMPLES_PER_TICK = 2;
     private static final long SAMPLE_NANOS = 1_000_000;
     private static final List<ChunkPos> OFFSETS = offsets();
-    private static final Gson JSON = new Gson();
+    private static final Gson JSON = new GsonBuilder().registerTypeAdapter(SableMapGeometry.Block.class,
+            (JsonSerializer<SableMapGeometry.Block>) (block, type, context) -> {
+                var tuple = new JsonArray(6);
+                tuple.add(block.x());
+                tuple.add(block.y());
+                tuple.add(block.z());
+                tuple.add(block.r());
+                tuple.add(block.g());
+                tuple.add(block.b());
+                return tuple;
+            }).create();
 
     private final LinkedHashMap<TileKey, CachedTile> tiles = new LinkedHashMap<>(64, 0.75f, true);
     private final ArrayDeque<Sample> pending = new ArrayDeque<>();
+    private final LinkedHashMap<ModelTarget, SableMapGeometry.Model> models = new LinkedHashMap<>();
     private List<WorldView> worlds = List.of();
     private Integration aeronautics = new Integration("aeronautics", "missing");
     private long tick;
+    private int modelCursor;
     private volatile Publication published;
 
     void tick(MinecraftServer server) {
@@ -60,6 +79,7 @@ final class MapSnapshots {
         var currentWorlds = new ArrayList<WorldView>();
         var anchors = new ArrayList<Anchor>();
         var shipAnchors = new ArrayList<Anchor>();
+        var modelTargets = new ArrayList<ModelTarget>(MAX_MODELS);
         var activeDimensions = new HashSet<ResourceKey<Level>>();
         var shipsByDimension = new HashMap<String, List<State>>();
         var telemetry = ObservatoryAirships.latest(server);
@@ -91,6 +111,7 @@ final class MapSnapshots {
                 var pos = ship.position();
                 markers.add(new Marker("sable:" + ship.id(), "aeronautics", ship.name(),
                         pos.x(), pos.y(), pos.z(), ship.headingDegrees()));
+                if (modelTargets.size() < MAX_MODELS) modelTargets.add(new ModelTarget(level, ship.id()));
                 if (surface) {
                     shipAnchors.add(new Anchor(level, new ChunkPos(BlockPos.containing(pos.x(), pos.y(), pos.z()))));
                 }
@@ -110,7 +131,18 @@ final class MapSnapshots {
         tiles.keySet().removeIf(key -> !activeDimensions.contains(key.dimension()));
         worlds = List.copyOf(currentWorlds);
         aeronautics = new Integration("aeronautics", telemetry.map(frame -> frame.availability()).orElse("unavailable"));
+        refreshOneModel(modelTargets);
         schedule(anchors);
+    }
+
+    private void refreshOneModel(List<ModelTarget> targets) {
+        models.keySet().retainAll(targets);
+        if (targets.isEmpty()) return;
+        // Shape capture is independent of the five-Hz pose stream. Only one loaded model is read per frame.
+        ModelTarget target = targets.get(Math.floorMod(modelCursor++, targets.size()));
+        var sampled = SableMapGeometry.read(target.level(), Set.of(target.id()));
+        if (sampled.isEmpty()) models.remove(target);
+        else models.put(target, sampled.getFirst());
     }
 
     private void schedule(List<Anchor> anchors) {
@@ -152,11 +184,15 @@ final class MapSnapshots {
             byDimension.computeIfAbsent(entry.getKey().dimension(), key -> new ArrayList<>())
                     .add(entry.getValue().tile());
         }
+        var modelsByDimension = new HashMap<ResourceKey<Level>, List<SableMapGeometry.Model>>();
+        models.forEach((target, model) -> modelsByDimension
+                .computeIfAbsent(target.level().dimension(), key -> new ArrayList<>()).add(model));
         var dimensions = new ArrayList<Dimension>(worlds.size());
         for (WorldView world : worlds) {
             var worldTiles = byDimension.getOrDefault(world.dimension(), List.of());
+            var airshipModels = modelsByDimension.getOrDefault(world.dimension(), List.of());
             dimensions.add(new Dimension(world.dimension().location().toString(), world.center(),
-                    List.copyOf(worldTiles), world.markers()));
+                    List.copyOf(worldTiles), world.markers(), List.copyOf(airshipModels)));
         }
         return new Frame(1, System.currentTimeMillis(), List.copyOf(dimensions), List.of(aeronautics));
     }
@@ -179,10 +215,12 @@ final class MapSnapshots {
     private record TileKey(ResourceKey<Level> dimension, long chunk) {}
     private record Sample(ServerLevel level, TileKey key, int x, int z) {}
     private record CachedTile(long sampled, MapTerrain.Tile tile) {}
+    private record ModelTarget(ServerLevel level, UUID id) {}
     private record WorldView(ResourceKey<Level> dimension, Center center, List<Marker> markers) {}
     private record Center(double x, double z) {}
     private record Marker(String id, String kind, String label, double x, double y, double z, Double yaw) {}
-    private record Dimension(String id, Center center, List<MapTerrain.Tile> tiles, List<Marker> markers) {}
+    private record Dimension(String id, Center center, List<MapTerrain.Tile> tiles, List<Marker> markers,
+            List<SableMapGeometry.Model> airshipModels) {}
     private record Integration(String id, String status) {}
     private record Frame(int schemaVersion, long sampledAt, List<Dimension> dimensions, List<Integration> integrations) {}
 

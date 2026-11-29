@@ -18,7 +18,7 @@ This is the architecture contract. [NEXT](NEXT.md) owns implementation coverage 
 | Client observation | Read bounded, synchronized state from entities Minecraft already tracks when server data is unavailable |
 | Client interface | Icon tabs, direct layer picker, nearby and enclosure lists, selection, timeline, legends, and display preferences |
 | Client renderer | Batched paths, terrain tiles, outlines, icons, labels, translucent volumes, and elevated perimeter curtains |
-| Browser map | Publish immutable terrain and marker frames over opt-in loopback HTTP and render them in a browser |
+| Browser map | Publish immutable terrain, marker and optional craft model frames over loopback HTTP. Render pixels overhead or height and model geometry in a tilted browser view. |
 | Platform adapter | NeoForge lifecycle, commands, keybinds, render hooks, networking, and accessors; other loader adapters later |
 | Optional integrations | Mod-specific mechanics, alternate navigation, and moving coordinate frames |
 
@@ -87,6 +87,8 @@ The Inspector's time slider previews the villager schedule. The Routes timeline 
 [Create Aeronautics](https://modrinth.com/mod/create-aeronautics) uses Sable for physics contraptions. Loading alongside the pack and correctly interpreting villagers or POIs on moving structures are separate compatibility milestones.
 
 The logical server captures the poses and available physics velocities of loaded sub-levels. The browser map uses those same frames for the parent-world pivot and heading. The Java SDK and scoped HTTP routes expose full orientation and recent observed trajectories. Frame-aware paths, POIs, selections and scans on a moving structure need their own geometry and validation. [Airship telemetry](AIRSHIP_TELEMETRY.md) · [ADR 0011](decisions/0011-published-airship-telemetry.md)
+
+The browser pairs optional exterior geometry with live telemetry by sub-level UUID. Geometry scanners read resident plot chunks and publish model-space bounds independently of the faster physics stream. The browser rotates the sampled blocks around the physics pivot into the parent world. [Browser map contract](WORLD_MAP.md#read-map-data-programmatically)
 
 Possible later modules include more species-specific spawn rules, trial spawners, hostile detection, POI assignment conflicts, redstone state, farm throughput and measured tick cost. External integrations can use the same read-only telemetry contract as the browser map.
 

@@ -1,0 +1,455 @@
+const TILE_SIZE = 16;
+const VOID_HEIGHT = -32768;
+const MAX_SHAPE_BLOCKS = 1024;
+const IDENTITY = [0, 0, 0, 1];
+const TILE_NEIGHBORS = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+const FACE_NEIGHBORS = [[0, 1, 0], [0, -1, 0], [-1, 0, 0], [1, 0, 0], [0, 0, -1], [0, 0, 1]];
+const FACE_SHADE = [1.05, .46, .72, .56, .66, .82];
+const QUAD_INDICES = [0, 1, 2, 0, 2, 3];
+const TRAIL_COLOR = [.49, .95, .81];
+const SHADOW_COLOR = [.025, .052, .061];
+const STRIDE = 7 * Float32Array.BYTES_PER_ELEMENT;
+
+const VERTEX_SHADER = `#version 300 es
+layout(location = 0) in vec3 a_position;
+layout(location = 1) in vec4 a_color;
+uniform vec3 u_right;
+uniform vec3 u_up;
+uniform vec3 u_depth;
+uniform vec3 u_translation;
+uniform vec4 u_orientation;
+out vec4 v_color;
+void main() {
+    vec3 crossTerm = 2.0 * cross(u_orientation.xyz, a_position);
+    vec3 position = a_position + u_orientation.w * crossTerm
+        + cross(u_orientation.xyz, crossTerm) + u_translation;
+    gl_Position = vec4(dot(position, u_right), dot(position, u_up), dot(position, u_depth), 1.0);
+    v_color = a_color;
+}`;
+
+const FRAGMENT_SHADER = `#version 300 es
+precision mediump float;
+in vec4 v_color;
+out vec4 outColor;
+void main() {
+    outColor = v_color;
+}`;
+
+function axes(camera) {
+    const east = Math.cos(camera.azimuth);
+    const south = Math.sin(camera.azimuth);
+    const rise = Math.sin(camera.tilt);
+    const run = Math.cos(camera.tilt);
+    return {
+        right: [east, 0, south],
+        down: [-south * rise, -run, east * rise],
+        near: [-south * run, rise, east * run]
+    };
+}
+
+function dot(axis, x, y, z) {
+    return axis[0] * x + axis[1] * y + axis[2] * z;
+}
+
+function project(orientation, x, y, z, camera, view) {
+    const dx = x - camera.x;
+    const dy = y - camera.y;
+    const dz = z - camera.z;
+    return {
+        x: view.width / 2 + camera.scale * dot(orientation.right, dx, dy, dz),
+        y: view.height / 2 + camera.scale * dot(orientation.down, dx, dy, dz)
+    };
+}
+
+/** Converts a parent-world point to CSS canvas pixels. */
+export function project3D(x, y, z, camera, view) {
+    return project(axes(camera), x, y, z, camera, view);
+}
+
+/** Intersects a CSS canvas point with a horizontal plane. */
+export function unproject3D(sx, sy, y, camera, view) {
+    const sine = Math.sin(camera.tilt);
+    if (Math.abs(sine) < 1e-6 || camera.scale <= 0) return null;
+    const right = (sx - view.width / 2) / camera.scale;
+    const south = ((sy - view.height / 2) / camera.scale + (y - camera.y) * Math.cos(camera.tilt)) / sine;
+    const cos = Math.cos(camera.azimuth);
+    const sin = Math.sin(camera.azimuth);
+    return { x: camera.x + right * cos - south * sin, y, z: camera.z + right * sin + south * cos };
+}
+
+function shader(gl, type, source) {
+    const compiled = gl.createShader(type);
+    gl.shaderSource(compiled, source);
+    gl.compileShader(compiled);
+    if (gl.getShaderParameter(compiled, gl.COMPILE_STATUS)) return compiled;
+    const message = gl.getShaderInfoLog(compiled);
+    gl.deleteShader(compiled);
+    throw new Error("Could not compile map relief shader: " + message);
+}
+
+function reliefProgram(gl) {
+    const vertex = shader(gl, gl.VERTEX_SHADER, VERTEX_SHADER);
+    const fragment = shader(gl, gl.FRAGMENT_SHADER, FRAGMENT_SHADER);
+    const program = gl.createProgram();
+    gl.attachShader(program, vertex);
+    gl.attachShader(program, fragment);
+    gl.linkProgram(program);
+    gl.deleteShader(vertex);
+    gl.deleteShader(fragment);
+    if (gl.getProgramParameter(program, gl.LINK_STATUS)) return program;
+    const message = gl.getProgramInfoLog(program);
+    gl.deleteProgram(program);
+    throw new Error("Could not initialize map relief: " + message);
+}
+
+function clamp(value, minimum, maximum) {
+    return Math.min(maximum, Math.max(minimum, value));
+}
+
+function color(red, green, blue, shade = 1) {
+    return [red, green, blue].map(channel => clamp(channel * shade / 255, 0, 1));
+}
+
+function quad(vertices, corners, light, alpha = 1, dark = light) {
+    for (const index of QUAD_INDICES) {
+        const [x, y, z] = corners[index];
+        const [r, g, b] = index < 2 ? dark : light;
+        vertices.push(x, y, z, r, g, b, alpha);
+    }
+}
+
+function faceCorners(x0, y0, z0, x1, y1, z1, side) {
+    switch (side) {
+        case 0: return [[x0, y1, z0], [x0, y1, z1], [x1, y1, z1], [x1, y1, z0]];
+        case 1: return [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]];
+        case 2: return [[x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]];
+        case 3: return [[x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1]];
+        case 4: return [[x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0]];
+        default: return [[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]];
+    }
+}
+
+function face(vertices, x0, y0, z0, x1, y1, z1, side, light, dark) {
+    quad(vertices, faceCorners(x0, y0, z0, x1, y1, z1, side), light, 1, dark);
+}
+
+function tileId(x, z) {
+    return x + "/" + z;
+}
+
+function tileHeight(tile, x, z) {
+    return tile?.heights[z * TILE_SIZE + x] ?? VOID_HEIGHT;
+}
+
+function terrainVertices(tile, neighbors) {
+    const vertices = [];
+    for (let index = 0; index < tile.heights.length; index++) {
+        const top = tile.heights[index];
+        if (top === VOID_HEIGHT) continue;
+        const x = index % TILE_SIZE;
+        const z = Math.floor(index / TILE_SIZE);
+        const red = tile.colors[index * 3];
+        const green = tile.colors[index * 3 + 1];
+        const blue = tile.colors[index * 3 + 2];
+        face(vertices, x, top, z, x + 1, top, z + 1, 0, color(red, green, blue));
+        for (let side = 0; side < TILE_NEIGHBORS.length; side++) {
+            const [dx, dz] = TILE_NEIGHBORS[side];
+            const nx = x + dx;
+            const nz = z + dz;
+            const inside = nx >= 0 && nx < TILE_SIZE && nz >= 0 && nz < TILE_SIZE;
+            const adjacent = inside ? tileHeight(tile, nx, nz)
+                : tileHeight(neighbors[side], (nx + TILE_SIZE) % TILE_SIZE, (nz + TILE_SIZE) % TILE_SIZE);
+            if (adjacent >= top) continue;
+            // A one-block edge marks an unsampled neighbor without inventing a height through the void.
+            const bottom = adjacent !== VOID_HEIGHT ? adjacent : top - 1;
+            const shade = FACE_SHADE[side + 2];
+            face(vertices, x, bottom, z, x + 1, top, z + 1, side + 2,
+                color(red, green, blue, shade), color(red, green, blue, shade * .76));
+        }
+    }
+    return vertices;
+}
+
+function shapeVertices(rows) {
+    const vertices = [];
+    const blocks = rows.slice(0, MAX_SHAPE_BLOCKS).filter(row => Array.isArray(row)
+        && row.length >= 6 && row.slice(0, 6).every(Number.isFinite));
+    if (!blocks.length) return vertices;
+    const [originX, originY, originZ] = blocks[0];
+    const key = (x, y, z) => [x - originX, y - originY, z - originZ].map(n => Math.round(n * 1024)).join("/");
+    const occupied = new Map(blocks.map(block => [key(...block), block]));
+    for (const [x, y, z, red, green, blue] of occupied.values()) {
+        for (const [side, [dx, dy, dz]] of FACE_NEIGHBORS.entries()) {
+            if (occupied.has(key(x + dx, y + dy, z + dz))) continue;
+            face(vertices, x, y, z, x + 1, y + 1, z + 1, side, color(red, green, blue, FACE_SHADE[side]));
+        }
+    }
+    return vertices;
+}
+
+function fallbackVertices() {
+    const vertices = [];
+    const pieces = [
+        [-.92, -.78, -2.52, .92, -.28, 2.02, 56, 43, 48],
+        [-1.36, -.28, -2.74, 1.36, .18, 2.14, 146, 89, 58],
+        [-.74, -.28, 2.14, .74, .20, 2.88, 169, 113, 65],
+        [-1.15, .18, -2.12, 1.15, .37, 1.81, 198, 147, 87],
+        [-.78, .37, .66, .78, .78, 1.76, 63, 113, 109],
+        [-.065, .18, -1.68, .065, 1.32, -1.53, 207, 149, 84],
+        [-.065, .37, .6, .065, 1.32, .74, 207, 149, 84],
+        [-1.0, 1.32, -2.68, 1.0, 1.57, 2.02, 175, 123, 72],
+        [-1.48, 1.57, -2.2, 1.48, 2.45, 1.68, 191, 153, 100],
+        [-1.13, 2.45, -2.39, 1.13, 2.73, 1.91, 219, 183, 126],
+        [-.85, 1.62, 1.68, .85, 2.43, 2.41, 221, 178, 110],
+        [-.78, 1.6, -2.85, .78, 2.33, -2.2, 169, 124, 78],
+        [-.19, 1.67, -3.25, .19, 2.65, -2.66, 115, 148, 135],
+        [-1.55, -.1, -.67, -1.35, .1, .35, 117, 202, 174],
+        [1.35, -.1, -.67, 1.55, .1, .35, 117, 202, 174]
+    ];
+    for (const [x0, y0, z0, x1, y1, z1, r, g, b] of pieces) {
+        for (let side = 0; side < FACE_NEIGHBORS.length; side++) {
+            face(vertices, x0, y0, z0, x1, y1, z1, side, color(r, g, b, FACE_SHADE[side]));
+        }
+    }
+    return vertices;
+}
+
+function rotation(value) {
+    if (!value) return IDENTITY;
+    const raw = [value.x, value.y, value.z, value.w];
+    const length = Math.hypot(...raw);
+    return length > 0 && Number.isFinite(length) ? raw.map(n => n / length) : IDENTITY;
+}
+
+function topAt(tiles, x, z) {
+    const cx = Math.floor(x / TILE_SIZE);
+    const cz = Math.floor(z / TILE_SIZE);
+    return tileHeight(tiles.get(tileId(cx, cz)), x - cx * TILE_SIZE, z - cz * TILE_SIZE);
+}
+
+function finitePoint(point) {
+    return point && Number.isFinite(point.x) && Number.isFinite(point.y) && Number.isFinite(point.z);
+}
+
+function position(point, camera) {
+    return [point.x - camera.x, point.y - camera.y, point.z - camera.z];
+}
+
+function shipShadow(vertices, point, tiles, camera) {
+    const ground = topAt(tiles, Math.floor(point.x), Math.floor(point.z));
+    if (ground === VOID_HEIGHT || point.y <= ground) return;
+    const elevation = point.y - ground;
+    const spread = clamp(1.5 + elevation * .06, 1.5, 4.5);
+    const darkness = clamp(.38 - elevation * .005, .13, .35);
+    for (let z = Math.floor(point.z - spread); z <= Math.floor(point.z + spread); z++) {
+        for (let x = Math.floor(point.x - spread); x <= Math.floor(point.x + spread); x++) {
+            const height = topAt(tiles, x, z);
+            const amount = 1 - Math.hypot((x + .5 - point.x) / spread, (z + .5 - point.z) / spread);
+            if (height === VOID_HEIGHT || height >= point.y || amount <= 0) continue;
+            const left = x - camera.x;
+            const top = z - camera.z;
+            const y = height - camera.y + .035;
+            quad(vertices, [[left, y, top], [left, y, top + 1], [left + 1, y, top + 1], [left + 1, y, top]],
+                SHADOW_COLOR, darkness * amount);
+        }
+    }
+}
+
+function strokeTrail(vertices, trail, orientation, camera, view) {
+    for (let index = 1; index < trail.length; index++) {
+        const before = trail[index - 1]?.position;
+        const after = trail[index]?.position;
+        if (trail[index]?.breakBefore || !finitePoint(before) || !finitePoint(after)) continue;
+        const a = project(orientation, before.x, before.y, before.z, camera, view);
+        const b = project(orientation, after.x, after.y, after.z, camera, view);
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const length = Math.hypot(dx, dy);
+        if (length < .05) continue;
+        const width = 1.3 / (length * camera.scale);
+        const offset = orientation.right.map((r, axis) => width * (-dy * r + dx * orientation.down[axis]));
+        const from = position(before, camera);
+        const to = position(after, camera);
+        const corners = [from.map((v, i) => v - offset[i]), to.map((v, i) => v - offset[i]),
+            to.map((v, i) => v + offset[i]), from.map((v, i) => v + offset[i])];
+        quad(vertices, corners, TRAIL_COLOR, .22 + .68 * (index / trail.length));
+    }
+}
+
+function visibleTile(x, z, minimum, maximum, orientation, camera, view) {
+    const halfSize = TILE_SIZE / 2;
+    const halfHeight = (maximum - minimum) / 2;
+    const center = project(orientation, x + halfSize, minimum + halfHeight, z + halfSize, camera, view);
+    const extent = axis => camera.scale * (halfSize * (Math.abs(axis[0]) + Math.abs(axis[2]))
+        + halfHeight * Math.abs(axis[1]));
+    const width = extent(orientation.right);
+    const height = extent(orientation.down);
+    return center.x + width >= 0 && center.x - width <= view.width
+        && center.y + height >= 0 && center.y - height <= view.height;
+}
+
+/** WebGL2 orthographic renderer. Public points use the same projection as the depth-tested scene. */
+export class ReliefRenderer {
+    constructor(canvas) {
+        const gl = canvas.getContext("webgl2", { alpha: false, depth: true, antialias: true });
+        if (!gl) throw new Error("WebGL2 is unavailable");
+        this.canvas = canvas;
+        this.gl = gl;
+        this.program = reliefProgram(gl);
+        this.uniforms = Object.fromEntries(["right", "up", "depth", "translation", "orientation"]
+            .map(name => [name, gl.getUniformLocation(this.program, "u_" + name)]));
+        this.vao = gl.createVertexArray();
+        this.translucent = gl.createBuffer();
+        if (!this.vao || !this.translucent) throw new Error("Could not allocate map relief buffers");
+        this.terrain = new Map();
+        this.ranges = new WeakMap();
+        this.shapes = new Map();
+        this.fallback = this.createMesh(fallbackVertices());
+    }
+
+    createMesh(vertices) {
+        const gl = this.gl;
+        const buffer = gl.createBuffer();
+        if (!buffer) throw new Error("Could not allocate map relief geometry");
+        gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(vertices), gl.STATIC_DRAW);
+        return { buffer, count: vertices.length / 7 };
+    }
+
+    draw(mesh, translation, orientation = IDENTITY) {
+        if (!mesh.count) return;
+        const gl = this.gl;
+        gl.uniform3fv(this.uniforms.translation, translation);
+        gl.uniform4fv(this.uniforms.orientation, orientation);
+        gl.bindBuffer(gl.ARRAY_BUFFER, mesh.buffer);
+        gl.vertexAttribPointer(0, 3, gl.FLOAT, false, STRIDE, 0);
+        gl.vertexAttribPointer(1, 4, gl.FLOAT, false, STRIDE, 3 * Float32Array.BYTES_PER_ELEMENT);
+        gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
+    }
+
+    drawTranslucent(vertices) {
+        if (!vertices.length) return;
+        const gl = this.gl;
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.translucent);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(vertices), gl.STREAM_DRAW);
+        this.draw({ buffer: this.translucent, count: vertices.length / 7 }, [0, 0, 0]);
+    }
+
+    range(tile) {
+        if (!this.ranges.has(tile)) {
+            let minimum = Infinity;
+            let maximum = -Infinity;
+            for (const height of tile.heights) {
+                if (height === VOID_HEIGHT) continue;
+                minimum = Math.min(minimum, height);
+                maximum = Math.max(maximum, height);
+            }
+            this.ranges.set(tile, { minimum, maximum });
+        }
+        return this.ranges.get(tile);
+    }
+
+    render({ tiles, ships = [], trail = [], camera, view }) {
+        if (view.width <= 0 || view.height <= 0 || camera.scale <= 0) return;
+        const gl = this.gl;
+        if (gl.isContextLost()) throw new Error("WebGL2 context was lost");
+        const width = Math.max(1, Math.round(view.width * view.pixelRatio));
+        const height = Math.max(1, Math.round(view.height * view.pixelRatio));
+        if (this.canvas.width !== width) this.canvas.width = width;
+        if (this.canvas.height !== height) this.canvas.height = height;
+        gl.viewport(0, 0, width, height);
+        gl.clearColor(.058, .094, .116, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+        gl.enable(gl.DEPTH_TEST);
+        gl.depthFunc(gl.LEQUAL);
+        gl.useProgram(this.program);
+        gl.bindVertexArray(this.vao);
+        gl.enableVertexAttribArray(0);
+        gl.enableVertexAttribArray(1);
+        const orientation = axes(camera);
+        const depth = Math.max(4096, 3 * Math.max(view.width, view.height) / camera.scale);
+        gl.uniform3fv(this.uniforms.right, orientation.right.map(value => value * 2 * camera.scale / view.width));
+        gl.uniform3fv(this.uniforms.up, orientation.down.map(value => value * -2 * camera.scale / view.height));
+        gl.uniform3fv(this.uniforms.depth, orientation.near.map(value => -value / depth));
+
+        const byLocation = new Map();
+        for (const tile of tiles) {
+            if (tile.heights?.length === 256 && tile.colors?.length === 768) byLocation.set(tileId(tile.x, tile.z), tile);
+        }
+        this.drawTerrain(byLocation, orientation, camera, view);
+        this.drawShips(ships, camera);
+
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+        gl.depthMask(false);
+        const shadows = [];
+        for (const ship of ships) {
+            if (finitePoint(ship.position)) shipShadow(shadows, ship.position, byLocation, camera);
+        }
+        this.drawTranslucent(shadows);
+        const tracks = [];
+        strokeTrail(tracks, trail, orientation, camera, view);
+        this.drawTranslucent(tracks);
+        gl.depthMask(true);
+        gl.disable(gl.BLEND);
+    }
+
+    drawTerrain(tiles, orientation, camera, view) {
+        const gl = this.gl;
+        const active = new Set(tiles.values());
+        for (const [tile, entry] of this.terrain) {
+            if (active.has(tile)) continue;
+            gl.deleteBuffer(entry.mesh.buffer);
+            this.terrain.delete(tile);
+        }
+        for (const tile of active) {
+            const range = this.range(tile);
+            if (!Number.isFinite(range.maximum)) continue;
+            const neighbors = TILE_NEIGHBORS.map(([dx, dz]) => tiles.get(tileId(tile.x + dx, tile.z + dz)));
+            const minimum = Math.min(range.minimum - 1, ...neighbors.map(neighbor => neighbor
+                ? this.range(neighbor).minimum : Infinity));
+            const x = tile.x * TILE_SIZE;
+            const z = tile.z * TILE_SIZE;
+            if (!visibleTile(x, z, minimum, range.maximum, orientation, camera, view)) continue;
+            let entry = this.terrain.get(tile);
+            if (!entry || neighbors.some((neighbor, side) => neighbor !== entry.neighbors[side])) {
+                if (entry) gl.deleteBuffer(entry.mesh.buffer);
+                entry = { neighbors, mesh: this.createMesh(terrainVertices(tile, neighbors)) };
+                this.terrain.set(tile, entry);
+            }
+            this.draw(entry.mesh, [x - camera.x, -camera.y, z - camera.z]);
+        }
+    }
+
+    drawShips(ships, camera) {
+        const active = new Set();
+        for (const ship of ships) {
+            if (!finitePoint(ship.position)) continue;
+            let mesh = this.fallback;
+            if (ship.blocks?.length) {
+                active.add(ship.blocks);
+                if (!this.shapes.has(ship.blocks)) this.shapes.set(ship.blocks, this.createMesh(shapeVertices(ship.blocks)));
+                const silhouette = this.shapes.get(ship.blocks);
+                if (silhouette.count) mesh = silhouette;
+            }
+            this.draw(mesh, position(ship.position, camera), rotation(ship.orientation));
+        }
+        for (const [blocks, mesh] of this.shapes) {
+            if (active.has(blocks)) continue;
+            this.gl.deleteBuffer(mesh.buffer);
+            this.shapes.delete(blocks);
+        }
+    }
+
+    dispose() {
+        const gl = this.gl;
+        for (const { mesh } of this.terrain.values()) gl.deleteBuffer(mesh.buffer);
+        for (const mesh of this.shapes.values()) gl.deleteBuffer(mesh.buffer);
+        this.terrain.clear();
+        this.shapes.clear();
+        gl.deleteBuffer(this.fallback.buffer);
+        gl.deleteBuffer(this.translucent);
+        gl.deleteVertexArray(this.vao);
+        gl.deleteProgram(this.program);
+    }
+}

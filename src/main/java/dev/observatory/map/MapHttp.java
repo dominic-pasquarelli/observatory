@@ -78,7 +78,8 @@ public final class MapHttp implements AutoCloseable {
         Map<String, Resource> assets = Map.of(
                 "/", readAsset("index.html", "text/html; charset=utf-8"),
                 "/app.css", readAsset("app.css", "text/css; charset=utf-8"),
-                "/app.js", readAsset("app.js", "text/javascript; charset=utf-8"));
+                "/app.js", readAsset("app.js", "text/javascript; charset=utf-8"),
+                "/relief.js", readAsset("relief.js", "text/javascript; charset=utf-8"));
         var address = new InetSocketAddress(InetAddress.getByAddress(new byte[]{127, 0, 0, 1}), port);
         var server = HttpServer.create(address, BACKLOG);
         var workers = new ThreadPoolExecutor(WORKERS, WORKERS, 0, TimeUnit.MILLISECONDS,

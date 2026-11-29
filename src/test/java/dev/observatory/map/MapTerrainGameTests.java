@@ -1,5 +1,7 @@
 package dev.observatory.map;
 
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.Base64;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
@@ -41,7 +43,11 @@ public final class MapTerrainGameTests {
             var tile = MapTerrain.sample(level, home.x, home.z).orElseThrow();
             helper.assertTrue(tile.x() == home.x && tile.z() == home.z, "Tile should carry its chunk coordinates");
             byte[] pixels = Base64.getDecoder().decode(tile.rgb());
+            var heights = ByteBuffer.wrap(Base64.getDecoder().decode(tile.height())).order(ByteOrder.LITTLE_ENDIAN);
             helper.assertTrue(pixels.length == 768, "A tile should contain 256 RGB pixels");
+            helper.assertTrue(heights.remaining() == 512, "The heightfield should have 256 signed samples");
+            helper.assertTrue(heights.getShort(2 * (4 * 16 + 2)) == y + 1,
+                    "The heightfield should align to the colored wool face under transparent glass");
             helper.assertTrue(channel(pixels, 2, 4, 0) > 2 * channel(pixels, 2, 4, 2),
                     "The wool under transparent glass should appear red in its own pixel");
             helper.assertTrue(channel(pixels, 4, 2, 2) > 2 * channel(pixels, 4, 2, 0),

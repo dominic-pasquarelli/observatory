@@ -1,15 +1,28 @@
-"use strict";
+import { ReliefRenderer, project3D, unproject3D } from "/relief.js";
 
 const elements = Object.fromEntries([
   "map", "viewport", "connection", "updated", "dimension", "fit", "zoom-out", "zoom-in",
   "empty", "empty-title", "empty-detail", "coords", "scale", "coverage", "players", "airships",
   "integration", "entities", "count", "entity-empty", "selection", "selected-name",
-  "selected-position", "follow"
+  "selected-position", "selected-model", "follow", "relief", "view-2d", "view-3d", "rotate",
+  "rotate-left", "rotate-right", "map-help", "trajectory-key"
 ].map(id => [id, document.getElementById(id)]));
 const canvas = elements.map;
 const context = canvas.getContext("2d");
 const keyStorage = "observatory.map.key";
 const pollInterval = 2500;
+const telemetryInterval = 250;
+const trajectoryInterval = 1000;
+const maximumSnapshotGap = 12000;
+const maximumLiveDelay = 2250;
+const defaultTilt = Math.PI * .30;
+const maximumShips = 96;
+const maximumModels = 8;
+const maximumModelBlocks = 1024;
+const maximumTrail = 300;
+const missingHeight = -32768;
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const compassNeedle = document.querySelector(".compass i");
 const minimumScale = 0.00001;
 const maximumScale = 32;
 const number = new Intl.NumberFormat();
@@ -22,9 +35,16 @@ const knownDimensions = new Map([
 
 const state = {
   dimensions: new Map(), dimension: null, selected: null, following: false, rows: new Map(),
-  camera: { x: 0, z: 0, scale: 4 }, view: { width: 0, height: 0, pixelRatio: 1 },
-  pointer: null, drag: null, hovered: null, frame: 0, firstFit: true
+  camera: { x: 0, y: 0, z: 0, scale: 4, azimuth: Math.PI * .25, tilt: defaultTilt },
+  view: { width: 0, height: 0, pixelRatio: 1 },
+  pointer: null, drag: null, hovered: null, frame: 0, firstFit: true,
+  mapSampledAt: null, mode: "2d", preferredMode: null, drawnMarkers: new Map()
 };
+const live = {
+  current: null, previous: null, trail: null, requestedTrail: null, timer: null, request: null, available: true
+};
+let relief = null;
+let reliefUnavailable = false;
 
 const key = readAccessKey();
 let pollTimer;
@@ -76,7 +96,7 @@ function isVisible(marker) {
 
 function currentMarker() {
   const marker = currentDimension()?.markers.get(state.selected);
-  return marker && isVisible(marker) ? marker : null;
+  return marker && isVisible(marker) ? displayMarker(marker) : null;
 }
 
 function dimensionLabel(id) {
@@ -107,46 +127,94 @@ function updateIntegration(integrations) {
   setText(elements.integration, description ?? "");
 }
 
-function tileRaster(encoded) {
-  if (encoded.length !== 1024) return null;
+function binary(encoded, length) {
+  if (typeof encoded !== "string" || encoded.length !== Math.ceil(length / 3) * 4) return null;
   try {
-    const rgb = atob(encoded);
-    if (rgb.length !== 768) return null;
-    const raster = document.createElement("canvas");
-    raster.width = raster.height = 16;
-    const tile = raster.getContext("2d");
-    const image = tile.createImageData(16, 16);
-    for (let source = 0, dest = 0; source < rgb.length; source += 3, dest += 4) {
-      image.data[dest] = rgb.charCodeAt(source);
-      image.data[dest + 1] = rgb.charCodeAt(source + 1);
-      image.data[dest + 2] = rgb.charCodeAt(source + 2);
-      image.data[dest + 3] = 255;
-    }
-    tile.putImageData(image, 0, 0);
-    return raster;
+    const raw = atob(encoded);
+    if (raw.length !== length) return null;
+    return Uint8Array.from(raw, char => char.charCodeAt(0));
   } catch {
     return null;
   }
 }
 
+function tileRaster(rgb) {
+  const raster = document.createElement("canvas");
+  raster.width = raster.height = 16;
+  const tile = raster.getContext("2d");
+  const image = tile.createImageData(16, 16);
+  for (let source = 0, dest = 0; source < rgb.length; source += 3, dest += 4) {
+    image.data[dest] = rgb[source];
+    image.data[dest + 1] = rgb[source + 1];
+    image.data[dest + 2] = rgb[source + 2];
+    image.data[dest + 3] = 255;
+  }
+  tile.putImageData(image, 0, 0);
+  return raster;
+}
+
+function readTile(item, saved) {
+  if (saved?.rgb === item.rgb && saved.height === item.height) return saved;
+  const colors = saved?.rgb === item.rgb ? saved.colors : binary(item.rgb, 768);
+  if (!colors) return null;
+  const bytes = binary(item.height, 512);
+  let heights = null, lowest = Infinity, highest = -Infinity;
+  if (bytes) {
+    const raw = new DataView(bytes.buffer);
+    heights = new Int16Array(256);
+    for (let index = 0; index < heights.length; index++) {
+      const y = raw.getInt16(index * 2, true);
+      heights[index] = y;
+      if (y === missingHeight) continue;
+      lowest = Math.min(lowest, y);
+      highest = Math.max(highest, y);
+    }
+  }
+  const raster = saved?.rgb === item.rgb ? saved.raster : tileRaster(colors);
+  return { x: item.x, z: item.z, rgb: item.rgb, height: item.height, colors, heights, lowest, highest, raster };
+}
+
+function readModels(source, previous) {
+  const models = new Map();
+  for (const item of (Array.isArray(source) ? source : []).slice(0, maximumModels)) {
+    if (typeof item?.id !== "string" || !uuid.test(item.id) || !Array.isArray(item.blocks)) continue;
+    const blocks = item.blocks.slice(0, maximumModelBlocks).filter(block => Array.isArray(block)
+      && block.length === 6 && block.every((value, axis) => axis < 3
+        ? Number.isFinite(value) && Math.abs(value) <= 4096
+        : Number.isInteger(value) && value >= 0 && value <= 255));
+    if (!blocks.length) continue;
+    const id = "sable:" + item.id;
+    const saved = previous?.get(id);
+    const reuse = saved?.blocks.length === blocks.length
+      && blocks.every((block, index) => block.every((value, axis) => value === saved.blocks[index][axis]));
+    models.set(id, { blocks: reuse ? saved.blocks : blocks });
+  }
+  return models;
+}
+
 function readDimension(source, previous) {
   const tiles = new Map();
   const markers = new Map();
-  for (const item of source.tiles) {
-    if (!Number.isSafeInteger(item?.x) || !Number.isSafeInteger(item.z) || typeof item.rgb !== "string") continue;
+  let lowest = Infinity, highest = -Infinity;
+  for (const item of source.tiles.slice(0, 384)) {
+    if (!Number.isSafeInteger(item?.x) || !Number.isSafeInteger(item.z) || typeof item.rgb !== "string"
+        || Math.abs(item.x) > 1875000 || Math.abs(item.z) > 1875000) continue;
     const id = item.x + "/" + item.z;
-    const saved = previous?.tiles.get(id);
-    const raster = saved?.rgb === item.rgb ? saved.raster : tileRaster(item.rgb);
-    if (raster) tiles.set(id, { x: item.x, z: item.z, rgb: item.rgb, raster });
+    const tile = readTile(item, previous?.tiles.get(id));
+    if (!tile) continue;
+    tiles.set(id, tile);
+    lowest = Math.min(lowest, tile.lowest);
+    highest = Math.max(highest, tile.highest);
   }
-  for (const marker of source.markers) {
+  for (const marker of source.markers.slice(0, 128 + maximumShips)) {
     if (typeof marker?.id !== "string" || typeof marker.label !== "string"
         || !["player", "aeronautics"].includes(marker.kind)
         || !Number.isFinite(marker.x) || !Number.isFinite(marker.y) || !Number.isFinite(marker.z)) continue;
     markers.set(marker.kind + "/" + marker.id, marker);
   }
   const center = Number.isFinite(source.center?.x) && Number.isFinite(source.center.z) ? source.center : { x: 0, z: 0 };
-  return { center, tiles, markers };
+  const models = readModels(source.airshipModels, previous?.models);
+  return { center, tiles, markers, models, lowest, highest };
 }
 
 function receiveSnapshot(data) {
@@ -158,17 +226,21 @@ function receiveSnapshot(data) {
     if (typeof entry?.id !== "string" || !Array.isArray(entry.tiles) || !Array.isArray(entry.markers)) continue;
     next.set(entry.id, readDimension(entry, state.dimensions.get(entry.id)));
   }
+  state.mapSampledAt = data.sampledAt;
   state.dimensions = next;
   const preferred = next.has("minecraft:overworld") ? "minecraft:overworld" : next.keys().next().value;
-  if (!next.has(state.dimension)) selectDimension(preferred ?? null);
-  else if (state.firstFit && currentDimension().tiles.size) fitMap();
-  else if (state.following) {
-    const marker = currentMarker();
-    if (marker) centerOn(marker);
+  if (!next.has(state.dimension)) {
+    selectDimension(preferred ?? null);
+  } else {
+    updatePanels();
+    if (state.firstFit && currentDimension().tiles.size) fitMap();
+    else if (state.following) {
+      const marker = currentMarker();
+      if (marker) centerOn(marker);
+    }
   }
   updateDimensions();
   updateIntegration(data.integrations);
-  updatePanels();
   const sampledAt = new Date(data.sampledAt);
   if (Number.isFinite(sampledAt.getTime())) {
     elements.updated.dateTime = sampledAt.toISOString();
@@ -186,31 +258,16 @@ async function poll() {
   request = controller;
   const timeout = setTimeout(() => controller.abort(), 10000);
   try {
-    const response = await fetch("/api/v1/map", {
-      headers: { Authorization: "Bearer " + key, Accept: "application/json" },
-      redirect: "error", cache: "no-store", referrerPolicy: "no-referrer",
-      credentials: "omit", signal: controller.signal
-    });
+    const response = await fetchLocal("/api/v1/map", controller.signal);
     if (response.status === 401 || response.status === 403) {
-      denied = true;
-      try {
-        sessionStorage.removeItem(keyStorage);
-      } catch {
-        // A new link can still authorize this tab.
-      }
-      state.dimensions.clear();
-      elements.updated.hidden = true;
-      selectDimension(null);
-      updateDimensions();
-      updateIntegration(null);
-      setStatus("denied", "Access expired");
-      setMessage("Map access was rejected", "Open a new map link from Observatory.");
+      loseAccess();
       return;
     }
     if (!response.ok) throw new Error("Map request failed");
-    receiveSnapshot(await response.json());
+    const data = await response.json();
+    if (!denied && !document.hidden) receiveSnapshot(data);
   } catch {
-    if (!document.hidden) {
+    if (!denied && !document.hidden) {
       setStatus("offline", state.dimensions.size ? "Reconnecting" : "Server unavailable");
       if (!state.dimensions.size) setMessage("Waiting for Observatory", "The map will retry while this tab is open.");
     }
@@ -219,6 +276,246 @@ async function poll() {
     request = null;
     if (!denied && !document.hidden) pollTimer = setTimeout(poll, pollInterval);
   }
+}
+
+function fetchLocal(path, signal) {
+  return fetch(path, {
+    headers: { Authorization: "Bearer " + key, Accept: "application/json" },
+    redirect: "error", cache: "no-store", referrerPolicy: "no-referrer", credentials: "omit", signal
+  });
+}
+
+function loseAccess() {
+  if (denied) return;
+  denied = true;
+  clearTimeout(pollTimer);
+  request?.abort();
+  try {
+    sessionStorage.removeItem(keyStorage);
+  } catch {
+    // A new link can still authorize this tab.
+  }
+  state.dimensions.clear();
+  elements.updated.hidden = true;
+  selectDimension(null);
+  updateDimensions();
+  updateIntegration(null);
+  setStatus("denied", "Access expired");
+  setMessage("Map access was rejected", "Open a new map link from Observatory.");
+}
+
+function wantsTelemetry() {
+  return live.available && !!key && !denied && !document.hidden && state.mode === "3d" && !!state.dimension
+    && elements.airships.checked;
+}
+
+function syncTelemetry(delay = 0) {
+  if (!wantsTelemetry()) {
+    clearTimeout(live.timer);
+    live.timer = null;
+    live.request?.abort();
+    live.current = live.previous = live.trail = live.requestedTrail = null;
+  } else if (live.timer === null && !live.request) {
+    live.timer = setTimeout(pollTelemetry, delay);
+  }
+}
+
+function selectedShip() {
+  const id = currentDimension()?.markers.get(state.selected)?.id;
+  return typeof id === "string" && id.startsWith("sable:") && uuid.test(id.slice(6)) ? id.slice(6) : null;
+}
+
+function finitePosition(position) {
+  return Number.isFinite(position?.x) && Number.isFinite(position.y) && Number.isFinite(position.z)
+    && Math.abs(position.x) <= 30_000_001 && Math.abs(position.z) <= 30_000_001 && Math.abs(position.y) <= 32767;
+}
+
+function orientationOf(value) {
+  if (!value || ![value.x, value.y, value.z, value.w].every(Number.isFinite)) return null;
+  const length = Math.hypot(value.x, value.y, value.z, value.w);
+  return length > .01 && length < 2 ? value : null;
+}
+
+function coherentTime(sampledAt) {
+  return Number.isFinite(sampledAt) && state.mapSampledAt !== null
+    && Math.abs(sampledAt - state.mapSampledAt) <= maximumSnapshotGap;
+}
+
+function receiveTelemetry(data) {
+  if (data?.schemaVersion !== 1 || !coherentTime(data.sampledAt)
+      || !Array.isArray(data.airships) || data.availability !== "available") return;
+  if (live.current && data.sampledAt <= live.current.sampledAt) return;
+  const ships = new Map();
+  for (const ship of data.airships.slice(0, maximumShips)) {
+    if (typeof ship?.id !== "string" || !uuid.test(ship.id) || typeof ship.dimension !== "string"
+        || !finitePosition(ship.position)) continue;
+    ships.set("sable:" + ship.id, {
+      dimension: ship.dimension, position: ship.position, orientation: orientationOf(ship.orientation),
+      yaw: Number.isFinite(ship.headingDegrees) ? ship.headingDegrees : null
+    });
+  }
+  live.previous = live.current;
+  live.current = { ships, sampledAt: data.sampledAt, received: performance.now() };
+  updateEntities(currentDimension());
+  invalidateMap();
+}
+
+function receiveTrajectory(data, id, dimension) {
+  if (data?.schemaVersion !== 1 || data.id !== id || data.dimension !== dimension
+      || !Array.isArray(data.samples) || selectedShip() !== id || state.dimension !== dimension) return;
+  const samples = [];
+  let previousTime = -Infinity;
+  let gap = true;
+  for (const entry of data.samples.slice(-maximumTrail)) {
+    if (!finitePosition(entry?.position) || !Number.isFinite(entry.sampledAt) || entry.sampledAt <= previousTime) {
+      gap = true;
+      continue;
+    }
+    samples.push({ position: entry.position, breakBefore: gap || entry.breakBefore === true });
+    previousTime = entry.sampledAt;
+    gap = false;
+  }
+  live.trail = { id, dimension, samples, sampledAt: previousTime, received: performance.now() };
+  invalidateMap();
+}
+
+async function pollTelemetry() {
+  live.timer = null;
+  if (!wantsTelemetry() || live.request) return;
+  const controller = new AbortController();
+  live.request = controller;
+  const started = performance.now();
+  const timeout = setTimeout(() => controller.abort(), 2000);
+  const id = selectedShip();
+  const dimension = state.dimension;
+  const requested = live.requestedTrail;
+  const needsTrail = id && (id !== requested?.id || dimension !== requested.dimension
+    || started - requested.at >= trajectoryInterval);
+  if (needsTrail) live.requestedTrail = { id, dimension, at: started };
+  async function read(path, receive, optionalFeed) {
+    const response = await fetchLocal(path, controller.signal);
+    if (response.status === 401 || response.status === 403) return loseAccess();
+    if (response.status === 404 && optionalFeed) {
+      live.available = false;
+      syncTelemetry();
+      invalidateMap();
+      return;
+    }
+    if (response.ok) {
+      const data = await response.json();
+      if (wantsTelemetry()) receive(data);
+    }
+  }
+  try {
+    await Promise.allSettled([
+      read("/api/v1/airships", receiveTelemetry, true),
+      needsTrail ? read("/api/v1/airships/" + id + "/trajectory", data => receiveTrajectory(data, id, dimension), false) : null
+    ]);
+  } finally {
+    clearTimeout(timeout);
+    live.request = null;
+    if (live.current && performance.now() - live.current.received > maximumLiveDelay) {
+      live.current = live.previous = null;
+      updateEntities(currentDimension());
+      invalidateMap();
+    }
+    syncTelemetry(Math.max(0, telemetryInterval - (performance.now() - started)));
+  }
+}
+
+function airshipPose(marker, now) {
+  const frame = state.mode === "3d" ? live.current : null;
+  if (!frame || !coherentTime(frame.sampledAt) || performance.now() - frame.received > maximumLiveDelay) return null;
+  const ship = frame.ships.get(marker.id);
+  if (ship?.dimension !== state.dimension) return null;
+  const previous = live.previous?.ships.get(marker.id);
+  if (now === undefined || previous?.dimension !== ship.dimension) return ship;
+  const duration = frame.sampledAt - live.previous.sampledAt;
+  const t = Math.max(0, Math.min(1, (now - frame.received) / duration));
+  if (t >= 1 || duration <= 0 || duration > 500) return ship;
+  const from = previous.position, to = ship.position;
+  const distance = Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z);
+  if (distance > 32) return ship;
+  const lerp = (a, b) => a + (b - a) * t;
+  const position = { x: lerp(from.x, to.x), y: lerp(from.y, to.y), z: lerp(from.z, to.z) };
+  let orientation = ship.orientation;
+  let turning = false;
+  if (orientation && previous.orientation) {
+    const a = previous.orientation, b = orientation;
+    const sign = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w < 0 ? -1 : 1;
+    turning = ["x", "y", "z", "w"].some(axis => Math.abs(a[axis] - b[axis] * sign) > .00001);
+    if (turning) {
+      const values = ["x", "y", "z", "w"].map(axis => lerp(a[axis], b[axis] * sign));
+      const length = Math.hypot(...values);
+      orientation = { x: values[0] / length, y: values[1] / length, z: values[2] / length, w: values[3] / length };
+    }
+  }
+  if (distance > .00001 || turning) invalidateMap();
+  return { position, orientation, yaw: ship.yaw };
+}
+
+function displayMarker(marker, now) {
+  if (state.mode !== "3d" || marker.kind !== "aeronautics") return marker;
+  const ship = airshipPose(marker, now);
+  const yaw = ship?.yaw ?? marker.yaw;
+  const angle = -yaw * Math.PI / 360;
+  const flatOrientation = Number.isFinite(yaw) ? { x: 0, y: Math.sin(angle), z: 0, w: Math.cos(angle) } : null;
+  return { ...marker, ...ship?.position, yaw, orientation: ship?.orientation ?? flatOrientation };
+}
+
+function selectedTrail() {
+  const trail = live.trail;
+  if (!wantsTelemetry() || !trail || trail.id !== selectedShip() || trail.dimension !== state.dimension
+      || !coherentTime(trail.sampledAt) || performance.now() - trail.received > maximumLiveDelay * 2) return [];
+  return trail.samples;
+}
+
+function disableRelief() {
+  reliefUnavailable = true;
+  relief?.dispose();
+  relief = null;
+  updatePanels();
+}
+
+function updateViewMode(dimension) {
+  let hasRelief = !reliefUnavailable && (Number.isFinite(dimension?.lowest)
+    || elements.airships.checked && !!dimension?.models.size);
+  if (hasRelief && !relief && state.preferredMode !== "2d") {
+    try {
+      relief = new ReliefRenderer(elements.relief);
+    } catch {
+      hasRelief = false;
+      reliefUnavailable = true;
+    }
+  }
+  const mode = hasRelief && relief && state.preferredMode !== "2d" ? "3d" : "2d";
+  const changed = mode !== state.mode;
+  state.mode = mode;
+  const tilted = mode === "3d";
+  elements["view-2d"].setAttribute("aria-pressed", String(!tilted));
+  elements["view-3d"].setAttribute("aria-pressed", String(tilted));
+  elements["view-3d"].disabled = !hasRelief;
+  elements["view-3d"].title = reliefUnavailable ? "WebGL2 unavailable · overhead map active"
+    : hasRelief ? "Tilted view" : "Waiting for elevation or craft data";
+  elements.relief.hidden = elements.rotate.hidden = !tilted;
+  setText(elements["map-help"], tilted
+    ? "Drag to pan. Shift-drag to tilt or turn. Scroll to zoom. Use Q and E to rotate, or F to fit."
+    : "Drag to pan. Scroll to zoom. With the map focused, use arrow keys, + or −, and F to fit.");
+  if (changed) {
+    state.hovered = null;
+    canvas.classList.remove("over-marker");
+    if (tilted && dimension) {
+      const marker = currentMarker();
+      if (marker) centerOn(marker);
+      else state.camera.y = referenceHeight(dimension);
+    }
+  }
+  syncTelemetry();
+}
+
+function selectViewMode(mode) {
+  state.preferredMode = mode;
+  updatePanels();
 }
 
 function coordinates(x, z) {
@@ -257,7 +554,8 @@ function updateEntities(dimension) {
       state.rows.set(id, { button, name, location });
     }
   }
-  for (const [id, marker] of visible) {
+  for (const [id, raw] of visible) {
+    const marker = displayMarker(raw);
     const row = state.rows.get(id);
     row.button.setAttribute("aria-pressed", String(state.selected === id));
     setText(row.name, marker.label);
@@ -279,17 +577,26 @@ function updateEntities(dimension) {
     const location = coordinates(selected.x, selected.z) + "  Y " + number.format(Math.floor(selected.y));
     setText(elements["selected-position"], location);
   }
+  const model = selected?.orientation && dimension?.models.get(selected.id);
+  const showModel = state.mode === "3d" && selected?.kind === "aeronautics";
+  elements["selected-model"].hidden = !showModel;
+  if (showModel) setText(elements["selected-model"], model
+    ? "Sampled hull · " + number.format(model.blocks.length) + " blocks" : "Position only");
   elements.selection.hidden = !selected;
 }
 
 function updatePanels() {
   const dimension = currentDimension();
+  updateViewMode(dimension);
   elements.fit.disabled = !dimension;
   elements["zoom-out"].disabled = !dimension;
   elements["zoom-in"].disabled = !dimension;
   if (dimension?.tiles.size) {
     const count = dimension.tiles.size;
     setText(elements.coverage, number.format(count) + (count === 1 ? " sampled chunk" : " sampled chunks"));
+    setMessage("", "");
+  } else if (state.mode === "3d" && dimension?.models.size) {
+    setText(elements.coverage, "No terrain sampled");
     setMessage("", "");
   } else {
     setText(elements.coverage, dimension ? "No sampled chunks" : "Waiting for terrain");
@@ -304,10 +611,11 @@ function selectDimension(id) {
   state.dimension = id;
   state.selected = null;
   state.hovered = null;
+  state.drawnMarkers.clear();
   state.firstFit = true;
   changeFollowing(false);
-  fitMap();
   updatePanels();
+  fitMap();
 }
 
 function selectMarker(id, center) {
@@ -315,53 +623,89 @@ function selectMarker(id, center) {
   if (!marker || !isVisible(marker)) return;
   if (state.selected !== id) changeFollowing(false);
   state.selected = id;
-  if (center) centerOn(marker);
+  if (center) centerOn(displayMarker(marker));
   updateEntities(currentDimension());
   invalidateMap();
 }
 
 function centerOn(position) {
   state.camera.x = position.x;
+  if (Number.isFinite(position.y)) state.camera.y = position.y;
   state.camera.z = position.z;
   invalidateMap();
+}
+
+function referenceHeight(dimension) {
+  const { x, y, z } = state.camera;
+  const tile = dimension.tiles.get(Math.floor(x / 16) + "/" + Math.floor(z / 16));
+  const height = tile?.heights?.[(Math.floor(z) - tile.z * 16) * 16 + Math.floor(x) - tile.x * 16];
+  if (height !== undefined && height !== missingHeight) return height;
+  if (Number.isFinite(dimension.lowest)) return (dimension.lowest + dimension.highest) / 2;
+  const marker = [...dimension.markers.values()].find(isVisible);
+  return marker?.y ?? y;
 }
 
 function fitMap() {
   const dimension = currentDimension();
   const { width, height } = state.view;
   if (!dimension || !width || !height) return;
-  let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
-  const include = (x, z) => {
+  let x0 = Infinity, y0 = dimension.lowest, z0 = Infinity;
+  let x1 = -Infinity, y1 = dimension.highest, z1 = -Infinity;
+  const include = (x, z, y) => {
     x0 = Math.min(x0, x);
     z0 = Math.min(z0, z);
     x1 = Math.max(x1, x);
     z1 = Math.max(z1, z);
+    if (y !== undefined) {
+      y0 = Math.min(y0, y);
+      y1 = Math.max(y1, y);
+    }
   };
   for (const tile of dimension.tiles.values()) {
     include(tile.x * 16, tile.z * 16);
     include((tile.x + 1) * 16, (tile.z + 1) * 16);
   }
   for (const marker of dimension.markers.values()) {
-    if (isVisible(marker)) include(marker.x, marker.z);
+    if (isVisible(marker)) {
+      const position = displayMarker(marker);
+      include(position.x, position.z, position.y);
+    }
   }
   changeFollowing(false);
   if (!Number.isFinite(x0)) {
     centerOn(dimension.center);
     return;
   }
+  const center = { x: (x0 + x1) / 2, y: Number.isFinite(y0) ? (y0 + y1) / 2 : state.camera.y, z: (z0 + z1) / 2 };
+  let spanX = x1 - x0, spanY = z1 - z0;
+  if (state.mode === "3d") {
+    const unitCamera = { ...state.camera, ...center, scale: 1 };
+    let right = 0, down = 0;
+    for (const x of [x0, x1]) for (const z of [z0, z1]) {
+      for (const y of Number.isFinite(y0) ? [y0, y1] : [center.y]) {
+        const point = project3D(x, y, z, unitCamera, state.view);
+        right = Math.max(right, Math.abs(point.x - width / 2));
+        down = Math.max(down, Math.abs(point.y - height / 2));
+      }
+    }
+    spanX = right * 2;
+    spanY = down * 2;
+  }
   state.camera.scale = Math.max(minimumScale, Math.min(8,
-    (width - 64) / Math.max(16, x1 - x0), (height - 64) / Math.max(16, z1 - z0)));
+    (width - 64) / Math.max(16, spanX), (height - 64) / Math.max(16, spanY)));
   state.firstFit = dimension.tiles.size === 0;
-  centerOn({ x: (x0 + x1) / 2, z: (z0 + z1) / 2 });
+  centerOn(center);
 }
 
-function screenPoint(x, z) {
+function screenPoint(x, z, y = state.camera.y) {
   const { camera, view } = state;
+  if (state.mode === "3d") return project3D(x, y, z, camera, view);
   return { x: view.width / 2 + (x - camera.x) * camera.scale, y: view.height / 2 + (z - camera.z) * camera.scale };
 }
 
 function worldPoint(x, y) {
   const { camera, view } = state;
+  if (state.mode === "3d") return unproject3D(x, y, camera.y, camera, view);
   return { x: camera.x + (x - view.width / 2) / camera.scale, z: camera.z + (y - view.height / 2) / camera.scale };
 }
 
@@ -402,13 +746,15 @@ function drawTile(tile) {
   context.drawImage(tile.raster, x, y, width, height);
 }
 
-function drawMarker(id, marker) {
+function drawMarker(id, marker, dimension) {
   if (!isVisible(marker)) return;
-  const { x, y } = screenPoint(marker.x, marker.z);
+  const { x, y } = screenPoint(marker.x, marker.z, marker.y);
   if (x < -10 || x > state.view.width + 10 || y < -10 || y > state.view.height + 10) return;
   const player = marker.kind === "player";
   const color = player ? "#7fefd0" : "#f6c581";
   const focus = id === state.selected || id === state.hovered;
+  const showHull = state.mode === "3d" && !player && marker.orientation && dimension.models.has(marker.id);
+  if (showHull && !focus && state.camera.scale >= 2.5) return;
   context.save();
   context.translate(x, y);
   if (focus) {
@@ -430,7 +776,12 @@ function drawMarker(id, marker) {
   } else {
     const heading = Number.isFinite(marker.yaw);
     // Minecraft yaw is zero toward south and ninety degrees toward west.
-    const angle = heading ? (marker.yaw + 180) * Math.PI / 180 : 0;
+    const yaw = marker.yaw * Math.PI / 180;
+    let angle = heading ? yaw + Math.PI : 0;
+    if (heading && state.mode === "3d") {
+      const front = screenPoint(marker.x - Math.sin(yaw), marker.z + Math.cos(yaw), marker.y);
+      angle = Math.atan2(front.x - x, y - front.y);
+    }
     context.save();
     context.rotate(angle);
     context.moveTo(0, heading ? -8 : -6);
@@ -455,22 +806,52 @@ function drawMarker(id, marker) {
   context.restore();
 }
 
-function drawMap() {
+function drawMap(now) {
   state.frame = 0;
   const { width, height, pixelRatio } = state.view;
   if (!width || !height) return;
   context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
   context.imageSmoothingEnabled = false;
-  drawGrid();
   const dimension = currentDimension();
+  state.drawnMarkers.clear();
+  for (const [id, marker] of dimension?.markers ?? []) {
+    if (isVisible(marker)) state.drawnMarkers.set(id, displayMarker(marker, now));
+  }
+  if (state.mode === "3d" && state.following) {
+    const marker = state.drawnMarkers.get(state.selected);
+    if (marker) Object.assign(state.camera, { x: marker.x, y: marker.y, z: marker.z });
+  }
+  let trail = [];
+  if (state.mode === "3d" && dimension) {
+    const ships = [];
+    for (const marker of state.drawnMarkers.values()) {
+      if (marker.kind !== "aeronautics") continue;
+      ships.push({ id: marker.id, position: marker, orientation: marker.orientation,
+        blocks: marker.orientation ? dimension.models.get(marker.id)?.blocks : undefined });
+    }
+    trail = selectedTrail();
+    try {
+      relief.render({ tiles: dimension.tiles.values(), ships, trail, camera: state.camera, view: state.view });
+      context.clearRect(0, 0, width, height);
+    } catch {
+      disableRelief();
+      trail = [];
+    }
+  }
+  const tilted = state.mode === "3d";
+  elements["trajectory-key"].hidden = !trail.some(sample => !sample.breakBefore);
+  const north = tilted ? Math.atan2(-Math.sin(state.camera.azimuth),
+    Math.cos(state.camera.azimuth) * Math.sin(state.camera.tilt)) : 0;
+  compassNeedle.style.transform = "rotate(" + north + "rad)";
+  if (!tilted) drawGrid();
   if (dimension) {
-    for (const tile of dimension.tiles.values()) drawTile(tile);
-    for (const [id, marker] of dimension.markers) {
-      if (id !== state.selected && id !== state.hovered) drawMarker(id, marker);
+    if (!tilted) for (const tile of dimension.tiles.values()) drawTile(tile);
+    for (const [id, marker] of state.drawnMarkers) {
+      if (id !== state.selected && id !== state.hovered) drawMarker(id, marker, dimension);
     }
     for (const id of new Set([state.selected, state.hovered])) {
-      const marker = dimension.markers.get(id);
-      if (marker) drawMarker(id, marker);
+      const marker = state.drawnMarkers.get(id);
+      if (marker) drawMarker(id, marker, dimension);
     }
     const position = state.pointer ? worldPoint(state.pointer.x, state.pointer.y) : state.camera;
     setText(elements.coords, coordinates(position.x, position.z));
@@ -485,27 +866,36 @@ function drawMap() {
 
 function zoomAt(factor, x = state.view.width / 2, y = state.view.height / 2) {
   if (!currentDimension()) return;
-  const { camera, view } = state;
+  const { camera } = state;
   const pivot = worldPoint(x, y);
   camera.scale = Math.min(maximumScale, Math.max(minimumScale, camera.scale * factor));
-  camera.x = pivot.x - (x - view.width / 2) / camera.scale;
-  camera.z = pivot.z - (y - view.height / 2) / camera.scale;
+  const adjusted = worldPoint(x, y);
+  camera.x += pivot.x - adjusted.x;
+  camera.z += pivot.z - adjusted.z;
   invalidateMap();
 }
 
 function moveCamera(dx, dy) {
   changeFollowing(false);
-  state.camera.x += dx / state.camera.scale;
-  state.camera.z += dy / state.camera.scale;
+  const position = worldPoint(state.view.width / 2 + dx, state.view.height / 2 + dy);
+  state.camera.x = position.x;
+  state.camera.z = position.z;
+  invalidateMap();
+}
+
+function rotateCamera(turn, tilt = 0) {
+  if (state.mode !== "3d") return;
+  state.camera.azimuth = (state.camera.azimuth + turn) % (Math.PI * 2);
+  state.camera.tilt = Math.max(Math.PI * .15, Math.min(Math.PI * .46, state.camera.tilt + tilt));
   invalidateMap();
 }
 
 function nearestMarker(point) {
   let hit = null;
   let best = 13 ** 2;
-  for (const [id, marker] of currentDimension()?.markers ?? []) {
+  for (const [id, marker] of state.drawnMarkers) {
     if (!isVisible(marker)) continue;
-    const at = screenPoint(marker.x, marker.z);
+    const at = screenPoint(marker.x, marker.z, marker.y);
     const distance = (point.x - at.x) ** 2 + (point.y - at.y) ** 2;
     if (distance <= best) {
       hit = id;
@@ -531,9 +921,10 @@ new ResizeObserver(() => {
 }).observe(elements.viewport);
 
 canvas.addEventListener("pointerdown", event => {
-  if (!currentDimension() || event.button !== 0 || state.drag) return;
+  const rotate = state.mode === "3d" && (event.shiftKey || event.button === 2);
+  if (!currentDimension() || event.button !== 0 && !rotate || state.drag) return;
   const point = pointerPosition(event);
-  state.drag = { id: event.pointerId, start: point, last: point, moved: false };
+  state.drag = { id: event.pointerId, start: point, last: point, moved: false, rotate };
   canvas.setPointerCapture(event.pointerId);
 });
 
@@ -548,7 +939,9 @@ canvas.addEventListener("pointermove", event => {
       state.hovered = null;
     }
     if (drag.moved) {
-      moveCamera(drag.last.x - point.x, drag.last.y - point.y);
+      const dx = drag.last.x - point.x, dy = drag.last.y - point.y;
+      if (drag.rotate) rotateCamera(dx * .009, dy * .006);
+      else moveCamera(dx, dy);
       drag.last = point;
     }
   } else {
@@ -563,7 +956,7 @@ function endDrag(event) {
   if (drag?.id !== event.pointerId) return;
   state.drag = null;
   canvas.classList.remove("dragging");
-  if (event.type === "pointerup" && !drag.moved) {
+  if (event.type === "pointerup" && !drag.moved && !drag.rotate) {
     const id = nearestMarker(pointerPosition(event));
     if (id) selectMarker(id, false);
   }
@@ -572,6 +965,10 @@ function endDrag(event) {
 canvas.addEventListener("pointerup", endDrag);
 canvas.addEventListener("pointercancel", endDrag);
 canvas.addEventListener("lostpointercapture", endDrag);
+canvas.addEventListener("contextmenu", event => {
+  if (state.mode === "3d") event.preventDefault();
+});
+elements.relief.addEventListener("webglcontextlost", disableRelief);
 canvas.addEventListener("pointerleave", () => {
   state.pointer = null;
   state.hovered = null;
@@ -597,6 +994,8 @@ canvas.addEventListener("keydown", event => {
     case "ArrowDown": moveCamera(0, 45); break;
     case "=": case "+": zoomAt(1.45); break;
     case "-": zoomAt(1 / 1.45); break;
+    case "q": case "Q": rotateCamera(-Math.PI / 4); break;
+    case "e": case "E": rotateCamera(Math.PI / 4); break;
     case "f": case "F": fitMap(); break;
     case "Escape": changeFollowing(false); break;
     default: return;
@@ -605,7 +1004,11 @@ canvas.addEventListener("keydown", event => {
 });
 
 elements.dimension.addEventListener("change", () => selectDimension(elements.dimension.value));
+elements["view-2d"].addEventListener("click", () => selectViewMode("2d"));
+elements["view-3d"].addEventListener("click", () => selectViewMode("3d"));
 elements.fit.addEventListener("click", fitMap);
+elements["rotate-left"].addEventListener("click", () => rotateCamera(-Math.PI / 4));
+elements["rotate-right"].addEventListener("click", () => rotateCamera(Math.PI / 4));
 elements["zoom-out"].addEventListener("click", () => zoomAt(1 / 1.45));
 elements["zoom-in"].addEventListener("click", () => zoomAt(1.45));
 elements.players.addEventListener("change", updatePanels);
@@ -621,6 +1024,8 @@ document.addEventListener("visibilitychange", () => {
   clearTimeout(pollTimer);
   if (document.hidden) request?.abort();
   else poll();
+  syncTelemetry();
+  invalidateMap();
 });
 
 window.addEventListener("hashchange", () => {

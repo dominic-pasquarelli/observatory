@@ -70,6 +70,7 @@ class MapHttpTest {
             assertTrue(page.headers().firstValue("Content-Security-Policy").orElseThrow().contains("frame-ancestors 'none'"));
             assertEquals(200, get(client, map, "/app.css", null).statusCode());
             assertEquals(200, get(client, map, "/app.js", null).statusCode());
+            assertEquals(200, get(client, map, "/relief.js", null).statusCode());
             assertEquals(404, get(client, map, "/observatory-map/index.html", null).statusCode());
 
             var post = HttpRequest.newBuilder(uri(map, API)).POST(HttpRequest.BodyPublishers.noBody()).build();
