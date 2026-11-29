@@ -8,6 +8,14 @@ updated: 2026-11-29
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
 
+## 2026-11-29 — Alpha.19 detailed mechanical blocks and lily pads
+
+For source commit `838bf57`, Java 21 passed 72 tests and 29 required GameTests on Minecraft 1.21.1 and NeoForge 21.1.265. All 23 distribution tests, offline bundle checksums and the credential-free CurseForge preview passed.
+
+A dedicated fixture with Create 6.0.10, Aeronautics 1.3.2 and Sable 2.0.6 verified the installed models for a lily pad, both water-wheel sizes, horizontal and vertical pipes, a pipe junction, a glass pipe, and all three block propeller types. The lily pad plane sat 1/64 block above its base. The connected pipe models reached the expected neighboring block boundaries. Wooden, andesite and smart propellers and a connected pipe stayed on the same craft through a 90-degree turn.
+
+Chromium used the packaged browser assets and captured live payloads to verify textured vertices for all 14 placed targets across 13 state keys, the translated and turned craft, the 2D view and legacy fallback. WebGL reported no errors. Wheels and blades use a fixed preview pose. The owner's full pack and custom bearing assemblies remain outside these checks.
+
 ## 2026-11-29 — Alpha.18 sampled overhangs and walls
 
 For source commit `675c9b2`, Java 21 passed all 69 Java tests and 29 required GameTests through `check build runGameTestServer` on Minecraft 1.21.1 and NeoForge 21.1.265. The new GameTest verified the gap beneath a ledge, the actual material of its support, the sampling depth and unchanged world blocks. All 23 distribution tests, the offline bundle checksums and the credential-free CurseForge preview passed.
