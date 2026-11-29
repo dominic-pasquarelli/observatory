@@ -33,6 +33,7 @@ final class StructureAreaScan implements WorldScan {
     private final BlockPos origin;
     private final Registry<Structure> structures;
     private final int radius;
+    private final boolean includePieces;
     private final int firstChunkX;
     private final int firstChunkZ;
     private final int columns;
@@ -48,9 +49,14 @@ final class StructureAreaScan implements WorldScan {
     private boolean truncated;
 
     StructureAreaScan(ServerLevel level, BlockPos origin, int radius) {
+        this(level, origin, radius, true);
+    }
+
+    StructureAreaScan(ServerLevel level, BlockPos origin, int radius, boolean includePieces) {
         this.origin = origin.immutable();
         structures = level.registryAccess().registryOrThrow(Registries.STRUCTURE);
         this.radius = Math.clamp(radius, 0, InspectionLimits.MAX_RADIUS);
+        this.includePieces = includePieces;
         firstChunkX = (origin.getX() - this.radius) >> 4;
         firstChunkZ = (origin.getZ() - this.radius) >> 4;
         columns = ((origin.getX() + this.radius) >> 4) - firstChunkX + 1;
@@ -141,6 +147,7 @@ final class StructureAreaScan implements WorldScan {
         }
         String kind = InspectionLimits.text(id.toString());
         outlines.add(box(kind, bounds, false, false));
+        if (!includePieces) return;
         boolean findAllaySources = AllayInspector.supportsSourcePieces(id);
         int visited = 0;
         for (var piece : start.getPieces()) {

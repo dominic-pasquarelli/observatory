@@ -24,6 +24,7 @@ class MapHttpTest {
     private static final String API = "/api/v1/map";
     private static final String MATERIALS = "/api/v1/materials";
     private static final String ATLAS = "/api/v1/atlas";
+    private static final String DIAGNOSTICS = "/api/v1/diagnostics";
     private static final String FRAME = "{\"schemaVersion\":1,\"dimensions\":[]}";
     private static final String CAPABILITIES = "/api/v1/capabilities";
     private static final String AIRSHIPS = "/api/v1/airships";
@@ -193,6 +194,49 @@ class MapHttpTest {
             assertEquals(304, unchanged.statusCode());
             assertEquals("", unchanged.body());
             assertEquals(tag, unchanged.headers().firstValue("ETag").orElseThrow());
+        }
+    }
+
+    @Test
+    void diagnosticsRequireMapAuthorizationAndAnExactBoundedScope() throws Exception {
+        String telemetryToken = "a".repeat(32);
+        String scope = DIAGNOSTICS + "?dimension=minecraft%3Aoverworld&x=-16&z=12&layers=";
+        var latest = new AtomicReference<MapDiagnostics.Query>();
+        var diagnostics = new AtomicReference<byte[]>();
+        try (var map = MapHttp.start(0, () -> utf8(FRAME), null, null, query -> {
+            latest.set(query);
+            return diagnostics.get();
+        }, new Fixture(), telemetryToken); var client = HttpClient.newHttpClient()) {
+            String key = key(map);
+            assertEquals(401, get(client, map, DIAGNOSTICS, null).statusCode());
+            assertEquals(401, get(client, map, scope + "mobs", telemetryToken).statusCode());
+            assertTrue(latest.get() == null);
+            for (String invalid : new String[]{DIAGNOSTICS, scope + "other", scope + "mobs&x=24",
+                    scope.replace("z=12", "extra=12") + "mobs", scope.replace("z=12", "z=30000000") + "mobs",
+                    scope.replace("minecraft%3Aoverworld", "overworld") + "mobs"}) {
+                assertEquals(400, get(client, map, invalid, key).statusCode(), invalid);
+            }
+            assertTrue(latest.get() == null);
+
+            var waiting = get(client, map, scope + "mobs%2Cstructures", key);
+            assertEquals(503, waiting.statusCode());
+            assertEquals("1", waiting.headers().firstValue("Retry-After").orElseThrow());
+            var query = latest.get();
+            assertEquals("minecraft:overworld", query.dimension().toString());
+            assertEquals(-16, query.x());
+            assertEquals(12, query.z());
+            assertTrue(query.mobs());
+            assertTrue(query.structures());
+
+            String frame = "{\"schemaVersion\":1,\"mobs\":[],\"structures\":[]}";
+            diagnostics.set(utf8(frame));
+            var response = get(client, map, scope + "structures", key);
+            assertEquals(200, response.statusCode());
+            assertEquals(frame, response.body());
+            assertEquals("no-store", response.headers().firstValue("Cache-Control").orElseThrow());
+            assertFalse(latest.get().mobs());
+            assertTrue(latest.get().structures());
+            assertEquals(404, get(client, map, scope.replace("diagnostics", "%64iagnostics") + "mobs", key).statusCode());
         }
     }
 

@@ -93,9 +93,20 @@ public final class MobInspectorGameTests {
                 "Requested block should still be visible when the active path stops short");
         helper.assertTrue(view.path().size() == 2 && view.pathIndex() == 1 && view.canBreed(),
                 "Observation should include active path progress and livestock love mode");
+        var mapProbe = new MapDiagnosticsProbe(helper.getLevel(), start, 8, false);
+        var mapMob = mapProbe.mobs(helper.getLevel()).stream()
+                .filter(mob -> mob.id().equals(cow.getUUID())).findFirst().orElseThrow();
+        helper.assertTrue(mapMob.path().equals(view.path()) && mapMob.pathIndex() == view.pathIndex()
+                && mapMob.target().equals(view.target()) && mapMob.partialPath() && !mapMob.pathTruncated(),
+                "The map should preserve observed navigation and distinguish a partial path from its requested block");
         helper.assertTrue(eligibilityChecks.get() == 0 && running.isRunning()
                 && cow.getNavigation().getPath() == partial && partial.getNextNodeIndex() == 1
-                && cow.getInLoveTime() == 80, "Inspection must leave goal, path and love state unchanged");
+                && cow.getInLoveTime() == 80, "Both observations must leave goal, path and love state unchanged");
+        cow.getNavigation().stop();
+        var idle = mapProbe.mobs(helper.getLevel()).stream()
+                .filter(mob -> mob.id().equals(cow.getUUID())).findFirst().orElseThrow();
+        helper.assertTrue(idle.path().isEmpty() && idle.target() == null && !mapMob.path().isEmpty(),
+                "The map should clear inactive routes while previously captured paths remain unchanged");
         helper.succeed();
     }
 

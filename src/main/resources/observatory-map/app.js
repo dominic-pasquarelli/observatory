@@ -6,7 +6,7 @@ const elements = Object.fromEntries([
   "integration", "entities", "count", "entity-empty", "selection", "selected-name",
   "selected-position", "selected-model", "follow", "relief", "view-2d", "view-3d", "rotate",
   "rotate-left", "rotate-right", "camera-angle", "custom-camera-angle", "map-help", "trajectory-key", "material-key",
-  "archive-key"
+  "archive-key", "map-drawer", "mob-paths", "structures", "diagnostics-status", "selected-diagnostic"
 ].map(id => [id, document.getElementById(id)]));
 const canvas = elements.map;
 const context = canvas.getContext("2d");
@@ -16,6 +16,12 @@ const telemetryInterval = 250;
 const trajectoryInterval = 1000;
 const materialInterval = 6000;
 const atlasInterval = 12000;
+const diagnosticsInterval = 1500;
+const diagnosticsMaxAge = 14000;
+const diagnosticsCell = 32;
+const diagnosticsMinScale = .5;
+const mobColor = "#b9a4ff";
+const structureColor = "#85c9ff";
 const maximumArchiveBytes = 2 * 1024 * 1024;
 const maximumArchiveTiles = 8192;
 const archiveGrid = 4;
@@ -59,11 +65,11 @@ const knownDimensions = new Map([
 ]);
 
 const state = {
-  dimensions: new Map(), dimension: null, selected: null, following: false, rows: new Map(),
+  dimensions: new Map(), dimension: null, selected: null, selectedStructure: null, following: false, rows: new Map(),
   camera: { x: 0, y: 0, z: 0, scale: 4, azimuth: Math.PI * .25, tilt: defaultTilt },
   view: { width: 0, height: 0, pixelRatio: 1 },
   pointer: null, drag: null, hovered: null, frame: 0, firstFit: true,
-  mapSampledAt: null, mode: "2d", preferredMode: null, drawnMarkers: new Map()
+  mapSampledAt: null, mode: "2d", preferredMode: null, drawnMarkers: new Map(), drawnStructures: new Map()
 };
 const live = {
   current: null, previous: null, trail: null, requestedTrail: null, timer: null, request: null, available: true
@@ -71,6 +77,7 @@ const live = {
 const materialFeed = { table: null, source: null, timer: null, request: null, available: true };
 const atlasFeed = { dimensions: new Map(), etag: null, source: null, timer: null, request: null,
   available: true, loaded: false, initialView: null };
+const diagnostics = { scope: null, sample: null, visible: null, timer: null, request: null, unavailable: false, delayed: false };
 let relief = null;
 let reliefUnavailable = false;
 
@@ -123,11 +130,16 @@ function currentArchive() {
 }
 
 function isVisible(marker) {
+  if (marker.kind === "mob") return elements["mob-paths"].checked && state.camera.scale >= diagnosticsMinScale;
   return marker.kind === "player" ? elements.players.checked : elements.airships.checked;
 }
 
+function markerById(id) {
+  return currentDimension()?.markers.get(id) ?? currentDiagnostics()?.mobs.get(id);
+}
+
 function currentMarker() {
-  const marker = currentDimension()?.markers.get(state.selected);
+  const marker = markerById(state.selected);
   return marker && isVisible(marker) ? displayMarker(marker) : null;
 }
 
@@ -517,6 +529,151 @@ function fetchLocal(path, signal, etag = null) {
   });
 }
 
+function diagnosticsLayers() {
+  const layers = [];
+  if (elements["mob-paths"].checked) layers.push("mobs");
+  if (elements.structures.checked) layers.push("structures");
+  return layers.join(",");
+}
+
+function currentDiagnostics() {
+  const sample = diagnostics.sample;
+  if (!sample || sample.dimension !== state.dimension || state.camera.scale < diagnosticsMinScale
+      || Math.hypot(sample.x - state.camera.x, sample.z - state.camera.z) > sample.radius) return null;
+  return sample;
+}
+
+function updateDiagnosticsStatus() {
+  const status = elements["diagnostics-status"];
+  const layers = diagnosticsLayers();
+  let message = "";
+  if (layers && key && !denied) {
+    const sample = currentDiagnostics();
+    if (diagnostics.unavailable) message = "Diagnostics unavailable on this server.";
+    else if (!state.dimension) message = "Waiting for world data…";
+    else if (state.camera.scale < diagnosticsMinScale) message = "Zoom in to see nearby diagnostics.";
+    else if (sample && Date.now() - sample.sampledAt > diagnosticsMaxAge) {
+      message = "Diagnostics delayed · showing last sample";
+    } else if (diagnostics.delayed) {
+      message = sample ? "Reconnecting · showing last sample" : "Diagnostics temporarily unavailable. Retrying…";
+    } else if (!sample || sample.scope !== diagnostics.scope?.key) message = "Sampling nearby diagnostics…";
+    else {
+      const summaries = [];
+      if (layers.includes("mobs")) {
+        const count = sample.mobs.size;
+        summaries.push(number.format(count) + (sample.mobsTruncated ? "+" : "") + (count === 1 ? " mob" : " mobs"));
+      }
+      if (layers.includes("structures")) {
+        const count = sample.structures.size;
+        if (count || sample.structuresComplete) {
+          summaries.push(number.format(count) + (count === 1 ? " structure" : " structures"));
+        }
+        if (!sample.structuresComplete || sample.structureNote) {
+          summaries.push(sample.structureNote || "Structure coverage is partial");
+        }
+      }
+      message = summaries.join(" · ");
+    }
+  }
+  status.hidden = !message;
+  setText(status, message);
+}
+
+function stopDiagnostics() {
+  clearTimeout(diagnostics.timer);
+  diagnostics.timer = null;
+  diagnostics.request?.abort();
+  diagnostics.request = null;
+}
+
+function updateDiagnosticsScope() {
+  const layers = diagnosticsLayers();
+  const { x: cameraX, z: cameraZ, scale } = state.camera;
+  const coordinate = value => Math.max(-29_999_936, Math.min(29_999_936, Math.round(value / diagnosticsCell) * diagnosticsCell));
+  const x = coordinate(cameraX), z = coordinate(cameraZ);
+  const scope = layers && key && !denied && !diagnostics.unavailable && !document.hidden && state.dimension
+      && scale >= diagnosticsMinScale ? { dimension: state.dimension, x, z, layers } : null;
+  if (scope) scope.key = [scope.dimension, x, z, layers].join("/");
+  if (scope?.key !== diagnostics.scope?.key) {
+    stopDiagnostics();
+    diagnostics.scope = scope;
+    diagnostics.delayed = false;
+    if (scope) diagnostics.timer = setTimeout(pollDiagnostics, 180);
+  }
+  if (!layers || denied) diagnostics.sample = null;
+  updateDiagnosticsStatus();
+}
+
+function readDiagnostics(data, scope) {
+  if (data?.schemaVersion !== 1 || !Number.isFinite(data.sampledAt) || data.dimension !== scope.dimension
+      || data.x !== scope.x || data.z !== scope.z || data.radius !== 64
+      || !Array.isArray(data.mobs) || !Array.isArray(data.structures)) throw new Error("Unsupported diagnostics response");
+  const mobs = new Map();
+  for (const mob of data.mobs.slice(0, 64)) {
+    if (!uuid.test(mob?.id ?? "") || !finitePosition(mob.position) || typeof mob.name !== "string"
+        || typeof mob.type !== "string" || !Array.isArray(mob.path)) continue;
+    const path = mob.path.slice(0, 128);
+    if (!path.every(finitePosition)) continue;
+    const { x, y, z } = mob.position;
+    mobs.set("mob/" + mob.id, {
+      kind: "mob", id: mob.id, x, y, z, label: mob.name.slice(0, 128), type: mob.type.slice(0, 128), path,
+      pathIndex: Number.isSafeInteger(mob.pathIndex) ? Math.max(0, Math.min(mob.pathIndex, path.length)) : 0,
+      target: finitePosition(mob.target) ? mob.target : null, partialPath: mob.partialPath === true,
+      pathTruncated: mob.pathTruncated === true
+    });
+  }
+  const structures = new Map();
+  for (const structure of data.structures.slice(0, 96)) {
+    if (typeof structure?.kind !== "string" || structure.kind.length > 256 || !structure.bounds) continue;
+    const { minX, minY, minZ, maxX, maxY, maxZ } = structure.bounds;
+    if (!finitePosition({ x: minX, y: minY, z: minZ }) || !finitePosition({ x: maxX, y: maxY, z: maxZ })
+        || minX > maxX || minY > maxY || minZ > maxZ) continue;
+    const id = ["structure", structure.kind, minX, minY, minZ, maxX, maxY, maxZ].join("/");
+    structures.set(id, { kind: structure.kind, bounds: { minX, minY, minZ, maxX, maxY, maxZ } });
+  }
+  return { scope: scope.key, dimension: data.dimension, x: data.x, z: data.z, radius: data.radius,
+    sampledAt: data.sampledAt, mobs, structures, mobsTruncated: data.mobsTruncated === true,
+    structuresComplete: data.structuresComplete === true,
+    structureNote: typeof data.structureNote === "string" ? data.structureNote.slice(0, 256) : "" };
+}
+
+async function pollDiagnostics() {
+  diagnostics.timer = null;
+  const scope = diagnostics.scope;
+  if (!scope || document.hidden || denied) return;
+  const controller = new AbortController();
+  diagnostics.request = controller;
+  const timeout = setTimeout(() => controller.abort(), 5000);
+  try {
+    const { dimension, x, z, layers } = scope;
+    const query = new URLSearchParams({ dimension, x, z, layers });
+    const response = await fetchLocal("/api/v1/diagnostics?" + query, controller.signal);
+    if (diagnostics.request !== controller) return;
+    if ([401, 403, 404, 405].includes(response.status)) {
+      diagnostics.unavailable = true;
+      diagnostics.sample = null;
+      return;
+    }
+    if (response.status === 202 || response.status === 503) return;
+    if (!response.ok) throw new Error("Diagnostics request failed");
+    const sample = readDiagnostics(await response.json(), scope);
+    if (diagnostics.request !== controller) return;
+    diagnostics.sample = sample;
+    diagnostics.delayed = false;
+    const marker = currentMarker();
+    if (state.following && marker?.kind === "mob") centerOn(marker);
+  } catch {
+    if (diagnostics.request === controller) diagnostics.delayed = true;
+  } finally {
+    clearTimeout(timeout);
+    if (diagnostics.request === controller) {
+      diagnostics.request = null;
+      if (!diagnostics.unavailable) diagnostics.timer = setTimeout(pollDiagnostics, diagnosticsInterval);
+      invalidateMap();
+    }
+  }
+}
+
 function wantsAtlas() {
   return atlasFeed.available && !!key && !denied && !document.hidden && state.mapSampledAt !== null;
 }
@@ -892,7 +1049,7 @@ function updateViewMode(dimension) {
     : hasRelief ? "Tilted view" : "Waiting for elevation or craft data";
   elements.relief.hidden = elements.rotate.hidden = !tilted;
   setText(elements["map-help"], tilted
-    ? "Drag to pan. Choose an angle or Shift-drag to tilt and turn. Scroll to zoom. Q and E rotate, and F fits the map."
+    ? "Drag to pan. Right-drag or Shift-drag to tilt and turn. Scroll to zoom. Q and E rotate, and F fits the map."
     : "Drag to pan. Scroll to zoom. With the map focused, use arrow keys, + or −, and F to fit.");
   if (changed) {
     state.hovered = null;
@@ -922,20 +1079,34 @@ function changeFollowing(follow) {
   setText(elements.follow, follow ? "Stop follow" : "Follow");
 }
 
+function registryLabel(kind) {
+  return kind.split(":").pop().split(/[_/]/)
+    .map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
+}
+
 function updateEntities(dimension) {
-  const visible = [...(dimension?.markers ?? [])].filter(([, marker]) => isVisible(marker));
-  visible.sort(([, first], [, second]) => first.label.localeCompare(second.label));
-  const existing = [...state.rows.keys()];
-  if (visible.length !== existing.length || visible.some(([id], index) => id !== existing[index])) {
-    elements.entities.replaceChildren();
-    state.rows.clear();
-    for (const [id, marker] of visible) {
+  const sample = currentDiagnostics();
+  const visible = [...(dimension?.markers ?? []), ...(sample?.mobs ?? [])].filter(([, marker]) => isVisible(marker));
+  visible.sort(([, first], [, second]) =>
+    Number(first.kind === "mob") - Number(second.kind === "mob") || first.label.localeCompare(second.label));
+  const ids = new Set(visible.map(([id]) => id));
+  const focused = document.activeElement;
+  for (const [id, row] of state.rows) {
+    if (!ids.has(id)) {
+      row.item.remove();
+      state.rows.delete(id);
+    }
+  }
+  visible.forEach(([id, raw], index) => {
+    const marker = displayMarker(raw);
+    let row = state.rows.get(id);
+    if (!row) {
       const item = document.createElement("li");
       const button = document.createElement("button");
       button.type = "button";
       button.className = "entity-row";
       const icon = document.createElement("span");
-      icon.className = marker.kind === "player" ? "marker-key player" : "marker-key airship";
+      icon.className = "marker-key " + (marker.kind === "aeronautics" ? "airship" : marker.kind);
       icon.setAttribute("aria-hidden", "true");
       const name = document.createElement("span");
       name.className = "entity-name";
@@ -944,17 +1115,18 @@ function updateEntities(dimension) {
       button.append(icon, name, location);
       button.addEventListener("click", () => selectMarker(id, true));
       item.append(button);
-      elements.entities.append(item);
-      state.rows.set(id, { button, name, location });
+      row = { item, button, name, location };
+      state.rows.set(id, row);
     }
-  }
-  for (const [id, raw] of visible) {
-    const marker = displayMarker(raw);
-    const row = state.rows.get(id);
+    const existing = elements.entities.children[index];
+    if (row.item !== existing) elements.entities.insertBefore(row.item, existing ?? null);
     row.button.setAttribute("aria-pressed", String(state.selected === id));
     setText(row.name, marker.label);
     row.name.title = marker.label;
     setText(row.location, number.format(Math.floor(marker.x)) + ", " + number.format(Math.floor(marker.z)));
+  });
+  if (focused !== document.activeElement && elements.entities.contains(focused)) {
+    focused.focus({ preventScroll: true });
   }
   elements.count.hidden = !dimension;
   setText(elements.count, number.format(visible.length));
@@ -963,14 +1135,39 @@ function updateEntities(dimension) {
     ? "No visible markers in this dimension."
     : "Markers will appear here as Observatory finds them.");
   const selected = currentMarker();
+  const structure = elements.structures.checked ? sample?.structures.get(state.selectedStructure) : null;
   if (!selected) {
     state.selected = null;
     changeFollowing(false);
   } else {
     setText(elements["selected-name"], selected.label);
+    elements["selected-name"].title = selected.kind === "mob" ? selected.type : selected.label;
     const location = coordinates(selected.x, selected.z) + "  Y " + number.format(Math.floor(selected.y));
     setText(elements["selected-position"], location);
   }
+  if (!structure) state.selectedStructure = null;
+  else {
+    const { minX, minY, minZ, maxX, maxY, maxZ } = structure.bounds;
+    setText(elements["selected-name"], registryLabel(structure.kind));
+    elements["selected-name"].title = structure.kind;
+    setText(elements["selected-position"], coordinates(minX, minZ) + "  Y " + number.format(minY));
+    setText(elements["selected-diagnostic"],
+      "to " + coordinates(maxX, maxZ) + "  Y " + number.format(maxY) + " · " + structure.kind);
+  }
+  const mob = selected?.kind === "mob" ? selected : null;
+  if (mob) {
+    const details = [];
+    const type = registryLabel(mob.type);
+    if (type.toLowerCase() !== mob.label.toLowerCase()) details.push(type);
+    details.push(mob.pathIndex < mob.path.length
+      ? (mob.pathTruncated ? "Sampled waypoint " : "Waypoint ") + (mob.pathIndex + 1) + " of " + mob.path.length
+      : "No active route");
+    if (mob.partialPath) details.push("Route stops short");
+    if (mob.target) details.push("Target " + coordinates(mob.target.x, mob.target.z) + "  Y " + number.format(Math.floor(mob.target.y)));
+    setText(elements["selected-diagnostic"], details.join(" · "));
+  }
+  elements["selected-diagnostic"].hidden = !mob && !structure;
+  elements.follow.hidden = Boolean(structure);
   const model = selected?.orientation && dimension?.models.get(selected.id);
   const showModel = state.mode === "3d" && selected?.kind === "aeronautics";
   elements["selected-model"].hidden = !showModel;
@@ -982,7 +1179,7 @@ function updateEntities(dimension) {
     else if (model?.blocks.length) description = "Sampled hull · " + number.format(model.blocks.length) + " blocks";
     setText(elements["selected-model"], description);
   }
-  elements.selection.hidden = !selected;
+  elements.selection.hidden = !selected && !structure;
 }
 
 function updatePanels() {
@@ -1020,8 +1217,10 @@ function updatePanels() {
 function selectDimension(id) {
   state.dimension = id;
   state.selected = null;
+  state.selectedStructure = null;
   state.hovered = null;
   state.drawnMarkers.clear();
+  state.drawnStructures.clear();
   state.firstFit = true;
   changeFollowing(false);
   updatePanels();
@@ -1029,12 +1228,29 @@ function selectDimension(id) {
 }
 
 function selectMarker(id, center) {
-  const marker = currentDimension()?.markers.get(id);
+  const marker = markerById(id);
   if (!marker || !isVisible(marker)) return;
   if (state.selected !== id) changeFollowing(false);
   state.selected = id;
+  state.selectedStructure = null;
   if (center) centerOn(displayMarker(marker));
   updateEntities(currentDimension());
+  if (marker.kind === "mob") revealSelection();
+  invalidateMap();
+}
+
+function revealSelection() {
+  elements["map-drawer"].open = true;
+  elements.selection.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
+function selectStructure(id) {
+  if (!elements.structures.checked || !currentDiagnostics()?.structures.has(id)) return;
+  state.selected = null;
+  state.selectedStructure = id;
+  changeFollowing(false);
+  updateEntities(currentDimension());
+  revealSelection();
   invalidateMap();
 }
 
@@ -1222,12 +1438,121 @@ function drawArchive(archive) {
   }
 }
 
+function projectPosition({ x, y, z }) {
+  return screenPoint(x, z, y);
+}
+
+function strokeDiagnostic(color, width) {
+  context.strokeStyle = "#10191f";
+  context.lineWidth = width + 2;
+  context.stroke();
+  context.strokeStyle = color;
+  context.lineWidth = width;
+  context.stroke();
+}
+
+function drawMobRoute(id, mob, faded) {
+  const focus = id === state.selected || id === state.hovered;
+  const end = focus ? mob.path.length : Math.min(mob.path.length, mob.pathIndex + 32);
+  context.globalAlpha = faded ? .45 : focus ? 1 : .62;
+  if (mob.pathIndex < end) {
+    const start = projectPosition(mob);
+    context.beginPath();
+    context.moveTo(start.x, start.y);
+    for (let index = mob.pathIndex; index < end; index++) {
+      const point = projectPosition(mob.path[index]);
+      context.lineTo(point.x, point.y);
+    }
+    strokeDiagnostic(mobColor, focus ? 2.5 : 1.5);
+    const waypoint = projectPosition(mob.path[mob.pathIndex]);
+    context.beginPath();
+    context.arc(waypoint.x, waypoint.y, focus ? 4 : 2.5, 0, Math.PI * 2);
+    context.fillStyle = mobColor;
+    context.fill();
+    context.strokeStyle = "#10191f";
+    context.lineWidth = 1;
+    context.stroke();
+  }
+  if (mob.target && (focus || state.camera.scale >= 2)) {
+    const target = projectPosition(mob.target);
+    const size = focus ? 5 : 3;
+    context.beginPath();
+    context.moveTo(target.x - size, target.y - size);
+    context.lineTo(target.x + size, target.y + size);
+    context.moveTo(target.x + size, target.y - size);
+    context.lineTo(target.x - size, target.y + size);
+    strokeDiagnostic(mobColor, focus ? 2 : 1.5);
+  }
+}
+
+function structureEdges({ minX, minY, minZ, maxX, maxY, maxZ }) {
+  const corners = [
+    [minX, minZ], [maxX + 1, minZ], [maxX + 1, maxZ + 1], [minX, maxZ + 1]
+  ];
+  const ring = y => corners.map(([x, z]) => screenPoint(x, z, y));
+  const bottom = ring(minY);
+  const edges = bottom.map((point, index) => [point, bottom[(index + 1) % 4]]);
+  if (state.mode === "3d") {
+    const top = ring(maxY + 1);
+    for (const [index, point] of top.entries()) edges.push([point, top[(index + 1) % 4]], [point, bottom[index]]);
+  }
+  return edges;
+}
+
+function drawStructure(id, edges, faded) {
+  const focus = id === state.selectedStructure || id === state.hovered;
+  context.globalAlpha = faded ? .4 : focus ? 1 : .78;
+  if (focus && state.mode === "2d") {
+    context.beginPath();
+    context.moveTo(edges[0][0].x, edges[0][0].y);
+    for (const [, end] of edges) context.lineTo(end.x, end.y);
+    context.fillStyle = "rgba(133, 201, 255, .15)";
+    context.fill();
+  }
+  context.beginPath();
+  for (const [start, end] of edges) {
+    context.moveTo(start.x, start.y);
+    context.lineTo(end.x, end.y);
+  }
+  strokeDiagnostic(structureColor, focus ? 2.5 : 1.5);
+}
+
+function drawDiagnostics(sample) {
+  state.drawnStructures.clear();
+  if (!sample) return;
+  const faded = Date.now() - sample.sampledAt > diagnosticsMaxAge;
+  context.save();
+  context.lineJoin = context.lineCap = "round";
+  if (elements.structures.checked) {
+    for (const [id, structure] of sample.structures) {
+      const edges = structureEdges(structure.bounds);
+      state.drawnStructures.set(id, edges);
+      if (id !== state.selectedStructure && id !== state.hovered) drawStructure(id, edges, faded);
+    }
+    for (const id of new Set([state.selectedStructure, state.hovered])) {
+      const edges = state.drawnStructures.get(id);
+      if (edges) drawStructure(id, edges, faded);
+    }
+  }
+  if (elements["mob-paths"].checked) {
+    for (const [id, mob] of sample.mobs) {
+      if (id !== state.selected && id !== state.hovered) drawMobRoute(id, mob, faded);
+    }
+    for (const id of new Set([state.selected, state.hovered])) {
+      const mob = sample.mobs.get(id);
+      if (mob) drawMobRoute(id, mob, faded);
+    }
+  }
+  context.restore();
+}
+
 function drawMarker(id, marker, dimension) {
   if (!isVisible(marker)) return;
   const { x, y } = screenPoint(marker.x, marker.z, marker.y);
   if (x < -10 || x > state.view.width + 10 || y < -10 || y > state.view.height + 10) return;
   const player = marker.kind === "player";
-  const color = player ? "#7fefd0" : "#f6c581";
+  const mob = marker.kind === "mob";
+  const color = mob ? mobColor : player ? "#7fefd0" : "#f6c581";
   const focus = id === state.selected || id === state.hovered;
   const showHull = state.mode === "3d" && !player && marker.orientation && dimension.models.has(marker.id);
   if (showHull && !focus && state.camera.scale >= 2.5) return;
@@ -1247,8 +1572,8 @@ function drawMarker(id, marker, dimension) {
   context.strokeStyle = "#102026";
   context.lineWidth = 2;
   context.beginPath();
-  if (player) {
-    context.arc(0, 0, 5, 0, Math.PI * 2);
+  if (player || mob) {
+    context.arc(0, 0, mob ? 4 : 5, 0, Math.PI * 2);
   } else {
     const heading = Number.isFinite(marker.yaw);
     // Minecraft yaw is zero toward south and ninety degrees toward west.
@@ -1290,8 +1615,14 @@ function drawMap(now) {
   context.imageSmoothingEnabled = false;
   const dimension = currentDimension();
   const archive = currentArchive();
+  updateDiagnosticsScope();
+  const sample = currentDiagnostics();
+  if (sample !== diagnostics.visible) {
+    diagnostics.visible = sample;
+    updateEntities(dimension);
+  }
   state.drawnMarkers.clear();
-  for (const [id, marker] of dimension?.markers ?? []) {
+  for (const [id, marker] of [...(dimension?.markers ?? []), ...(sample?.mobs ?? [])]) {
     if (isVisible(marker)) state.drawnMarkers.set(id, displayMarker(marker, now));
   }
   if (state.mode === "3d" && state.following) {
@@ -1330,6 +1661,7 @@ function drawMap(now) {
       if (archive) drawArchive(archive);
       for (const tile of dimension.tiles.values()) drawTile(tile);
     }
+    drawDiagnostics(sample);
     for (const [id, marker] of state.drawnMarkers) {
       if (id !== state.selected && id !== state.hovered) drawMarker(id, marker, dimension);
     }
@@ -1399,6 +1731,27 @@ function nearestMarker(point) {
   return hit;
 }
 
+function nearestStructure(point) {
+  if (!elements.structures.checked || !currentDiagnostics()) return null;
+  let hit = null;
+  let best = 8 ** 2;
+  for (const [id, edges] of state.drawnStructures) {
+    for (const [start, end] of edges) {
+      const dx = end.x - start.x, dy = end.y - start.y;
+      const length = dx ** 2 + dy ** 2;
+      if (!length) continue;
+      const offset = ((point.x - start.x) * dx + (point.y - start.y) * dy) / length;
+      const along = Math.max(0, Math.min(1, offset));
+      const distance = (point.x - start.x - along * dx) ** 2 + (point.y - start.y - along * dy) ** 2;
+      if (distance < best) {
+        hit = id;
+        best = distance;
+      }
+    }
+  }
+  return hit;
+}
+
 function pointerPosition(event) {
   const rectangle = canvas.getBoundingClientRect();
   return { x: event.clientX - rectangle.left, y: event.clientY - rectangle.top };
@@ -1439,7 +1792,7 @@ canvas.addEventListener("pointermove", event => {
       drag.last = point;
     }
   } else {
-    state.hovered = nearestMarker(point);
+    state.hovered = nearestMarker(point) ?? nearestStructure(point);
     canvas.classList.toggle("over-marker", !!state.hovered);
   }
   invalidateMap();
@@ -1451,8 +1804,13 @@ function endDrag(event) {
   state.drag = null;
   canvas.classList.remove("dragging");
   if (event.type === "pointerup" && !drag.moved && !drag.rotate) {
-    const id = nearestMarker(pointerPosition(event));
-    if (id) selectMarker(id, false);
+    const point = pointerPosition(event);
+    const marker = nearestMarker(point);
+    if (marker) selectMarker(marker, false);
+    else {
+      const structure = nearestStructure(point);
+      if (structure) selectStructure(structure);
+    }
   }
 }
 
@@ -1513,6 +1871,13 @@ elements["zoom-out"].addEventListener("click", () => zoomAt(1 / 1.45));
 elements["zoom-in"].addEventListener("click", () => zoomAt(1.45));
 elements.players.addEventListener("change", updatePanels);
 elements.airships.addEventListener("change", updatePanels);
+for (const layer of [elements["mob-paths"], elements.structures]) {
+  layer.addEventListener("change", () => {
+    updateDiagnosticsScope();
+    updateEntities(currentDimension());
+    invalidateMap();
+  });
+}
 elements.follow.addEventListener("click", () => {
   const marker = currentMarker();
   if (!marker) return;
@@ -1527,12 +1892,15 @@ document.addEventListener("visibilitychange", () => {
   syncTelemetry();
   syncMaterials();
   syncAtlas();
+  updateDiagnosticsScope();
   invalidateMap();
 });
 
 window.addEventListener("hashchange", () => {
   if (new URLSearchParams(location.hash.slice(1)).has("key")) location.reload();
 });
+
+elements["map-drawer"].open = matchMedia("(min-width: 760px) and (min-height: 500px)").matches;
 
 if (key) poll();
 else {

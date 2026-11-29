@@ -162,25 +162,14 @@ public final class MobInspector {
             Map<BlockPos, PoiView> pois) {
         Brain<?> brain = mob.getBrain();
         var navigation = mob.getNavigation();
-        Path path = navigation == null ? null : navigation.getPath();
-        Path activePath = path != null && !path.isDone() ? path : null;
-        List<Point> points = new ArrayList<>();
-        int pathIndex = 0;
+        Path activePath = activePath(navigation);
+        PathWindow route = capturePath(mob, activePath, InspectionLimits.MAX_PATH_NODES);
         List<String> notes = new ArrayList<>();
-        if (activePath != null) {
-            // Match the navigation waypoints for wider bodies, and keep the next
-            // waypoint visible when serving only a window of a long route.
-            int start = activePath.getNodeCount() > InspectionLimits.MAX_PATH_NODES
-                    ? Math.max(0, activePath.getNextNodeIndex() - 1) : 0;
-            int end = Math.min(activePath.getNodeCount(), start + InspectionLimits.MAX_PATH_NODES);
-            for (int i = start; i < end; i++) {
-                points.add(point(activePath.getEntityPosAtNode(mob, i)));
-            }
-            pathIndex = activePath.getNextNodeIndex() - start;
-            if (detailed && activePath.getNodeCount() > points.size()) {
+        if (detailed && activePath != null) {
+            if (route.truncated()) {
                 notes.add("Showing a window around current path progress.");
             }
-            if (detailed && !activePath.canReach()) {
+            if (!activePath.canReach()) {
                 notes.add("The active path stops short of its requested destination.");
             }
         }
@@ -239,13 +228,33 @@ public final class MobInspector {
         return new MobView(mob.getUUID(), mob.getId(), InspectionLimits.text(mob.getName().getString()),
                 profession, point(mob.position()), InspectionLimits.text(activity),
                 mob instanceof AgeableMob ageable ? ageable.getAge() : 0, food,
-                mob.isSleeping(), canBreed, destinations, points, pathIndex, schedule,
+                mob.isSleeping(), canBreed, destinations, route.points(), route.nextIndex(), schedule,
                 notes.stream().limit(InspectionLimits.MAX_NOTES).map(InspectionLimits::text).toList(),
                 InspectionLimits.text(BuiltInRegistries.ENTITY_TYPE.getKey(mob.getType()).toString()),
                 category(mob, ground), ground ? "ground" : "other",
                 InspectionLimits.text(movement.label()), movement.target(), mob.getHealth(), mob.getMaxHealth(), trades, bell,
                 HorseInspector.sample(mob), detailed && mob instanceof Allay allay ? AllayInspector.inspect(allay) : null,
                 movement.block(), attackTarget(mob, brain), mob instanceof Warden warden ? wardenView(warden) : null);
+    }
+
+    static Path activePath(PathNavigation navigation) {
+        Path path = navigation == null ? null : navigation.getPath();
+        return path == null || path.isDone() ? null : path;
+    }
+
+    static PathWindow capturePath(Mob mob, Path activePath, int maximumNodes) {
+        if (activePath == null) return new PathWindow(List.of(), 0, false);
+        // Match the navigation waypoints for wider bodies, and keep the next
+        // waypoint visible when serving only a window of a long route.
+        int next = activePath.getNextNodeIndex();
+        boolean truncated = activePath.getNodeCount() > maximumNodes;
+        int start = truncated ? Math.max(0, next - 1) : 0;
+        int end = Math.min(activePath.getNodeCount(), start + maximumNodes);
+        List<Point> points = new ArrayList<>(end - start);
+        for (int index = start; index < end; index++) {
+            points.add(point(activePath.getEntityPosAtNode(mob, index)));
+        }
+        return new PathWindow(List.copyOf(points), next - start, truncated);
     }
 
     private static TradeListing trades(Villager villager) {
@@ -527,4 +536,5 @@ public final class MobInspector {
 
     private record Movement(String label, Point target, BlockPoint block) {}
     private record BellObservation(BellView view, String note) {}
+    record PathWindow(List<Point> points, int nextIndex, boolean truncated) {}
 }

@@ -41,6 +41,7 @@ Develop with a **64-bit JDK 21**. CI should build distributable JARs and record 
 21. With Create: Industrialized Architecture installed, orbit a catwalk spanning a chunk boundary. Check its underside and open grating, a two-sided railing, stair orientation, and adjoining wall blocks. Compare standard and rusted variants and repeat on a moving craft.
 22. Compare a Create ladder hanging below a supported rung, a wall torch, a connected fence with an open and closed gate, and kelp beneath the water surface. Check Create mechanical pumps on horizontal and vertical axes, and repeat with a ladder and pump on a moving craft.
 23. Select the **Low** 3D camera and compare the same structure in **Classic**. Explore a second area with the map running. Stop and reopen the world, then fit the coverage and check that both areas remain visible. Pan beyond observed terrain and confirm the map leaves those chunks unloaded.
+24. Open **Layers** on the fullscreen browser map and enable **Mob paths** and **Structures**. Select and follow a mob that navigates around an obstacle. Compare the next waypoint and destination with the game. Select a generated structure in 2D and 3D, then pan beyond loaded chunks and check the coverage message. Repeat with a narrow viewport and verify an unauthorized browser or telemetry token cannot read diagnostics.
 
 Only report checks actually run. Where diagnostics estimate reachability or future behavior, validate their labels and limits as well as their rendering.
 

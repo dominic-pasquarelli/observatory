@@ -6,7 +6,7 @@ updated: 2026-11-29
 
 # Browser world map
 
-Observatory serves a read-only browser map from the logical Minecraft server. The map shows recent terrain, live player positions, and loaded moving sub-levels when Create Aeronautics and Sable are installed. The browser needs no Minecraft installation or separate web service.
+Observatory serves a read-only browser map from the logical Minecraft server. The map shows recent terrain, live player positions, and optional layers for mob navigation and generated structures. It also shows loaded moving sub-levels when Create Aeronautics and Sable are installed. The browser needs no Minecraft installation or separate web service.
 
 ## Open the map
 
@@ -30,14 +30,21 @@ Keep the tunnel open and use the same link in your local browser. Set `autoStart
 
 ## Explore
 
+- The map fills the browser window. Use the floating toolbar to change dimension or view and open **Layers** to control overlays and select tracked entities. Collapse **Layers** for an unobstructed view.
 - The **3D** view shows tilted terrain relief and loaded craft. Use **2D** for a north-up overhead map. The 3D view uses WebGL2 and works with the same map link.
 - Drag to pan and scroll to zoom. With the map focused, use arrow keys, **+** or **−**, and **F** to fit the visible coverage.
-- In 3D, rotate with the toolbar or **Q** and **E**. Select **Low** for a shallower view across terrain and structures. **Isometric**, **Classic**, and **Steep** provide higher angles. Shift-drag to set a custom angle.
+- In 3D, right-drag or Shift-drag to orbit and tilt. The toolbar and **Q** and **E** rotate in steps. Select **Low** for a shallower view across terrain and structures. **Isometric**, **Classic**, and **Steep** provide higher angles.
 - Use the dimension selector and the Players or Aeronautics layer toggles. Select a marker to see coordinates. **Follow** keeps it centered.
 - Terrain comes from loaded chunks near players and loaded sub-levels, with world spawn as a fallback. The map holds up to 384 recent detailed tiles in memory and refreshes nearby terrain while the world ticks. Ceiling dimensions such as the Nether can show markers with no terrain background.
 - An Aeronautics craft uses its real altitude and full orientation in the parent world. The browser draws adjoining exterior faces as a continuous hull and keeps actual openings in the voxel geometry. A selected craft can show its recent observed flight path. The layer also includes other loaded Sable contraptions.
 - The overhead map uses one visible surface per block column. The 3D view samples up to 32 blocks down from each column's top in loaded chunks, so roofs and ledges can show the actual walls and air below. Deeper geometry is outside this preview.
 - The map samples one loaded craft model per update and retains up to eight. Each model can include up to 8,192 combined faces from a scan of up to 131,072 candidate cells. Shapes exceeding the capture limits use an orientation-aware symbol.
+
+### Inspect mobs and structures
+
+- Turn on **Mob paths** to see loaded mobs and the routes their navigation is following. Click a mob or choose it from **Tracked entities** to inspect its next waypoint and requested destination. **Follow** keeps it centered. An idle mob can still be selected. A route can stop short of its requested destination.
+- Turn on **Structures** to see generated structure footprints in 2D and boxes in 3D. Select an outline to read its registry name and bounding coordinates. Large structures can extend past the area sampled by the browser.
+- Zoom in and pan to an area of interest to sample nearby diagnostics. The server reads loaded world data within 64 blocks horizontally of the sample center. Scans cover existing structure starts and references, so unloaded starts or chunks can leave gaps. Browser layers work independently of the player's game mode and leave gameplay and chunk loading alone.
 
 ### Explored terrain
 
@@ -74,6 +81,12 @@ A dimension's `airshipModels` list contains a craft UUID in `id`, a block state 
 The `models` object maps supported state keys to Base64 little-endian 32-bit floats. Each triangle has three vertices of `[x, y, z, u, v]`, followed by a texture index and a shade multiplier. Positions use block-local units and texture coordinates start at the upper left. Use `-1` to select the fallback color. Reuse a model for each block with the same state key. An empty string represents a deliberately invisible model, such as a railing with all sides disabled.
 
 `GET /api/v1/atlas` accepts the map key. Its separate version-one response contains `dimensions` with registry `id` and `tiles`. Each archived tile uses chunk `x` and `z`, Base64 `rgb` with 48 bytes and Base64 `height` with 32 bytes. The grids have 4 × 4 cells for each 16 × 16 block chunk, in the same Z-row and X-column order. Heights are signed little-endian 16-bit integers, with `-32768` marking an unsampled cell. Use the returned `ETag` in `If-None-Match` to receive `304` while coverage is unchanged.
+
+`GET /api/v1/diagnostics?dimension=minecraft%3Aoverworld&x=0&z=0&layers=mobs%2Cstructures` accepts the map key. Supply a dimension registry ID and world block coordinates for the sample center. The supported `layers` values are `mobs`, `structures` and `mobs,structures`. The route returns `400` for an invalid query or `503` with `Retry-After` while waiting for the first sample. The server processes up to four recently requested views and expires idle views after 12 seconds.
+
+The diagnostics response contains `schemaVersion`, `sampledAt` in Unix milliseconds, the requested `dimension`, `x` and `z`, and the horizontal `radius`. Each `mobs` entry contains `id`, `name`, `type`, `position`, `path`, `pathIndex` and an optional `target`. Positions use `{x, y, z}` in world space. `pathIndex` points to the next waypoint in the returned path. `pathTruncated` marks a capped path window. `partialPath` marks a route that stops short of the target. `mobsTruncated` marks a capped mob sample.
+
+Each `structures` entry contains a registry `kind` and inclusive world block `bounds` with minimum and maximum X, Y and Z. This endpoint publishes outer bounds. `structuresComplete` indicates when the scan has finished and `structureNote` reports coverage gaps or limits.
 
 The map's key provides read access across dimensions. Player-scoped diagnostic jobs use the [Java SDK](API.md#start-and-manage-scan-jobs).
 

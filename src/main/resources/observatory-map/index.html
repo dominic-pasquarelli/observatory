@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="referrer" content="no-referrer">
   <meta name="color-scheme" content="dark">
   <title>World map · Observatory</title>
@@ -10,47 +10,32 @@
   <script type="module" src="/app.js"></script>
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand">
-      <span class="brand-mark" aria-hidden="true"><span></span></span>
-      <div class="brand-label">
-        <span>Observatory</span>
-        <h1>World map</h1>
-      </div>
-    </div>
-    <div class="connection">
-      <time id="updated" class="last-update" hidden></time>
-      <span id="connection" class="status" data-state="pending" role="status">Connecting</span>
-    </div>
-  </header>
+  <main id="viewport" class="viewport" aria-label="Observatory world map">
+    <canvas id="relief" aria-hidden="true" hidden></canvas>
+    <canvas id="map" tabindex="0" aria-label="Minecraft terrain map" aria-describedby="map-help">Use the tracked entities list for marker locations.</canvas>
 
-  <main class="workspace">
-    <section class="map-card" aria-label="World map">
-      <div class="map-toolbar">
+    <div class="map-tools">
+      <div class="map-toolbar" role="group" aria-label="Map controls">
         <div class="dimension-picker">
-          <label for="dimension">Dimension</label>
-          <select id="dimension" disabled>
+          <label for="dimension" class="visually-hidden">Dimension</label>
+          <select id="dimension" title="Dimension" disabled>
             <option>Waiting for world</option>
           </select>
         </div>
-        <div class="map-actions">
-          <div class="view-modes" role="group" aria-label="Map view">
-            <button id="view-2d" type="button" aria-pressed="true" title="Overhead map">2D</button>
-            <button id="view-3d" type="button" aria-pressed="false" title="3D view" disabled>3D</button>
-          </div>
-          <button id="fit" class="button" type="button" disabled>
-            <span class="fit-icon" aria-hidden="true"></span> Fit map
-          </button>
+        <div class="view-modes" role="group" aria-label="Map view">
+          <button id="view-2d" type="button" aria-pressed="true" title="Overhead map">2D</button>
+          <button id="view-3d" type="button" aria-pressed="false" title="3D view" disabled>3D</button>
         </div>
+        <button id="fit" class="button" type="button" title="Fit map (F)" aria-label="Fit map" disabled>
+          <span class="fit-icon" aria-hidden="true"></span><span class="fit-label">Fit</span>
+        </button>
       </div>
-      <div class="viewport" id="viewport">
-        <canvas id="relief" aria-hidden="true" hidden></canvas>
-        <canvas id="map" tabindex="0" aria-label="Minecraft terrain map" aria-describedby="map-help">Use the tracked entities list for marker locations.</canvas>
+      <div class="camera-tools">
         <div class="compass" aria-hidden="true"><span>N</span><i></i></div>
         <div class="rotate" id="rotate" role="group" aria-label="3D camera controls" hidden>
           <label class="camera-angle-picker" for="camera-angle">
-            <span>Angle</span>
-            <select id="camera-angle" aria-label="Camera angle" title="Camera angle above the horizon">
+            <span class="visually-hidden">Camera angle</span>
+            <select id="camera-angle" title="Camera angle above the horizon">
               <option value="18">Low · 18°</option>
               <option value="35">Isometric · 35°</option>
               <option value="54" selected>Classic · 54°</option>
@@ -61,68 +46,97 @@
           <button id="rotate-left" type="button" aria-label="Rotate left" title="Rotate left (Q)">↶</button>
           <button id="rotate-right" type="button" aria-label="Rotate right" title="Rotate right (E)">↷</button>
         </div>
-        <div class="map-message" id="empty" role="status">
-          <span class="message-symbol" aria-hidden="true"></span>
-          <strong id="empty-title">Connecting to Observatory</strong>
-          <span id="empty-detail">Waiting for the first terrain sample.</span>
+      </div>
+    </div>
+
+    <div class="map-panel">
+      <div class="connection">
+        <time id="updated" class="last-update" hidden></time>
+        <span id="connection" class="status" data-state="pending" role="status">Connecting</span>
+      </div>
+
+      <details class="map-drawer" id="map-drawer">
+        <summary class="drawer-toggle">
+          <span class="layers-icon" aria-hidden="true"></span>
+          Layers
+          <span class="disclosure" aria-hidden="true"></span>
+        </summary>
+        <div class="drawer-panel">
+          <section class="side-section" aria-label="Map layers">
+            <label class="layer">
+              <span class="marker-key player" aria-hidden="true"></span>
+              <span>Players</span>
+              <input id="players" type="checkbox" checked>
+            </label>
+            <label class="layer">
+              <span class="marker-key airship" aria-hidden="true"></span>
+              <span>Aeronautics</span>
+              <input id="airships" type="checkbox" checked>
+            </label>
+            <p id="integration" class="integration" hidden></p>
+            <label class="layer">
+              <span class="path-key" aria-hidden="true"></span>
+              <span>Mob paths</span>
+              <input id="mob-paths" type="checkbox">
+            </label>
+            <label class="layer" title="Generated structure bounds in sampled chunks">
+              <span class="structure-key" aria-hidden="true"></span>
+              <span>Structures</span>
+              <input id="structures" type="checkbox">
+            </label>
+            <p id="diagnostics-status" class="integration" hidden role="status"></p>
+          </section>
+
+          <section class="side-section entities-section">
+            <div class="section-heading">
+              <h2>Tracked entities</h2>
+              <span id="count" class="entity-count" hidden></span>
+            </div>
+            <p id="entity-empty" class="side-empty">No tracked entities in view.</p>
+            <ul id="entities" class="entities" aria-label="Tracked entities in this dimension"></ul>
+            <div id="selection" class="selection" hidden>
+              <div class="selection-info">
+                <strong id="selected-name"></strong>
+                <span id="selected-position"></span>
+                <span id="selected-model" hidden></span>
+                <span id="selected-diagnostic" hidden></span>
+              </div>
+              <button id="follow" class="button" type="button" aria-pressed="false">Follow</button>
+            </div>
+          </section>
+
+          <p id="map-help" class="help">Drag to pan. Scroll to zoom. Use the arrow keys, + or −, and F to fit with the map focused.</p>
         </div>
-        <div class="map-controls">
-          <div class="position" aria-label="Map coordinates">
-            <span id="coords" class="coordinates">X — &nbsp; Z —</span>
-            <span id="scale" class="scale" aria-hidden="true"></span>
-          </div>
-          <div class="zoom" role="group" aria-label="Map zoom">
-            <button id="zoom-out" type="button" aria-label="Zoom out" title="Zoom out (−)" disabled>−</button>
-            <button id="zoom-in" type="button" aria-label="Zoom in" title="Zoom in (+)" disabled>+</button>
+      </details>
+    </div>
+
+    <div class="map-message" id="empty" role="status">
+      <span class="message-symbol" aria-hidden="true"></span>
+      <strong id="empty-title">Connecting to Observatory</strong>
+      <span id="empty-detail">Waiting for the first terrain sample.</span>
+    </div>
+
+    <div class="map-controls">
+      <div class="map-readout">
+        <div class="position" aria-label="Map coordinates">
+          <span id="coords" class="coordinates">X — &nbsp; Z —</span>
+          <span id="scale" class="scale" aria-hidden="true"></span>
+        </div>
+        <div class="map-footer">
+          <span id="coverage">Waiting for terrain</span>
+          <div class="map-legend">
+            <span id="material-key" class="material-key" hidden></span>
+            <span id="archive-key" class="archive-key" title="Overview of terrain sampled earlier" hidden><i aria-hidden="true"></i> Archived terrain</span>
+            <span id="trajectory-key" class="trajectory-key" hidden><i aria-hidden="true"></i> Flight path</span>
+            <span class="missing-key"><i aria-hidden="true"></i> Unsampled</span>
           </div>
         </div>
       </div>
-      <div class="map-footer">
-        <span id="coverage">Waiting for terrain</span>
-        <div class="map-legend">
-          <span id="material-key" class="material-key" hidden></span>
-          <span id="archive-key" class="archive-key" title="Overview of terrain sampled earlier" hidden><i aria-hidden="true"></i> Archived terrain</span>
-          <span id="trajectory-key" class="trajectory-key" hidden><i aria-hidden="true"></i> Flight path</span>
-          <span class="missing-key"><i aria-hidden="true"></i> Unsampled</span>
-        </div>
+      <div class="zoom" role="group" aria-label="Map zoom">
+        <button id="zoom-out" type="button" aria-label="Zoom out" title="Zoom out (−)" disabled>−</button>
+        <button id="zoom-in" type="button" aria-label="Zoom in" title="Zoom in (+)" disabled>+</button>
       </div>
-    </section>
-
-    <aside class="sidebar" aria-label="Map controls and tracked entities">
-      <section class="side-section">
-        <h2>Layers</h2>
-        <label class="layer">
-          <span class="marker-key player" aria-hidden="true"></span>
-          <span>Players</span>
-          <input id="players" type="checkbox" checked>
-        </label>
-        <label class="layer">
-          <span class="marker-key airship" aria-hidden="true"></span>
-          <span>Aeronautics</span>
-          <input id="airships" type="checkbox" checked>
-        </label>
-        <p id="integration" class="integration" hidden></p>
-      </section>
-
-      <section class="side-section entities-section">
-        <div class="section-heading">
-          <h2>Tracked entities</h2>
-          <span id="count" class="entity-count" hidden></span>
-        </div>
-        <p id="entity-empty" class="side-empty">Markers will appear here as Observatory finds them.</p>
-        <ul id="entities" class="entities" aria-label="Tracked entities in this dimension"></ul>
-        <div id="selection" class="selection" hidden>
-          <div class="selection-info">
-            <strong id="selected-name"></strong>
-            <span id="selected-position"></span>
-            <span id="selected-model" hidden></span>
-          </div>
-          <button id="follow" class="button" type="button" aria-pressed="false">Follow</button>
-        </div>
-      </section>
-
-      <p id="map-help" class="help">Drag to pan. Scroll to zoom. With the map focused, use arrow keys, + or −, and F to fit.</p>
-    </aside>
+    </div>
   </main>
 </body>
 </html>

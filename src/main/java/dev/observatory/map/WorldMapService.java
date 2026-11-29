@@ -50,7 +50,10 @@ public final class WorldMapService {
 
     public static void tick(MinecraftServer server) {
         Session session = SESSIONS.get(server);
-        if (session != null) session.snapshots().tick(server);
+        if (session != null) {
+            session.snapshots().tick(server);
+            session.diagnostics().tick(server);
+        }
     }
 
     private static boolean canManage(CommandSourceStack source) {
@@ -77,9 +80,10 @@ public final class WorldMapService {
         var atlas = new MapAtlas(server.getWorldPath(LevelResource.ROOT));
         try {
             var snapshots = new MapSnapshots(atlas);
+            var diagnostics = new MapDiagnostics();
             var http = MapHttp.start(ObservatoryConfig.mapPort.get(), snapshots::json, snapshots::materialsJson,
-                    atlas::snapshot, new AirshipHttpApi(server));
-            session = new Session(snapshots, atlas, http);
+                    atlas::snapshot, diagnostics::json, new AirshipHttpApi(server), System.getenv("OBSERVATORY_TELEMETRY_TOKEN"));
+            session = new Session(snapshots, atlas, diagnostics, http);
         } catch (IOException | RuntimeException | Error failure) {
             atlas.close();
             throw failure;
@@ -132,5 +136,5 @@ public final class WorldMapService {
         return true;
     }
 
-    private record Session(MapSnapshots snapshots, MapAtlas atlas, MapHttp http) {}
+    private record Session(MapSnapshots snapshots, MapAtlas atlas, MapDiagnostics diagnostics, MapHttp http) {}
 }

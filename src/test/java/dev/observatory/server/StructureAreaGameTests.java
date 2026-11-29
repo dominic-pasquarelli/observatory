@@ -83,6 +83,21 @@ public final class StructureAreaGameTests {
             helper.assertTrue(wider.radius() == InspectionLimits.MAX_RADIUS
                             && wider.structures().stream().filter(outline::equals).count() == 1,
                     "A start found through both metadata paths must produce one outline");
+
+            var mapProbe = new MapDiagnosticsProbe(level, origin, 8, true);
+            mapProbe.advanceStructures(level, Long.MAX_VALUE, 1);
+            var mapPending = mapProbe.structures();
+            helper.assertTrue(!mapPending.complete(), "The map scan should honor the step budget");
+            for (int attempt = 0; attempt < 64 && !mapProbe.structures().complete(); attempt++) {
+                mapProbe.advanceStructures(level, Long.MAX_VALUE, 96);
+            }
+            var mapResult = mapProbe.structures();
+            helper.assertTrue(mapResult.complete() && mapResult.boxes().contains(outline)
+                            && mapResult.boxes().stream().noneMatch(StructureBox::piece),
+                    "The map should return deduplicated placement bounds without internal pieces");
+            helper.assertTrue(mapResult.note().contains("Unavailable starts: 1")
+                            && level.getChunkSource().getChunkNow(unavailable.x, unavailable.z) == null,
+                    "The map should disclose missing structure metadata without loading that chunk");
             helper.assertTrue(queryChunk.getAllReferences().equals(references)
                             && startChunk.getStartForStructure(structure) == start && start.getReferences() == 1,
                     "Inspection must not change stored structure references or starts");
