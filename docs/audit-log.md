@@ -8,6 +8,14 @@ updated: 2026-11-29
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
 
+## 2026-11-29 — Alpha.22 camera presets and explored terrain cache
+
+For source commit `1bdc03e`, Java 21 passed 86 tests and 29 required GameTests on Minecraft 1.21.1 and NeoForge 21.1.265. All 23 distribution tests, offline bundle checksums, and the credential-free CurseForge preview passed.
+
+A pinned dedicated fixture sampled a remote chunk, updated its observed height and color, and recovered it through both map and process restarts. The live frame excluded the remote chunk after restart while the atlas still included it. A second save had an independent cache. Opening the map and reading the atlas left all generated region slots unchanged. The atlas required a map key, and a conditional request for unchanged coverage returned `304`.
+
+Chromium verified the 18°, 35°, 54°, and 72° presets, custom tilt, pointer-anchored zoom, follow, and narrow controls. The packaged browser assets rendered the recovered remote tile in both 2D and the Low 3D view, including conditional refresh. A synthetic stress test rendered 8,192 archived chunks at 12° with one archived-terrain draw and zero WebGL errors. Recent detail took precedence and unsampled cells stayed empty. The cache records terrain observed while the service runs. Existing world areas acquire coverage as they are sampled during play.
+
 ## 2026-11-29 — Alpha.21 ladders, torches, plants and pumps
 
 For source commit `e076548`, Java 21 passed 80 tests and 29 required GameTests on Minecraft 1.21.1 and NeoForge 21.1.265. All 23 distribution tests, offline bundle checksums, and the credential-free CurseForge preview passed.
