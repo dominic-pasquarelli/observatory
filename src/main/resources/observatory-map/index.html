@@ -47,7 +47,17 @@
         <canvas id="relief" aria-hidden="true" hidden></canvas>
         <canvas id="map" tabindex="0" aria-label="Minecraft terrain map" aria-describedby="map-help">Use the tracked entities list for marker locations.</canvas>
         <div class="compass" aria-hidden="true"><span>N</span><i></i></div>
-        <div class="rotate" id="rotate" role="group" aria-label="Rotate 3D map" hidden>
+        <div class="rotate" id="rotate" role="group" aria-label="3D camera controls" hidden>
+          <label class="camera-angle-picker" for="camera-angle">
+            <span>Angle</span>
+            <select id="camera-angle" aria-label="Camera angle" title="Camera angle above the horizon">
+              <option value="18">Low · 18°</option>
+              <option value="35">Isometric · 35°</option>
+              <option value="54" selected>Classic · 54°</option>
+              <option value="72">Steep · 72°</option>
+              <option value="custom" id="custom-camera-angle" hidden disabled>Custom</option>
+            </select>
+          </label>
           <button id="rotate-left" type="button" aria-label="Rotate left" title="Rotate left (Q)">↶</button>
           <button id="rotate-right" type="button" aria-label="Rotate right" title="Rotate right (E)">↷</button>
         </div>
@@ -71,6 +81,7 @@
         <span id="coverage">Waiting for terrain</span>
         <div class="map-legend">
           <span id="material-key" class="material-key" hidden></span>
+          <span id="archive-key" class="archive-key" title="Overview of terrain sampled earlier" hidden><i aria-hidden="true"></i> Archived terrain</span>
           <span id="trajectory-key" class="trajectory-key" hidden><i aria-hidden="true"></i> Flight path</span>
           <span class="missing-key"><i aria-hidden="true"></i> Unsampled</span>
         </div>

@@ -1,0 +1,322 @@
+package dev.observatory.map;
+
+import com.google.gson.Gson;
+import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.Comparator;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.TreeMap;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/** A durable overview made only from immutable tiles already captured by the live map. */
+final class MapAtlas implements AutoCloseable {
+    private static final Logger LOGGER = LoggerFactory.getLogger(MapAtlas.class);
+    private static final Gson JSON = new Gson();
+    private static final int FORMAT_VERSION = 1;
+    private static final int MAGIC = 0x4f425341; // OBSA
+    private static final int MAX_CHUNKS = 8192;
+    private static final int MAX_PENDING = 512;
+    private static final int MAX_DIMENSION_LENGTH = 256;
+    private static final int MAX_CHUNK_COORDINATE = 1_875_000;
+    private static final int SIDE = 4;
+    private static final int INPUT_SIDE = 16;
+    private static final int INPUT_COLOR_BYTES = INPUT_SIDE * INPUT_SIDE * 3;
+    private static final int INPUT_HEIGHT_BYTES = INPUT_SIDE * INPUT_SIDE * 2;
+    private static final int CELLS = SIDE * SIDE;
+    private static final int COLOR_BYTES = CELLS * 3;
+    private static final int HEIGHT_BYTES = CELLS * 2;
+    private static final int NO_SURFACE = Short.MIN_VALUE;
+    private static final long CHECKPOINT_NANOS = TimeUnit.SECONDS.toNanos(15);
+    private static final long MAX_FILE_BYTES = 12L + MAX_CHUNKS * (2 + MAX_DIMENSION_LENGTH + 8 + COLOR_BYTES + HEIGHT_BYTES);
+    private static final Pattern DIMENSION = Pattern.compile("[a-z0-9_.-]+:[a-z0-9/_.-]+");
+    private static final ConcurrentHashMap<Path, FileGate> FILE_GATES = new ConcurrentHashMap<>();
+
+    private final Path file;
+    private final int maxChunks;
+    private final Object lease = new Object();
+    private final FileGate gate;
+    private final ArrayBlockingQueue<Observation> pending = new ArrayBlockingQueue<>(MAX_PENDING);
+    private final ScheduledThreadPoolExecutor worker;
+    // Access order drives eviction. Only the atlas worker reads or changes these entries.
+    private final LinkedHashMap<Key, Tile> tiles = new LinkedHashMap<>(128, 0.75f, true);
+    private volatile Snapshot published;
+    private boolean closed;
+    private boolean dirty;
+    private long lastCheckpoint = System.nanoTime();
+
+    MapAtlas(Path worldDirectory) { this(worldDirectory, MAX_CHUNKS); }
+
+    MapAtlas(Path worldDirectory, int maxChunks) {
+        if (maxChunks < 1 || maxChunks > MAX_CHUNKS) throw new IllegalArgumentException("Invalid archive limit");
+        this.maxChunks = maxChunks;
+        file = worldDirectory.toAbsolutePath().normalize().resolve("observatory-map/atlas-v1.bin");
+        gate = FILE_GATES.compute(file, (path, current) -> {
+            var selected = current == null ? new FileGate() : current;
+            selected.owner = lease;
+            selected.users++;
+            return selected;
+        });
+        worker = new ScheduledThreadPoolExecutor(1, Thread.ofPlatform().daemon().name("Observatory world atlas").factory()) {
+            @Override
+            protected void terminated() {
+                FILE_GATES.computeIfPresent(file, (path, current) -> --current.users == 0 ? null : current);
+            }
+        };
+        worker.execute(this::load);
+        worker.scheduleWithFixedDelay(() -> refresh(false), 2, 2, TimeUnit.SECONDS);
+    }
+
+    /** Called on the owning tick thread. Disk IO and downsampling stay on the worker. */
+    void observe(String dimension, MapTerrain.Tile raw) {
+        var observation = new Observation(new Key(dimension, raw.x(), raw.z()), raw.rgb(), raw.height());
+        synchronized (pending) {
+            if (closed) return;
+            if (!pending.offer(observation)) {
+                pending.poll();
+                pending.offer(observation);
+            }
+        }
+    }
+
+    Snapshot snapshot() { return published; }
+
+    @Override
+    public void close() {
+        synchronized (pending) {
+            if (closed) return;
+            closed = true;
+            worker.execute(() -> refresh(true));
+            worker.shutdown();
+        }
+        try {
+            if (!worker.awaitTermination(2, TimeUnit.SECONDS)) {
+                LOGGER.warn("Observatory atlas checkpoint is still pending for {}", file);
+            }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private void load() {
+        try {
+            synchronized (gate) {
+                if (gate.owner == lease && Files.isRegularFile(file)) read();
+            }
+        } catch (IOException | RuntimeException failure) {
+            tiles.clear();
+            LOGGER.warn("Ignoring an unreadable Observatory atlas at {}: {}", file, failure.toString());
+        }
+        publish();
+    }
+
+    private void read() throws IOException {
+        if (Files.size(file) > MAX_FILE_BYTES) throw new IOException("Atlas exceeds its size limit");
+        try (var input = new DataInputStream(new BufferedInputStream(Files.newInputStream(file)))) {
+            if (input.readInt() != MAGIC || input.readInt() != FORMAT_VERSION) {
+                throw new IOException("Unrecognized atlas format");
+            }
+            int count = input.readInt();
+            if (count < 0 || count > MAX_CHUNKS) throw new IOException("Invalid atlas count");
+            for (int index = 0; index < count; index++) {
+                var key = new Key(input.readUTF(), input.readInt(), input.readInt());
+                if (!key.valid() || tiles.containsKey(key)) throw new IOException("Invalid or duplicate atlas position");
+                byte[] colors = new byte[COLOR_BYTES];
+                byte[] heights = new byte[HEIGHT_BYTES];
+                input.readFully(colors);
+                input.readFully(heights);
+                tiles.put(key, new Tile(key.x(), key.z(), colors, heights));
+            }
+            if (input.read() != -1) throw new IOException("Unexpected atlas data after last tile");
+        }
+        trim();
+    }
+
+    private void refresh(boolean checkpoint) {
+        var batch = new ArrayList<Observation>();
+        pending.drainTo(batch);
+        boolean changed = false;
+        for (var observation : batch) changed |= accept(observation);
+        if (changed) {
+            dirty = true;
+            publish();
+        }
+        if (dirty && (checkpoint || System.nanoTime() - lastCheckpoint >= CHECKPOINT_NANOS)) {
+            lastCheckpoint = System.nanoTime();
+            try {
+                write();
+                dirty = false;
+            } catch (IOException | RuntimeException failure) {
+                LOGGER.warn("Unable to save the Observatory atlas at {}: {}", file, failure.toString());
+            }
+        }
+    }
+
+    private boolean accept(Observation observation) {
+        var key = observation.key();
+        if (!key.valid()) return false;
+        String rgb = observation.rgb();
+        String height = observation.height();
+        if (rgb == null || rgb.length() != 4 * ((INPUT_COLOR_BYTES + 2) / 3)
+                || height == null || height.length() != 4 * ((INPUT_HEIGHT_BYTES + 2) / 3)) return false;
+        byte[] colors;
+        byte[] heights;
+        try {
+            var decoder = Base64.getDecoder();
+            colors = decoder.decode(rgb);
+            heights = decoder.decode(height);
+        } catch (IllegalArgumentException malformed) {
+            return false;
+        }
+        if (colors.length != INPUT_COLOR_BYTES || heights.length != INPUT_HEIGHT_BYTES) return false;
+        var tile = coarsen(key, colors, heights);
+        if (tile == null) return tiles.remove(key) != null;
+        var older = tiles.put(key, tile);
+        trim();
+        return older == null || !Arrays.equals(tile.rgb(), older.rgb()) || !Arrays.equals(tile.height(), older.height());
+    }
+
+    private void trim() {
+        while (tiles.size() > maxChunks) tiles.pollFirstEntry();
+    }
+
+    private static Tile coarsen(Key key, byte[] rgb, byte[] height) {
+        int step = INPUT_SIDE / SIDE;
+        byte[] colors = new byte[COLOR_BYTES];
+        byte[] heights = new byte[HEIGHT_BYTES];
+        boolean visible = false;
+        for (int row = 0; row < SIDE; row++) {
+            for (int column = 0; column < SIDE; column++) {
+                int red = 0, green = 0, blue = 0, elevation = 0, count = 0;
+                for (int z = row * step; z < (row + 1) * step; z++) {
+                    for (int x = column * step; x < (column + 1) * step; x++) {
+                        int cell = z * INPUT_SIDE + x;
+                        int y = Byte.toUnsignedInt(height[cell * 2]) | height[cell * 2 + 1] << 8;
+                        if (y == NO_SURFACE) continue;
+                        elevation += y;
+                        red += Byte.toUnsignedInt(rgb[cell * 3]);
+                        green += Byte.toUnsignedInt(rgb[cell * 3 + 1]);
+                        blue += Byte.toUnsignedInt(rgb[cell * 3 + 2]);
+                        count++;
+                    }
+                }
+                int cell = row * SIDE + column;
+                int y = NO_SURFACE;
+                if (count > 0) {
+                    visible = true;
+                    y = Math.round((float) elevation / count);
+                    colors[cell * 3] = (byte) (red / count);
+                    colors[cell * 3 + 1] = (byte) (green / count);
+                    colors[cell * 3 + 2] = (byte) (blue / count);
+                }
+                heights[cell * 2] = (byte) y;
+                heights[cell * 2 + 1] = (byte) (y >>> 8);
+            }
+        }
+        return visible ? new Tile(key.x(), key.z(), colors, heights) : null;
+    }
+
+    private void write() throws IOException {
+        if (gate.owner != lease) return;
+        Files.createDirectories(file.getParent());
+        var temp = Files.createTempFile(file.getParent(), "atlas-", ".tmp");
+        try {
+            try (var output = new DataOutputStream(new BufferedOutputStream(Files.newOutputStream(temp)))) {
+                output.writeInt(MAGIC);
+                output.writeInt(FORMAT_VERSION);
+                output.writeInt(tiles.size());
+                for (var entry : tiles.entrySet()) {
+                    var key = entry.getKey();
+                    var tile = entry.getValue();
+                    output.writeUTF(key.dimension());
+                    output.writeInt(key.x());
+                    output.writeInt(key.z());
+                    output.write(tile.rgb());
+                    output.write(tile.height());
+                }
+            }
+            synchronized (gate) {
+                // A later map session cannot load between this lease check and its replacement.
+                if (gate.owner != lease) return;
+                try {
+                    Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                } catch (AtomicMoveNotSupportedException unsupported) {
+                    Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING);
+                }
+            }
+        } finally {
+            Files.deleteIfExists(temp);
+        }
+    }
+
+    private void publish() {
+        var groups = new TreeMap<String, List<WireTile>>();
+        var encoder = Base64.getEncoder();
+        for (var entry : tiles.entrySet()) {
+            var tile = entry.getValue();
+            groups.computeIfAbsent(entry.getKey().dimension(), ignored -> new ArrayList<>())
+                    .add(new WireTile(tile.x(), tile.z(), encoder.encodeToString(tile.rgb()), encoder.encodeToString(tile.height())));
+        }
+        var dimensions = new ArrayList<Dimension>();
+        groups.forEach((id, group) -> {
+            group.sort(Comparator.comparingInt(WireTile::x).thenComparingInt(WireTile::z));
+            dimensions.add(new Dimension(id, group));
+        });
+        byte[] json = JSON.toJson(new Frame(FORMAT_VERSION, dimensions)).getBytes(StandardCharsets.UTF_8);
+        published = new Snapshot(json, etag(json));
+    }
+
+    private static String etag(byte[] json) {
+        try {
+            return '"' + HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(json)) + '"';
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException("Java runtime lacks SHA-256", impossible);
+        }
+    }
+
+    record Snapshot(byte[] json, String etag) {
+        Snapshot { json = json.clone(); }
+        @Override public byte[] json() { return json.clone(); }
+    }
+
+    private record Key(String dimension, int x, int z) {
+        boolean valid() {
+            return dimension != null && dimension.length() <= MAX_DIMENSION_LENGTH && DIMENSION.matcher(dimension).matches()
+                    && x >= -MAX_CHUNK_COORDINATE && x <= MAX_CHUNK_COORDINATE
+                    && z >= -MAX_CHUNK_COORDINATE && z <= MAX_CHUNK_COORDINATE;
+        }
+    }
+
+    private record Observation(Key key, String rgb, String height) {}
+    private record Tile(int x, int z, byte[] rgb, byte[] height) {}
+    private record WireTile(int x, int z, String rgb, String height) {}
+    private record Dimension(String id, List<WireTile> tiles) {}
+    private record Frame(int schemaVersion, List<Dimension> dimensions) {}
+
+    private static final class FileGate {
+        // Ownership and user count change under the file-key map computation. Only the workers
+        // take this gate's monitor, so a slow archive read or rename cannot stall a new map session.
+        volatile Object owner;
+        int users;
+    }
+}

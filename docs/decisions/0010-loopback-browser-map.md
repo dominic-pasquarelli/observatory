@@ -14,6 +14,8 @@ Use an opt-in loopback listener with a per-session bearer key. The logical serve
 
 Publish block state palettes with those frames. Resolve only observed palette keys into a bounded texture atlas from installed resources and serve it on a separate map-authorized route. A periodic map poll can then reuse textures. The mod carries no game or pack assets, and resource lookups run without reading the world.
 
+Keep a separate world-local explored terrain atlas. Derive its coarse surface data from the same observed chunk samples and save it asynchronously. Serve it with the map key and an HTTP validator so the browser can keep its copy between updates. The browser draws recent detailed samples over their archived equivalents.
+
 ## Consequences
 
-The mod serves its own frontend on singleplayer and dedicated hosts with Java 21. Access covers the map and lasts for the session. Terrain storage is bounded and in memory. A permanent atlas, a publicly hosted viewer and frame-aware diagnostic geometry require their own access and data contracts. [Browser world map](../WORLD_MAP.md)
+The mod serves its own frontend on singleplayer and dedicated hosts with Java 21. Access covers the map and lasts for the session. The recent detail buffer stays in memory. The bounded surface atlas survives map and server restarts. A publicly hosted viewer and frame-aware diagnostic geometry require their own access and data contracts. [Browser world map](../WORLD_MAP.md)

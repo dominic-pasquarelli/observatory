@@ -8,7 +8,7 @@ updated: 2026-11-29
 
 ## Active focus
 
-Open the alpha.21 [browser map](WORLD_MAP.md) in a cloned profile on Minecraft 1.21.1 and NeoForge 21.1.265. Compare a hanging ladder, wall torch, fence junction, kelp bed, and vertical pump in 3D with the same blocks in your world. [Install the offline Windows bundle](TESTING_AND_UPDATES.md#install-from-a-downloaded-bundle)
+Open the alpha.22 [browser map](WORLD_MAP.md) in a cloned profile on Minecraft 1.21.1 and NeoForge 21.1.265. Select the **Low** camera in 3D, then explore outside the detailed area and reopen the world to check preserved coverage. [Install the offline Windows bundle](TESTING_AND_UPDATES.md#install-from-a-downloaded-bundle)
 
 ## Current evidence
 

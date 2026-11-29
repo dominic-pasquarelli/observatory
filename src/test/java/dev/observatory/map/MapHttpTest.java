@@ -23,6 +23,7 @@ import org.junit.jupiter.api.Test;
 class MapHttpTest {
     private static final String API = "/api/v1/map";
     private static final String MATERIALS = "/api/v1/materials";
+    private static final String ATLAS = "/api/v1/atlas";
     private static final String FRAME = "{\"schemaVersion\":1,\"dimensions\":[]}";
     private static final String CAPABILITIES = "/api/v1/capabilities";
     private static final String AIRSHIPS = "/api/v1/airships";
@@ -161,6 +162,37 @@ class MapHttpTest {
             var post = HttpRequest.newBuilder(uri(map, AIRSHIPS)).header("Authorization", "Bearer " + key)
                     .POST(HttpRequest.BodyPublishers.noBody()).build();
             assertEquals(405, client.send(post, HttpResponse.BodyHandlers.discarding()).statusCode());
+        }
+    }
+
+    @Test
+    void archiveRequiresMapAuthorizationBeforeReadingOrRevalidating() throws Exception {
+        String telemetryToken = "a".repeat(32);
+        String tag = "\"" + "f".repeat(64) + "\"";
+        var atlas = new AtomicReference<MapAtlas.Snapshot>();
+        try (var map = MapHttp.start(0, () -> utf8(FRAME), null, atlas::get, new Fixture(), telemetryToken);
+                var client = HttpClient.newHttpClient()) {
+            String key = key(map);
+            assertEquals(401, get(client, map, ATLAS, null).statusCode());
+            assertEquals(401, get(client, map, ATLAS, telemetryToken).statusCode());
+            assertEquals(404, get(client, map, ATLAS + "?tile=0", key).statusCode());
+            assertEquals(503, get(client, map, ATLAS, key).statusCode());
+
+            atlas.set(new MapAtlas.Snapshot(utf8(FRAME), tag));
+            var first = get(client, map, ATLAS, key);
+            assertEquals(200, first.statusCode());
+            assertEquals(FRAME, first.body());
+            assertEquals(tag, first.headers().firstValue("ETag").orElseThrow());
+            assertEquals("no-store", first.headers().firstValue("Cache-Control").orElseThrow());
+
+            var request = HttpRequest.newBuilder(uri(map, ATLAS)).timeout(Duration.ofSeconds(3))
+                    .header("If-None-Match", tag);
+            assertEquals(401, client.send(request.build(), HttpResponse.BodyHandlers.discarding()).statusCode());
+            var unchanged = client.send(request.header("Authorization", "Bearer " + key).build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(304, unchanged.statusCode());
+            assertEquals("", unchanged.body());
+            assertEquals(tag, unchanged.headers().firstValue("ETag").orElseThrow());
         }
     }
 

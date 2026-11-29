@@ -11,6 +11,7 @@ import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.world.level.storage.LevelResource;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
@@ -73,10 +74,16 @@ public final class WorldMapService {
     private static Session start(MinecraftServer server) throws IOException {
         Session session = SESSIONS.get(server);
         if (session != null) return session;
-        var snapshots = new MapSnapshots();
-        var http = MapHttp.start(ObservatoryConfig.mapPort.get(), snapshots::json, snapshots::materialsJson,
-                new AirshipHttpApi(server));
-        session = new Session(snapshots, http);
+        var atlas = new MapAtlas(server.getWorldPath(LevelResource.ROOT));
+        try {
+            var snapshots = new MapSnapshots(atlas);
+            var http = MapHttp.start(ObservatoryConfig.mapPort.get(), snapshots::json, snapshots::materialsJson,
+                    atlas::snapshot, new AirshipHttpApi(server));
+            session = new Session(snapshots, atlas, http);
+        } catch (IOException | RuntimeException | Error failure) {
+            atlas.close();
+            throw failure;
+        }
         SESSIONS.put(server, session);
         return session;
     }
@@ -117,9 +124,13 @@ public final class WorldMapService {
     private static boolean stop(MinecraftServer server) {
         Session session = SESSIONS.remove(server);
         if (session == null) return false;
-        session.http().close();
+        try {
+            session.http().close();
+        } finally {
+            session.atlas().close();
+        }
         return true;
     }
 
-    private record Session(MapSnapshots snapshots, MapHttp http) {}
+    private record Session(MapSnapshots snapshots, MapAtlas atlas, MapHttp http) {}
 }

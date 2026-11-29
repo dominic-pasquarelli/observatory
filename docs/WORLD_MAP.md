@@ -12,7 +12,7 @@ Observatory serves a read-only browser map from the logical Minecraft server. Th
 
 In singleplayer, enter `/observatory_map` as the world owner and follow the link from chat. The command is available to the owner with cheats disabled. When switching to the browser pauses the world, resume the game or toggle **Pause on lost focus** with **F3+P** for second-screen use.
 
-On a dedicated server, run `observatory_map start` from the server console. A level-four operator can run `/observatory_map start` in game. Use `observatory_map link` to retrieve the current link and `observatory_map stop` to close the map and revoke its key. Starting again issues a new key and clears cached terrain.
+On a dedicated server, run `observatory_map start` from the server console. A level-four operator can run `/observatory_map start` in game. Use `observatory_map link` to retrieve the current link and `observatory_map stop` to close the map and revoke its key. Starting again issues a new key and reopens the world's explored terrain cache.
 
 The listener binds to `127.0.0.1` on the machine running Minecraft. For remote use, set a fixed port in the loaded world's `serverconfig/observatory_debug-server.toml`. This example uses port `8214` and an SSH account that already has access to the server host.
 
@@ -32,12 +32,16 @@ Keep the tunnel open and use the same link in your local browser. Set `autoStart
 
 - The **3D** view shows tilted terrain relief and loaded craft. Use **2D** for a north-up overhead map. The 3D view uses WebGL2 and works with the same map link.
 - Drag to pan and scroll to zoom. With the map focused, use arrow keys, **+** or **−**, and **F** to fit the visible coverage.
-- In 3D, rotate with the toolbar or **Q** and **E**. Shift-drag to change the tilt and angle.
+- In 3D, rotate with the toolbar or **Q** and **E**. Select **Low** for a shallower view across terrain and structures. **Isometric**, **Classic**, and **Steep** provide higher angles. Shift-drag to set a custom angle.
 - Use the dimension selector and the Players or Aeronautics layer toggles. Select a marker to see coordinates. **Follow** keeps it centered.
-- Terrain comes from loaded chunks near players and loaded sub-levels, with world spawn as a fallback. The map holds up to 384 recent tiles in memory and refreshes nearby terrain while the world ticks. Gaps mark areas with no surface sample. Ceiling dimensions such as the Nether can show markers with no terrain background.
+- Terrain comes from loaded chunks near players and loaded sub-levels, with world spawn as a fallback. The map holds up to 384 recent detailed tiles in memory and refreshes nearby terrain while the world ticks. Ceiling dimensions such as the Nether can show markers with no terrain background.
 - An Aeronautics craft uses its real altitude and full orientation in the parent world. The browser draws adjoining exterior faces as a continuous hull and keeps actual openings in the voxel geometry. A selected craft can show its recent observed flight path. The layer also includes other loaded Sable contraptions.
 - The overhead map uses one visible surface per block column. The 3D view samples up to 32 blocks down from each column's top in loaded chunks, so roofs and ledges can show the actual walls and air below. Deeper geometry is outside this preview.
 - The map samples one loaded craft model per update and retains up to eight. Each model can include up to 8,192 combined faces from a scan of up to 131,072 candidate cells. Shapes exceeding the capture limits use an orientation-aware symbol.
+
+### Explored terrain
+
+While the map service runs, it adds observed terrain to `observatory-map/atlas-v1.bin` in the world save. The cache holds up to 8,192 chunks across dimensions and survives restarting the map or game. It keeps coarser color and elevation samples for wider coverage. Recent detailed terrain takes precedence, and revisiting an area refreshes its sample. The map learns coverage from chunks loaded during play, so gaps remain until those areas are sampled.
 
 ### Block textures
 
@@ -68,6 +72,8 @@ A dimension's `airshipModels` list contains a craft UUID in `id`, a block state 
 `GET /api/v1/materials` accepts the same map authorization header. Its version-one response contains `schemaVersion`, a `materials` object whose keys match the frame palettes, and a `textures` array of Base64 16 × 16 RGBA images. Each material lists six texture indices in the same side order as the hull. An index of `-1` means to use the frame's map color. The atlas covers a bounded set of currently observed block states and can change as the map samples new areas. Resolve each frame palette against the texture response by block state key.
 
 The `models` object maps supported state keys to Base64 little-endian 32-bit floats. Each triangle has three vertices of `[x, y, z, u, v]`, followed by a texture index and a shade multiplier. Positions use block-local units and texture coordinates start at the upper left. Use `-1` to select the fallback color. Reuse a model for each block with the same state key. An empty string represents a deliberately invisible model, such as a railing with all sides disabled.
+
+`GET /api/v1/atlas` accepts the map key. Its separate version-one response contains `dimensions` with registry `id` and `tiles`. Each archived tile uses chunk `x` and `z`, Base64 `rgb` with 48 bytes and Base64 `height` with 32 bytes. The grids have 4 × 4 cells for each 16 × 16 block chunk, in the same Z-row and X-column order. Heights are signed little-endian 16-bit integers, with `-32768` marking an unsampled cell. Use the returned `ETag` in `If-None-Match` to receive `304` while coverage is unchanged.
 
 The map's key provides read access across dimensions. Player-scoped diagnostic jobs use the [Java SDK](API.md#start-and-manage-scan-jobs).
 

@@ -78,6 +78,7 @@ final class MapSnapshots {
             }).create();
 
     private final MapMaterials materials = new MapMaterials();
+    private final MapAtlas atlas;
     private final LinkedHashMap<TileKey, CachedTile> tiles = new LinkedHashMap<>(64, 0.75f, true);
     private final ArrayDeque<Sample> pending = new ArrayDeque<>();
     private final LinkedHashMap<ModelTarget, SableMapGeometry.Model> models = new LinkedHashMap<>();
@@ -86,6 +87,8 @@ final class MapSnapshots {
     private long tick;
     private int modelCursor;
     private volatile Publication published;
+
+    MapSnapshots(MapAtlas atlas) { this.atlas = atlas; }
 
     void tick(MinecraftServer server) {
         boolean publish = tick++ % FRAME_TICKS == 0;
@@ -206,6 +209,7 @@ final class MapSnapshots {
             var tile = MapTerrain.sample(sample.level(), sample.x(), sample.z());
             if (tile.isEmpty()) continue;
             tiles.put(sample.key(), new CachedTile(tick, tile.get()));
+            atlas.observe(sample.key().dimension().location().toString(), tile.get());
             if (tiles.size() > MAX_TILES) tiles.pollFirstEntry();
             sampled++;
         }

@@ -203,8 +203,30 @@ button:enabled, select:enabled { cursor: pointer; }
 .compass i { width: 10px; height: 13px; background: var(--teal); clip-path: polygon(50% 0,100% 100%,50% 77%,0 100%); }
 
 .rotate { position: absolute; top: 13px; right: 13px; display: flex; border-radius: 7px; }
-.rotate button { width: 36px; height: 32px; border: 0; background: transparent; color: var(--teal); font-size: 1.12rem; }
-.rotate button + button { border-left: 1px solid #42525b; }
+.camera-angle-picker { display: flex; align-items: center; gap: 6px; color: var(--muted); padding-left: 8px; }
+.camera-angle-picker span { font-size: .72rem; font-weight: 630; }
+.camera-angle-picker select {
+  height: 32px;
+  padding: 0 3px 0 2px;
+  border: 0;
+  border-radius: 5px 0 0 5px;
+  background: transparent;
+  color: #eef3f4;
+  font-size: .75rem;
+  font-weight: 650;
+}
+.camera-angle-picker select option { background: var(--raised); }
+.camera-angle-picker select:hover { background: #24343e; }
+.camera-angle-picker select:focus-visible { outline-offset: -3px; }
+.rotate button {
+  width: 36px;
+  height: 32px;
+  border: 0;
+  border-left: 1px solid #42525b;
+  background: transparent;
+  color: var(--teal);
+  font-size: 1.12rem;
+}
 .rotate button:hover { background: #24343e; }
 .rotate button:focus-visible { outline-offset: -3px; }
 
@@ -260,7 +282,8 @@ button:enabled, select:enabled { cursor: pointer; }
 }
 
 .map-legend { display: flex; justify-content: end; gap: 6px 13px; flex-wrap: wrap; }
-.missing-key, .trajectory-key, .material-key { display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; }
+.missing-key, .trajectory-key, .material-key, .archive-key { display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; }
+.archive-key i { width: 11px; height: 11px; border: 1px solid #6e7c69; border-radius: 2px; background: #485641; }
 .missing-key i { width: 11px; height: 11px; border: 1px solid #48626d; border-radius: 2px; background: repeating-linear-gradient(135deg, #141e25 0 3px, #263842 3px 4px); }
 .trajectory-key i { width: 11px; height: 2px; border-radius: 2px; background: #7df2cf; }
 .material-key::before { content: ""; width: 11px; height: 11px; border: 1px solid #48626d; border-radius: 2px; background: #374b55; }
@@ -334,6 +357,8 @@ button:enabled, select:enabled { cursor: pointer; }
   .last-update { font-size: .64rem; white-space: nowrap; }
   .dimension-picker { display: grid; gap: 2px; }
   .dimension-picker select { width: 100%; }
+  .camera-angle-picker { padding-left: 3px; }
+  .camera-angle-picker span { display: none; }
   .sidebar { display: flex; }
   .side-section + .side-section { border-top: 1px solid var(--edge); border-left: 0; }
 }
@@ -346,4 +371,7 @@ button:enabled, select:enabled { cursor: pointer; }
   .last-update, .status { white-space: normal; text-align: right; }
   .map-toolbar { flex-wrap: wrap; }
   .map-actions { margin-inline-start: auto; }
+  .rotate { right: 8px; }
+  .rotate button { width: 30px; }
+  .camera-angle-picker select { width: 101px; font-size: .69rem; }
 }
