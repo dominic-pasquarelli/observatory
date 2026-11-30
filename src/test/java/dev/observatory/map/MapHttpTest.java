@@ -15,6 +15,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
@@ -264,6 +265,43 @@ class MapHttpTest {
             assertFalse(latest.get().mobs());
             assertTrue(latest.get().structures());
             assertEquals(404, get(client, map, scope.replace("diagnostics", "%64iagnostics") + "mobs", key).statusCode());
+        }
+    }
+
+    @Test
+    void savedDetailAndScopedMaterialsShareMapPermissionsAndScope() throws Exception {
+        String scoped = "?dimension=minecraft%3Aoverworld&x=-8&z=20";
+        String detail = "/api/v1/detail";
+        String telemetryToken = "a".repeat(32);
+        var query = new MapDetail.Query("minecraft:overworld", -8, 20);
+        var published = new AtomicReference<MapDetail.View>();
+        var accessed = new AtomicReference<MapDetail.Query>();
+        var detailSource = new MapHttp.SavedDetail(scope -> {
+            accessed.set(scope);
+            return published.get();
+        }, view -> utf8("scoped materials"));
+        try (var map = MapHttp.start(0, () -> utf8(FRAME), () -> utf8("live materials"), null, null,
+                new Fixture(), telemetryToken, MapHttp.newKey(), detailSource); var client = HttpClient.newHttpClient()) {
+            String key = key(map);
+            assertEquals(401, get(client, map, detail + scoped, null).statusCode());
+            assertEquals(401, get(client, map, MATERIALS + scoped, telemetryToken).statusCode());
+            assertEquals(400, get(client, map, detail + scoped + "&radius=64", key).statusCode());
+            assertEquals(400, get(client, map, detail + scoped.replace("x=-8", "x=1875001"), key).statusCode());
+            assertTrue(accessed.get() == null);
+            assertEquals(503, get(client, map, detail + scoped, key).statusCode());
+            assertEquals(query, accessed.get());
+
+            published.set(new MapDetail.View(query, List.of(), 0, 0));
+            var first = get(client, map, detail + scoped, key);
+            assertEquals(200, first.statusCode());
+            assertEquals("{\"schemaVersion\":1,\"dimension\":\"minecraft:overworld\",\"x\":-8,\"z\":20,\"tiles\":[]}", first.body());
+            var conditional = HttpRequest.newBuilder(uri(map, detail + scoped)).timeout(Duration.ofSeconds(3))
+                    .header("If-None-Match", first.headers().firstValue("ETag").orElseThrow());
+            assertEquals(401, client.send(conditional.build(), HttpResponse.BodyHandlers.discarding()).statusCode());
+            assertEquals(304, client.send(conditional.header("Authorization", "Bearer " + key).build(),
+                    HttpResponse.BodyHandlers.discarding()).statusCode());
+            assertEquals("scoped materials", get(client, map, MATERIALS + scoped, key).body());
+            assertEquals("live materials", get(client, map, MATERIALS, key).body());
         }
     }
 

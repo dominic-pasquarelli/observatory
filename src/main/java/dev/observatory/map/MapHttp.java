@@ -25,6 +25,7 @@ import java.util.regex.Pattern;
 public final class MapHttp implements AutoCloseable {
     private static final String MAP_PATH = "/api/v1/map";
     private static final String ATLAS_PATH = "/api/v1/atlas";
+    private static final String DETAIL_PATH = "/api/v1/detail";
     private static final String DIAGNOSTICS_PATH = "/api/v1/diagnostics";
     private static final String MATERIALS_PATH = "/api/v1/materials";
     private static final String CAPABILITIES_PATH = "/api/v1/capabilities";
@@ -51,12 +52,13 @@ public final class MapHttp implements AutoCloseable {
     private final Supplier<byte[]> materials;
     private final Supplier<MapAtlas.Snapshot> atlas;
     private final Function<MapDiagnostics.Query, byte[]> diagnostics;
+    private final SavedDetail detail;
     private final Telemetry telemetry;
     private final Map<String, Resource> assets;
 
     private MapHttp(HttpServer server, ThreadPoolExecutor workers, Supplier<byte[]> frames, Supplier<byte[]> materials,
             Supplier<MapAtlas.Snapshot> atlas, Function<MapDiagnostics.Query, byte[]> diagnostics,
-            Map<String, Resource> assets, Telemetry telemetry, String telemetryToken, String key) {
+            Map<String, Resource> assets, Telemetry telemetry, String telemetryToken, String key, SavedDetail detail) {
         this.server = server;
         this.workers = workers;
         this.port = server.getAddress().getPort();
@@ -64,6 +66,7 @@ public final class MapHttp implements AutoCloseable {
         this.materials = materials;
         this.atlas = atlas;
         this.diagnostics = diagnostics;
+        this.detail = detail;
         this.assets = assets;
         this.telemetry = telemetry;
         this.telemetryAuthorization = telemetryToken == null ? null : utf8("Bearer " + telemetryToken);
@@ -118,6 +121,12 @@ public final class MapHttp implements AutoCloseable {
     static MapHttp start(int port, Supplier<byte[]> frames, Supplier<byte[]> materials,
             Supplier<MapAtlas.Snapshot> atlas, Function<MapDiagnostics.Query, byte[]> diagnostics,
             Telemetry telemetry, String telemetryToken, String key) throws IOException {
+        return start(port, frames, materials, atlas, diagnostics, telemetry, telemetryToken, key, null);
+    }
+
+    static MapHttp start(int port, Supplier<byte[]> frames, Supplier<byte[]> materials,
+            Supplier<MapAtlas.Snapshot> atlas, Function<MapDiagnostics.Query, byte[]> diagnostics,
+            Telemetry telemetry, String telemetryToken, String key, SavedDetail detail) throws IOException {
         Objects.requireNonNull(frames, "frames");
         if (!MapAccess.validKey(key)) throw new IOException("Invalid Observatory map key.");
         if (telemetryToken != null && !TELEMETRY_TOKEN.matcher(telemetryToken).matches()) {
@@ -133,7 +142,7 @@ public final class MapHttp implements AutoCloseable {
         var workers = new ThreadPoolExecutor(WORKERS, WORKERS, 0, TimeUnit.MILLISECONDS,
                 new ArrayBlockingQueue<>(QUEUE_CAPACITY), Thread.ofPlatform().daemon().name("Observatory map ", 1).factory());
         try {
-            var http = new MapHttp(server, workers, frames, materials, atlas, diagnostics, assets, telemetry, telemetryToken, key);
+            var http = new MapHttp(server, workers, frames, materials, atlas, diagnostics, assets, telemetry, telemetryToken, key, detail);
             server.setExecutor(workers);
             server.createContext("/", http::handle);
             server.start();
@@ -180,6 +189,10 @@ public final class MapHttp implements AutoCloseable {
                 sendText(exchange, 405, "Method not allowed");
             } else if (diagnostics != null && DIAGNOSTICS_PATH.equals(target.getRawPath())) {
                 serveDiagnostics(exchange, target.getRawQuery());
+            } else if (detail != null && DETAIL_PATH.equals(target.getRawPath())) {
+                serveDetail(exchange, target.getRawQuery(), false);
+            } else if (detail != null && MATERIALS_PATH.equals(target.getRawPath()) && target.getRawQuery() != null) {
+                serveDetail(exchange, target.getRawQuery(), true);
             } else if (target.getRawQuery() != null) {
                 sendText(exchange, 404, "Not found");
             } else if (MAP_PATH.equals(target.getRawPath())) {
@@ -235,6 +248,34 @@ public final class MapHttp implements AutoCloseable {
             exchange.sendResponseHeaders(304, -1);
         } else {
             send(exchange, 200, JSON, snapshot.json());
+        }
+    }
+
+    private void serveDetail(HttpExchange exchange, String queryString, boolean scopedMaterials) throws IOException {
+        if (!authorize(exchange, false)) return;
+        var query = MapDetail.Query.parse(queryString);
+        if (query == null) {
+            sendText(exchange, 400, "Invalid saved detail scope");
+            return;
+        }
+        var view = detail.views().apply(query);
+        exchange.getResponseHeaders().set("X-Observatory-Run", run);
+        if (view != null && !scopedMaterials) {
+            String etag = view.etag();
+            exchange.getResponseHeaders().set("ETag", etag);
+            if (etag.equals(exchange.getRequestHeaders().getFirst("If-None-Match"))) {
+                exchange.sendResponseHeaders(304, -1);
+            } else {
+                send(exchange, 200, JSON, view.json());
+            }
+            return;
+        }
+        byte[] payload = view == null ? null : detail.materials().apply(view);
+        if (payload == null) {
+            exchange.getResponseHeaders().set("Retry-After", "2");
+            sendText(exchange, 503, "Waiting for saved terrain detail");
+        } else {
+            send(exchange, 200, JSON, payload);
         }
     }
 
@@ -319,6 +360,8 @@ public final class MapHttp implements AutoCloseable {
     }
 
     private static byte[] utf8(String value) { return value.getBytes(StandardCharsets.UTF_8); }
+
+    record SavedDetail(Function<MapDetail.Query, MapDetail.View> views, Function<MapDetail.View, byte[]> materials) {}
 
     /** Supplies immutable, ready-to-serve JSON snapshots to HTTP workers. */
     public interface Telemetry {

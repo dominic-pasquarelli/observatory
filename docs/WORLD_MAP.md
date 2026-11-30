@@ -45,7 +45,7 @@ Keep the tunnel open and use the same link in your local browser. Set `autoStart
 - Drag to pan and scroll to zoom. With the map focused, use arrow keys, **+** or **−**, and **F** to fit the visible coverage.
 - In 3D, right-drag or Shift-drag to orbit and tilt. The toolbar and **Q** and **E** rotate in steps. Select **Low** for a shallower view across terrain and structures. **Isometric**, **Classic**, and **Steep** provide higher angles.
 - Use the dimension selector and the Players or Aeronautics layer toggles. Select a marker to see coordinates. **Follow** keeps it centered.
-- The 3D map keeps detailed terrain within four chunks of players and loaded sub-levels, with world spawn as a fallback. It keeps up to 384 recent detailed tiles in memory. The wider overview fills in as the world ticks. Ceiling dimensions such as the Nether can show markers with no terrain background.
+- The 3D map captures detailed terrain within four chunks of players and loaded sub-levels, with world spawn as a fallback. It keeps up to 384 live detailed tiles in memory. Zoom in to see saved detail in previously sampled areas. The wider overview fills in as the world ticks. Ceiling dimensions such as the Nether can show markers with no terrain background.
 - An Aeronautics craft uses its real altitude and full orientation in the parent world. The browser draws adjoining exterior faces as a continuous hull and keeps actual openings in the voxel geometry. A selected craft can show its recent observed flight path. The layer also includes other loaded Sable contraptions.
 - The overhead map uses one visible surface per block column. The 3D view samples up to 32 blocks down from each column's top in loaded chunks, so roofs and ledges can show the actual walls and air below. Deeper geometry is outside this preview.
 - The map samples one loaded craft model per update and retains up to eight. Each model can include up to 8,192 combined faces from a scan of up to 131,072 candidate cells. Shapes exceeding the capture limits use an orientation-aware symbol.
@@ -63,6 +63,12 @@ While the map runs, it samples a wider overview using loaded chunks around playe
 Set `overviewDistance` to a fixed radius from `1` to `32` in the server configuration to choose the overview's reach. This setting controls the browser sampling radius. Terrain still has to be loaded by Minecraft. **Fit** shows all current coverage, including terrain from earlier in the session.
 
 The map stores overview color and elevation samples in `observatory-map/atlas-v1.bin` in the world save. It keeps up to 8,192 chunks across dimensions and grows beyond the current view as you explore. The cache survives map and game restarts. Nearby detailed observations refresh the cache and take precedence on the map. Gaps remain where terrain is unavailable or the map has yet to sample it.
+
+### Saved terrain detail
+
+Observatory stores up to 2,048 previously captured detailed chunks or 64 MiB in `observatory-map/detail-v1/` in each save. At closer zoom, the map reads cached terrain around the camera, including the surface, block states, and relief. Live chunks take precedence and update their saved copies. At wider zoom, the overview remains available. The footer shows how many visible-source chunks come from saved detail.
+
+Older Observatory versions saved only the overview. Revisit those areas with alpha.27 or later running to capture and save their block geometry. Panning the browser reads the cache and leaves Minecraft's chunk loading unchanged.
 
 ### Block textures
 
@@ -99,6 +105,8 @@ A dimension's `airshipModels` list contains a craft UUID in `id`, a block state 
 The `models` object maps supported state keys to Base64 little-endian 32-bit floats. Each triangle has three vertices of `[x, y, z, u, v]`, followed by a texture index and a shade multiplier. Positions use block-local units and texture coordinates start at the upper left. Use `-1` to select the fallback color. Reuse a model for each block with the same state key. An empty string represents a deliberately invisible model, such as a railing with all sides disabled.
 
 `GET /api/v1/atlas` accepts the map key. Its separate version-one response contains `dimensions` with registry `id` and `tiles`. Each archived tile uses chunk `x` and `z`, Base64 `rgb` with 48 bytes and Base64 `height` with 32 bytes. The grids have 4 × 4 cells for each 16 × 16 block chunk, in the same Z-row and X-column order. Heights are signed little-endian 16-bit integers, with `-32768` marking an unsampled cell. Use the returned `ETag` in `If-None-Match` to receive `304` while coverage is unchanged.
+
+`GET /api/v1/detail?dimension=minecraft%3Aoverworld&x=12&z=-8` accepts the map key. Supply a dimension registry ID and chunk coordinates. The response contains `schemaVersion`, `dimension`, `x`, `z`, and `tiles` in the same detailed format as `/api/v1/map`. The server checks up to 16 chunks around the center and returns at most 128 cached tiles under a 4 MiB response budget, nearest first. A conditional request can use `ETag`. `/api/v1/materials` accepts the same query to include textures and models relevant to the saved tiles and live terrain.
 
 `GET /api/v1/diagnostics?dimension=minecraft%3Aoverworld&x=0&z=0&layers=mobs%2Cstructures` accepts the map key. Supply a dimension registry ID and world block coordinates for the sample center. The supported `layers` values are `mobs`, `structures` and `mobs,structures`. The route returns `400` for an invalid query or `503` with `Retry-After` while waiting for the first sample. The server processes up to four recently requested views and expires idle views after 12 seconds.
 

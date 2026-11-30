@@ -95,19 +95,23 @@ public final class WorldMapService {
         int port = ObservatoryConfig.mapPort.get();
         if (port == 0 && stored != null) port = stored.port();
         String key = resume ? stored.key() : MapHttp.newKey();
-        var atlas = new MapAtlas(server.getWorldPath(LevelResource.ROOT));
+        var world = server.getWorldPath(LevelResource.ROOT);
+        var atlas = new MapAtlas(world);
+        var detailStore = new MapDetailStore(world);
         MapHttp http = null;
         try {
-            var snapshots = new MapSnapshots(atlas);
+            var snapshots = new MapSnapshots(atlas, detailStore);
             var diagnostics = new MapDiagnostics();
             http = MapHttp.start(port, snapshots::json, snapshots::materialsJson, atlas::snapshot, diagnostics::json,
-                    new AirshipHttpApi(server), System.getenv("OBSERVATORY_TELEMETRY_TOKEN"), key);
+                    new AirshipHttpApi(server), System.getenv("OBSERVATORY_TELEMETRY_TOKEN"), key,
+                    new MapHttp.SavedDetail(snapshots::savedDetail, snapshots::materialsJson));
             if (!resume || http.port() != stored.port()) access.enable(http.port(), key);
-            var session = new Session(snapshots, atlas, diagnostics, http);
+            var session = new Session(snapshots, atlas, detailStore, diagnostics, http);
             SESSIONS.put(server, session);
             return session;
         } catch (IOException | RuntimeException | Error failure) {
             if (http != null) http.close();
+            detailStore.close();
             atlas.close();
             if (failure instanceof BindException) {
                 throw new IOException("Observatory could not bind to loopback port " + port + ".", failure);
@@ -172,9 +176,14 @@ public final class WorldMapService {
         try {
             session.http().close();
         } finally {
-            session.atlas().close();
+            try {
+                session.detailStore().close();
+            } finally {
+                session.atlas().close();
+            }
         }
     }
 
-    private record Session(MapSnapshots snapshots, MapAtlas atlas, MapDiagnostics diagnostics, MapHttp http) {}
+    private record Session(MapSnapshots snapshots, MapAtlas atlas, MapDetailStore detailStore,
+            MapDiagnostics diagnostics, MapHttp http) {}
 }

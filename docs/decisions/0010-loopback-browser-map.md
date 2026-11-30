@@ -16,8 +16,10 @@ Publish block state palettes with those frames. Resolve only observed palette ke
 
 Keep a separate world-local explored terrain atlas. Populate it both from nearby detail and from a low-cost background survey of resident terrain at the effective player view distance. The survey reads one column per four-by-four block cell and fills missing coverage. Detailed observations refresh the saved surface. Save asynchronously and serve the atlas with the map key and an HTTP validator so the browser can keep its copy between updates. The browser draws recent detailed samples over their archived equivalents.
 
+Retain a separate bounded per-save detail cache from the same block and relief observations. Service its camera-centered HTTP requests from immutable cache files under the map key. The browser draws live detail first in priority, then saved detail, then the overview. Load material banks for the requested detail scope so saved modded block states can use their installed assets.
+
 Collect optional browser diagnostics on demand within a bounded view. Use the same map key. HTTP workers publish requests and encode immutable results. The server tick reads active mob paths and loaded structure metadata under the existing inspection limits without triggering chunk loads or refreshing mob navigation.
 
 ## Consequences
 
-The mod serves its own frontend on singleplayer and dedicated hosts with Java 21. A live tab can resume observation when the same save opens again. The recent detail buffer stays in memory. The bounded surface atlas survives map and server restarts. A publicly hosted viewer and frame-aware diagnostic geometry require their own access and data contracts. [Browser world map](../WORLD_MAP.md)
+The mod serves its own frontend on singleplayer and dedicated hosts with Java 21. A live tab can resume observation when the same save opens again. The bounded surface atlas and saved detail survive map and server restarts. A publicly hosted viewer and frame-aware diagnostic geometry require their own access and data contracts. [Browser world map](../WORLD_MAP.md)

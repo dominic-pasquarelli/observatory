@@ -82,6 +82,8 @@ final class MapSnapshots {
     private final MapMaterials materials = new MapMaterials();
     private final MapAtlas atlas;
     private final MapCoverage coverage;
+    private final MapDetailStore detailStore;
+    private final MapDetail details;
     private final LinkedHashMap<TileKey, CachedTile> tiles = new LinkedHashMap<>(64, 0.75f, true);
     private final ArrayDeque<Sample> pending = new ArrayDeque<>();
     private final LinkedHashMap<ModelTarget, SableMapGeometry.Model> models = new LinkedHashMap<>();
@@ -91,9 +93,11 @@ final class MapSnapshots {
     private int modelCursor;
     private volatile Publication published;
 
-    MapSnapshots(MapAtlas atlas) {
+    MapSnapshots(MapAtlas atlas, MapDetailStore detailStore) {
         this.atlas = atlas;
         this.coverage = new MapCoverage(atlas);
+        this.detailStore = detailStore;
+        this.details = new MapDetail(detailStore);
     }
 
     void tick(MinecraftServer server) {
@@ -116,6 +120,13 @@ final class MapSnapshots {
     byte[] materialsJson() {
         Publication publication = published;
         return publication == null ? null : materials.json(publication.materialKeys());
+    }
+
+    MapDetail.View savedDetail(MapDetail.Query scope) { return details.view(scope); }
+
+    byte[] materialsJson(MapDetail.View view) {
+        Publication publication = published;
+        return publication == null ? null : materials.json(publication.materialKeys(view));
     }
 
     private void refresh(MinecraftServer server) {
@@ -237,8 +248,11 @@ final class MapSnapshots {
             if (sample == null) break;
             var tile = MapTerrain.sample(sample.level(), sample.x(), sample.z());
             if (tile.isEmpty()) continue;
-            tiles.put(sample.key(), new CachedTile(tick, tile.get()));
-            atlas.observe(sample.key().dimension().location().toString(), tile.get());
+            var capture = tile.get();
+            tiles.put(sample.key(), new CachedTile(tick, capture));
+            String dimension = sample.key().dimension().location().toString();
+            atlas.observe(dimension, capture);
+            detailStore.observe(dimension, capture);
             if (tiles.size() > MAX_TILES) tiles.pollFirstEntry();
             sampled++;
         }
@@ -304,7 +318,21 @@ final class MapSnapshots {
         }
 
         synchronized Set<String> materialKeys() {
-            if (materialKeys != null) return materialKeys;
+            if (materialKeys == null) materialKeys = collectMaterialKeys(List.of());
+            return materialKeys;
+        }
+
+        Set<String> materialKeys(MapDetail.View view) {
+            var current = new HashSet<Long>();
+            for (Dimension dimension : frame.dimensions()) {
+                if (!dimension.id().equals(view.dimension())) continue;
+                for (var tile : dimension.tiles()) current.add(ChunkPos.asLong(tile.x(), tile.z()));
+            }
+            var saved = view.tiles().stream().filter(tile -> !current.contains(ChunkPos.asLong(tile.x(), tile.z()))).toList();
+            return saved.isEmpty() ? materialKeys() : collectMaterialKeys(saved);
+        }
+
+        private Set<String> collectMaterialKeys(List<MapTerrain.Tile> saved) {
             var hull = new TreeSet<String>();
             for (Dimension dimension : frame.dimensions()) {
                 for (var model : dimension.airshipModels()) {
@@ -315,6 +343,9 @@ final class MapSnapshots {
                 }
             }
             var detailed = new TreeSet<String>();
+            for (var tile : saved) {
+                if (tile.relief() != null) collectTerrainMaterials(detailed, hull, tile.relief().palette(), true);
+            }
             for (Dimension dimension : frame.dimensions()) {
                 for (var tile : dimension.tiles().reversed()) {
                     if (tile.relief() == null) continue;
@@ -322,10 +353,14 @@ final class MapSnapshots {
                 }
             }
             var terrain = new TreeSet<>(detailed);
+            for (var tile : saved) collectTerrainMaterials(terrain, hull, tile.palette(), false);
             for (Dimension dimension : frame.dimensions()) {
                 for (var tile : dimension.tiles().reversed()) {
                     collectTerrainMaterials(terrain, hull, tile.palette(), false);
                 }
+            }
+            for (var tile : saved) {
+                if (tile.relief() != null) collectTerrainMaterials(terrain, hull, tile.relief().palette(), false);
             }
             for (Dimension dimension : frame.dimensions()) {
                 for (var tile : dimension.tiles().reversed()) {
@@ -335,8 +370,7 @@ final class MapSnapshots {
             // Sort each part so unchanged state coverage keeps its atlas indices as tile recency rotates.
             var keys = new LinkedHashSet<>(hull);
             keys.addAll(terrain);
-            materialKeys = Collections.unmodifiableSet(keys);
-            return materialKeys;
+            return Collections.unmodifiableSet(keys);
         }
 
         private static void collectTerrainMaterials(Set<String> terrain, Set<String> hull, List<String> palette,
