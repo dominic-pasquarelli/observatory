@@ -21,13 +21,18 @@ const materialInterval = 6000;
 const atlasInterval = 12000;
 const detailInterval = 20000;
 const detailIndexInterval = 6000;
-const detailMinScale = 1;
+const detailMinScale = .5;
+const reliefMinScale = 1;
 const detailPageSide = 8;
 const detailRadius = 16;
 const detailViewportPages = 8;
-const maximumDetailPages = 12;
+const detailSurfacePages = 24;
+const maximumDetailPages = 28;
 const maximumRecentTiles = 256;
-const maximumDrawnDetailTiles = 256;
+const maximumDrawnDetailTiles = detailViewportPages * detailPageSide ** 2;
+const maximumDrawnSurfaceTiles = detailSurfacePages * detailPageSide ** 2;
+const maximumDetailIndexTiles = 16384;
+const maximumDetailIndexBytes = 512 * 1024;
 const maximumDetailTiles = 128;
 const maximumDetailBytes = 8 * 1024 * 1024;
 const maximumChunkCoordinate = 1875000;
@@ -41,6 +46,10 @@ const maximumArchiveBytes = 2 * 1024 * 1024;
 const maximumArchiveTiles = 8192;
 const archiveGrid = 4;
 const archiveRegion = 16;
+const archivePageSize = 32;
+const archivePagePixels = 96;
+const maximumVisibleArchivePages = 12;
+const maximumArchivePages = 16;
 const maximumSnapshotGap = 12000;
 const maximumLiveDelay = 2250;
 const radiansPerDegree = Math.PI / 180;
@@ -70,7 +79,7 @@ const profileRunBytes = 3;
 const missingHeight = -32768;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const compassNeedle = document.querySelector(".compass i");
-const minimumScale = 0.00001;
+const minimumScale = 0.0000001;
 const maximumScale = 32;
 const number = new Intl.NumberFormat();
 const clock = new Intl.DateTimeFormat(undefined, { timeStyle: "medium" });
@@ -92,10 +101,11 @@ const live = {
 };
 const materialFeed = { table: null, source: null, query: "", timer: null, nextAt: 0, request: null, available: true };
 const atlasFeed = { dimensions: new Map(), etag: null, source: null, timer: null, request: null,
-  available: true, loaded: false, initialView: null };
+  available: true, paged: true, dimension: null, index: null, loaded: false, initialView: null };
+const atlasPages = { scopes: [], pages: new Map(), visible: null, timer: null, nextAt: 0, request: null };
 const detailIndex = { sample: null, dimension: null, timer: null, request: null, available: true };
 const detailFeed = { scopes: [], pages: new Map(), recent: new Map(), visible: null,
-  timer: null, nextAt: 0, request: null, available: true };
+  coverage: null, timer: null, nextAt: 0, request: null, available: true };
 const diagnostics = { scope: null, sample: null, visible: null, timer: null, request: null, unavailable: false, delayed: false };
 const renameEditor = { id: null, request: null, feedback: null, names: new Map() };
 let relief = null;
@@ -155,7 +165,10 @@ function currentDimension() {
 }
 
 function currentArchive() {
-  return atlasFeed.dimensions.get(state.dimension);
+  if (!atlasFeed.paged) return atlasFeed.dimensions.get(state.dimension);
+  const index = atlasFeed.index;
+  if (!index?.count || index.dimension !== state.dimension) return null;
+  return atlasPages.visible?.index === index ? atlasPages.visible : index;
 }
 
 function currentDetail() {
@@ -369,6 +382,55 @@ function readArchive(data, previous) {
   return dimensions;
 }
 
+function readAtlasIndex(data, dimension, previous, etag) {
+  if (data?.schemaVersion !== 1 || data.dimension !== dimension || data.regionSize !== archivePageSize
+      || !Number.isSafeInteger(data.count) || data.count < 0 || !Array.isArray(data.regions)
+      || data.regions.length > maximumArchiveTiles) return null;
+  const { minX, minZ, maxX, maxZ, previewSize, count } = data;
+  if (count === 0) return { dimension, count, etag };
+  if (![minX, minZ, maxX, maxZ].every(value => Number.isSafeInteger(value) && Math.abs(value) <= maximumChunkCoordinate)
+      || minX > maxX || minZ > maxZ || count > (maxX - minX + 1) * (maxZ - minZ + 1)
+      || !Number.isSafeInteger(Math.log2(previewSize / archivePageSize))
+      || previewSize < archivePageSize || previewSize > 8388608) return null;
+  const previews = new Map();
+  let lowest = Infinity, highest = -Infinity;
+  for (const item of data.regions) {
+    if (!Number.isSafeInteger(item?.x) || !Number.isSafeInteger(item.z) || item.x % previewSize || item.z % previewSize
+        || item.x > maxX || item.z > maxZ || item.x + previewSize <= minX || item.z + previewSize <= minZ) continue;
+    const id = item.x + "/" + item.z;
+    const tile = readArchiveTile(item, previous?.previewSize === previewSize ? previous.previews.get(id) : null);
+    if (!tile) continue;
+    previews.set(id, tile);
+    lowest = Math.min(lowest, tile.lowest);
+    highest = Math.max(highest, tile.highest);
+  }
+  return previews.size ? { dimension, count, etag, minX, minZ, maxX, maxZ, lowest, highest,
+    previewSize, previews, tiles: new Map(), regions: new Map() } : null;
+}
+
+function readAtlasPage(data, scope, previous, etag) {
+  if (data?.schemaVersion !== 1 || !Array.isArray(data.dimensions) || data.dimensions.length > 1) return null;
+  const entry = data.dimensions[0];
+  if (entry && (entry.id !== scope.dimension || !Array.isArray(entry.tiles)
+      || entry.tiles.length > archivePageSize ** 2)) return null;
+  const archive = { tiles: new Map(), regions: new Map(), minX: Infinity, minZ: Infinity,
+    maxX: -Infinity, maxZ: -Infinity, lowest: Infinity, highest: -Infinity };
+  for (const item of entry?.tiles ?? []) {
+    if (!Number.isSafeInteger(item?.x) || !Number.isSafeInteger(item.z) || item.x < scope.x || item.z < scope.z
+        || item.x >= scope.x + archivePageSize || item.z >= scope.z + archivePageSize
+        || Math.abs(item.x) > maximumChunkCoordinate || Math.abs(item.z) > maximumChunkCoordinate) continue;
+    const id = item.x + "/" + item.z;
+    if (archive.tiles.has(id)) continue;
+    const tile = readArchiveTile(item, previous?.tiles?.get(id));
+    if (tile) includeArchiveTile(archive, id, tile);
+  }
+  for (const [id, region] of archive.regions) {
+    const saved = previous?.regions?.get(id);
+    if (sameList(saved?.tiles, region.tiles)) archive.regions.set(id, saved);
+  }
+  return { ...scope, ...archive, etag };
+}
+
 function readTile(item, saved) {
   const palette = readPalette(item.palette, 257);
   const savedMaterials = saved && saved.materials === item.materials && sameList(saved.palette, palette);
@@ -404,7 +466,7 @@ function readTile(item, saved) {
       }
     }
   }
-  const raster = saved?.rgb === item.rgb ? saved.raster : tileRaster(colors);
+  const raster = saved?.rgb === item.rgb ? saved.raster : null;
   const terrainRelief = savedRelief ? saved?.relief : readRelief(reliefSource);
   return {
     x: item.x, z: item.z, rgb: item.rgb, height: item.height, materials: item.materials,
@@ -538,7 +600,7 @@ function receiveSnapshot(data, run) {
     selectDimension(preferred ?? null);
   } else {
     updatePanels();
-    if (state.firstFit && (currentDimension().tiles.size || currentArchive()?.tiles.size)) fitMap();
+    if (state.firstFit && (currentDimension().tiles.size || currentArchive())) fitMap();
     else if (state.following && !state.followOffset) {
       const marker = currentMarker();
       if (marker) centerOn(marker);
@@ -566,6 +628,8 @@ function resetWorldFeeds() {
     stopFeed(feed);
     feed.available = true;
   }
+  stopFeed(atlasPages);
+  for (const page of atlasPages.pages.values()) page.retryAt = 0;
   detailFeed.scopes = [];
   detailIndex.dimension = null;
   for (const page of detailFeed.pages.values()) page.retryAt = 0;
@@ -583,6 +647,7 @@ function waitForWorld(starting) {
     syncTelemetry();
     syncMaterials();
     syncAtlas();
+    stopFeed(atlasPages);
     updateDetailScope();
     updateDiagnosticsScope();
     invalidateMap();
@@ -781,10 +846,14 @@ async function pollDiagnostics() {
 }
 
 function wantsAtlas() {
-  return atlasFeed.available && worldReady && !denied && !document.hidden;
+  return atlasFeed.available && worldReady && !denied && !document.hidden && !!state.dimension;
 }
 
 function syncAtlas(delay = 0) {
+  if (atlasFeed.paged && atlasFeed.dimension !== state.dimension) {
+    stopFeed(atlasFeed);
+    atlasFeed.dimension = state.dimension;
+  }
   if (!wantsAtlas()) {
     stopFeed(atlasFeed);
   } else if (atlasFeed.timer === null && !atlasFeed.request) {
@@ -798,29 +867,46 @@ async function pollAtlas() {
   const controller = new AbortController();
   atlasFeed.request = controller;
   const timeout = setTimeout(() => controller.abort(), 10000);
+  const dimension = atlasFeed.dimension;
+  const index = atlasFeed.index?.dimension === dimension ? atlasFeed.index : null;
+  const paged = atlasFeed.paged;
   let delay = atlasInterval;
   try {
-    const response = await fetchLocal("/api/v1/atlas", controller.signal, atlasFeed.etag);
+    const target = paged ? "/api/v1/atlas-index?" + new URLSearchParams({ dimension }) : "/api/v1/atlas";
+    const response = await fetchLocal(target, controller.signal, paged ? index?.etag : atlasFeed.etag);
     if (atlasFeed.request !== controller) return;
-    if (response.status === 404) atlasFeed.available = false;
+    if (response.status === 401 || response.status === 403) return loseAccess();
+    if (response.status === 404) {
+      if (paged) {
+        atlasFeed.paged = false;
+        delay = 0;
+      } else atlasFeed.available = false;
+    }
     if (response.status === 503) delay = pollInterval;
     if (!response.ok) return; // Includes an unchanged 304 response and a temporary 503 while loading.
     const source = await response.text();
     if (atlasFeed.request !== controller || !wantsAtlas() || source.length > maximumArchiveBytes) return;
     const etag = response.headers.get("ETag");
-    if (source === atlasFeed.source) {
-      atlasFeed.etag = etag;
-      return;
+    if (paged) {
+      const next = readAtlasIndex(JSON.parse(source), dimension, index, etag);
+      if (!next) return;
+      atlasFeed.index = next;
+    } else {
+      if (source === atlasFeed.source) {
+        atlasFeed.etag = etag;
+        return;
+      }
+      const dimensions = readArchive(JSON.parse(source), atlasFeed.dimensions);
+      if (!dimensions) return;
+      Object.assign(atlasFeed, { dimensions, source, etag });
     }
-    const dimensions = readArchive(JSON.parse(source), atlasFeed.dimensions);
-    if (!dimensions) return;
     const initialView = atlasFeed.initialView;
     const fit = !state.following && (initialView ? initialView.dimension === state.dimension
       && Object.entries(state.camera).every(([axis, value]) => value === initialView[axis]) : state.firstFit);
-    const hasCoverage = dimensions.has(state.dimension);
+    const hasCoverage = !!currentArchive();
     // An empty startup snapshot should not consume the initial fit for an untouched camera.
     Object.assign(atlasFeed, {
-      dimensions, etag, source, loaded: true, initialView: fit && !hasCoverage ? initialView : null
+      loaded: true, initialView: fit && !hasCoverage ? initialView : null
     });
     updatePanels();
     if (fit && hasCoverage) fitMap();
@@ -831,6 +917,105 @@ async function pollAtlas() {
     if (atlasFeed.request === controller) {
       atlasFeed.request = null;
       syncAtlas(delay);
+    }
+  }
+}
+
+function visibleAtlasScopes(index, projection) {
+  if (state.camera.scale * archivePageSize * 16 < archivePagePixels) return [];
+  const candidates = [];
+  const append = (x, z, tile) => {
+    const distance = projection(x, z, archivePageSize, tile.lowest, tile.highest, 48);
+    if (Number.isFinite(distance)) candidates.push({ x, z, distance });
+  };
+  if (index.previewSize === archivePageSize) {
+    for (const tile of index.previews.values()) append(tile.x, tile.z, tile);
+  } else {
+    const origin = (position, size) => Math.floor(position / size) * size;
+    const x = origin(state.camera.x / 16, archivePageSize), z = origin(state.camera.z / 16, archivePageSize);
+    for (let dz = -4; dz <= 4; dz++) for (let dx = -4; dx <= 4; dx++) {
+      const pageX = x + dx * archivePageSize, pageZ = z + dz * archivePageSize;
+      if (pageX > index.maxX || pageZ > index.maxZ || pageX + archivePageSize <= index.minX
+          || pageZ + archivePageSize <= index.minZ) continue;
+      const preview = index.previews.get(origin(pageX, index.previewSize) + "/" + origin(pageZ, index.previewSize));
+      if (preview) append(pageX, pageZ, preview);
+    }
+  }
+  return candidates.sort((a, b) => a.distance - b.distance).slice(0, maximumVisibleArchivePages).map(({ x, z }) => {
+    const { dimension } = index;
+    return { id: x + "/" + z, x, z, dimension, query: "?" + new URLSearchParams({ dimension, x, z }) };
+  });
+}
+
+function updateAtlasScope(projection) {
+  const index = atlasFeed.paged && atlasFeed.index?.dimension === state.dimension ? atlasFeed.index : null;
+  const scopes = index?.count ? visibleAtlasScopes(index, projection) : [];
+  atlasPages.scopes = scopes;
+  if (!scopes.length || !wantsAtlas()) stopFeed(atlasPages);
+  else scheduleAtlasPages();
+  const pages = scopes.map(scope => atlasPages.pages.get(scope.query)).filter(page => page?.tiles?.size);
+  if (!pages.length) {
+    atlasPages.visible = null;
+    return;
+  }
+  const previous = atlasPages.visible;
+  // Use coordinate order so camera movement within the same set of pages preserves renderer caches.
+  pages.sort((a, b) => a.z - b.z || a.x - b.x);
+  if (previous?.index === index && sameList(previous.pages, pages)) return;
+  const previews = new Map(index.previews);
+  const tiles = new Map(), regions = new Map();
+  for (const page of pages) {
+    if (index.previewSize === archivePageSize) previews.delete(page.id);
+    for (const [id, tile] of page.tiles) tiles.set(id, tile);
+    for (const [id, region] of page.regions) regions.set(id, region);
+  }
+  atlasPages.visible = { ...index, index, pages, previews, tiles, regions };
+}
+
+function scheduleAtlasPages() {
+  if (!atlasPages.scopes.length || !wantsAtlas()) return;
+  const next = Math.min(...atlasPages.scopes.map(scope => atlasPages.pages.get(scope.query)?.retryAt ?? 0));
+  queuePoll(atlasPages, pollAtlasPage, Math.max(70, next - performance.now()));
+}
+
+async function pollAtlasPage() {
+  atlasPages.timer = null;
+  if (!wantsAtlas() || !atlasFeed.paged) return;
+  const now = performance.now();
+  const scope = atlasPages.scopes.find(candidate => (atlasPages.pages.get(candidate.query)?.retryAt ?? 0) <= now);
+  if (!scope) return scheduleAtlasPages();
+  const previous = atlasPages.pages.get(scope.query);
+  const controller = new AbortController();
+  atlasPages.request = controller;
+  const timeout = setTimeout(() => controller.abort(), 5000);
+  let page = previous ?? scope;
+  let delay = pollInterval;
+  try {
+    const response = await fetchLocal("/api/v1/atlas-region" + scope.query, controller.signal, previous?.etag);
+    if (atlasPages.request !== controller) return;
+    if (response.status === 401 || response.status === 403) return loseAccess();
+    if (response.status === 304 || response.status === 404) delay = atlasInterval;
+    if (!response.ok) return;
+    const source = await response.text();
+    if (atlasPages.request !== controller || source.length > maximumArchiveBytes) return;
+    page = readAtlasPage(JSON.parse(source), scope, previous, response.headers.get("ETag")) ?? page;
+    delay = atlasInterval;
+  } catch {
+    // Keep loaded regions and use the broader preview while new regions arrive.
+  } finally {
+    clearTimeout(timeout);
+    if (atlasPages.request === controller) {
+      atlasPages.request = null;
+      page.retryAt = performance.now() + delay;
+      atlasPages.pages.delete(scope.query);
+      atlasPages.pages.set(scope.query, page);
+      while (atlasPages.pages.size > maximumArchivePages) {
+        const active = new Set(atlasPages.scopes.map(candidate => candidate.query));
+        const discarded = [...atlasPages.pages.keys()].find(query => !active.has(query));
+        atlasPages.pages.delete(discarded);
+      }
+      scheduleAtlasPages();
+      if (page !== previous) invalidateMap();
     }
   }
 }
@@ -914,10 +1099,17 @@ async function pollDetailIndex() {
     }
     if (response.status === 503) delay = pollInterval;
     if (!response.ok) return;
-    const data = await response.json();
-    if (detailIndex.request !== controller || data?.schemaVersion !== 1 || data.dimension !== dimension
-      || !Array.isArray(data.tiles) || data.tiles.length > 2048) return;
-    detailIndex.sample = { dimension, pages: indexedPages(dimension, data.tiles), etag: response.headers.get("ETag") };
+    const source = await response.text();
+    if (detailIndex.request !== controller || source.length > maximumDetailIndexBytes) return;
+    const etag = response.headers.get("ETag");
+    if (previous?.dimension === dimension && previous.source === source) {
+      previous.etag = etag;
+      return;
+    }
+    const data = JSON.parse(source);
+    if (data?.schemaVersion !== 1 || data.dimension !== dimension
+      || !Array.isArray(data.tiles) || data.tiles.length > maximumDetailIndexTiles) return;
+    detailIndex.sample = { dimension, pages: indexedPages(dimension, data.tiles), source, etag };
     invalidateMap();
   } catch {
     // Existing overview and detailed terrain remain useful while the index is unavailable.
@@ -930,6 +1122,29 @@ async function pollDetailIndex() {
   }
 }
 
+function detailCoverage(indexed, archive, live) {
+  const previous = detailFeed.coverage;
+  if (previous?.indexed === indexed && previous.archive === archive && previous.live === live) return previous.pages;
+  const candidates = [];
+  for (const page of indexed) {
+    let low = Infinity, high = -Infinity;
+    let missingLive = false;
+    for (const id of page.chunks) {
+      const tile = live?.get(id);
+      if (!tile?.heights) missingLive = true;
+      const estimate = tile ?? archive?.get(id);
+      if (estimate) {
+        low = Math.min(low, estimate.lowest);
+        high = Math.max(high, estimate.highest);
+      }
+    }
+    if (!missingLive) continue;
+    candidates.push({ page, low, high });
+  }
+  detailFeed.coverage = { indexed, archive, live, pages: candidates };
+  return candidates;
+}
+
 function visibleDetailScopes(projection) {
   const dimension = state.dimension;
   const indexed = detailIndex.sample?.dimension === dimension ? detailIndex.sample.pages : null;
@@ -938,30 +1153,16 @@ function visibleDetailScopes(projection) {
     return [detailPage(dimension, chunk(state.camera.x), chunk(state.camera.z), null)];
   }
   if (!indexed?.length) return [];
-  const archive = currentArchive();
-  const live = currentDimension()?.tiles;
+  const coverage = detailCoverage(indexed, currentArchive()?.tiles, currentDimension()?.tiles);
   const candidates = [];
-  for (const page of indexed) {
-    let low = Infinity, high = -Infinity;
-    let missingLive = false;
-    for (const id of page.chunks) {
-      const tile = live?.get(id);
-      if (!tile?.heights) missingLive = true;
-      const estimate = tile ?? archive?.tiles.get(id);
-      if (estimate) {
-        low = Math.min(low, estimate.lowest);
-        high = Math.max(high, estimate.highest);
-      }
-    }
-    if (!missingLive) continue;
-    if (!Number.isFinite(low) || !Number.isFinite(high)) {
-      low = Math.min(-64, state.camera.y - 96);
-      high = Math.max(320, state.camera.y + 64);
-    }
-    const distance = projection(page.x, page.z, page.size, low - 32, high + 24, 96);
+  for (const { page, low, high } of coverage) {
+    const lowest = Number.isFinite(low) ? low - 32 : Math.min(-64, state.camera.y - 96);
+    const highest = Number.isFinite(high) ? high + 24 : Math.max(320, state.camera.y + 64);
+    const distance = projection(page.x, page.z, page.size, lowest, highest, 96);
     if (Number.isFinite(distance)) candidates.push({ page, distance });
   }
-  return candidates.sort((a, b) => a.distance - b.distance).slice(0, detailViewportPages).map(item => item.page);
+  const limit = state.camera.scale < reliefMinScale ? detailSurfacePages : detailViewportPages;
+  return candidates.sort((a, b) => a.distance - b.distance).slice(0, limit).map(item => item.page);
 }
 
 function updateDetailScope(projection = detailProjection()) {
@@ -1065,8 +1266,9 @@ function visibleDetail(projection, live, previous) {
   }
   if (!candidates.size) return null;
   const displayed = previous?.dimension === state.dimension ? previous.tiles : new Map();
+  const limit = state.camera.scale < reliefMinScale ? maximumDrawnSurfaceTiles : maximumDrawnDetailTiles;
   const selected = [...candidates.values()].sort((a, b) => Number(displayed.has(b.id)) - Number(displayed.has(a.id))
-    || a.distance - b.distance).slice(0, maximumDrawnDetailTiles);
+    || a.distance - b.distance).slice(0, limit);
   const tiles = new Map(selected.map(({ id, tile }) => [id, tile]));
   const origins = new Set();
   let legacy;
@@ -1215,12 +1417,17 @@ function loseAccess() {
   }
   state.dimensions.clear();
   atlasFeed.dimensions.clear();
-  atlasFeed.source = atlasFeed.etag = atlasFeed.initialView = null;
+  atlasFeed.source = atlasFeed.etag = atlasFeed.initialView = atlasFeed.index = null;
   syncAtlas();
+  stopFeed(atlasPages);
+  atlasPages.scopes = [];
+  atlasPages.pages.clear();
+  atlasPages.visible = null;
   detailFeed.scopes = [];
   detailFeed.pages.clear();
   detailFeed.recent.clear();
   detailFeed.visible = null;
+  detailFeed.coverage = null;
   detailIndex.sample = detailIndex.dimension = null;
   stopFeed(detailIndex);
   stopFeed(detailFeed);
@@ -1713,22 +1920,26 @@ function updatePanels() {
   elements["zoom-out"].disabled = !dimension;
   elements["zoom-in"].disabled = !dimension;
   const liveCount = dimension?.tiles.size ?? 0;
-  let archiveCount = dimension ? archive?.tiles.size ?? 0 : 0;
+  const explored = archive?.count;
+  let archiveCount = explored ?? (dimension ? archive?.tiles.size ?? 0 : 0);
   let savedCount = 0;
-  if (archiveCount) for (const key of dimension.tiles.keys()) {
+  if (archiveCount && explored == null) for (const key of dimension.tiles.keys()) {
     if (archive.tiles.has(key)) archiveCount--;
   }
   if (dimension) for (const key of detail?.tiles.keys() ?? []) {
     if (dimension.tiles.has(key)) continue;
     savedCount++;
-    if (archive?.tiles.has(key)) archiveCount--;
+    if (explored == null && archive?.tiles.has(key)) archiveCount--;
   }
   elements["archive-key"].hidden = archiveCount === 0;
   if (archiveCount || savedCount) {
     const counts = [];
     if (liveCount) counts.push(number.format(liveCount) + " live");
     if (savedCount) counts.push(number.format(savedCount) + " saved detail");
-    if (archiveCount) counts.push(number.format(archiveCount) + (archiveCount === 1 ? " archived chunk" : " archived chunks"));
+    if (archiveCount) {
+      const label = explored != null ? " explored chunk" : " archived chunk";
+      counts.push(number.format(archiveCount) + label + (archiveCount === 1 ? "" : "s"));
+    }
     setText(elements.coverage, counts.join(" · "));
     setMessage("", "");
   } else if (liveCount) {
@@ -1757,6 +1968,8 @@ function selectDimension(id) {
   changeFollowing(false);
   updatePanels();
   fitMap();
+  if (currentDimension() && !currentArchive()) atlasFeed.initialView = { ...state.camera, dimension: id };
+  syncAtlas();
 }
 
 function selectMarker(id, center) {
@@ -1831,12 +2044,18 @@ function referenceHeight(dimension) {
   const height = tile?.heights?.[(Math.floor(z) - tile.z * 16) * 16 + Math.floor(x) - tile.x * 16];
   if (height !== undefined && height !== missingHeight) return height;
   const archive = currentArchive();
-  const saved = !tile ? archive?.tiles.get(key) : null;
+  let saved = !tile ? archive?.tiles.get(key) : null;
+  let size = 1;
+  if (!saved && archive?.previews) {
+    size = archive.previewSize;
+    const ix = Math.floor(x / (16 * size)) * size, iz = Math.floor(z / (16 * size)) * size;
+    saved = (archive.index?.previews ?? archive.previews).get(ix + "/" + iz);
+  }
   if (saved) {
-    const spacing = 16 / archiveGrid;
-    const stored = saved.heights[(Math.floor(z / spacing) - saved.z * archiveGrid) * archiveGrid
-      + Math.floor(x / spacing) - saved.x * archiveGrid];
-    if (stored !== missingHeight) return stored;
+    const spacing = size * 16 / archiveGrid;
+    const ix = Math.floor((x - saved.x * 16) / spacing), iz = Math.floor((z - saved.z * 16) / spacing);
+    const stored = saved.heights[iz * archiveGrid + ix];
+    if (stored !== undefined && stored !== missingHeight) return stored;
   }
   if (Number.isFinite(dimension.lowest)) return (dimension.lowest + dimension.highest) / 2;
   const detail = currentDetail();
@@ -1950,6 +2169,7 @@ function drawTile(tile) {
   if (end.x <= 0 || start.x >= view.width || end.y <= 0 || start.y >= view.height) return;
   const x = Math.round(start.x), y = Math.round(start.y);
   const width = Math.max(1, Math.round(end.x) - x), height = Math.max(1, Math.round(end.y) - y);
+  tile.raster ??= tileRaster(tile.colors);
   context.drawImage(tile.raster, x, y, width, height);
 }
 
@@ -1976,6 +2196,69 @@ function archiveRaster(region) {
   return raster;
 }
 
+function atlasPreviewRaster(previews) {
+  const raster = document.createElement("canvas");
+  const columns = Math.min(128, previews.size);
+  const width = columns * archiveGrid, height = Math.ceil(previews.size / columns) * archiveGrid;
+  raster.width = width;
+  raster.height = height;
+  const tile = raster.getContext("2d");
+  const image = tile.createImageData(width, height);
+  const positions = new Map();
+  for (const [id, preview] of previews) {
+    const x = positions.size % columns * archiveGrid;
+    const z = Math.floor(positions.size / columns) * archiveGrid;
+    positions.set(id, { x, z });
+    for (let i = 0; i < preview.heights.length; i++) {
+      if (preview.heights[i] === missingHeight) continue;
+      const dest = ((z + Math.floor(i / archiveGrid)) * width + x + i % archiveGrid) * 4;
+      image.data[dest] = preview.colors[i * 3];
+      image.data[dest + 1] = preview.colors[i * 3 + 1];
+      image.data[dest + 2] = preview.colors[i * 3 + 2];
+      image.data[dest + 3] = 220;
+    }
+  }
+  tile.putImageData(image, 0, 0);
+  return { raster, positions };
+}
+
+function drawAtlasPoints(archive) {
+  if (!archive?.previews?.size || archive.previewSize * 16 * state.camera.scale >= 2) return false;
+  const spacing = archive.previewSize * 16 / archiveGrid;
+  const { width, height } = state.view;
+  context.save();
+  context.globalAlpha = .86;
+  for (const tile of archive.previews.values()) {
+    const cell = tile.heights.findIndex(height => height !== missingHeight);
+    if (cell < 0) continue;
+    const x = tile.x * 16 + (cell % archiveGrid + .5) * spacing;
+    const z = tile.z * 16 + (Math.floor(cell / archiveGrid) + .5) * spacing;
+    const point = screenPoint(x, z, tile.heights[cell]);
+    if (point.x < 0 || point.x >= width || point.y < 0 || point.y >= height) continue;
+    const offset = cell * 3;
+    context.fillStyle = `rgb(${tile.colors[offset]}, ${tile.colors[offset + 1]}, ${tile.colors[offset + 2]})`;
+    context.fillRect(Math.round(point.x) - 1, Math.round(point.y) - 1, 2, 2);
+  }
+  context.restore();
+  return true;
+}
+
+function drawAtlasPreview(archive) {
+  if (!archive.previews?.size || drawAtlasPoints(archive)) return;
+  const index = archive.index ?? archive;
+  const { raster, positions } = index.previewRaster ??= atlasPreviewRaster(index.previews);
+  const { width, height } = state.view;
+  for (const [id, tile] of archive.previews) {
+    const start = screenPoint(tile.x * 16, tile.z * 16);
+    const end = screenPoint((tile.x + archive.previewSize) * 16, (tile.z + archive.previewSize) * 16);
+    if (end.x <= 0 || start.x >= width || end.y <= 0 || start.y >= height) continue;
+    const x = Math.round(start.x), y = Math.round(start.y);
+    const source = positions.get(id);
+    context.drawImage(raster, source.x, source.z, archiveGrid, archiveGrid,
+      x, y, Math.max(1, Math.round(end.x) - x), Math.max(1, Math.round(end.y) - y));
+  }
+}
+
 function* visibleArchiveRegions(archive) {
   const start = worldPoint(0, 0), end = worldPoint(state.view.width, state.view.height);
   const step = 16 * archiveRegion;
@@ -1992,6 +2275,7 @@ function* visibleArchiveRegions(archive) {
 }
 
 function drawArchive(archive) {
+  drawAtlasPreview(archive);
   const { width, height } = state.view;
   for (const region of visibleArchiveRegions(archive)) {
     const start = screenPoint(region.minX * 16, region.minZ * 16);
@@ -2180,7 +2464,6 @@ function drawMap(now) {
   context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
   context.imageSmoothingEnabled = false;
   const dimension = currentDimension();
-  const archive = currentArchive();
   updateDiagnosticsScope();
   const sample = currentDiagnostics();
   if (sample !== diagnostics.visible) {
@@ -2196,6 +2479,8 @@ function drawMap(now) {
     if (marker) followMarker(marker);
   }
   const detailView = detailProjection();
+  updateAtlasScope(detailView);
+  const archive = currentArchive();
   updateDetailScope(detailView);
   const detail = visibleDetail(detailView, dimension, detailFeed.visible);
   if (detailFeed.visible !== detail) {
@@ -2214,10 +2499,12 @@ function drawMap(now) {
     try {
       relief.render({
         tiles: terrainTiles(dimension, detail), ships, trail, materials: materialFeed.table,
-        archiveTiles: archive?.tiles,
+        archiveTiles: archive?.tiles, archivePreview: archive?.previews, archivePreviewSize: archive?.previewSize,
+        surfaceStep: state.camera.scale < reliefMinScale ? 2 : 1,
         camera: state.camera, view: state.view
       });
       context.clearRect(0, 0, width, height);
+      drawAtlasPoints(archive);
     } catch {
       disableRelief();
       trail = [];
@@ -2486,6 +2773,7 @@ document.addEventListener("visibilitychange", () => {
   syncTelemetry();
   syncMaterials();
   syncAtlas();
+  if (document.hidden) stopFeed(atlasPages);
   updateDetailScope();
   updateDiagnosticsScope();
   invalidateMap();

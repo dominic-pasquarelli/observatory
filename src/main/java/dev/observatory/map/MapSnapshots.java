@@ -84,6 +84,7 @@ final class MapSnapshots {
     private final MapMaterials materials = new MapMaterials();
     private final MapAtlas atlas;
     private final MapCoverage coverage;
+    private final MapCoverage detailCoverage;
     private final MapDetailStore detailStore;
     private final MapDetail details;
     // A successful capture renews a tile. Looking up scheduled candidates leaves their age alone.
@@ -101,6 +102,7 @@ final class MapSnapshots {
         this.atlas = atlas;
         this.coverage = new MapCoverage(atlas);
         this.detailStore = detailStore;
+        this.detailCoverage = new MapCoverage(atlas, detailStore);
         this.details = new MapDetail(detailStore);
     }
 
@@ -113,6 +115,7 @@ final class MapSnapshots {
         }
         sample();
         coverage.sample(tick);
+        detailCoverage.sample(tick);
         if (publish) {
             published = new Publication(frame());
         }
@@ -140,6 +143,7 @@ final class MapSnapshots {
         var currentWorlds = new ArrayList<WorldView>();
         var anchors = new ArrayList<Anchor>();
         var coverageAnchors = new ArrayList<MapCoverage.Anchor>();
+        var detailAnchors = new ArrayList<MapCoverage.Anchor>();
         var shipAnchors = new ArrayList<Anchor>();
         var modelTargets = new ArrayList<ModelTarget>(MAX_MODELS);
         var activeDimensions = new HashSet<ResourceKey<Level>>();
@@ -151,6 +155,7 @@ final class MapSnapshots {
             }
         });
         int overviewDistance = ObservatoryConfig.mapOverviewDistance.get();
+        int detailDistance = ObservatoryConfig.mapDetailDistance.get();
         int serverDistance = Math.clamp(server.getPlayerList().getViewDistance(), 2, MapCoverage.MAX_DISTANCE);
         int playerCount = 0;
         for (ServerLevel level : server.getAllLevels()) {
@@ -170,16 +175,16 @@ final class MapSnapshots {
                 if (surface) {
                     var chunk = new ChunkPos(player.blockPosition());
                     anchors.add(new Anchor(level, chunk, player, null));
-                    int distance = overviewDistance;
-                    if (distance == 0) {
-                        if (player.getChunkTrackingView() instanceof ChunkTrackingView.Positioned tracked) {
-                            chunk = tracked.center();
-                            distance = Math.clamp(tracked.viewDistance(), 2, MapCoverage.MAX_DISTANCE);
-                        } else {
-                            distance = Math.clamp(player.requestedViewDistance(), 2, serverDistance);
-                        }
+                    int distance = Math.clamp(player.requestedViewDistance(), 2, serverDistance);
+                    var tracking = player.getChunkTrackingView();
+                    if (tracking instanceof ChunkTrackingView.Positioned tracked) {
+                        chunk = tracked.center();
+                        distance = Math.clamp(tracked.viewDistance(), 2, MapCoverage.MAX_DISTANCE);
                     }
-                    coverageAnchors.add(new MapCoverage.Anchor(level, player.getUUID(), chunk, distance));
+                    coverageAnchors.add(new MapCoverage.Anchor(level, player.getUUID(), chunk,
+                            overviewDistance == 0 ? distance : overviewDistance));
+                    detailAnchors.add(new MapCoverage.Anchor(level, player.getUUID(), chunk,
+                            detailDistance == 0 ? distance : detailDistance));
                 }
                 playerCount++;
             }
@@ -207,6 +212,8 @@ final class MapSnapshots {
             if (!overworld.dimensionType().hasCeiling()) {
                 coverageAnchors.add(new MapCoverage.Anchor(overworld, null, spawn,
                         overviewDistance == 0 ? serverDistance : overviewDistance));
+                detailAnchors.add(new MapCoverage.Anchor(overworld, null, spawn,
+                        detailDistance == 0 ? serverDistance : detailDistance));
             }
         }
         anchors.addAll(shipAnchors);
@@ -221,6 +228,7 @@ final class MapSnapshots {
         activeAnchors = selected;
         schedule(activeAnchors);
         coverage.refresh(coverageAnchors, tick / FRAME_TICKS);
+        detailCoverage.refresh(detailAnchors, tick / FRAME_TICKS);
     }
 
     private void refreshOneModel(List<ModelTarget> targets) {

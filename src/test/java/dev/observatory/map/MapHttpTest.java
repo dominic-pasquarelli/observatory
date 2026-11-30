@@ -275,6 +275,48 @@ class MapHttpTest {
     }
 
     @Test
+    void atlasPagingValidatesTheScopeBeforeReadingAndSharesMapAuthorization() throws Exception {
+        String view = MapHttp.newKey();
+        String telemetry = "t".repeat(32);
+        String dimension = "minecraft:overworld";
+        String index = "/api/v1/atlas-index?dimension=minecraft%3Aoverworld";
+        String region = "/api/v1/atlas-region?dimension=minecraft%3Aoverworld&x=-32&z=64";
+        var loaded = new AtomicReference<MapDetail.Query>();
+        var tag = "\"atlas-region\"";
+        var snapshot = new MapAtlas.Snapshot(utf8(FRAME), tag);
+        var atlas = new MapHttp.SavedAtlas(requested -> {
+            assertEquals(dimension, requested);
+            return snapshot;
+        }, query -> {
+            loaded.set(query);
+            return snapshot;
+        });
+        try (var map = MapHttp.start(0, () -> utf8(FRAME), null, null, null, new Fixture(), telemetry, view, null, null, atlas);
+                var client = HttpClient.newHttpClient()) {
+            assertEquals(401, get(client, map, index, telemetry).statusCode());
+            assertEquals(401, get(client, map, region, null).statusCode());
+            assertEquals(400, get(client, map, index + "&x=0", view).statusCode());
+            assertEquals(400, get(client, map, region.replace("-32", "-31"), view).statusCode());
+            assertEquals(400, get(client, map, region + "&x=-32", view).statusCode());
+            assertEquals(400, get(client, map, region.replace("-32", "-1875040"), view).statusCode());
+            assertEquals(null, loaded.get());
+
+            assertEquals(200, get(client, map, index, view).statusCode());
+            var result = get(client, map, region, view);
+            assertEquals(200, result.statusCode());
+            assertEquals(tag, result.headers().firstValue("ETag").orElseThrow());
+            assertTrue(result.headers().firstValue("X-Observatory-Run").isPresent());
+            assertEquals(new MapDetail.Query(dimension, -32, 64, 32), loaded.get());
+
+            var revalidate = HttpRequest.newBuilder(uri(map, region)).timeout(Duration.ofSeconds(3))
+                    .header("Authorization", "Bearer " + view).header("If-None-Match", tag).build();
+            assertEquals(304, client.send(revalidate, HttpResponse.BodyHandlers.discarding()).statusCode());
+            assertEquals(200, get(client, map, region.replace("-32", "-1875008"), view).statusCode());
+            assertEquals(new MapDetail.Query(dimension, -1875008, 64, 32), loaded.get());
+        }
+    }
+
+    @Test
     void diagnosticsRequireMapAuthorizationAndAnExactBoundedScope() throws Exception {
         String telemetryToken = "a".repeat(32);
         String scope = DIAGNOSTICS + "?dimension=minecraft%3Aoverworld&x=-16&z=12&layers=";

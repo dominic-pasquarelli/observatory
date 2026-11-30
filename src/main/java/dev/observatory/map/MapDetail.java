@@ -22,8 +22,9 @@ final class MapDetail {
     private static final int MAX_COORDINATE = 1_875_000;
     private static final int MAX_MATERIAL_REGIONS = 8;
     private static final int MAX_TILES = 128;
-    private static final int MAX_VIEWS = 12;
+    private static final int MAX_VIEWS = 32;
     private static final long MAX_BYTES = 4 * 1024 * 1024;
+    private static final long MAX_CACHED_WIRE_BYTES = 32 * 1024 * 1024;
     private static final long UPDATE_NANOS = TimeUnit.SECONDS.toNanos(2);
     private static final Gson JSON = new Gson();
     private static final List<ChunkPos> OFFSETS = offsets();
@@ -31,6 +32,7 @@ final class MapDetail {
 
     private final MapDetailStore store;
     private final LinkedHashMap<Query, View> views = new LinkedHashMap<>(8, .75f, true);
+    private long cachedWireBytes;
 
     MapDetail(MapDetailStore store) { this.store = store; }
 
@@ -64,8 +66,12 @@ final class MapDetail {
             return previous;
         }
         var view = new View(query, List.copyOf(tiles), revision, now);
+        if (previous != null) cachedWireBytes -= previous.wireBytes;
         views.put(query, view);
-        if (views.size() > MAX_VIEWS) views.pollFirstEntry();
+        cachedWireBytes += view.wireBytes;
+        while (views.size() > MAX_VIEWS || cachedWireBytes > MAX_CACHED_WIRE_BYTES) {
+            cachedWireBytes -= views.pollFirstEntry().getValue().wireBytes;
+        }
         return view;
     }
 
@@ -122,6 +128,20 @@ final class MapDetail {
     static String indexDimension(String query) {
         var values = fields(query);
         return values != null && values.size() == 1 ? dimension(values) : null;
+    }
+
+    static Query atlasRegion(String query) {
+        var values = fields(query);
+        if (values == null || values.size() != 3) return null;
+        String dimension = dimension(values);
+        if (dimension == null) return null;
+        try {
+            int x = Integer.parseInt(values.get("x"));
+            int z = Integer.parseInt(values.get("z"));
+            return MapAtlas.validRegion(dimension, x, z) ? new Query(dimension, x, z, MapAtlas.REGION_SIZE) : null;
+        } catch (NumberFormatException invalid) {
+            return null;
+        }
     }
 
     record Query(String dimension, int x, int z, int size) {
@@ -182,6 +202,7 @@ final class MapDetail {
 
     static final class View {
         private final Frame frame;
+        private final long wireBytes;
         private final String etag = '"' + UUID.randomUUID().toString() + '"';
         private byte[] encoded;
         private long revision;
@@ -189,6 +210,7 @@ final class MapDetail {
 
         View(Query query, List<MapTerrain.Tile> tiles, long revision, long readAt) {
             frame = new Frame(1, query.dimension(), query.x(), query.z(), tiles);
+            wireBytes = 512 + tiles.stream().mapToLong(MapDetail::wireBytes).sum();
             this.revision = revision;
             this.readAt = readAt;
         }

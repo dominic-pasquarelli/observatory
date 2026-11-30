@@ -8,7 +8,7 @@ updated: 2026-11-30
 
 ## Active focus
 
-Open the alpha.29 [browser map](WORLD_MAP.md) in a cloned profile on Minecraft 1.21.1 and NeoForge 21.1.265. Run `/observatory_map manage` to rename a loaded airship. Follow it and adjust the camera while the ship is in motion. Check that the new name reappears after reopening the world. [Install the offline Windows bundle](TESTING_AND_UPDATES.md#install-from-a-downloaded-bundle)
+Open the alpha.30 [browser map](WORLD_MAP.md) in a cloned profile on Minecraft 1.21.1 and NeoForge 21.1.265. Give the background survey time to fill in your render distance. Use **Fit** to see the explored world, then zoom into a previously sampled area beyond the current view and reopen the save to verify its terrain. [Install the offline Windows bundle](TESTING_AND_UPDATES.md#install-from-a-downloaded-bundle)
 
 ## Current evidence
 

@@ -108,7 +108,8 @@ public final class WorldMapService {
             http = MapHttp.start(port, snapshots::json, snapshots::materialsJson, atlas::snapshot, diagnostics::json,
                     telemetry, System.getenv("OBSERVATORY_TELEMETRY_TOKEN"), key,
                     new MapHttp.SavedDetail(snapshots::savedDetail, snapshots::materialsJson, snapshots::savedDetailIndex),
-                    new MapHttp.AirshipEditing(manageKey, telemetry::rename));
+                    new MapHttp.AirshipEditing(manageKey, telemetry::rename),
+                    new MapHttp.SavedAtlas(atlas::index, scope -> atlas.region(scope.dimension(), scope.x(), scope.z())));
             if (!resume || http.port() != stored.port() || stored.manageKey() == null) {
                 access.enable(http.port(), key, manageKey);
             }

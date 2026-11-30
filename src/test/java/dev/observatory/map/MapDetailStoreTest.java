@@ -83,6 +83,37 @@ class MapDetailStoreTest {
     }
 
     @Test
+    void keepsAFullRenderDistanceAlongsidePreviouslySavedTerrain() throws Exception {
+        Path world = saves.resolve("wide");
+        var oldTerrain = tile(48, 0, 71, "minecraft:stone");
+        try (var legacyStore = new MapDetailStore(world, 2048)) {
+            legacyStore.observe(OVERWORLD, oldTerrain);
+        }
+        try (var store = new MapDetailStore(world)) {
+            await(store::ready);
+            assertTrue(store.hasObservation(OVERWORLD, 48, 0));
+            assertFalse(store.hasObservation(OVERWORLD, -32, -32));
+            var sample = tile(0, 0, 64, "minecraft:dirt");
+            for (int x = -32; x <= 32; x++) {
+                for (int z = -32; z <= 32; z++) {
+                    await(store::canQueueSurvey);
+                    store.observe(OVERWORLD, new MapTerrain.Tile(x, z, sample.rgb(), sample.height(), sample.palette(),
+                            sample.materials(), sample.relief()));
+                }
+            }
+            assertTrue(store.hasObservation(OVERWORLD, 32, 32));
+        }
+
+        try (var reopened = new MapDetailStore(world)) {
+            await(reopened::ready);
+            assertEquals(65 * 65 + 1, reopened.coordinates(OVERWORLD).size());
+            assertEquals(oldTerrain, reopened.get(OVERWORLD, 48, 0).orElseThrow());
+            assertTrue(reopened.get(OVERWORLD, -32, -32).isPresent());
+            assertTrue(reopened.get(OVERWORLD, 32, 32).isPresent());
+        }
+    }
+
+    @Test
     void fallsBackForOneCorruptTileAndRepairsItOnAVisit() throws Exception {
         Path world = saves.resolve("world");
         var first = tile(3, 8, 63, "minecraft:grass_block");

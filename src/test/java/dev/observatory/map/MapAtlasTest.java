@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import java.io.DataOutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
@@ -76,6 +77,71 @@ class MapAtlasTest {
             assertEquals(tag, snapshot.etag());
             assertEquals(List.of(0, 2), xCoordinates(snapshot));
         }
+    }
+
+    @Test
+    void keepsOlderOverviewByRegionAfterTheRecentFeedEvictsIt() throws InterruptedException {
+        Path world = saves.resolve("world");
+        String dimension = "minecraft:overworld";
+        try (var atlas = new MapAtlas(world, 2)) {
+            atlas.observeOverview(dimension, overview(-33, -1));
+            atlas.observeOverview(dimension, overview(-32, -1));
+            atlas.observeOverview(dimension, overview(33, 65));
+            atlas.observeOverview("minecraft:the_end", overview(-33, -1));
+        }
+        String tag;
+        try (var atlas = new MapAtlas(world, 2)) {
+            loaded(atlas);
+            var index = frame(atlas.index(dimension));
+            assertEquals(32, index.get("regionSize").getAsInt());
+            assertEquals(32, index.get("previewSize").getAsInt());
+            assertEquals(-33, index.get("minX").getAsInt());
+            assertEquals(-1, index.get("minZ").getAsInt());
+            assertEquals(33, index.get("maxX").getAsInt());
+            assertEquals(65, index.get("maxZ").getAsInt());
+            assertEquals(3, index.get("count").getAsInt());
+            assertEquals(3, index.getAsJsonArray("regions").size());
+            assertEquals(-64, index.getAsJsonArray("regions").get(0).getAsJsonObject().get("x").getAsInt());
+            assertTrue(atlas.contains(dimension, -33, -1));
+            assertEquals(List.of(-33), xCoordinates(atlas.region(dimension, -64, -32)));
+            assertEquals(List.of(-32), xCoordinates(atlas.region(dimension, -32, -32)));
+            assertEquals(List.of(), xCoordinates(atlas.region(dimension, 0, 0)));
+            assertEquals(1, frame(atlas.index("minecraft:the_end")).get("count").getAsInt());
+            assertFalse(xCoordinates(atlas.snapshot()).contains(-33));
+            tag = atlas.index(dimension).etag();
+        }
+        try (var atlas = new MapAtlas(world, 2)) {
+            loaded(atlas);
+            assertEquals(tag, atlas.index(dimension).etag());
+        }
+    }
+
+    @Test
+    void importsOverviewFromTheLegacySaveWithoutChangingItsColors() throws Exception {
+        Path world = saves.resolve("world");
+        Path legacy = world.resolve("observatory-map/atlas-v1.bin");
+        Files.createDirectories(legacy.getParent());
+        var tile = overview(-1000, 120);
+        try (var out = new DataOutputStream(Files.newOutputStream(legacy))) {
+            out.writeInt(0x4f425341);
+            out.writeInt(1);
+            out.writeInt(1);
+            out.writeUTF("minecraft:overworld");
+            out.writeInt(tile.x());
+            out.writeInt(tile.z());
+            out.write(tile.rgb());
+            out.write(tile.height());
+        }
+        try (var atlas = new MapAtlas(world)) {
+            loaded(atlas);
+            var region = atlas.region("minecraft:overworld", -1024, 96);
+            assertEquals(List.of(tile.x()), xCoordinates(region));
+            var restored = frame(region).getAsJsonArray("dimensions").get(0).getAsJsonObject()
+                    .getAsJsonArray("tiles").get(0).getAsJsonObject();
+            assertEquals(70, decoded(restored, "rgb")[0]);
+            assertEquals(-42, ByteBuffer.wrap(decoded(restored, "height")).order(ByteOrder.LITTLE_ENDIAN).getShort());
+        }
+        assertTrue(Files.isRegularFile(legacy));
     }
 
     @Test

@@ -22,6 +22,7 @@ import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.PriorityQueue;
 import java.util.concurrent.ConcurrentHashMap;
@@ -37,9 +38,10 @@ import org.slf4j.LoggerFactory;
 final class MapDetailStore implements AutoCloseable {
     private static final Logger LOGGER = LoggerFactory.getLogger(MapDetailStore.class);
     private static final int MAGIC = 0x4f424431; // OBD1
-    private static final int MAX_TILES = 2048;
+    private static final int MAX_TILES = 16_384;
     private static final int MAX_PENDING = 512;
-    private static final long MAX_BYTES = 64L * 1024 * 1024;
+    private static final int CHECKPOINT_MILLIS = 250;
+    private static final long MAX_BYTES = 256L * 1024 * 1024;
     private static final int MAX_TILE_BYTES = 256 * 1024;
     private static final int MAX_CHUNK_COORDINATE = 1_875_000;
     private static final int CELLS = 16 * 16;
@@ -56,6 +58,7 @@ final class MapDetailStore implements AutoCloseable {
     private final FileGate gate;
     private final ScheduledThreadPoolExecutor worker;
     private final LinkedHashMap<Key, MapTerrain.Tile> pending = new LinkedHashMap<>();
+    private Map<Key, MapTerrain.Tile> writing = Map.of();
     // The worker owns writes and eviction. Readers hold this monitor only for a membership lookup.
     private final LinkedHashMap<String, Entry> stored = new LinkedHashMap<>();
     private volatile Prefix priorPrefix;
@@ -83,7 +86,7 @@ final class MapDetailStore implements AutoCloseable {
             }
         };
         worker.execute(this::loadIndex);
-        worker.scheduleWithFixedDelay(this::checkpoint, 1, 1, TimeUnit.SECONDS);
+        worker.scheduleWithFixedDelay(this::checkpoint, CHECKPOINT_MILLIS, CHECKPOINT_MILLIS, TimeUnit.MILLISECONDS);
     }
 
     /** Enqueues an immutable tile on the owning tick thread. */
@@ -96,6 +99,22 @@ final class MapDetailStore implements AutoCloseable {
             pending.put(key, tile);
             if (pending.size() > MAX_PENDING) pending.pollFirstEntry();
         }
+    }
+
+    /** Leaves room for live observations when the disk worker falls behind the terrain survey. */
+    boolean canQueueSurvey() {
+        synchronized (pending) { return ready && !closed && pending.size() < MAX_PENDING / 2; }
+    }
+
+    /** Checks the capture queue and saved index without reading a tile from disk. */
+    boolean hasObservation(String dimension, int x, int z) {
+        var key = new Key(dimension, x, z);
+        if (!key.valid()) return false;
+        synchronized (pending) {
+            if (pending.containsKey(key) || writing.containsKey(key)) return true;
+        }
+        String name = name(key);
+        synchronized (stored) { return stored.containsKey(name); }
     }
 
     boolean ready() { return ready; }
@@ -194,15 +213,17 @@ final class MapDetailStore implements AutoCloseable {
             if (pending.isEmpty()) return;
             batch = new LinkedHashMap<>(pending);
             pending.clear();
+            writing = batch;
         }
-        for (var observation : batch.entrySet()) {
-            if (gate.owner != lease) return;
-            try {
+        try {
+            for (var observation : batch.entrySet()) {
+                if (gate.owner != lease) return;
                 write(observation.getKey(), observation.getValue());
-            } catch (IOException | RuntimeException failure) {
-                LOGGER.warn("Unable to save Observatory terrain detail at {}: {}", directory, failure.toString());
-                return;
             }
+        } catch (IOException | RuntimeException failure) {
+            LOGGER.warn("Unable to save Observatory terrain detail at {}: {}", directory, failure.toString());
+        } finally {
+            synchronized (pending) { writing = Map.of(); }
         }
     }
 

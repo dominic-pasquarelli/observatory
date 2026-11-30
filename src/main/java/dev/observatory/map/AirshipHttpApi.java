@@ -23,6 +23,8 @@ final class AirshipHttpApi implements MapHttp.Telemetry {
             new Endpoint("POST", "/api/v1/airships/{id}/name", "manage"),
             new Endpoint("GET", "/api/v1/map", "map"),
             new Endpoint("GET", "/api/v1/atlas", "map"),
+            new Endpoint("GET", "/api/v1/atlas-index", "map"),
+            new Endpoint("GET", "/api/v1/atlas-region", "map"),
             new Endpoint("GET", "/api/v1/detail", "map"),
             new Endpoint("GET", "/api/v1/detail-index", "map"),
             new Endpoint("GET", "/api/v1/diagnostics", "map"));

@@ -30,6 +30,8 @@ import java.util.regex.Pattern;
 public final class MapHttp implements AutoCloseable {
     private static final String MAP_PATH = "/api/v1/map";
     private static final String ATLAS_PATH = "/api/v1/atlas";
+    private static final String ATLAS_INDEX_PATH = "/api/v1/atlas-index";
+    private static final String ATLAS_REGION_PATH = "/api/v1/atlas-region";
     private static final String DETAIL_PATH = "/api/v1/detail";
     private static final String DETAIL_INDEX_PATH = "/api/v1/detail-index";
     private static final String DIAGNOSTICS_PATH = "/api/v1/diagnostics";
@@ -64,6 +66,7 @@ public final class MapHttp implements AutoCloseable {
     private final Supplier<byte[]> frames;
     private final Supplier<byte[]> materials;
     private final Supplier<MapAtlas.Snapshot> atlas;
+    private final SavedAtlas archive;
     private final Function<MapDiagnostics.Query, byte[]> diagnostics;
     private final SavedDetail detail;
     private final Telemetry telemetry;
@@ -72,13 +75,14 @@ public final class MapHttp implements AutoCloseable {
     private MapHttp(HttpServer server, ThreadPoolExecutor workers, Supplier<byte[]> frames, Supplier<byte[]> materials,
             Supplier<MapAtlas.Snapshot> atlas, Function<MapDiagnostics.Query, byte[]> diagnostics,
             Map<String, Resource> assets, Telemetry telemetry, String telemetryToken, String key, SavedDetail detail,
-            AirshipEditing editing) {
+            AirshipEditing editing, SavedAtlas archive) {
         this.server = server;
         this.workers = workers;
         this.port = server.getAddress().getPort();
         this.frames = frames;
         this.materials = materials;
         this.atlas = atlas;
+        this.archive = archive;
         this.diagnostics = diagnostics;
         this.detail = detail;
         this.assets = assets;
@@ -149,6 +153,13 @@ public final class MapHttp implements AutoCloseable {
     static MapHttp start(int port, Supplier<byte[]> frames, Supplier<byte[]> materials,
             Supplier<MapAtlas.Snapshot> atlas, Function<MapDiagnostics.Query, byte[]> diagnostics,
             Telemetry telemetry, String telemetryToken, String key, SavedDetail detail, AirshipEditing editing) throws IOException {
+        return start(port, frames, materials, atlas, diagnostics, telemetry, telemetryToken, key, detail, editing, null);
+    }
+
+    static MapHttp start(int port, Supplier<byte[]> frames, Supplier<byte[]> materials,
+            Supplier<MapAtlas.Snapshot> atlas, Function<MapDiagnostics.Query, byte[]> diagnostics,
+            Telemetry telemetry, String telemetryToken, String key, SavedDetail detail, AirshipEditing editing,
+            SavedAtlas archive) throws IOException {
         Objects.requireNonNull(frames, "frames");
         if (!MapAccess.validKey(key)) throw new IOException("Invalid Observatory map key.");
         if (telemetryToken != null && !TELEMETRY_TOKEN.matcher(telemetryToken).matches()) {
@@ -169,7 +180,7 @@ public final class MapHttp implements AutoCloseable {
                 new ArrayBlockingQueue<>(QUEUE_CAPACITY), Thread.ofPlatform().daemon().name("Observatory map ", 1).factory());
         try {
             var http = new MapHttp(server, workers, frames, materials, atlas, diagnostics, assets, telemetry,
-                    telemetryToken, key, detail, editing);
+                    telemetryToken, key, detail, editing, archive);
             server.setExecutor(workers);
             server.createContext("/", http::handle);
             server.start();
@@ -231,6 +242,10 @@ public final class MapHttp implements AutoCloseable {
                 sendText(exchange, 405, "Method not allowed");
             } else if (diagnostics != null && DIAGNOSTICS_PATH.equals(target.getRawPath())) {
                 serveDiagnostics(exchange, target.getRawQuery());
+            } else if (archive != null && ATLAS_INDEX_PATH.equals(target.getRawPath())) {
+                serveAtlasIndex(exchange, target.getRawQuery());
+            } else if (archive != null && ATLAS_REGION_PATH.equals(target.getRawPath())) {
+                serveAtlasRegion(exchange, target.getRawQuery());
             } else if (detail != null && DETAIL_PATH.equals(target.getRawPath())) {
                 serveDetail(exchange, target.getRawQuery());
             } else if (detail != null && DETAIL_INDEX_PATH.equals(target.getRawPath())) {
@@ -343,7 +358,32 @@ public final class MapHttp implements AutoCloseable {
 
     private void serveAtlas(HttpExchange exchange) throws IOException {
         if (!authorize(exchange, false)) return;
-        var snapshot = atlas.get();
+        sendAtlas(exchange, atlas.get());
+    }
+
+    private void serveAtlasIndex(HttpExchange exchange, String rawQuery) throws IOException {
+        if (!authorize(exchange, false)) return;
+        String dimension = MapDetail.indexDimension(rawQuery);
+        if (dimension == null) {
+            sendText(exchange, 400, "Invalid atlas dimension");
+            return;
+        }
+        exchange.getResponseHeaders().set("X-Observatory-Run", run);
+        sendAtlas(exchange, archive.index().apply(dimension));
+    }
+
+    private void serveAtlasRegion(HttpExchange exchange, String rawQuery) throws IOException {
+        if (!authorize(exchange, false)) return;
+        var query = MapDetail.atlasRegion(rawQuery);
+        if (query == null) {
+            sendText(exchange, 400, "Invalid atlas region");
+            return;
+        }
+        exchange.getResponseHeaders().set("X-Observatory-Run", run);
+        sendAtlas(exchange, archive.regions().apply(query));
+    }
+
+    private static void sendAtlas(HttpExchange exchange, MapAtlas.Snapshot snapshot) throws IOException {
         if (snapshot == null) {
             exchange.getResponseHeaders().set("Retry-After", "2");
             sendText(exchange, 503, "Waiting for the explored terrain cache");
@@ -503,6 +543,9 @@ public final class MapHttp implements AutoCloseable {
 
     record SavedDetail(Function<MapDetail.Query, MapDetail.View> views, Function<List<MapDetail.View>, byte[]> materials,
             Function<String, byte[]> index) {}
+
+    record SavedAtlas(Function<String, MapAtlas.Snapshot> index,
+            Function<MapDetail.Query, MapAtlas.Snapshot> regions) {}
 
     record AirshipEditing(String key, AirshipRename rename) {
         @Override public String toString() { return "AirshipEditing[configured]"; }

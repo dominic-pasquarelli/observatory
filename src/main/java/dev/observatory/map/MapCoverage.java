@@ -10,22 +10,30 @@ import net.minecraft.server.level.ChunkTrackingView;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
 
-/** Incrementally captures a coarse overview of resident chunks around each player's view. */
+/** Incrementally surveys resident chunks around each player's view. */
 final class MapCoverage {
     static final int MAX_DISTANCE = 32;
     private static final int MAX_ACTIVE_VIEWS = 12;
     private static final int MAX_ATTEMPTS = 64;
-    private static final int MAX_SAMPLES = 10;
-    private static final long SAMPLE_NANOS = 600_000;
+    private static final int MAX_OVERVIEW_SAMPLES = 10;
+    private static final int MAX_DETAIL_SAMPLES = 5;
+    private static final long OVERVIEW_NANOS = 600_000;
+    private static final long DETAIL_NANOS = 1_500_000;
     private static final int RESCAN_DELAY = 20;
     private static final List<ChunkPos> OFFSETS = offsets();
 
     private final MapAtlas atlas;
+    private final MapDetailStore details;
     private Map<UUID, Sweep> sweeps = new HashMap<>();
     private List<Sweep> active = List.of();
     private int turn;
 
-    MapCoverage(MapAtlas atlas) { this.atlas = atlas; }
+    MapCoverage(MapAtlas atlas) { this(atlas, null); }
+
+    MapCoverage(MapAtlas atlas, MapDetailStore details) {
+        this.atlas = atlas;
+        this.details = details;
+    }
 
     void refresh(List<Anchor> anchors, long frame) {
         if (anchors.isEmpty()) {
@@ -52,10 +60,11 @@ final class MapCoverage {
     }
 
     void sample(long tick) {
-        if (active.isEmpty()) return;
-        long deadline = System.nanoTime() + SAMPLE_NANOS;
+        if (active.isEmpty() || details != null && !details.canQueueSurvey()) return;
+        long deadline = System.nanoTime() + (details == null ? OVERVIEW_NANOS : DETAIL_NANOS);
+        int limit = details == null ? MAX_OVERVIEW_SAMPLES : MAX_DETAIL_SAMPLES;
         int sampled = 0;
-        for (int attempt = 0; attempt < MAX_ATTEMPTS && sampled < MAX_SAMPLES; attempt++) {
+        for (int attempt = 0; attempt < MAX_ATTEMPTS && sampled < limit; attempt++) {
             if (attempt > 0 && System.nanoTime() >= deadline) break;
             var sweep = active.get(Math.floorMod(turn++, active.size()));
             if (tick < sweep.nextCycle) continue;
@@ -66,13 +75,25 @@ final class MapCoverage {
             }
             int x = sweep.center.x + offset.x;
             int z = sweep.center.z + offset.z;
-            if (!ChunkTrackingView.isInViewDistance(sweep.center.x, sweep.center.z, sweep.distance, x, z)
-                    || atlas.contains(sweep.dimension, x, z)) continue;
-            var tile = MapTerrain.sampleOverview(sweep.level, x, z);
-            if (tile.isEmpty()) continue;
-            atlas.observeOverview(sweep.dimension, tile.get());
-            sampled++;
+            if (!ChunkTrackingView.isInViewDistance(sweep.center.x, sweep.center.z, sweep.distance, x, z)) continue;
+            if (capture(sweep, x, z)) sampled++;
         }
+    }
+
+    private boolean capture(Sweep sweep, int x, int z) {
+        if (details == null) {
+            if (atlas.contains(sweep.dimension, x, z)) return false;
+            var tile = MapTerrain.sampleOverview(sweep.level, x, z);
+            if (tile.isEmpty()) return false;
+            atlas.observeOverview(sweep.dimension, tile.get());
+        } else {
+            if (details.hasObservation(sweep.dimension, x, z)) return false;
+            var tile = MapTerrain.sample(sweep.level, x, z);
+            if (tile.isEmpty()) return false;
+            details.observe(sweep.dimension, tile.get());
+            atlas.observe(sweep.dimension, tile.get());
+        }
+        return true;
     }
 
     private static List<ChunkPos> offsets() {

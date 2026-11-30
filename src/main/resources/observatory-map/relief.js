@@ -3,8 +3,9 @@ const VOID_HEIGHT = -32768;
 const ARCHIVE_GRID = 4;
 const ARCHIVE_REGION_CHUNKS = 4;
 const ARCHIVE_MARGIN = 32;
-const MAX_ARCHIVE_TILES = 8192;
+const MAX_ARCHIVE_TILES = 12288;
 const MAX_ARCHIVE_CELLS = 16384;
+const NO_LIVE_TILES = new Map();
 const ARCHIVE_SHADE = .88;
 const MAX_SHAPE_BLOCKS = 1024;
 const MAX_SHAPE_FACES = 8192;
@@ -192,7 +193,7 @@ function tileHeight(tile, x, z) {
     return tile?.heights[z * TILE_SIZE + x] ?? VOID_HEIGHT;
 }
 
-function indexArchive(source) {
+function indexArchive(source, span) {
     const tiles = new Map();
     const regions = new Map();
     for (const tile of (source instanceof Map ? source.values() : source ?? [])) {
@@ -208,8 +209,8 @@ function indexArchive(source) {
         if (!Number.isFinite(minimum) || tiles.has(id)) continue;
         const entry = { tile, id, samples: new Map([[ARCHIVE_GRID, tile]]) };
         tiles.set(id, entry);
-        const x = Math.floor(tile.x / ARCHIVE_REGION_CHUNKS);
-        const z = Math.floor(tile.z / ARCHIVE_REGION_CHUNKS);
+        const x = Math.floor(tile.x / (ARCHIVE_REGION_CHUNKS * span));
+        const z = Math.floor(tile.z / (ARCHIVE_REGION_CHUNKS * span));
         const regionId = tileId(x, z);
         let region = regions.get(regionId);
         if (!region) {
@@ -254,21 +255,21 @@ function archiveSamples(entry, grid) {
     return sampled;
 }
 
-function archiveGrid(count, scale) {
+function archiveGrid(count, scale, span) {
     let grid = ARCHIVE_GRID;
-    while (grid > 1 && (count * grid * grid > MAX_ARCHIVE_CELLS || scale * TILE_SIZE / grid < 1)) grid /= 2;
+    while (grid > 1 && (count * grid * grid > MAX_ARCHIVE_CELLS || scale * TILE_SIZE * span / grid < 1)) grid /= 2;
     return grid;
 }
 
-function archiveVertices(regions, index, live, grid, originX, originZ) {
+function archiveVertices(regions, index, live, grid, originX, originZ, span) {
     const vertices = [];
-    const size = TILE_SIZE / grid;
+    const size = TILE_SIZE * span / grid;
     for (const region of regions) for (const entry of region.tiles) {
         if (live.has(entry.id)) continue;
         const { heights, colors } = archiveSamples(entry, grid);
         const { x, z } = entry.tile;
         const neighbors = TILE_NEIGHBORS.map(([dx, dz]) => {
-            const id = tileId(x + dx, z + dz);
+            const id = tileId(x + dx * span, z + dz * span);
             const adjacent = index.tiles.get(id);
             return adjacent && !live.has(id) ? archiveSamples(adjacent, grid).heights : null;
         });
@@ -301,32 +302,57 @@ function materialLayer(layers, paletteIndex, side) {
     return layers[paletteIndex * FACE_NEIGHBORS.length + side] ?? -1;
 }
 
-function surfaceVertices(tile, neighbors, layers) {
+function surfaceSample(tile, step) {
+    const cells = TILE_SIZE / step;
+    const heights = new Int16Array(cells ** 2);
+    const colors = new Uint8Array(heights.length * 3);
+    const materialIndices = new Uint16Array(heights.length);
+    for (let index = 0; index < heights.length; index++) {
+        const left = (index % cells) * step;
+        const back = Math.floor(index / cells) * step;
+        let selected = back * TILE_SIZE + left;
+        for (let z = back; z < back + step; z++) {
+            for (let x = left; x < left + step; x++) {
+                const source = z * TILE_SIZE + x;
+                if (tile.heights[source] > tile.heights[selected]) selected = source;
+            }
+        }
+        heights[index] = tile.heights[selected];
+        colors.set(tile.colors.subarray(selected * 3, selected * 3 + 3), index * 3);
+        materialIndices[index] = tile.materialIndices?.[selected] ?? 0;
+    }
+    return { heights, colors, materialIndices };
+}
+
+function surfaceVertices(tile, neighbors, layers, step = 1) {
     const vertices = [];
+    const cells = TILE_SIZE / step;
     for (let index = 0; index < tile.heights.length; index++) {
         const top = tile.heights[index];
         if (top === VOID_HEIGHT) continue;
-        const x = index % TILE_SIZE;
-        const z = Math.floor(index / TILE_SIZE);
+        const ix = index % cells;
+        const iz = Math.floor(index / cells);
+        const x = ix * step;
+        const z = iz * step;
         const red = tile.colors[index * 3];
         const green = tile.colors[index * 3 + 1];
         const blue = tile.colors[index * 3 + 2];
         const material = tile.materialIndices?.[index] ?? 0;
         const topLayer = materialLayer(layers, material, 0);
-        face(vertices, x, top, z, x + 1, top, z + 1, 0, color(red, green, blue), undefined, topLayer);
+        face(vertices, x, top, z, x + step, top, z + step, 0, color(red, green, blue), undefined, topLayer);
         for (let side = 0; side < TILE_NEIGHBORS.length; side++) {
             const [dx, dz] = TILE_NEIGHBORS[side];
-            const nx = x + dx;
-            const nz = z + dz;
-            const inside = nx >= 0 && nx < TILE_SIZE && nz >= 0 && nz < TILE_SIZE;
-            const adjacent = inside ? tileHeight(tile, nx, nz)
-                : tileHeight(neighbors[side], (nx + TILE_SIZE) % TILE_SIZE, (nz + TILE_SIZE) % TILE_SIZE);
+            const nx = ix + dx;
+            const nz = iz + dz;
+            const inside = nx >= 0 && nx < cells && nz >= 0 && nz < cells;
+            const adjacent = (inside ? tile : neighbors[side])?.heights[((nz + cells) % cells) * cells + (nx + cells) % cells]
+                ?? VOID_HEIGHT;
             if (adjacent >= top) continue;
             const faceSide = side + 2;
             const shade = FACE_SHADE[faceSide];
             const layer = materialLayer(layers, material, faceSide);
             // Older tiles only identify one block per column.
-            face(vertices, x, top - 1, z, x + 1, top, z + 1, faceSide,
+            face(vertices, x, top - 1, z, x + step, top, z + step, faceSide,
                 color(red, green, blue, shade), undefined, layer, shade);
         }
     }
@@ -681,11 +707,11 @@ export class ReliefRenderer {
         if (!this.vao || !this.translucent) throw new Error("Could not allocate map relief buffers");
         this.terrain = new Map();
         this.ranges = new WeakMap();
+        this.wideSurfaces = new WeakMap();
         this.modelPalettes = new WeakMap();
         this.shapes = new Map();
-        this.archiveSource = undefined;
-        this.archiveIndex = null;
-        this.archiveMesh = null;
+        this.archive = {};
+        this.archivePreview = {};
         this.fallback = this.createMesh(fallbackVertices());
         this.materialTable = undefined;
         this.texture = null;
@@ -887,7 +913,8 @@ export class ReliefRenderer {
         return this.ranges.get(tile);
     }
 
-    render({ tiles, archiveTiles, ships = [], trail = [], camera, view, materials = null }) {
+    render({ tiles, archiveTiles, archivePreview, archivePreviewSize = 1, ships = [], trail = [],
+        camera, view, materials = null, surfaceStep = 1 }) {
         if (view.width <= 0 || view.height <= 0 || camera.scale <= 0) return;
         const gl = this.gl;
         if (gl.isContextLost()) throw new Error("WebGL2 context was lost");
@@ -919,8 +946,12 @@ export class ReliefRenderer {
         for (const tile of tiles) {
             if (tile.heights?.length === 256 && tile.colors?.length === 768) byLocation.set(tileId(tile.x, tile.z), tile);
         }
-        this.drawArchive(archiveTiles, byLocation, orientation, camera, view);
-        const water = this.drawTerrain(byLocation, orientation, camera, view);
+        if (this.drawArchive(this.archivePreview, archivePreview, NO_LIVE_TILES, orientation, camera, view, archivePreviewSize)) {
+            // A coarse preview estimates the height of a wide area. Closer terrain owns its depth.
+            gl.clear(gl.DEPTH_BUFFER_BIT);
+        }
+        this.drawArchive(this.archive, archiveTiles, byLocation, orientation, camera, view, 1);
+        const water = this.drawTerrain(byLocation, orientation, camera, view, surfaceStep);
         this.drawShips(ships, camera);
 
         gl.enable(gl.BLEND);
@@ -939,52 +970,60 @@ export class ReliefRenderer {
         gl.disable(gl.BLEND);
     }
 
-    clearArchiveMesh() {
-        if (!this.archiveMesh) return;
-        this.deleteMesh(this.archiveMesh.mesh);
-        this.archiveMesh = null;
+    clearArchiveMesh(layer) {
+        if (!layer.mesh) return;
+        this.deleteMesh(layer.mesh.mesh);
+        layer.mesh = null;
     }
 
-    drawArchive(source, live, orientation, camera, view) {
-        if (source !== this.archiveSource) {
-            this.clearArchiveMesh();
-            this.archiveSource = source;
-            this.archiveIndex = source ? indexArchive(source) : null;
+    drawArchive(layer, source, live, orientation, camera, view, span) {
+        if (source !== layer.source) {
+            this.clearArchiveMesh(layer);
+            layer.source = source;
+            layer.index = source ? indexArchive(source, span) : null;
         }
-        if (!this.archiveIndex?.tiles.size) return;
+        const index = layer.index;
+        if (!index?.tiles.size) return false;
 
-        const regionSize = ARCHIVE_REGION_CHUNKS * TILE_SIZE;
+        const regionSize = ARCHIVE_REGION_CHUNKS * TILE_SIZE * span;
         const regions = [];
         let count = 0;
-        for (const region of this.archiveIndex.regions.values()) {
+        for (const region of index.regions.values()) {
             if (!visibleTile(region.x * regionSize, region.z * regionSize, region.minimum, region.maximum,
                 orientation, camera, view, ARCHIVE_MARGIN, regionSize)) continue;
             regions.push(region);
             count += region.tiles.length;
         }
         if (!count) {
-            this.clearArchiveMesh();
-            return;
+            this.clearArchiveMesh(layer);
+            return false;
         }
         const hidden = new Set();
-        for (const id of live.keys()) if (this.archiveIndex.tiles.has(id)) hidden.add(id);
-        const grid = archiveGrid(count, camera.scale);
-        const saved = this.archiveMesh;
+        for (const id of live.keys()) if (index.tiles.has(id)) hidden.add(id);
+        const grid = archiveGrid(count, camera.scale, span);
+        const saved = layer.mesh;
         if (!saved || saved.grid !== grid || regions.length !== saved.regions.length
             || regions.some((region, i) => region !== saved.regions[i])
             || hidden.size !== saved.hidden.size || [...hidden].some(id => !saved.hidden.has(id))) {
-            this.clearArchiveMesh();
+            this.clearArchiveMesh(layer);
             // Relative coordinates keep the batch aligned with neighboring live chunks at large world coordinates.
             const x = Math.floor(camera.x / TILE_SIZE) * TILE_SIZE;
             const z = Math.floor(camera.z / TILE_SIZE) * TILE_SIZE;
-            const mesh = this.createMesh(archiveVertices(regions, this.archiveIndex, hidden, grid, x, z));
-            this.archiveMesh = { grid, regions, hidden, x, z, mesh };
+            const mesh = this.createMesh(archiveVertices(regions, index, hidden, grid, x, z, span));
+            layer.mesh = { grid, regions, hidden, x, z, mesh };
         }
-        const { mesh, x, z } = this.archiveMesh;
+        const { mesh, x, z } = layer.mesh;
         this.draw(mesh, [x - camera.x, -camera.y, z - camera.z]);
+        return !!mesh;
     }
 
-    drawTerrain(tiles, orientation, camera, view) {
+    wideSurface(tile) {
+        if (!tile) return null;
+        if (!this.wideSurfaces.has(tile)) this.wideSurfaces.set(tile, surfaceSample(tile, 2));
+        return this.wideSurfaces.get(tile);
+    }
+
+    drawTerrain(tiles, orientation, camera, view, surfaceStep) {
         const active = new Set(tiles.values());
         const water = [];
         const stillWaterLayer = this.stillWaterLayer();
@@ -999,14 +1038,22 @@ export class ReliefRenderer {
             const neighbors = TILE_NEIGHBORS.map(([dx, dz]) => tiles.get(tileId(tile.x + dx, tile.z + dz)));
             const x = tile.x * TILE_SIZE;
             const z = tile.z * TILE_SIZE;
-            const models = this.modelsForPalette(tile.relief?.palette);
+            const surface = surfaceStep > 1;
+            const models = surface ? NO_MODELS : this.modelsForPalette(tile.relief?.palette);
             if (!visibleTile(x, z, range.minimum, range.maximum, orientation, camera, view,
                 models.length ? MODEL_MARGIN : 0)) continue;
+            const translation = [x - camera.x, -camera.y, z - camera.z];
+            if (surface) {
+                const samples = neighbors.map(neighbor => this.wideSurface(neighbor));
+                const mesh = this.cachedMesh(this.terrain, tile, tile.palette,
+                    layers => surfaceVertices(this.wideSurface(tile), samples, layers, surfaceStep), samples);
+                this.draw(mesh, translation);
+                continue;
+            }
             const neighborModels = neighbors.map(neighbor => this.modelsForPalette(neighbor?.relief?.palette));
             const mesh = this.cachedMesh(this.terrain, tile, tile.relief?.palette ?? tile.palette,
                 layers => terrainVertices(tile, neighbors, layers, models, neighborModels, stillWaterLayer),
                 neighbors, [models, ...neighborModels, stillWaterLayer]);
-            const translation = [x - camera.x, -camera.y, z - camera.z];
             this.draw(mesh, translation);
             if (mesh.water) water.push({ mesh: mesh.water, translation });
         }
@@ -1046,9 +1093,10 @@ export class ReliefRenderer {
         for (const { mesh } of this.shapes.values()) this.deleteMesh(mesh);
         this.terrain.clear();
         this.shapes.clear();
-        this.clearArchiveMesh();
-        this.archiveIndex = null;
-        this.archiveSource = undefined;
+        this.clearArchiveMesh(this.archive);
+        this.clearArchiveMesh(this.archivePreview);
+        this.archive = {};
+        this.archivePreview = {};
         this.deleteMesh(this.fallback);
         gl.deleteBuffer(this.translucent);
         gl.deleteTexture(this.texture);

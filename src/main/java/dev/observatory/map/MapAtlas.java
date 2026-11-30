@@ -18,6 +18,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -36,6 +37,7 @@ final class MapAtlas implements AutoCloseable {
     private static final Gson JSON = new Gson();
     private static final int FORMAT_VERSION = 1;
     private static final int MAGIC = 0x4f425341; // OBSA
+    static final int REGION_SIZE = MapAtlasRegions.SIZE;
     private static final int MAX_CHUNKS = 8192;
     private static final int MAX_PENDING = 512;
     private static final int MAX_DIMENSION_LENGTH = 256;
@@ -54,6 +56,7 @@ final class MapAtlas implements AutoCloseable {
     private static final ConcurrentHashMap<Path, FileGate> FILE_GATES = new ConcurrentHashMap<>();
 
     private final Path file;
+    private final MapAtlasRegions regions;
     private final int maxChunks;
     private final Object lease = new Object();
     private final FileGate gate;
@@ -63,9 +66,11 @@ final class MapAtlas implements AutoCloseable {
     private final ScheduledThreadPoolExecutor worker;
     // Access order drives eviction. Only the atlas worker reads or changes these entries.
     private final LinkedHashMap<Key, Tile> tiles = new LinkedHashMap<>(128, 0.75f, true);
+    private final Set<Key> waitingForFirstObservation = new HashSet<>();
     private volatile Snapshot published;
     private boolean closed;
     private boolean dirty;
+    private boolean markLegacyImported;
     private long lastCheckpoint = System.nanoTime();
 
     MapAtlas(Path worldDirectory) { this(worldDirectory, MAX_CHUNKS); }
@@ -74,6 +79,7 @@ final class MapAtlas implements AutoCloseable {
         if (maxChunks < 1 || maxChunks > MAX_CHUNKS) throw new IllegalArgumentException("Invalid archive limit");
         this.maxChunks = maxChunks;
         file = worldDirectory.toAbsolutePath().normalize().resolve("observatory-map/atlas-v1.bin");
+        regions = new MapAtlasRegions(file);
         gate = FILE_GATES.compute(file, (path, current) -> {
             var selected = current == null ? new FileGate() : current;
             selected.owner = lease;
@@ -97,7 +103,7 @@ final class MapAtlas implements AutoCloseable {
 
     boolean contains(String dimension, int x, int z) {
         var key = new Key(dimension, x, z);
-        return archived.contains(key) || queuedOverview.contains(key);
+        return archived.contains(key) || queuedOverview.contains(key) || regions.contains(dimension, x, z);
     }
 
     /** Coarse observations fill unexplored cells. Live detail alone can replace a cached tile. */
@@ -110,7 +116,8 @@ final class MapAtlas implements AutoCloseable {
         synchronized (pending) {
             if (closed) return;
             if (observation instanceof OverviewObservation
-                    && (archived.contains(observation.key()) || !queuedOverview.add(observation.key()))) return;
+                    && (contains(observation.key().dimension(), observation.key().x(), observation.key().z())
+                            || !queuedOverview.add(observation.key()))) return;
             if (pending.size() == MAX_PENDING && pending.removeFirst() instanceof OverviewObservation discarded) {
                 queuedOverview.remove(discarded.key());
             }
@@ -119,6 +126,10 @@ final class MapAtlas implements AutoCloseable {
     }
 
     Snapshot snapshot() { return published; }
+
+    Snapshot index(String dimension) { return regions.index(dimension); }
+
+    Snapshot region(String dimension, int x, int z) { return regions.region(dimension, x, z); }
 
     @Override
     public void close() {
@@ -140,13 +151,32 @@ final class MapAtlas implements AutoCloseable {
     private void load() {
         try {
             synchronized (gate) {
-                if (gate.owner == lease && Files.isRegularFile(file)) read();
+                if (gate.owner == lease) {
+                    regions.load();
+                    if (Files.isRegularFile(file)) {
+                        read();
+                        waitingForFirstObservation.addAll(tiles.keySet());
+                        if (regions.needsLegacyImport()) {
+                            // Preserve the old atlas before its samples age out. A newer
+                            // regional observation takes precedence over legacy samples.
+                            for (var entry : tiles.entrySet()) {
+                                var key = entry.getKey();
+                                if (!regions.contains(key.dimension(), key.x(), key.z())) {
+                                    regions.observe(key.dimension(), key.x(), key.z(), entry.getValue());
+                                }
+                            }
+                            markLegacyImported = true;
+                            checkpointRegions();
+                        }
+                    }
+                }
             }
             archived.addAll(tiles.keySet());
         } catch (IOException | RuntimeException failure) {
             tiles.clear();
             LOGGER.warn("Ignoring an unreadable Observatory atlas at {}: {}", file, failure.toString());
         }
+        regions.ready();
         publish();
     }
 
@@ -187,6 +217,12 @@ final class MapAtlas implements AutoCloseable {
                 changed |= acceptDetail(detailed);
             }
         }
+        synchronized (gate) {
+            if (gate.owner == lease) {
+                if (changed && !Files.isRegularFile(file)) markLegacyImported = true;
+                checkpointRegions();
+            }
+        }
         if (changed) {
             dirty = true;
             publish();
@@ -202,13 +238,24 @@ final class MapAtlas implements AutoCloseable {
         }
     }
 
+    private void checkpointRegions() {
+        if (!regions.checkpoint() || !markLegacyImported) return;
+        try {
+            regions.markLegacyImported();
+            markLegacyImported = false;
+        } catch (IOException failure) {
+            LOGGER.warn("Unable to record completed Observatory atlas import at {}: {}", file, failure.toString());
+        }
+    }
+
     private boolean acceptOverview(OverviewObservation observation) {
         var key = observation.key();
-        if (!key.valid() || tiles.containsKey(key)) return false;
+        if (!key.valid() || tiles.containsKey(key) || regions.contains(key.dimension(), key.x(), key.z())) return false;
         var tile = observation.tile();
         if (tile.rgb.length != COLOR_BYTES || tile.height.length != HEIGHT_BYTES) return false;
         tiles.put(key, tile);
         archived.add(key);
+        regions.observe(key.dimension(), key.x(), key.z(), tile);
         trim();
         return true;
     }
@@ -231,14 +278,20 @@ final class MapAtlas implements AutoCloseable {
         }
         if (colors.length != INPUT_COLOR_BYTES || heights.length != INPUT_HEIGHT_BYTES) return false;
         var tile = coarsen(key, colors, heights);
+        boolean firstObservation = waitingForFirstObservation.remove(key);
         if (tile == null) {
             archived.remove(key);
+            regions.observe(key.dimension(), key.x(), key.z(), null);
             return tiles.remove(key) != null;
         }
         var older = tiles.put(key, tile);
         archived.add(key);
+        boolean changed = older == null || !Arrays.equals(tile.rgb, older.rgb) || !Arrays.equals(tile.height, older.height);
+        if (changed || firstObservation) {
+            regions.observe(key.dimension(), key.x(), key.z(), tile);
+        }
         trim();
-        return older == null || !Arrays.equals(tile.rgb, older.rgb) || !Arrays.equals(tile.height, older.height);
+        return changed;
     }
 
     private void trim() {
@@ -316,19 +369,37 @@ final class MapAtlas implements AutoCloseable {
 
     private void publish() {
         var groups = new TreeMap<String, List<WireTile>>();
-        var encoder = Base64.getEncoder();
         for (var entry : tiles.entrySet()) {
-            var tile = entry.getValue();
             groups.computeIfAbsent(entry.getKey().dimension(), ignored -> new ArrayList<>())
-                    .add(new WireTile(tile.x(), tile.z(), encoder.encodeToString(tile.rgb), encoder.encodeToString(tile.height)));
+                    .add(wire(entry.getValue()));
         }
         var dimensions = new ArrayList<Dimension>();
         groups.forEach((id, group) -> {
             group.sort(Comparator.comparingInt(WireTile::x).thenComparingInt(WireTile::z));
             dimensions.add(new Dimension(id, group));
         });
-        byte[] json = JSON.toJson(new Frame(FORMAT_VERSION, dimensions)).getBytes(StandardCharsets.UTF_8);
-        published = new Snapshot(json, etag(json));
+        published = encode(new Frame(FORMAT_VERSION, dimensions));
+    }
+
+    static WireTile wire(Tile tile) {
+        var encoder = Base64.getEncoder();
+        return new WireTile(tile.x(), tile.z(), encoder.encodeToString(tile.rgb), encoder.encodeToString(tile.height));
+    }
+
+    static Snapshot encode(Object frame) {
+        byte[] json = JSON.toJson(frame).getBytes(StandardCharsets.UTF_8);
+        return new Snapshot(json, etag(json));
+    }
+
+    static boolean validRegion(String dimension, int x, int z) {
+        int edge = Math.floorDiv(-MAX_CHUNK_COORDINATE, REGION_SIZE) * REGION_SIZE;
+        return validDimension(dimension) && x >= edge && z >= edge
+                && x <= MAX_CHUNK_COORDINATE && z <= MAX_CHUNK_COORDINATE
+                && x % REGION_SIZE == 0 && z % REGION_SIZE == 0;
+    }
+
+    private static boolean validDimension(String dimension) {
+        return dimension != null && dimension.length() <= MAX_DIMENSION_LENGTH && DIMENSION.matcher(dimension).matches();
     }
 
     private static String etag(byte[] json) {
@@ -346,7 +417,7 @@ final class MapAtlas implements AutoCloseable {
 
     private record Key(String dimension, int x, int z) {
         boolean valid() {
-            return dimension != null && dimension.length() <= MAX_DIMENSION_LENGTH && DIMENSION.matcher(dimension).matches()
+            return validDimension(dimension)
                     && x >= -MAX_CHUNK_COORDINATE && x <= MAX_CHUNK_COORDINATE
                     && z >= -MAX_CHUNK_COORDINATE && z <= MAX_CHUNK_COORDINATE;
         }
@@ -364,9 +435,9 @@ final class MapAtlas implements AutoCloseable {
         @Override public byte[] rgb() { return rgb.clone(); }
         @Override public byte[] height() { return height.clone(); }
     }
-    private record WireTile(int x, int z, String rgb, String height) {}
-    private record Dimension(String id, List<WireTile> tiles) {}
-    private record Frame(int schemaVersion, List<Dimension> dimensions) {}
+    record WireTile(int x, int z, String rgb, String height) {}
+    record Dimension(String id, List<WireTile> tiles) {}
+    record Frame(int schemaVersion, List<Dimension> dimensions) {}
 
     private static final class FileGate {
         // Ownership and user count change under the file-key map computation. Only the workers
