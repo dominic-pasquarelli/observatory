@@ -8,6 +8,14 @@ updated: 2026-11-30
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
 
+## 2026-11-30 — Alpha.33 Explore zoom and terrain priority
+
+On Java 21, Minecraft 1.21.1 and NeoForge 21.1.265, 114 Java tests, 31 required GameTests and the SDK consumer check passed. The 23 Python and PowerShell distribution tests passed on Linux with mocked Windows process discovery. The installer contains the exact browser-tested JAR and all six browser assets.
+
+Chromium used the pinned dedicated server with Create 6.0.10, Create Aeronautics 1.3.2 and Sable 2.0.6 over 3,461 stored chunks. Native wheel input moved the Explore camera from 90° overhead to 27° and back. The recorded cursor target stayed in place with no frames missing its archived coverage. Chunk 32,0 was the first saved terrain request, up from fifth in the paired alpha.32 run. Its surface arrived ahead of full relief. Fixed views and reload persistence passed, as did a centered and off-center camera following a moving and climbing airship. Chromium reported no page or WebGL errors.
+
+Delayed-page and mesh tests verified cached surfaces across resolution changes, cancellation of an offscreen request, cursor-first refinement and exact settled geometry. Separate browser tests verified WebGL fallback and reduced motion. Frame timing varied on the software renderer, and the full All of Create profile still needs a playtest. [Browser map](WORLD_MAP.md#explore)
+
 ## 2026-11-30 — Alpha.32 responsive map and overhead airships
 
 On Java 21, Minecraft 1.21.1 and NeoForge 21.1.265, 114 Java tests, 31 required GameTests and the SDK consumer check passed. The 23 Python and PowerShell distribution tests passed on Linux with mocked Windows process discovery. The installer contains the tested JAR and all six browser assets.
