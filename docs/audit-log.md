@@ -8,6 +8,20 @@ updated: 2026-11-30
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
 
+## 2026-11-30 — Alpha.32 responsive map and overhead airships
+
+On Java 21, Minecraft 1.21.1 and NeoForge 21.1.265, 114 Java tests, 31 required GameTests and the SDK consumer check passed. The 23 Python and PowerShell distribution tests passed on Linux with mocked Windows process discovery. The installer contains the tested JAR and all six browser assets.
+
+Paired software-rendered Chromium runs over 2,009 detailed chunks reduced median synchronized 2D pan rendering from 110.2 ms to 43.9 ms and p95 from 191.7 ms to 72.4 ms. Reversing the same tiles' input order reused the retained rasters. A separate cold wide 3D test over 1,024 detailed chunks drew its first terrain frame in 36.6 ms with finer meshes following, compared with 408.9 ms for alpha.31's blocking render. Settled WebGL draws fell from 1,152 to 192 per frame in that test. Separate pixel comparisons verified full relief, repeating textures and cutouts. A browser fixture also verified whole-world Fit, deferred archive pages and access revocation.
+
+The dedicated server with Create 6.0.10, Create Aeronautics 1.3.2 and Sable 2.0.6 served equal color, elevation and surface material data in both forms of an eight-tile saved page while its chunks stayed unloaded. The gzipped page went from 916 bytes with relief to 492 bytes for the surface form. Each form used its own validator.
+
+In a paired wide 2D drag connected to the modded server, median synchronous draw work fell from 12.6 ms to 6.0 ms while p95 was 27.6 ms before and 28.2 ms afterward. The browser held more visible saved tiles. Observed frame-gap p95 fell from 233 ms to 100.7 ms. Median frame gaps were 39.5 ms and 61.7 ms respectively on the software-rendered host.
+
+With 1,536 saved and 90 live tiles in both 3D runs, median observed pan frame gaps fell from 73.5 ms to 47.2 ms and p95 from 132.7 ms to 78.9 ms. In the same fixture, an archived jump showed 2D terrain after 197 ms, down from 1,589 ms. The same terrain displayed full relief after switching to close 3D, while the Minecraft chunk stayed unloaded. Chromium rendered the textured silhouette of a real moving Sable hull beyond the marker and kept it centered while following. The fixture reported no page or WebGL errors.
+
+The full All of Create profile still needs a playtest. [Browser map](WORLD_MAP.md#explore)
+
 ## 2026-11-30 — Alpha.31 map performance and settings
 
 On Java 21, Minecraft 1.21.1 and NeoForge 21.1.265, 114 Java tests, 31 required GameTests and the SDK consumer check passed. The 23 Python and PowerShell distribution tests passed on Linux with mocked Windows process discovery. The installer contains the tested JAR and its four browser assets.
