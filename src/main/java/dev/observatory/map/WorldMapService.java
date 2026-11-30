@@ -104,7 +104,7 @@ public final class WorldMapService {
             var diagnostics = new MapDiagnostics();
             http = MapHttp.start(port, snapshots::json, snapshots::materialsJson, atlas::snapshot, diagnostics::json,
                     new AirshipHttpApi(server), System.getenv("OBSERVATORY_TELEMETRY_TOKEN"), key,
-                    new MapHttp.SavedDetail(snapshots::savedDetail, snapshots::materialsJson));
+                    new MapHttp.SavedDetail(snapshots::savedDetail, snapshots::materialsJson, snapshots::savedDetailIndex));
             if (!resume || http.port() != stored.port()) access.enable(http.port(), key);
             var session = new Session(snapshots, atlas, detailStore, diagnostics, http);
             SESSIONS.put(server, session);

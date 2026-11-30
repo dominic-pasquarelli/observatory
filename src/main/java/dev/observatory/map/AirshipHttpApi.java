@@ -22,6 +22,7 @@ final class AirshipHttpApi implements MapHttp.Telemetry {
             new Endpoint("GET", "/api/v1/map", "map"),
             new Endpoint("GET", "/api/v1/atlas", "map"),
             new Endpoint("GET", "/api/v1/detail", "map"),
+            new Endpoint("GET", "/api/v1/detail-index", "map"),
             new Endpoint("GET", "/api/v1/diagnostics", "map"));
 
     private final MinecraftServer server;

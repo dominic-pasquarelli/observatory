@@ -7,7 +7,9 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import net.minecraft.resources.ResourceLocation;
@@ -16,18 +18,27 @@ import net.minecraft.world.level.ChunkPos;
 /** Serves bounded views of saved terrain without consulting the game world. */
 final class MapDetail {
     static final int RADIUS = 16;
+    static final int REGION_SIZE = 8;
     private static final int MAX_COORDINATE = 1_875_000;
+    private static final int MAX_MATERIAL_REGIONS = 8;
     private static final int MAX_TILES = 128;
-    private static final int MAX_VIEWS = 4;
+    private static final int MAX_VIEWS = 12;
     private static final long MAX_BYTES = 4 * 1024 * 1024;
     private static final long UPDATE_NANOS = TimeUnit.SECONDS.toNanos(2);
     private static final Gson JSON = new Gson();
     private static final List<ChunkPos> OFFSETS = offsets();
+    private static final List<ChunkPos> REGION_OFFSETS = regionOffsets();
 
     private final MapDetailStore store;
     private final LinkedHashMap<Query, View> views = new LinkedHashMap<>(8, .75f, true);
 
     MapDetail(MapDetailStore store) { this.store = store; }
+
+    byte[] index(String dimension) {
+        if (!store.ready()) return null;
+        var coordinates = store.coordinates(dimension).stream().filter(tile -> Query.validPosition(tile[0], tile[1])).toList();
+        return JSON.toJson(new Index(1, dimension, coordinates)).getBytes(StandardCharsets.UTF_8);
+    }
 
     synchronized View view(Query query) {
         if (!store.ready()) return null;
@@ -38,7 +49,7 @@ final class MapDetail {
 
         var tiles = new ArrayList<MapTerrain.Tile>();
         long bytes = 512;
-        for (ChunkPos offset : OFFSETS) {
+        for (ChunkPos offset : query.size() == REGION_SIZE ? REGION_OFFSETS : OFFSETS) {
             var saved = store.get(query.dimension(), query.x() + offset.x, query.z() + offset.z);
             if (saved.isEmpty()) continue;
             var tile = saved.get();
@@ -80,28 +91,92 @@ final class MapDetail {
         return List.copyOf(positions);
     }
 
-    record Query(String dimension, int x, int z) {
+    private static List<ChunkPos> regionOffsets() {
+        var positions = new ArrayList<ChunkPos>();
+        for (int z = 0; z < REGION_SIZE; z++) for (int x = 0; x < REGION_SIZE; x++) positions.add(new ChunkPos(x, z));
+        return List.copyOf(positions);
+    }
+
+    private static Map<String, String> fields(String query) {
+        if (query == null || query.length() > 512) return null;
+        var values = new HashMap<String, String>();
+        try {
+            for (String field : query.split("&", -1)) {
+                int separator = field.indexOf('=');
+                if (separator < 1 || values.putIfAbsent(field.substring(0, separator),
+                        URLDecoder.decode(field.substring(separator + 1), StandardCharsets.UTF_8)) != null) return null;
+            }
+            return values;
+        } catch (IllegalArgumentException malformed) {
+            return null;
+        }
+    }
+
+    private static String dimension(Map<String, String> fields) {
+        String dimension = fields.getOrDefault("dimension", "");
+        if (dimension.length() > 256) return null;
+        var id = ResourceLocation.tryParse(dimension);
+        return id != null && id.toString().equals(dimension) ? dimension : null;
+    }
+
+    static String indexDimension(String query) {
+        var values = fields(query);
+        return values != null && values.size() == 1 ? dimension(values) : null;
+    }
+
+    record Query(String dimension, int x, int z, int size) {
+        Query(String dimension, int x, int z) { this(dimension, x, z, 0); }
+
         static Query parse(String query) {
-            if (query == null || query.length() > 512) return null;
-            var fields = query.split("&", -1);
-            if (fields.length != 3) return null;
-            var values = new HashMap<String, String>();
+            return coordinates(fields(query));
+        }
+
+        static List<Query> materials(String query) {
+            var values = fields(query);
+            if (values == null) return null;
+            String regions = values.get("regions");
+            if (regions == null) {
+                var coordinates = coordinates(values);
+                return coordinates == null ? null : List.of(coordinates);
+            }
+            String dimension = MapDetail.dimension(values);
+            var origins = regions.split(",", -1);
+            if (dimension == null || values.size() != 2 || origins.length > MAX_MATERIAL_REGIONS) return null;
+            var pages = new LinkedHashSet<Query>();
             try {
-                for (String field : fields) {
-                    int separator = field.indexOf('=');
-                    if (separator < 1 || values.putIfAbsent(field.substring(0, separator),
-                            URLDecoder.decode(field.substring(separator + 1), StandardCharsets.UTF_8)) != null) return null;
+                for (String origin : origins) {
+                    var coordinates = origin.split(":", -1);
+                    if (coordinates.length != 2) return null;
+                    int x = Integer.parseInt(coordinates[0]);
+                    int z = Integer.parseInt(coordinates[1]);
+                    if (!validPosition(x, z) || x % REGION_SIZE != 0 || z % REGION_SIZE != 0) return null;
+                    pages.add(new Query(dimension, x, z, REGION_SIZE));
                 }
-                String dimension = values.getOrDefault("dimension", "");
-                var id = ResourceLocation.tryParse(dimension);
-                if (dimension.length() > 256 || id == null || !id.toString().equals(dimension)) return null;
-                int x = Integer.parseInt(values.get("x"));
-                int z = Integer.parseInt(values.get("z"));
-                if (Math.abs((long) x) > MAX_COORDINATE || Math.abs((long) z) > MAX_COORDINATE) return null;
-                return new Query(dimension, x, z);
+                return List.copyOf(pages);
             } catch (IllegalArgumentException malformed) {
                 return null;
             }
+        }
+
+        private static Query coordinates(Map<String, String> values) {
+            if (values == null) return null;
+            String requestedSize = values.get("size");
+            boolean region = requestedSize != null;
+            if (values.size() != (region ? 4 : 3) || region && !"8".equals(requestedSize)) return null;
+            String dimension = MapDetail.dimension(values);
+            if (dimension == null) return null;
+            try {
+                int x = Integer.parseInt(values.get("x"));
+                int z = Integer.parseInt(values.get("z"));
+                if (!validPosition(x, z) || region && (x % REGION_SIZE != 0 || z % REGION_SIZE != 0)) return null;
+                return new Query(dimension, x, z, region ? REGION_SIZE : 0);
+            } catch (IllegalArgumentException malformed) {
+                return null;
+            }
+        }
+
+        private static boolean validPosition(int x, int z) {
+            return Math.abs((long) x) <= MAX_COORDINATE && Math.abs((long) z) <= MAX_COORDINATE;
         }
     }
 
@@ -129,4 +204,5 @@ final class MapDetail {
     }
 
     private record Frame(int schemaVersion, String dimension, int x, int z, List<MapTerrain.Tile> tiles) {}
+    private record Index(int schemaVersion, String dimension, List<int[]> tiles) {}
 }

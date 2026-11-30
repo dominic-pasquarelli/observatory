@@ -9,6 +9,7 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
@@ -26,6 +27,7 @@ public final class MapHttp implements AutoCloseable {
     private static final String MAP_PATH = "/api/v1/map";
     private static final String ATLAS_PATH = "/api/v1/atlas";
     private static final String DETAIL_PATH = "/api/v1/detail";
+    private static final String DETAIL_INDEX_PATH = "/api/v1/detail-index";
     private static final String DIAGNOSTICS_PATH = "/api/v1/diagnostics";
     private static final String MATERIALS_PATH = "/api/v1/materials";
     private static final String CAPABILITIES_PATH = "/api/v1/capabilities";
@@ -190,9 +192,11 @@ public final class MapHttp implements AutoCloseable {
             } else if (diagnostics != null && DIAGNOSTICS_PATH.equals(target.getRawPath())) {
                 serveDiagnostics(exchange, target.getRawQuery());
             } else if (detail != null && DETAIL_PATH.equals(target.getRawPath())) {
-                serveDetail(exchange, target.getRawQuery(), false);
+                serveDetail(exchange, target.getRawQuery());
+            } else if (detail != null && DETAIL_INDEX_PATH.equals(target.getRawPath())) {
+                serveDetailIndex(exchange, target.getRawQuery());
             } else if (detail != null && MATERIALS_PATH.equals(target.getRawPath()) && target.getRawQuery() != null) {
-                serveDetail(exchange, target.getRawQuery(), true);
+                serveScopedMaterials(exchange, target.getRawQuery());
             } else if (target.getRawQuery() != null) {
                 sendText(exchange, 404, "Not found");
             } else if (MAP_PATH.equals(target.getRawPath())) {
@@ -251,7 +255,7 @@ public final class MapHttp implements AutoCloseable {
         }
     }
 
-    private void serveDetail(HttpExchange exchange, String queryString, boolean scopedMaterials) throws IOException {
+    private void serveDetail(HttpExchange exchange, String queryString) throws IOException {
         if (!authorize(exchange, false)) return;
         var query = MapDetail.Query.parse(queryString);
         if (query == null) {
@@ -260,17 +264,51 @@ public final class MapHttp implements AutoCloseable {
         }
         var view = detail.views().apply(query);
         exchange.getResponseHeaders().set("X-Observatory-Run", run);
-        if (view != null && !scopedMaterials) {
-            String etag = view.etag();
-            exchange.getResponseHeaders().set("ETag", etag);
-            if (etag.equals(exchange.getRequestHeaders().getFirst("If-None-Match"))) {
-                exchange.sendResponseHeaders(304, -1);
-            } else {
-                send(exchange, 200, JSON, view.json());
-            }
+        if (view == null) {
+            sendDetail(exchange, null);
             return;
         }
-        byte[] payload = view == null ? null : detail.materials().apply(view);
+        String etag = view.etag();
+        exchange.getResponseHeaders().set("ETag", etag);
+        if (etag.equals(exchange.getRequestHeaders().getFirst("If-None-Match"))) {
+            exchange.sendResponseHeaders(304, -1);
+        } else {
+            send(exchange, 200, JSON, view.json());
+        }
+    }
+
+    private void serveDetailIndex(HttpExchange exchange, String queryString) throws IOException {
+        if (!authorize(exchange, false)) return;
+        String dimension = MapDetail.indexDimension(queryString);
+        if (dimension == null) {
+            sendText(exchange, 400, "Invalid saved detail dimension");
+            return;
+        }
+        exchange.getResponseHeaders().set("X-Observatory-Run", run);
+        sendDetail(exchange, detail.index().apply(dimension));
+    }
+
+    private void serveScopedMaterials(HttpExchange exchange, String queryString) throws IOException {
+        if (!authorize(exchange, false)) return;
+        var queries = MapDetail.Query.materials(queryString);
+        if (queries == null) {
+            sendText(exchange, 400, "Invalid saved detail scope");
+            return;
+        }
+        exchange.getResponseHeaders().set("X-Observatory-Run", run);
+        var views = new ArrayList<MapDetail.View>();
+        for (var query : queries) {
+            var view = detail.views().apply(query);
+            if (view == null) {
+                sendDetail(exchange, null);
+                return;
+            }
+            views.add(view);
+        }
+        sendDetail(exchange, detail.materials().apply(views));
+    }
+
+    private static void sendDetail(HttpExchange exchange, byte[] payload) throws IOException {
         if (payload == null) {
             exchange.getResponseHeaders().set("Retry-After", "2");
             sendText(exchange, 503, "Waiting for saved terrain detail");
@@ -361,7 +399,8 @@ public final class MapHttp implements AutoCloseable {
 
     private static byte[] utf8(String value) { return value.getBytes(StandardCharsets.UTF_8); }
 
-    record SavedDetail(Function<MapDetail.Query, MapDetail.View> views, Function<MapDetail.View, byte[]> materials) {}
+    record SavedDetail(Function<MapDetail.Query, MapDetail.View> views, Function<List<MapDetail.View>, byte[]> materials,
+            Function<String, byte[]> index) {}
 
     /** Supplies immutable, ready-to-serve JSON snapshots to HTTP workers. */
     public interface Telemetry {

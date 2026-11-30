@@ -5,6 +5,7 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonSerializer;
 import dev.observatory.ObservatoryConfig;
+import dev.observatory.api.AirshipTelemetry;
 import dev.observatory.api.AirshipTelemetry.State;
 import dev.observatory.api.ObservatoryAirships;
 import dev.observatory.integration.SableMapGeometry;
@@ -27,6 +28,7 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ChunkTrackingView;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 
@@ -84,9 +86,11 @@ final class MapSnapshots {
     private final MapCoverage coverage;
     private final MapDetailStore detailStore;
     private final MapDetail details;
-    private final LinkedHashMap<TileKey, CachedTile> tiles = new LinkedHashMap<>(64, 0.75f, true);
+    // A successful capture renews a tile. Looking up scheduled candidates leaves their age alone.
+    private final LinkedHashMap<TileKey, CachedTile> tiles = new LinkedHashMap<>(64);
     private final ArrayDeque<Sample> pending = new ArrayDeque<>();
     private final LinkedHashMap<ModelTarget, SableMapGeometry.Model> models = new LinkedHashMap<>();
+    private List<Anchor> activeAnchors = List.of();
     private List<WorldView> worlds = List.of();
     private Integration aeronautics = new Integration("aeronautics", "missing");
     private long tick;
@@ -104,6 +108,8 @@ final class MapSnapshots {
         boolean publish = tick++ % FRAME_TICKS == 0;
         if (publish) {
             refresh(server);
+        } else if (server.getTickCount() % AirshipTelemetry.INTERVAL_TICKS == 0) {
+            retargetSamples(server);
         }
         sample();
         coverage.sample(tick);
@@ -123,10 +129,11 @@ final class MapSnapshots {
     }
 
     MapDetail.View savedDetail(MapDetail.Query scope) { return details.view(scope); }
+    byte[] savedDetailIndex(String dimension) { return details.index(dimension); }
 
-    byte[] materialsJson(MapDetail.View view) {
+    byte[] materialsJson(List<MapDetail.View> views) {
         Publication publication = published;
-        return publication == null ? null : materials.json(publication.materialKeys(view));
+        return publication == null ? null : materials.json(publication.materialKeys(views));
     }
 
     private void refresh(MinecraftServer server) {
@@ -162,7 +169,7 @@ final class MapSnapshots {
                         Double.isFinite(yaw) ? yaw : null));
                 if (surface) {
                     var chunk = new ChunkPos(player.blockPosition());
-                    anchors.add(new Anchor(level, chunk));
+                    anchors.add(new Anchor(level, chunk, player, null));
                     int distance = overviewDistance;
                     if (distance == 0) {
                         if (player.getChunkTrackingView() instanceof ChunkTrackingView.Positioned tracked) {
@@ -183,7 +190,7 @@ final class MapSnapshots {
                         pos.x(), pos.y(), pos.z(), ship.headingDegrees()));
                 if (modelTargets.size() < MAX_MODELS) modelTargets.add(new ModelTarget(level, ship.id()));
                 if (surface) {
-                    shipAnchors.add(new Anchor(level, new ChunkPos(BlockPos.containing(pos.x(), pos.y(), pos.z()))));
+                    shipAnchors.add(new Anchor(level, airshipChunk(ship), null, ship.id()));
                 }
             }
 
@@ -196,7 +203,7 @@ final class MapSnapshots {
         if (anchors.isEmpty()) {
             ServerLevel overworld = server.overworld();
             var spawn = new ChunkPos(overworld.getSharedSpawnPos());
-            anchors.add(new Anchor(overworld, spawn));
+            anchors.add(new Anchor(overworld, spawn, null, null));
             if (!overworld.dimensionType().hasCeiling()) {
                 coverageAnchors.add(new MapCoverage.Anchor(overworld, null, spawn,
                         overviewDistance == 0 ? serverDistance : overviewDistance));
@@ -207,7 +214,12 @@ final class MapSnapshots {
         worlds = List.copyOf(currentWorlds);
         aeronautics = new Integration("aeronautics", telemetry.map(frame -> frame.availability()).orElse("unavailable"));
         refreshOneModel(modelTargets);
-        schedule(anchors);
+        int count = Math.min(anchors.size(), MAX_ANCHORS);
+        int first = Math.floorMod((tick / FRAME_TICKS) * MAX_ANCHORS, anchors.size());
+        var selected = new ArrayList<Anchor>(count);
+        for (int index = 0; index < count; index++) selected.add(anchors.get((first + index) % anchors.size()));
+        activeAnchors = selected;
+        schedule(activeAnchors);
         coverage.refresh(coverageAnchors, tick / FRAME_TICKS);
     }
 
@@ -221,14 +233,35 @@ final class MapSnapshots {
         else models.put(target, sampled.getFirst());
     }
 
+    private void retargetSamples(MinecraftServer server) {
+        var ships = new HashMap<UUID, State>();
+        ObservatoryAirships.latest(server).ifPresent(snapshot -> {
+            for (State ship : snapshot.airships()) ships.put(ship.id(), ship);
+        });
+        var updated = new ArrayList<Anchor>(activeAnchors.size());
+        for (Anchor anchor : activeAnchors) {
+            var chunk = anchor.chunk();
+            if (anchor.player() != null && anchor.player().serverLevel() == anchor.level()) {
+                chunk = new ChunkPos(anchor.player().blockPosition());
+            } else if (anchor.ship() != null) {
+                var ship = ships.get(anchor.ship());
+                if (ship != null && anchor.level().dimension().location().toString().equals(ship.dimension())) {
+                    chunk = airshipChunk(ship);
+                }
+            }
+            updated.add(chunk.equals(anchor.chunk()) ? anchor : new Anchor(anchor.level(), chunk, anchor.player(), anchor.ship()));
+        }
+        if (!updated.equals(activeAnchors)) {
+            activeAnchors = updated;
+            schedule(activeAnchors);
+        }
+    }
+
     private void schedule(List<Anchor> anchors) {
         pending.clear();
         var queued = new HashSet<TileKey>();
-        int count = Math.min(anchors.size(), MAX_ANCHORS);
-        int first = Math.floorMod((tick / FRAME_TICKS) * MAX_ANCHORS, anchors.size());
         for (ChunkPos offset : OFFSETS) {
-            for (int index = 0; index < count; index++) {
-                Anchor anchor = anchors.get((first + index) % anchors.size());
+            for (Anchor anchor : anchors) {
                 int x = anchor.chunk().x + offset.x;
                 int z = anchor.chunk().z + offset.z;
                 var key = new TileKey(anchor.level().dimension(), ChunkPos.asLong(x, z));
@@ -249,6 +282,7 @@ final class MapSnapshots {
             var tile = MapTerrain.sample(sample.level(), sample.x(), sample.z());
             if (tile.isEmpty()) continue;
             var capture = tile.get();
+            tiles.remove(sample.key());
             tiles.put(sample.key(), new CachedTile(tick, capture));
             String dimension = sample.key().dimension().location().toString();
             atlas.observe(dimension, capture);
@@ -291,7 +325,12 @@ final class MapSnapshots {
         return List.copyOf(result);
     }
 
-    private record Anchor(ServerLevel level, ChunkPos chunk) {}
+    private static ChunkPos airshipChunk(State ship) {
+        var position = ship.position();
+        return new ChunkPos(BlockPos.containing(position.x(), position.y(), position.z()));
+    }
+
+    private record Anchor(ServerLevel level, ChunkPos chunk, ServerPlayer player, UUID ship) {}
     private record TileKey(ResourceKey<Level> dimension, long chunk) {}
     private record Sample(ServerLevel level, TileKey key, int x, int z) {}
     private record CachedTile(long sampled, MapTerrain.Tile tile) {}
@@ -322,13 +361,17 @@ final class MapSnapshots {
             return materialKeys;
         }
 
-        Set<String> materialKeys(MapDetail.View view) {
+        Set<String> materialKeys(List<MapDetail.View> views) {
+            if (views.isEmpty()) return materialKeys();
             var current = new HashSet<Long>();
             for (Dimension dimension : frame.dimensions()) {
-                if (!dimension.id().equals(view.dimension())) continue;
+                if (!dimension.id().equals(views.getFirst().dimension())) continue;
                 for (var tile : dimension.tiles()) current.add(ChunkPos.asLong(tile.x(), tile.z()));
             }
-            var saved = view.tiles().stream().filter(tile -> !current.contains(ChunkPos.asLong(tile.x(), tile.z()))).toList();
+            var saved = new ArrayList<MapTerrain.Tile>();
+            for (var view : views) for (var tile : view.tiles()) {
+                if (current.add(ChunkPos.asLong(tile.x(), tile.z()))) saved.add(tile);
+            }
             return saved.isEmpty() ? materialKeys() : collectMaterialKeys(saved);
         }
 

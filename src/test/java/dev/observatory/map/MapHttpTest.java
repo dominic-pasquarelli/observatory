@@ -276,10 +276,14 @@ class MapHttpTest {
         var query = new MapDetail.Query("minecraft:overworld", -8, 20);
         var published = new AtomicReference<MapDetail.View>();
         var accessed = new AtomicReference<MapDetail.Query>();
+        var materialViews = new AtomicReference<List<MapDetail.View>>();
         var detailSource = new MapHttp.SavedDetail(scope -> {
             accessed.set(scope);
             return published.get();
-        }, view -> utf8("scoped materials"));
+        }, views -> {
+            materialViews.set(List.copyOf(views));
+            return utf8("scoped materials");
+        }, dimension -> utf8("{\"schemaVersion\":1,\"dimension\":\"" + dimension + "\",\"tiles\":[[-8,20]]}"));
         try (var map = MapHttp.start(0, () -> utf8(FRAME), () -> utf8("live materials"), null, null,
                 new Fixture(), telemetryToken, MapHttp.newKey(), detailSource); var client = HttpClient.newHttpClient()) {
             String key = key(map);
@@ -302,6 +306,23 @@ class MapHttpTest {
                     HttpResponse.BodyHandlers.discarding()).statusCode());
             assertEquals("scoped materials", get(client, map, MATERIALS + scoped, key).body());
             assertEquals("live materials", get(client, map, MATERIALS, key).body());
+
+            String index = "/api/v1/detail-index?dimension=minecraft%3Aoverworld";
+            assertEquals(401, get(client, map, index, telemetryToken).statusCode());
+            assertEquals(400, get(client, map, index + "&x=0", key).statusCode());
+            assertEquals("{\"schemaVersion\":1,\"dimension\":\"minecraft:overworld\",\"tiles\":[[-8,20]]}", get(client, map, index, key).body());
+
+            assertEquals(400, get(client, map, detail + scoped + "&size=8", key).statusCode());
+            String aligned = scoped.replace("z=20", "z=16") + "&size=8";
+            assertEquals(200, get(client, map, detail + aligned, key).statusCode());
+            assertEquals(new MapDetail.Query("minecraft:overworld", -8, 16, 8), accessed.get());
+
+            String multiple = MATERIALS + "?dimension=minecraft%3Aoverworld&regions=";
+            assertEquals(401, get(client, map, multiple + "-8:16,0:16", telemetryToken).statusCode());
+            assertEquals(400, get(client, map, multiple + "-8:20,0:16", key).statusCode());
+            assertEquals(400, get(client, map, multiple + "0:0,".repeat(8) + "0:0", key).statusCode());
+            assertEquals("scoped materials", get(client, map, multiple + "-8:16,0:16,-8:16", key).body());
+            assertEquals(2, materialViews.get().size());
         }
     }
 

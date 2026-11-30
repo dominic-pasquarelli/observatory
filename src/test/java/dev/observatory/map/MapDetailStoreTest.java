@@ -37,6 +37,11 @@ class MapDetailStoreTest {
             assertEquals(end, store.get(END, -8, 42).orElseThrow());
             assertTrue(store.get(OVERWORLD, -8, 43).isEmpty());
             assertTrue(other.get(OVERWORLD, -8, 42).isEmpty());
+            var detail = new MapDetail(store);
+            assertEquals("{\"schemaVersion\":1,\"dimension\":\"minecraft:overworld\",\"tiles\":[[-8,42]]}",
+                    new String(detail.index(OVERWORLD), java.nio.charset.StandardCharsets.UTF_8));
+            assertEquals(List.of(detailed), detail.view(new MapDetail.Query(OVERWORLD, -8, 40, 8)).tiles());
+            assertTrue(detail.view(new MapDetail.Query(OVERWORLD, -16, 40, 8)).tiles().isEmpty());
             assertFalse(Files.exists(saves.resolve("other")));
             assertThrows(UnsupportedOperationException.class,
                     () -> store.get(OVERWORLD, -8, 42).orElseThrow().relief().palette().clear());

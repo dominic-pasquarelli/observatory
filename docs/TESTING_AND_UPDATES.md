@@ -1,7 +1,7 @@
 ---
 title: Testing and update workflow
 status: living
-updated: 2026-11-29
+updated: 2026-11-30
 ---
 
 # Testing and update workflow
@@ -46,6 +46,7 @@ Develop with a **64-bit JDK 21**. CI should build distributable JARs and record 
 26. Start the map, change the camera and layers, and leave the tab open while exiting the world or stopping the server. Reopen the same save and verify the tab reconnects at the same address. Run `observatory_map stop`, restart the world, and verify the map stays off. Start it again and verify the previous key is rejected. Open a copy of the world in another folder and check that it has independent map access.
 27. Set singleplayer render distance to 32, or use a dedicated server and player that both allow 32 chunks. Start the map and allow loaded terrain to fill in. Check for overview tiles near the cardinal view limit and detailed blocks nearby. Move beyond the original view, use **Fit**, and verify old terrain still appears after reopening the world. Repeat with a smaller `overviewDistance` in a fresh save and check for unloaded gaps.
 28. Capture a detailed build, travel beyond its loaded area, and restart the world. Pan back to the build in the browser and zoom in. Check its saved textures, geometry, and elevation before visiting it in game. Edit a block on the next visit and verify the live sample takes precedence. Check that a separate save has independent detail and a browser pan leaves unloaded chunks alone.
+29. Follow a craft while a previously captured base stays near the edge of the tilted map. Move far enough to fill the live detail buffer with new areas. Check that the base retains its geometry and textures as it switches to saved detail, including while another terrain request is pending. Stop following and pan back to the same base.
 
 Only report checks actually run. Where diagnostics estimate reachability or future behavior, validate their labels and limits as well as their rendering.
 

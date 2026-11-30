@@ -1,7 +1,7 @@
 ---
 title: Browser world map
 status: living
-updated: 2026-11-29
+updated: 2026-11-30
 ---
 
 # Browser world map
@@ -66,7 +66,7 @@ The map stores overview color and elevation samples in `observatory-map/atlas-v1
 
 ### Saved terrain detail
 
-Observatory stores up to 2,048 previously captured detailed chunks or 64 MiB in `observatory-map/detail-v1/` in each save. At closer zoom, the map reads cached terrain around the camera, including the surface, block states, and relief. Live chunks take precedence and update their saved copies. At wider zoom, the overview remains available. The footer shows how many visible-source chunks come from saved detail.
+Observatory stores up to 2,048 previously captured detailed chunks or 64 MiB in `observatory-map/detail-v1/` in each save. At closer zoom, the map looks for saved surfaces, block states, and relief across the visible area. This includes terrain in front of a tilted camera and behind a moving craft while it stays in view. The browser holds recently drawn terrain during requests. Live chunks take precedence and update their saved copies. At wider zoom, the overview remains available. The footer shows how many chunks in the view come from saved detail.
 
 Older Observatory versions saved only the overview. Revisit those areas with alpha.27 or later running to capture and save their block geometry. Panning the browser reads the cache and leaves Minecraft's chunk loading unchanged.
 
@@ -107,6 +107,8 @@ The `models` object maps supported state keys to Base64 little-endian 32-bit flo
 `GET /api/v1/atlas` accepts the map key. Its separate version-one response contains `dimensions` with registry `id` and `tiles`. Each archived tile uses chunk `x` and `z`, Base64 `rgb` with 48 bytes and Base64 `height` with 32 bytes. The grids have 4 × 4 cells for each 16 × 16 block chunk, in the same Z-row and X-column order. Heights are signed little-endian 16-bit integers, with `-32768` marking an unsampled cell. Use the returned `ETag` in `If-None-Match` to receive `304` while coverage is unchanged.
 
 `GET /api/v1/detail?dimension=minecraft%3Aoverworld&x=12&z=-8` accepts the map key. Supply a dimension registry ID and chunk coordinates. The response contains `schemaVersion`, `dimension`, `x`, `z`, and `tiles` in the same detailed format as `/api/v1/map`. The server checks up to 16 chunks around the center and returns at most 128 cached tiles under a 4 MiB response budget, nearest first. A conditional request can use `ETag`. `/api/v1/materials` accepts the same query to include textures and models relevant to the saved tiles and live terrain.
+
+`GET /api/v1/detail-index?dimension=minecraft%3Aoverworld` lists saved chunk coordinate pairs in `tiles`. It also returns `schemaVersion` and `dimension`. Request an aligned 8 × 8 page from `/api/v1/detail` with `size=8` and its minimum chunk `x` and `z`, both multiples of eight. `/api/v1/materials` can combine up to eight pages in `regions` as a comma-separated list of `x:z` origins, with the same `dimension` parameter. These requests read saved samples and use the map key.
 
 `GET /api/v1/diagnostics?dimension=minecraft%3Aoverworld&x=0&z=0&layers=mobs%2Cstructures` accepts the map key. Supply a dimension registry ID and world block coordinates for the sample center. The supported `layers` values are `mobs`, `structures` and `mobs,structures`. The route returns `400` for an invalid query or `503` with `Retry-After` while waiting for the first sample. The server processes up to four recently requested views and expires idle views after 12 seconds.
 

@@ -106,6 +106,21 @@ final class MapDetailStore implements AutoCloseable {
         synchronized (stored) { return stored.size(); }
     }
 
+    List<int[]> coordinates(String dimension) {
+        String prefix = dimensionPrefix(dimension) + ".";
+        var coordinates = new ArrayList<int[]>();
+        synchronized (stored) {
+            for (String name : stored.keySet()) {
+                if (!name.startsWith(prefix)) continue;
+                int separator = name.indexOf('.', prefix.length());
+                int end = name.lastIndexOf('.');
+                coordinates.add(new int[]{Integer.parseInt(name, prefix.length(), separator, 10),
+                        Integer.parseInt(name, separator + 1, end, 10)});
+            }
+        }
+        return coordinates;
+    }
+
     /** Called off the tick thread. A missing or unreadable tile leaves the coarse terrain usable. */
     Optional<MapTerrain.Tile> get(String dimension, int x, int z) {
         if (!ready) return Optional.empty();
@@ -257,12 +272,16 @@ final class MapDetailStore implements AutoCloseable {
     }
 
     private String name(Key key) {
+        return dimensionPrefix(key.dimension()) + "." + key.x() + "." + key.z() + ".tile";
+    }
+
+    private String dimensionPrefix(String dimension) {
         Prefix prefix = priorPrefix;
-        if (prefix == null || !prefix.dimension().equals(key.dimension())) {
-            prefix = new Prefix(key.dimension(), HexFormat.of().formatHex(digest(key.dimension().getBytes(StandardCharsets.UTF_8))));
+        if (prefix == null || !prefix.dimension().equals(dimension)) {
+            prefix = new Prefix(dimension, HexFormat.of().formatHex(digest(dimension.getBytes(StandardCharsets.UTF_8))));
             priorPrefix = prefix;
         }
-        return prefix.hex() + "." + key.x() + "." + key.z() + ".tile";
+        return prefix.hex();
     }
 
     private static byte[] readFile(Path file) throws IOException {
