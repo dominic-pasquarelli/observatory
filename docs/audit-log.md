@@ -8,6 +8,12 @@ updated: 2026-11-29
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
 
+## 2026-11-29 — Alpha.27 saved terrain detail
+
+For source commit `8269dee`, Java 21 passed 102 tests and the SDK consumer through `check build`. The headless `runGameTestServer -x downloadAssets` task passed 31 required GameTests on Minecraft 1.21.1 and NeoForge 21.1.265. The new tests covered cache persistence and eviction, save and dimension isolation, corruption recovery, and authorized scoped HTTP requests. All 23 distribution tests, installer checksums, and the credential-free CurseForge preview passed.
+
+Three pinned production dedicated sessions tested the final JAR. A remote chunk kept its original relief and ten block states, including a gap under a yellow wool roof, stained glass and both tall grass halves. After process restart, the same tile was returned at its original coordinates and its scoped material bank included the original textures and plant model. An ETag revalidation returned `304`. Chromium panned and zoomed to the saved scene and drew textured 3D terrain with zero WebGL errors. The Minecraft chunk stayed unloaded throughout the requests. A new live observation replaced the yellow roof with purple in the saved detail, and a different save had no access to those tiles. The owner's full All of Create profile remains untested for this release.
+
 ## 2026-11-29 — Alpha.26 wide browser map coverage
 
 For source commit `c578280`, Java 21 passed 96 tests and the SDK consumer through `check build`. The headless `runGameTestServer -x downloadAssets` task passed 31 required GameTests on Minecraft 1.21.1 and NeoForge 21.1.265. The new terrain case checked overview elevations and colors, transparent blocks, and unloaded chunk preservation. The atlas tests verified that a nearby detailed sample takes precedence and that persisted overview tiles reopen. All 23 distribution tests, offline installer checksums, and the credential-free CurseForge preview passed.

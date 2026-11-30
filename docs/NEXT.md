@@ -8,12 +8,13 @@ updated: 2026-11-29
 
 ## Active focus
 
-Open the alpha.26 [browser map](WORLD_MAP.md) in a cloned profile on Minecraft 1.21.1 and NeoForge 21.1.265. Set render distance to 32 and let the overview fill in. Move beyond the initial area, then use **Fit** to check that earlier terrain stays visible alongside the new coverage. [Install the offline Windows bundle](TESTING_AND_UPDATES.md#install-from-a-downloaded-bundle)
+Open the alpha.27 [browser map](WORLD_MAP.md) in a cloned profile on Minecraft 1.21.1 and NeoForge 21.1.265. Refresh the browser once if the tab was open during the update. Capture a build at close range and reopen the save from another area. Pan back and zoom in to check the saved geometry. [Install the offline Windows bundle](TESTING_AND_UPDATES.md#install-from-a-downloaded-bundle)
 
 ## Current evidence
 
 | Area | State |
 | --- | --- |
+| Alpha.27 saved terrain detail | 102 Java tests, 31 required GameTests and 23 distribution tests passed. A pinned dedicated restart and Chromium verified that saved geometry and textures returned while the remote chunk stayed unloaded. [Browser map](WORLD_MAP.md#saved-terrain-detail) · [Audit log](audit-log.md#2026-11-29--alpha27-saved-terrain-detail) |
 | Alpha.26 wide browser map coverage | 96 Java tests, 31 required GameTests and 23 distribution tests passed. The pinned dedicated map reached 32 chunks in each cardinal direction. Moving added coverage that survived restart. Chromium verified 2D and 3D. [Browser map](WORLD_MAP.md#explored-terrain) · [Audit log](audit-log.md#2026-11-29--alpha26-wide-browser-map-coverage) |
 | Alpha.25 browser session continuity | 95 Java tests, 30 required GameTests and 23 distribution tests passed. A Chromium tab preserved its view and resumed live layers across a pinned dedicated process restart. The fixture also verified explicit stop, key revocation and copied-save access isolation. [Browser map](WORLD_MAP.md#keep-a-tab-open-across-world-restarts) · [Audit log](audit-log.md#2026-11-29--alpha25-browser-session-continuity) |
 | Alpha.24 vine and grass rendering | 90 Java tests, 30 required GameTests and 23 distribution tests passed. Exact dedicated fixtures and Chromium verified wall and ceiling attachments, both grass halves, cutout textures and dense plant batching with and without supplied vanilla assets. [Browser map](WORLD_MAP.md) · [Audit log](audit-log.md#2026-11-29--alpha24-vines-and-grass) |
