@@ -55,7 +55,7 @@
         <span id="connection" class="status" data-state="pending" role="status">Connecting</span>
       </div>
 
-      <details class="map-drawer" id="map-drawer">
+      <details class="map-drawer" id="map-drawer" name="map-panel">
         <summary class="drawer-toggle">
           <span class="layers-icon" aria-hidden="true"></span>
           Layers
@@ -127,6 +127,44 @@
           </section>
 
           <p id="map-help" class="help">Drag to pan. Scroll to zoom. Use the arrow keys, + or −, and F to fit with the map focused.</p>
+        </div>
+      </details>
+
+      <details class="map-drawer" id="map-settings" name="map-panel">
+        <summary class="drawer-toggle" title="Map settings">
+          <svg class="settings-icon" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+               stroke-width="1.2" stroke-linecap="round" aria-hidden="true">
+            <path d="M2 4h5m2 0h5M2 8h8m2 0h2M2 12h2m2 0h8M7 2v4m5 0v4m-8 0v4"/>
+          </svg>
+          <span class="settings-label">Settings</span>
+        </summary>
+        <div class="drawer-panel">
+          <section class="side-section settings-section" aria-label="Map settings">
+            <label for="quality-preset">Preset</label>
+            <select id="quality-preset">
+              <option value="balanced" selected>Balanced</option>
+              <option value="performance">Performance</option>
+              <option value="fidelity">High fidelity</option>
+              <option value="custom" hidden disabled>Custom</option>
+            </select>
+            <label for="terrain-quality">Terrain detail</label>
+            <select id="terrain-quality">
+              <option value="economy">Economy</option>
+              <option value="standard" selected>Standard</option>
+              <option value="full">Full</option>
+            </select>
+            <label for="render-resolution">3D resolution</label>
+            <select id="render-resolution">
+              <option value="50">50%</option>
+              <option value="75">75%</option>
+              <option value="100" selected>100%</option>
+            </select>
+            <label for="live-updates">Live updates</label>
+            <select id="live-updates">
+              <option value="standard" selected>Standard</option>
+              <option value="reduced">Reduced</option>
+            </select>
+          </section>
         </div>
       </details>
     </div>

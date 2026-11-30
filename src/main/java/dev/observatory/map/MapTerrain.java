@@ -220,10 +220,13 @@ public final class MapTerrain {
             int runs = 0;
             int previous = -1;
             int length = 0;
+            BlockState previousState = null;
             for (int y = top; y >= floor; y--) {
                 pos.setY(y);
-                int material = material(terrain, pos);
+                var state = terrain.getBlockState(pos);
+                int material = state == previousState ? previous : material(terrain, pos, state);
                 if (material < 0) return false;
+                previousState = state;
                 if (material == previous) {
                     length++;
                 } else {
@@ -238,8 +241,7 @@ public final class MapTerrain {
             return true;
         }
 
-        private int material(TileView terrain, BlockPos pos) {
-            var state = terrain.getBlockState(pos);
+        private int material(TileView terrain, BlockPos pos, BlockState state) {
             if (state.isAir()) return 0;
             if (state.getRenderShape() == RenderShape.INVISIBLE && !BlockMaterials.hasPreviewModel(state)) {
                 var fluid = state.getFluidState();

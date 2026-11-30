@@ -1,7 +1,10 @@
 package dev.observatory.map;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -10,6 +13,7 @@ import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Base64;
+import java.util.Arrays;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -39,7 +43,7 @@ class MapDetailStoreTest {
             assertTrue(other.get(OVERWORLD, -8, 42).isEmpty());
             var detail = new MapDetail(store);
             assertEquals("{\"schemaVersion\":1,\"dimension\":\"minecraft:overworld\",\"tiles\":[[-8,42]]}",
-                    new String(detail.index(OVERWORLD), java.nio.charset.StandardCharsets.UTF_8));
+                    new String(detail.indexSnapshot(OVERWORLD).json(), java.nio.charset.StandardCharsets.UTF_8));
             assertEquals(List.of(detailed), detail.view(new MapDetail.Query(OVERWORLD, -8, 40, 8)).tiles());
             assertTrue(detail.view(new MapDetail.Query(OVERWORLD, -16, 40, 8)).tiles().isEmpty());
             assertFalse(Files.exists(saves.resolve("other")));
@@ -79,6 +83,34 @@ class MapDetailStoreTest {
             store.observe(OVERWORLD, witness);
             await(() -> store.get(OVERWORLD, 8, 0).isPresent());
             assertEquals(firstRevision + 1, store.revision());
+        }
+    }
+
+    @Test
+    void distantWritesLeavePageVersionsAloneAndTileReplacementsLeaveIndexUnchanged() throws Exception {
+        var page = new MapDetail.Query(OVERWORLD, -8, 0, 8);
+        var original = tile(-1, 0, 64, "minecraft:dirt");
+        var updated = tile(-1, 0, 66, "minecraft:stone");
+        try (var store = new MapDetailStore(saves.resolve("world"), 2)) {
+            store.observe(OVERWORLD, original);
+            await(() -> store.get(OVERWORLD, -1, 0).isPresent());
+            long[] first = store.viewRevisions(page);
+            store.observe(OVERWORLD, tile(32, 32, 64, "minecraft:grass_block"));
+            await(() -> store.get(OVERWORLD, 32, 32).isPresent());
+            assertArrayEquals(first, store.viewRevisions(page));
+
+            var detail = new MapDetail(store);
+            var index = detail.indexSnapshot(OVERWORLD);
+            store.observe(OVERWORLD, updated);
+            await(() -> store.get(OVERWORLD, -1, 0).filter(updated::equals).isPresent());
+            assertFalse(Arrays.equals(first, store.viewRevisions(page)));
+            assertSame(index, detail.indexSnapshot(OVERWORLD));
+
+            store.observe(OVERWORLD, tile(64, 64, 70, "minecraft:clay"));
+            await(() -> store.get(OVERWORLD, 64, 64).isPresent());
+            assertNotSame(index, detail.indexSnapshot(OVERWORLD));
+            assertTrue(store.get(OVERWORLD, 32, 32).isEmpty());
+            assertTrue(store.get(OVERWORLD, -1, 0).isPresent());
         }
     }
 

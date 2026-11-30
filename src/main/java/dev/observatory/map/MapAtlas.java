@@ -22,11 +22,13 @@ import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -368,8 +370,15 @@ final class MapAtlas implements AutoCloseable {
     }
 
     private void publish() {
+        // The legacy feed is retained for clients that still request it. The normal map
+        // reads region pages, so don't convert the entire recent atlas to JSON on checkpoint.
+        var captured = tiles.entrySet().stream().map(entry -> Map.entry(entry.getKey(), entry.getValue())).toList();
+        published = new Snapshot(() -> frame(captured));
+    }
+
+    private static Frame frame(List<Map.Entry<Key, Tile>> captured) {
         var groups = new TreeMap<String, List<WireTile>>();
-        for (var entry : tiles.entrySet()) {
+        for (var entry : captured) {
             groups.computeIfAbsent(entry.getKey().dimension(), ignored -> new ArrayList<>())
                     .add(wire(entry.getValue()));
         }
@@ -378,7 +387,7 @@ final class MapAtlas implements AutoCloseable {
             group.sort(Comparator.comparingInt(WireTile::x).thenComparingInt(WireTile::z));
             dimensions.add(new Dimension(id, group));
         });
-        published = encode(new Frame(FORMAT_VERSION, dimensions));
+        return new Frame(FORMAT_VERSION, dimensions);
     }
 
     static WireTile wire(Tile tile) {
@@ -387,8 +396,7 @@ final class MapAtlas implements AutoCloseable {
     }
 
     static Snapshot encode(Object frame) {
-        byte[] json = JSON.toJson(frame).getBytes(StandardCharsets.UTF_8);
-        return new Snapshot(json, etag(json));
+        return new Snapshot(() -> frame);
     }
 
     static boolean validRegion(String dimension, int x, int z) {
@@ -410,9 +418,35 @@ final class MapAtlas implements AutoCloseable {
         }
     }
 
-    record Snapshot(byte[] json, String etag) {
-        Snapshot { json = json.clone(); }
-        @Override public byte[] json() { return json.clone(); }
+    static final class Snapshot {
+        private Supplier<?> frame;
+        private volatile Encoded encoded;
+
+        Snapshot(byte[] json, String etag) { encoded = new Encoded(json.clone(), etag); }
+
+        Snapshot(Supplier<?> frame) { this.frame = frame; }
+
+        byte[] json() { return responseBytes().clone(); }
+
+        // HTTP treats the response as read-only and can reuse its compressed representation.
+        byte[] responseBytes() { return payload().json(); }
+
+        String etag() { return payload().etag(); }
+
+        private Encoded payload() {
+            var result = encoded;
+            if (result != null) return result;
+            synchronized (this) {
+                if (encoded == null) {
+                    byte[] json = JSON.toJson(frame.get()).getBytes(StandardCharsets.UTF_8);
+                    encoded = new Encoded(json, MapAtlas.etag(json));
+                    frame = null;
+                }
+                return encoded;
+            }
+        }
+
+        private record Encoded(byte[] json, String etag) {}
     }
 
     private record Key(String dimension, int x, int z) {

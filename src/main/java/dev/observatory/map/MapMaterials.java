@@ -40,6 +40,8 @@ public final class MapMaterials {
     private static final int MAX_CACHED_IMAGES = 512;
     private static final int MAX_CACHED_STATES = 1024;
     private static final int MAX_CACHED_MODELS = 192;
+    private static final int MAX_CACHED_BANKS = 8;
+    private static final long MAX_BANK_BYTES = 12L * 1024 * 1024;
     private static final int MAX_CACHED_MODEL_TRIANGLES = 32_000;
     private static final int MAX_MODEL_TRIANGLES = 2_400;
     private static final int MAX_BANK_TRIANGLES = 24_000;
@@ -54,13 +56,13 @@ public final class MapMaterials {
     private final LinkedHashMap<String, Sprite[]> states = new LinkedHashMap<>(64, 0.75f, true);
     private final LinkedHashMap<String, Optional<List<ModelTriangle>>> models = new LinkedHashMap<>(32, 0.75f, true);
     private final LinkedHashMap<Sprite, byte[]> images = new LinkedHashMap<>(64, 0.75f, true);
+    private final LinkedHashMap<List<String>, byte[]> banks = new LinkedHashMap<>(8, 0.75f, true);
     private Map<String, List<Path>> installedRoots;
     private ZipFile packArchive;
 
     private ClientResources generation;
     private BlockTextureResolver resolver;
-    private List<String> previousKeys;
-    private byte[] encoded;
+    private long cachedBankBytes;
     private int cachedModelTriangles;
 
     public MapMaterials() {
@@ -81,7 +83,6 @@ public final class MapMaterials {
     synchronized byte[] json(Set<String> observedStateKeys) {
         var keys = observedStateKeys.stream().limit(MAX_STATES).toList();
         ClientResources active = clientResources;
-        if (generation == active && keys.equals(previousKeys)) return encoded;
         if (generation != active) {
             generation = active;
             resolver = new BlockTextureResolver(resources);
@@ -89,9 +90,14 @@ public final class MapMaterials {
             models.clear();
             cachedModelTriangles = 0;
             images.clear();
+            banks.clear();
+            cachedBankBytes = 0;
         }
+        byte[] existing = banks.get(keys);
+        if (existing != null) return existing;
 
         // A supplied client JAR is opened once for the whole bank and immediately released.
+        byte[] encoded = null;
         try (var archive = openPackArchive()) {
             packArchive = archive;
             encoded = JSON.toJson(bank(keys)).getBytes(StandardCharsets.UTF_8);
@@ -100,7 +106,13 @@ public final class MapMaterials {
         } finally {
             packArchive = null;
         }
-        previousKeys = keys;
+        if (encoded != null) {
+            banks.put(keys, encoded);
+            cachedBankBytes += encoded.length;
+            while (banks.size() > MAX_CACHED_BANKS || cachedBankBytes > MAX_BANK_BYTES) {
+                cachedBankBytes -= banks.pollFirstEntry().getValue().length;
+            }
+        }
         return encoded;
     }
 

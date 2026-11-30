@@ -4,6 +4,7 @@ import com.google.gson.Gson;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -23,6 +24,7 @@ final class MapDetail {
     private static final int MAX_MATERIAL_REGIONS = 8;
     private static final int MAX_TILES = 128;
     private static final int MAX_VIEWS = 32;
+    private static final int MAX_INDEXES = 8;
     private static final long MAX_BYTES = 4 * 1024 * 1024;
     private static final long MAX_CACHED_WIRE_BYTES = 32 * 1024 * 1024;
     private static final long UPDATE_NANOS = TimeUnit.SECONDS.toNanos(2);
@@ -32,14 +34,24 @@ final class MapDetail {
 
     private final MapDetailStore store;
     private final LinkedHashMap<Query, View> views = new LinkedHashMap<>(8, .75f, true);
+    private final LinkedHashMap<String, IndexSnapshot> indexes = new LinkedHashMap<>(4, .75f, true);
     private long cachedWireBytes;
 
     MapDetail(MapDetailStore store) { this.store = store; }
 
-    byte[] index(String dimension) {
+    MapAtlas.Snapshot indexSnapshot(String dimension) {
         if (!store.ready()) return null;
-        var coordinates = store.coordinates(dimension).stream().filter(tile -> Query.validPosition(tile[0], tile[1])).toList();
-        return JSON.toJson(new Index(1, dimension, coordinates)).getBytes(StandardCharsets.UTF_8);
+        synchronized (indexes) {
+            long revision = store.indexRevision(dimension);
+            var previous = indexes.get(dimension);
+            if (previous != null && previous.revision() == revision) return previous.snapshot();
+            var coordinates = store.coordinates(dimension);
+            coordinates.sort(Comparator.<int[]>comparingInt(tile -> tile[0]).thenComparingInt(tile -> tile[1]));
+            var snapshot = MapAtlas.encode(new Index(1, dimension, coordinates));
+            indexes.put(dimension, new IndexSnapshot(revision, snapshot));
+            if (indexes.size() > MAX_INDEXES) indexes.pollFirstEntry();
+            return snapshot;
+        }
     }
 
     synchronized View view(Query query) {
@@ -49,6 +61,12 @@ final class MapDetail {
         var previous = views.get(query);
         if (previous != null && (previous.revision == revision || now - previous.readAt < UPDATE_NANOS)) return previous;
 
+        long[] scope = store.viewRevisions(query);
+        if (previous != null && Arrays.equals(previous.scope, scope)) {
+            previous.revision = revision;
+            previous.readAt = now;
+            return previous;
+        }
         var tiles = new ArrayList<MapTerrain.Tile>();
         long bytes = 512;
         for (ChunkPos offset : query.size() == REGION_SIZE ? REGION_OFFSETS : OFFSETS) {
@@ -61,11 +79,13 @@ final class MapDetail {
             if (tiles.size() == MAX_TILES) break;
         }
         if (previous != null && previous.tiles().equals(tiles)) {
+            previous.scope = scope;
             previous.revision = revision;
             previous.readAt = now;
             return previous;
         }
         var view = new View(query, List.copyOf(tiles), revision, now);
+        view.scope = scope;
         if (previous != null) cachedWireBytes -= previous.wireBytes;
         views.put(query, view);
         cachedWireBytes += view.wireBytes;
@@ -75,7 +95,7 @@ final class MapDetail {
         return view;
     }
 
-    private static long wireBytes(MapTerrain.Tile tile) {
+    static long wireBytes(MapTerrain.Tile tile) {
         long bytes = 256L + tile.rgb().length() + tile.height().length() + tile.materials().length()
                 + paletteBytes(tile.palette());
         var relief = tile.relief();
@@ -205,6 +225,7 @@ final class MapDetail {
         private final long wireBytes;
         private final String etag = '"' + UUID.randomUUID().toString() + '"';
         private byte[] encoded;
+        private long[] scope;
         private long revision;
         private long readAt;
 
@@ -227,4 +248,5 @@ final class MapDetail {
 
     private record Frame(int schemaVersion, String dimension, int x, int z, List<MapTerrain.Tile> tiles) {}
     private record Index(int schemaVersion, String dimension, List<int[]> tiles) {}
+    private record IndexSnapshot(long revision, MapAtlas.Snapshot snapshot) {}
 }

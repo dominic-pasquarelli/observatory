@@ -99,7 +99,8 @@ public final class WorldMapService {
         String manageKey = resume && stored.manageKey() != null ? stored.manageKey() : MapHttp.newKey();
         var world = server.getWorldPath(LevelResource.ROOT);
         var atlas = new MapAtlas(world);
-        var detailStore = new MapDetailStore(world);
+        var detailStore = new MapDetailStore(world, ObservatoryConfig.detailCacheChunks.get(),
+                ObservatoryConfig.detailCacheMiB.get() * 1024L * 1024L);
         MapHttp http = null;
         try {
             var snapshots = new MapSnapshots(atlas, detailStore);
@@ -109,7 +110,8 @@ public final class WorldMapService {
                     telemetry, System.getenv("OBSERVATORY_TELEMETRY_TOKEN"), key,
                     new MapHttp.SavedDetail(snapshots::savedDetail, snapshots::materialsJson, snapshots::savedDetailIndex),
                     new MapHttp.AirshipEditing(manageKey, telemetry::rename),
-                    new MapHttp.SavedAtlas(atlas::index, scope -> atlas.region(scope.dimension(), scope.x(), scope.z())));
+                    new MapHttp.SavedAtlas(atlas::index, scope -> atlas.region(scope.dimension(), scope.x(), scope.z())),
+                    snapshots::part);
             if (!resume || http.port() != stored.port() || stored.manageKey() == null) {
                 access.enable(http.port(), key, manageKey);
             }

@@ -1,11 +1,13 @@
 package dev.observatory.map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.Socket;
@@ -19,6 +21,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.zip.GZIPInputStream;
 import org.junit.jupiter.api.Test;
 
 class MapHttpTest {
@@ -56,6 +60,54 @@ class MapHttpTest {
             assertTrue(response.headers().firstValue("Content-Type").orElseThrow().startsWith("application/json"));
             assertFalse(response.headers().firstValue("Access-Control-Allow-Origin").isPresent());
             assertFalse(response.headers().firstValue("Set-Cookie").isPresent());
+        }
+    }
+
+    @Test
+    void mapPartsRevalidateBeforeEncodingAndNegotiateCompression() throws Exception {
+        String view = MapHttp.newKey();
+        String terrain = API + "?part=terrain";
+        byte[] data = utf8("{\"terrain\":\"" + "large cached tile ".repeat(5000) + "\"}");
+        var reads = new AtomicInteger();
+        var published = new AtomicReference<>(new MapHttp.PublishedPart(1234, "\"first\"", () -> {
+            reads.incrementAndGet();
+            return data;
+        }));
+        try (var map = MapHttp.start(0, () -> utf8(FRAME), null, null, null, null, null, view, null, null, null,
+                part -> part == MapHttp.FramePart.TERRAIN ? published.get() : null);
+                var client = HttpClient.newHttpClient()) {
+            var query = HttpRequest.newBuilder(uri(map, terrain)).timeout(Duration.ofSeconds(5));
+            assertEquals(401, client.send(query.copy().header("If-None-Match", "*").build(),
+                    HttpResponse.BodyHandlers.discarding()).statusCode());
+            assertEquals(0, reads.get());
+            assertEquals(404, get(client, map, terrain + "&part=markers", view).statusCode());
+            assertEquals(503, get(client, map, API + "?part=models", view).statusCode());
+
+            query.header("Authorization", "Bearer " + view);
+            var gzip = client.send(query.copy().header("Accept-Encoding", "br, gzip").build(),
+                    HttpResponse.BodyHandlers.ofByteArray());
+            assertEquals(200, gzip.statusCode());
+            assertEquals("gzip", gzip.headers().firstValue("Content-Encoding").orElseThrow());
+            assertEquals("Accept-Encoding", gzip.headers().firstValue("Vary").orElseThrow());
+            assertEquals("1234", gzip.headers().firstValue("X-Observatory-Sampled-At").orElseThrow());
+            assertTrue(gzip.body().length < data.length / 10);
+            try (var decoded = new GZIPInputStream(new ByteArrayInputStream(gzip.body()))) {
+                assertArrayEquals(data, decoded.readAllBytes());
+            }
+            published.set(new MapHttp.PublishedPart(2234, "\"first\"", published.get().body()));
+            var unchanged = client.send(query.copy().header("If-None-Match", gzip.headers().firstValue("ETag").orElseThrow()).build(),
+                    HttpResponse.BodyHandlers.ofByteArray());
+            assertEquals(304, unchanged.statusCode());
+            assertEquals(0, unchanged.body().length);
+            assertEquals("2234", unchanged.headers().firstValue("X-Observatory-Sampled-At").orElseThrow());
+            assertEquals(1, reads.get());
+
+            var plain = client.send(query.copy().header("Accept-Encoding", "*;q=1, gzip;q=0").build(),
+                    HttpResponse.BodyHandlers.ofByteArray());
+            assertEquals(200, plain.statusCode());
+            assertFalse(plain.headers().firstValue("Content-Encoding").isPresent());
+            assertArrayEquals(data, plain.body());
+            assertEquals(FRAME, get(client, map, API, view).body());
         }
     }
 
@@ -374,7 +426,8 @@ class MapHttpTest {
         }, views -> {
             materialViews.set(List.copyOf(views));
             return utf8("scoped materials");
-        }, dimension -> utf8("{\"schemaVersion\":1,\"dimension\":\"" + dimension + "\",\"tiles\":[[-8,20]]}"));
+        }, dimension -> new MapAtlas.Snapshot(
+                utf8("{\"schemaVersion\":1,\"dimension\":\"" + dimension + "\",\"tiles\":[[-8,20]]}"), "\"detail-index\""));
         try (var map = MapHttp.start(0, () -> utf8(FRAME), () -> utf8("live materials"), null, null,
                 new Fixture(), telemetryToken, MapHttp.newKey(), detailSource); var client = HttpClient.newHttpClient()) {
             String key = key(map);
@@ -402,6 +455,9 @@ class MapHttpTest {
             assertEquals(401, get(client, map, index, telemetryToken).statusCode());
             assertEquals(400, get(client, map, index + "&x=0", key).statusCode());
             assertEquals("{\"schemaVersion\":1,\"dimension\":\"minecraft:overworld\",\"tiles\":[[-8,20]]}", get(client, map, index, key).body());
+            var indexCheck = HttpRequest.newBuilder(uri(map, index)).timeout(Duration.ofSeconds(3))
+                    .header("Authorization", "Bearer " + key).header("If-None-Match", "\"detail-index\"").build();
+            assertEquals(304, client.send(indexCheck, HttpResponse.BodyHandlers.discarding()).statusCode());
 
             assertEquals(400, get(client, map, detail + scoped + "&size=8", key).statusCode());
             String aligned = scoped.replace("z=20", "z=16") + "&size=8";

@@ -2,7 +2,9 @@ package dev.observatory.map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.google.gson.JsonObject;
@@ -114,6 +116,29 @@ class MapAtlasTest {
             loaded(atlas);
             assertEquals(tag, atlas.index(dimension).etag());
         }
+    }
+
+    @Test
+    void reusesAnArchivedResponseUntilThatRegionChanges() {
+        String dimension = "minecraft:overworld";
+        var regions = new MapAtlasRegions(saves.resolve("world/observatory-map/atlas-v1.bin"));
+        regions.ready();
+        regions.observe(dimension, 0, 0, overview(0, 0));
+        assertTrue(regions.checkpoint());
+        var first = regions.region(dimension, 0, 0);
+        assertSame(first, regions.region(dimension, 0, 0));
+        assertSame(first.responseBytes(), regions.region(dimension, 0, 0).responseBytes());
+
+        regions.observe(dimension, 64, 64, overview(64, 64));
+        assertTrue(regions.checkpoint());
+        assertSame(first, regions.region(dimension, 0, 0));
+
+        regions.observe(dimension, 1, 0, overview(1, 0));
+        assertTrue(regions.checkpoint());
+        var updated = regions.region(dimension, 0, 0);
+        assertNotEquals(first.etag(), updated.etag());
+        assertEquals(List.of(0, 1), xCoordinates(updated));
+        assertSame(updated, regions.region(dimension, 0, 0));
     }
 
     @Test

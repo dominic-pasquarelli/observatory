@@ -28,7 +28,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-/** Stores explored overview in independently replaceable files. Only metadata stays in memory. */
+/** Stores explored overview in independently replaceable files with a bounded hot-page cache. */
 final class MapAtlasRegions {
     static final int SIZE = 32;
     private static final Logger LOGGER = LoggerFactory.getLogger(MapAtlasRegions.class);
@@ -42,6 +42,7 @@ final class MapAtlasRegions {
     private static final int MAX_FILE_BYTES = 1024 + COORDINATES * (Short.BYTES + COLOR_BYTES + HEIGHT_BYTES);
     private static final int MAX_PREVIEWS = 8192;
     private static final int MAX_INDEXES = 8;
+    private static final int MAX_PAGES = 24;
     private static final int MAX_PENDING = 16384;
     private static final short NO_SURFACE = Short.MIN_VALUE;
     private static final Comparator<MapAtlas.WireTile> WIRE_ORDER =
@@ -52,6 +53,7 @@ final class MapAtlasRegions {
     private final ConcurrentHashMap<String, String> prefixes = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Long> revisions = new ConcurrentHashMap<>();
     private final LinkedHashMap<String, CachedIndex> indexes = new LinkedHashMap<>(8, .75f, true);
+    private final LinkedHashMap<RegionKey, RegionPage> pages = new LinkedHashMap<>(16, .75f, true);
     private final LinkedHashMap<ChunkKey, MapAtlas.Tile> pending = new LinkedHashMap<>();
     private volatile boolean ready;
 
@@ -126,8 +128,7 @@ final class MapAtlasRegions {
         if (!ready) return null;
         var key = new RegionKey(dimension, x, z);
         try {
-            var tiles = read(key).values().stream().map(MapAtlas::wire).sorted(WIRE_ORDER).toList();
-            return MapAtlas.encode(new MapAtlas.Frame(1, List.of(new MapAtlas.Dimension(dimension, tiles))));
+            return page(key).snapshot();
         } catch (IOException failure) {
             return null;
         }
@@ -190,9 +191,39 @@ final class MapAtlasRegions {
         return merged;
     }
 
+    private RegionPage page(RegionKey key) throws IOException {
+        Metadata expected;
+        synchronized (pages) {
+            expected = metadata.get(key);
+            var previous = pages.get(key);
+            if (previous != null && previous.metadata() == expected) return previous;
+        }
+        var loaded = page(key, expected, expected == null ? Map.of() : read(key));
+        synchronized (pages) {
+            if (metadata.get(key) == expected) {
+                var concurrent = pages.get(key);
+                if (concurrent != null && concurrent.metadata() == expected) return concurrent;
+                remember(key, loaded);
+            }
+        }
+        return loaded;
+    }
+
+    private static RegionPage page(RegionKey key, Metadata metadata, Map<Integer, MapAtlas.Tile> tiles) {
+        var captured = Map.copyOf(tiles);
+        return new RegionPage(metadata, captured, new MapAtlas.Snapshot(() -> {
+            var wire = captured.values().stream().map(MapAtlas::wire).sorted(WIRE_ORDER).toList();
+            return new MapAtlas.Frame(1, List.of(new MapAtlas.Dimension(key.dimension(), wire)));
+        }));
+    }
+
+    private void remember(RegionKey key, RegionPage page) {
+        pages.put(key, page);
+        if (pages.size() > MAX_PAGES) pages.pollFirstEntry();
+    }
+
     private Map<Integer, MapAtlas.Tile> read(RegionKey key) throws IOException {
         var tiles = new HashMap<Integer, MapAtlas.Tile>();
-        if (!metadata.containsKey(key)) return tiles;
         try (var input = open(file(key))) {
             var current = readHeader(input);
             if (!current.key().equals(key)) throw new IOException("Incorrect region address");
@@ -209,7 +240,7 @@ final class MapAtlasRegions {
     }
 
     private void write(RegionKey key, List<ChunkKey> chunks) throws IOException {
-        var tiles = read(key);
+        var tiles = new HashMap<>(page(key).tiles());
         boolean changed = false;
         for (var chunk : chunks) {
             int local = key.local(chunk.x(), chunk.z());
@@ -221,7 +252,10 @@ final class MapAtlasRegions {
         Path target = file(key);
         if (tiles.isEmpty()) {
             Files.deleteIfExists(target);
-            metadata.remove(key);
+            synchronized (pages) {
+                metadata.remove(key);
+                pages.remove(key);
+            }
         } else {
             var region = summarize(key, tiles);
             Files.createDirectories(directory);
@@ -242,7 +276,10 @@ final class MapAtlasRegions {
             } finally {
                 Files.deleteIfExists(temporary);
             }
-            metadata.put(key, region);
+            synchronized (pages) {
+                metadata.put(key, region);
+                remember(key, page(key, region, tiles));
+            }
         }
         revisions.merge(key.dimension(), 1L, Long::sum);
     }
@@ -360,6 +397,7 @@ final class MapAtlasRegions {
         int count() { return occupied.cardinality(); }
     }
     private record CachedIndex(long revision, MapAtlas.Snapshot snapshot) {}
+    private record RegionPage(Metadata metadata, Map<Integer, MapAtlas.Tile> tiles, MapAtlas.Snapshot snapshot) {}
     private record Index(int schemaVersion, String dimension, int regionSize, int previewSize, int minX, int minZ,
             int maxX, int maxZ, long count, List<MapAtlas.WireTile> regions) {}
 

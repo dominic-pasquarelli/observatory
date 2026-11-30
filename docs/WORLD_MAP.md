@@ -48,7 +48,19 @@ Keep the tunnel open and use the same link in your local browser. Set `autoStart
 - The map refreshes nearby blocks around players and loaded sub-levels and keeps up to 384 live detailed tiles in memory. The background survey saves detail across the loaded part of each player's render distance. Ceiling dimensions such as the Nether can show markers with no terrain background. [Saved terrain detail](#saved-terrain-detail)
 - An Aeronautics craft uses its real altitude and full orientation in the parent world. The browser draws adjoining exterior faces as a continuous hull and keeps actual openings in the voxel geometry. A selected craft can show its recent observed flight path. The layer also includes other loaded Sable contraptions.
 - The overhead map uses one visible surface per block column. The 3D view samples up to 32 blocks down from each column's top in loaded chunks, so roofs and ledges can show the actual walls and air below. Deeper geometry is outside this preview.
-- The map samples one loaded craft model per update and retains up to eight. Each model can include up to 8,192 combined faces from a scan of up to 131,072 candidate cells. Shapes exceeding the capture limits use an orientation-aware symbol.
+- The map samples up to one eligible craft model per update and retains up to eight. Each model can include up to 8,192 combined faces from a scan of up to 131,072 candidate cells. Shapes exceeding the capture limits use an orientation-aware symbol.
+
+### Browser settings
+
+Open **Settings** in the top toolbar to choose a preset or adjust any of its controls. The browser remembers your choices for this map address.
+
+| Preset | Terrain detail | 3D resolution | Live updates |
+| --- | --- | --- | --- |
+| **Balanced** (default) | Standard | 100% | Standard |
+| **Performance** | Economy | 75% | Reduced |
+| **High fidelity** | Full | 100% | Standard |
+
+**Terrain detail** controls how much saved geometry the browser requests and at what zoom it shifts from an overview to block surfaces and full 3D relief. **Economy** uses fewer pages and simpler distant surfaces. **Full** shows relief from farther out. **3D resolution** scales the scene at 50%, 75%, or 100%. Map labels and menus stay at their normal resolution. **Reduced** live updates polls player positions, airship telemetry, terrain and hulls less often to reduce work while viewing the map. Browser choices leave Minecraft's capture and disk limits independent. [Server capture settings](#server-capture-settings)
 
 ### Rename an airship
 
@@ -70,11 +82,28 @@ The world save stores overview colors and elevations in `observatory-map/atlas-r
 
 ### Saved terrain detail
 
-With the default `[browserMap] detailDistance = 0`, Observatory surveys across the effective player render distance, up to 32 chunks. Singleplayer uses the in-game render distance and a dedicated server applies its view limit. Capture starts near the player and fills in as the world ticks. It prioritizes loaded chunks with missing saved detail. The four-chunk live area around players and loaded sub-levels refreshes frequently and updates its saved copies. Set `detailDistance` to a fixed radius from `1` to `32` to adjust the background survey. The map reads terrain already loaded by Minecraft.
+With the default `[browserMap] detailDistance = 0`, Observatory surveys across the effective player render distance, up to 32 chunks. Singleplayer uses the in-game render distance and a dedicated server applies its view limit. Capture starts near the player and fills in as the world ticks. It prioritizes loaded chunks with missing saved detail. The live area around players and loaded sub-levels refreshes frequently and updates its saved copies. Set `detailDistance` to a fixed radius from `1` to `32` to adjust the background survey. The map reads terrain already loaded by Minecraft.
 
-Observatory stores up to 16,384 detailed chunks or 256 MiB per save in `observatory-map/detail-v1/`. The browser pages in visible saved surfaces and adds full sampled relief as you zoom closer. This includes terrain in front of a tilted camera and behind a moving craft while it stays in view. Live samples take precedence. The browser holds recently drawn terrain during requests. Dragging around in the browser reads the cache and leaves Minecraft's chunk loading unchanged.
+By default, Observatory stores up to 16,384 detailed chunks or 256 MiB per save in `observatory-map/detail-v1/`. The browser pages in visible saved surfaces and adds full sampled relief as you zoom closer. This includes terrain in front of a tilted camera and behind a moving craft while it stays in view. Live samples take precedence. The browser holds recently drawn terrain during requests. Dragging around in the browser reads the cache and leaves Minecraft's chunk loading unchanged.
 
 Existing saved detail is reused. Revisit previously explored areas that have only an overview so the background survey can capture their block geometry.
+
+### Server capture settings
+
+Edit the `[browserMap]` section of `config/observatory_debug-server.toml` or the save's override in `serverconfig/observatory_debug-server.toml`. Reopen the world to apply the settings. The two cache limits are read when the map opens.
+
+| Setting | Default | Range | Effect |
+| --- | --- | --- | --- |
+| `liveDetailDistance` | 4 | 0–8 chunks | Radius of recurring block samples around players and airships. Zero samples the center chunk. |
+| `captureBudgetMicros` | 3,000 | 500–12,000 µs | Target total CPU time for terrain sampling each server tick. A chunk already being sampled can finish past the target. |
+| `overviewChunksPerTick` | 10 | 0–32 | Upper limit on new background overview samples each tick. Zero pauses the overview survey. |
+| `detailChunksPerTick` | 5 | 0–16 | Upper limit on new background detail samples each tick. Zero pauses the detail survey. |
+| `liveRefreshTicks` | 100 | 20–1,200 ticks | Minimum interval between live samples of the same chunk. |
+| `airshipModelRefreshTicks` | 100 | 20–1,200 ticks | Minimum interval between geometry captures for the same airship. Position and orientation still update through the live pose stream. |
+| `detailCacheChunks` | 16,384 | 1,024–32,768 chunks | Maximum detailed chunks stored per save. |
+| `detailCacheMiB` | 256 | 32–1,024 MiB | Maximum saved detail size per save. |
+
+Lower the capture budget or survey limits for less world-thread work and slower background fill. The separate `overviewDistance` and `detailDistance` settings control survey reach. The cache evicts the oldest detailed tiles above either storage limit, including if you lower the limits before reopening the map. The explored overview remains available.
 
 ### Block textures
 
@@ -98,6 +127,16 @@ Vines follow their attached wall and ceiling faces. Short grass, tall grass, and
 
 Authenticated map responses carry `X-Observatory-Run`. This value identifies the current listener run so consumers can refresh live subscriptions and sequence counters after a reconnect.
 
+Use the complete `GET /api/v1/map` frame or request the data you need at its own cadence. Each part uses the version-one frame shape, with unused arrays empty.
+
+| Map query | Included data |
+| --- | --- |
+| `?part=markers` | Dimension centers, live markers and integrations |
+| `?part=terrain` | Live terrain tiles and relief |
+| `?part=models` | Captured airship geometry |
+
+Part responses support `If-None-Match` with their `ETag`, including when the latest sample has the same data. Use the `X-Observatory-Sampled-At` header to read the latest sample time in Unix milliseconds on either a new response or `304 Not Modified`. The map also supports `ETag` on materials, explored overview and saved detail. Large JSON responses can use `Content-Encoding: gzip` when the client advertises gzip through `Accept-Encoding`.
+
 The version-one frame contains `schemaVersion`, `sampledAt` in Unix milliseconds, `dimensions`, and `integrations`. A dimension contains its registry `id`, a world-space `center`, `tiles`, and `markers`. Each tile contains integer chunk `x` and `z`, plus `rgb` with 768 Base64-encoded RGB bytes for a 16 × 16 grid. Rows increase along Z and columns increase along X. Markers include `id`, `kind`, `label`, and world-space `x`, `y`, and `z`, with `yaw` in Minecraft degrees when available. The Aeronautics integration reports `available`, `missing`, or `unavailable`.
 
 The `height` grid uses the same order as `rgb` and encodes 256 signed little-endian 16-bit surface heights in Base64. The signed value `-32768` marks a column with no surface sample. The `materials` grid encodes 256 unsigned little-endian 16-bit indices into the tile's `palette` of block state keys. Index zero represents an absent material.
@@ -118,7 +157,7 @@ The `models` object maps supported state keys to Base64 little-endian 32-bit flo
 
 `GET /api/v1/detail?dimension=minecraft%3Aoverworld&x=12&z=-8` accepts the map key. Supply a dimension registry ID and chunk coordinates. The response contains `schemaVersion`, `dimension`, `x`, `z`, and `tiles` in the same detailed format as `/api/v1/map`. The server checks up to 16 chunks around the center and returns at most 128 cached tiles under a 4 MiB response budget, nearest first. A conditional request can use `ETag`. `/api/v1/materials` accepts the same query to include textures and models relevant to the saved tiles and live terrain.
 
-`GET /api/v1/detail-index?dimension=minecraft%3Aoverworld` lists saved chunk coordinate pairs in `tiles`. It also returns `schemaVersion` and `dimension`. Request an aligned 8 × 8 page from `/api/v1/detail` with `size=8` and its minimum chunk `x` and `z`, both multiples of eight. `/api/v1/materials` can combine up to eight pages in `regions` as a comma-separated list of `x:z` origins, with the same `dimension` parameter. These requests read saved samples and use the map key.
+`GET /api/v1/detail-index?dimension=minecraft%3Aoverworld` lists saved chunk coordinate pairs in `tiles`. It also returns `schemaVersion` and `dimension`. Its `ETag` changes when the set of saved coordinates changes. Request an aligned 8 × 8 page from `/api/v1/detail` with `size=8` and its minimum chunk `x` and `z`, both multiples of eight. `/api/v1/materials` can combine up to eight pages in `regions` as a comma-separated list of `x:z` origins, with the same `dimension` parameter. These requests read saved samples and use the map key.
 
 `GET /api/v1/diagnostics?dimension=minecraft%3Aoverworld&x=0&z=0&layers=mobs%2Cstructures` accepts the map key. Supply a dimension registry ID and world block coordinates for the sample center. The supported `layers` values are `mobs`, `structures` and `mobs,structures`. The route returns `400` for an invalid query or `503` with `Retry-After` while waiting for the first sample. The server processes up to four recently requested views and expires idle views after 12 seconds.
 

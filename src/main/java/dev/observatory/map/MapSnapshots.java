@@ -15,11 +15,13 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
@@ -35,8 +37,7 @@ import net.minecraft.world.level.Level;
 /** Collects live data on one server's tick thread and publishes immutable browser frames. */
 final class MapSnapshots {
     private static final int FRAME_TICKS = 20;
-    private static final int TILE_REFRESH_TICKS = 100;
-    private static final int SAMPLE_RADIUS_CHUNKS = 4;
+    private static final int MAX_SAMPLE_RADIUS = 8;
     private static final int MAX_TILES = 384;
     private static final int MAX_ANCHORS = 12;
     private static final int MAX_PLAYERS = 128;
@@ -45,8 +46,10 @@ final class MapSnapshots {
     private static final int MAX_HULL_MATERIAL_STATES = MAX_MATERIAL_STATES / 2;
     private static final int MAX_ATTEMPTS_PER_TICK = 12;
     private static final int MAX_SAMPLES_PER_TICK = 2;
-    private static final long SAMPLE_NANOS = 1_000_000;
-    private static final List<ChunkPos> OFFSETS = offsets();
+    private static final List<List<ChunkPos>> OFFSETS = offsets();
+    private static final Comparator<MapTerrain.Tile> TILE_ORDER =
+            Comparator.comparingInt(MapTerrain.Tile::x).thenComparingInt(MapTerrain.Tile::z);
+    private static final Center STATIC_CENTER = new Center(0, 0);
     private static final Gson JSON = new GsonBuilder().registerTypeAdapter(SableMapGeometry.Block.class,
             (JsonSerializer<SableMapGeometry.Block>) (block, type, context) -> {
                 var tuple = new JsonArray(6);
@@ -90,10 +93,15 @@ final class MapSnapshots {
     // A successful capture renews a tile. Looking up scheduled candidates leaves their age alone.
     private final LinkedHashMap<TileKey, CachedTile> tiles = new LinkedHashMap<>(64);
     private final ArrayDeque<Sample> pending = new ArrayDeque<>();
-    private final LinkedHashMap<ModelTarget, SableMapGeometry.Model> models = new LinkedHashMap<>();
+    private final LinkedHashMap<ModelTarget, CachedModel> models = new LinkedHashMap<>();
     private List<Anchor> activeAnchors = List.of();
     private List<WorldView> worlds = List.of();
     private Integration aeronautics = new Integration("aeronautics", "missing");
+    private int liveDistance;
+    private int liveRefreshTicks;
+    private int detailChunksPerTick;
+    private int overviewChunksPerTick;
+    private long captureNanos;
     private long tick;
     private int modelCursor;
     private volatile Publication published;
@@ -113,17 +121,30 @@ final class MapSnapshots {
         } else if (server.getTickCount() % AirshipTelemetry.INTERVAL_TICKS == 0) {
             retargetSamples(server);
         }
-        sample();
-        coverage.sample(tick);
-        detailCoverage.sample(tick);
+        long deadline = System.nanoTime() + captureNanos;
+        sample(slice(deadline, captureNanos / 3));
+        detailCoverage.sample(tick, slice(deadline, overviewChunksPerTick == 0 ? captureNanos : captureNanos / 2),
+                detailChunksPerTick);
+        coverage.sample(tick, deadline, overviewChunksPerTick);
         if (publish) {
-            published = new Publication(frame());
+            published = new Publication(frame(), published);
         }
+    }
+
+    private static long slice(long deadline, long duration) {
+        return Math.min(deadline, System.nanoTime() + duration);
     }
 
     byte[] json() {
         Publication publication = published;
         return publication == null ? null : publication.json();
+    }
+
+    MapHttp.PublishedPart part(MapHttp.FramePart part) {
+        Publication publication = published;
+        if (publication == null) return null;
+        var payload = publication.parts.get(part);
+        return new MapHttp.PublishedPart(publication.frame.sampledAt(), payload.etag, payload::json);
     }
 
     byte[] materialsJson() {
@@ -132,7 +153,7 @@ final class MapSnapshots {
     }
 
     MapDetail.View savedDetail(MapDetail.Query scope) { return details.view(scope); }
-    byte[] savedDetailIndex(String dimension) { return details.index(dimension); }
+    MapAtlas.Snapshot savedDetailIndex(String dimension) { return details.indexSnapshot(dimension); }
 
     byte[] materialsJson(List<MapDetail.View> views) {
         Publication publication = published;
@@ -156,6 +177,11 @@ final class MapSnapshots {
         });
         int overviewDistance = ObservatoryConfig.mapOverviewDistance.get();
         int detailDistance = ObservatoryConfig.mapDetailDistance.get();
+        liveDistance = ObservatoryConfig.liveDetailDistance.get();
+        liveRefreshTicks = ObservatoryConfig.liveRefreshTicks.get();
+        detailChunksPerTick = ObservatoryConfig.detailChunksPerTick.get();
+        overviewChunksPerTick = ObservatoryConfig.overviewChunksPerTick.get();
+        captureNanos = ObservatoryConfig.captureBudgetMicros.get() * 1_000L;
         int serverDistance = Math.clamp(server.getPlayerList().getViewDistance(), 2, MapCoverage.MAX_DISTANCE);
         int playerCount = 0;
         for (ServerLevel level : server.getAllLevels()) {
@@ -233,12 +259,17 @@ final class MapSnapshots {
 
     private void refreshOneModel(List<ModelTarget> targets) {
         models.keySet().retainAll(targets);
-        if (targets.isEmpty()) return;
-        // Shape capture is independent of the five-Hz pose stream. Only one loaded model is read per frame.
-        ModelTarget target = targets.get(Math.floorMod(modelCursor++, targets.size()));
-        var sampled = SableMapGeometry.read(target.level(), Set.of(target.id()));
-        if (sampled.isEmpty()) models.remove(target);
-        else models.put(target, sampled.getFirst());
+        int interval = ObservatoryConfig.airshipModelRefreshTicks.get();
+        // The hull keeps its local coordinates as the separate pose stream moves it.
+        for (int attempt = 0; attempt < targets.size(); attempt++) {
+            ModelTarget target = targets.get(Math.floorMod(modelCursor++, targets.size()));
+            var previous = models.get(target);
+            if (previous != null && tick - previous.sampled() < interval) continue;
+            var model = SableMapGeometry.read(target.level(), Set.of(target.id())).stream().findFirst().orElse(null);
+            if (previous != null && Objects.equals(model, previous.model())) model = previous.model();
+            models.put(target, new CachedModel(tick, model));
+            return;
+        }
     }
 
     private void retargetSamples(MinecraftServer server) {
@@ -268,20 +299,19 @@ final class MapSnapshots {
     private void schedule(List<Anchor> anchors) {
         pending.clear();
         var queued = new HashSet<TileKey>();
-        for (ChunkPos offset : OFFSETS) {
+        for (ChunkPos offset : OFFSETS.get(liveDistance)) {
             for (Anchor anchor : anchors) {
                 int x = anchor.chunk().x + offset.x;
                 int z = anchor.chunk().z + offset.z;
                 var key = new TileKey(anchor.level().dimension(), ChunkPos.asLong(x, z));
                 CachedTile old = tiles.get(key);
-                if (old != null && tick - old.sampled() < TILE_REFRESH_TICKS) continue;
+                if (old != null && tick - old.sampled() < liveRefreshTicks) continue;
                 if (queued.add(key)) pending.addLast(new Sample(anchor.level(), key, x, z));
             }
         }
     }
 
-    private void sample() {
-        long deadline = System.nanoTime() + SAMPLE_NANOS;
+    private void sample(long deadline) {
         int sampled = 0;
         for (int attempt = 0; attempt < MAX_ATTEMPTS_PER_TICK && sampled < MAX_SAMPLES_PER_TICK; attempt++) {
             if (attempt > 0 && System.nanoTime() >= deadline) break;
@@ -290,11 +320,13 @@ final class MapSnapshots {
             var tile = MapTerrain.sample(sample.level(), sample.x(), sample.z());
             if (tile.isEmpty()) continue;
             var capture = tile.get();
-            tiles.remove(sample.key());
+            var old = tiles.remove(sample.key());
+            boolean changed = old == null || !old.tile().equals(capture);
+            if (!changed) capture = old.tile();
             tiles.put(sample.key(), new CachedTile(tick, capture));
             String dimension = sample.key().dimension().location().toString();
-            atlas.observe(dimension, capture);
-            detailStore.observe(dimension, capture);
+            if (changed || !atlas.contains(dimension, capture.x(), capture.z())) atlas.observe(dimension, capture);
+            if (changed || !detailStore.hasObservation(dimension, capture.x(), capture.z())) detailStore.observe(dimension, capture);
             if (tiles.size() > MAX_TILES) tiles.pollFirstEntry();
             sampled++;
         }
@@ -307,8 +339,10 @@ final class MapSnapshots {
                     .add(entry.getValue().tile());
         }
         var modelsByDimension = new HashMap<ResourceKey<Level>, List<SableMapGeometry.Model>>();
-        models.forEach((target, model) -> modelsByDimension
-                .computeIfAbsent(target.level().dimension(), key -> new ArrayList<>()).add(model));
+        models.forEach((target, cached) -> {
+            if (cached.model() != null) modelsByDimension.computeIfAbsent(target.level().dimension(), key -> new ArrayList<>())
+                    .add(cached.model());
+        });
         var dimensions = new ArrayList<Dimension>(worlds.size());
         for (WorldView world : worlds) {
             var worldTiles = byDimension.getOrDefault(world.dimension(), List.of());
@@ -324,13 +358,17 @@ final class MapSnapshots {
                 && Math.abs(x) <= 30_000_000 && Math.abs(z) <= 30_000_000;
     }
 
-    private static List<ChunkPos> offsets() {
-        var result = new ArrayList<ChunkPos>();
-        for (int z = -SAMPLE_RADIUS_CHUNKS; z <= SAMPLE_RADIUS_CHUNKS; z++) {
-            for (int x = -SAMPLE_RADIUS_CHUNKS; x <= SAMPLE_RADIUS_CHUNKS; x++) result.add(new ChunkPos(x, z));
+    private static List<List<ChunkPos>> offsets() {
+        var radii = new ArrayList<List<ChunkPos>>();
+        for (int radius = 0; radius <= MAX_SAMPLE_RADIUS; radius++) {
+            var result = new ArrayList<ChunkPos>();
+            for (int z = -radius; z <= radius; z++) {
+                for (int x = -radius; x <= radius; x++) result.add(new ChunkPos(x, z));
+            }
+            result.sort(Comparator.comparingInt(offset -> offset.x * offset.x + offset.z * offset.z));
+            radii.add(List.copyOf(result));
         }
-        result.sort(Comparator.comparingInt(offset -> offset.x * offset.x + offset.z * offset.z));
-        return List.copyOf(result);
+        return List.copyOf(radii);
     }
 
     private static ChunkPos airshipChunk(State ship) {
@@ -343,6 +381,7 @@ final class MapSnapshots {
     private record Sample(ServerLevel level, TileKey key, int x, int z) {}
     private record CachedTile(long sampled, MapTerrain.Tile tile) {}
     private record ModelTarget(ServerLevel level, UUID id) {}
+    private record CachedModel(long sampled, SableMapGeometry.Model model) {}
     private record WorldView(ResourceKey<Level> dimension, Center center, List<Marker> markers) {}
     private record Center(double x, double z) {}
     private record Marker(String id, String kind, String label, double x, double y, double z, Double yaw) {}
@@ -354,10 +393,30 @@ final class MapSnapshots {
     /** Browser workers share one encoding per published frame and never touch live objects. */
     private static final class Publication {
         private final Frame frame;
+        private final EnumMap<MapHttp.FramePart, EncodedFrame> parts = new EnumMap<>(MapHttp.FramePart.class);
         private byte[] encoded;
         private Set<String> materialKeys;
 
-        private Publication(Frame frame) { this.frame = frame; }
+        private Publication(Frame frame, Publication previous) {
+            this.frame = frame;
+            for (var part : MapHttp.FramePart.values()) {
+                var dimensions = frame.dimensions().stream().map(dimension -> switch (part) {
+                    case MARKERS -> new Dimension(dimension.id(), dimension.center(), List.of(), dimension.markers(), List.of());
+                    case TERRAIN -> new Dimension(dimension.id(), STATIC_CENTER,
+                            dimension.tiles().stream().sorted(TILE_ORDER).toList(), List.of(), List.of());
+                    case MODELS -> new Dimension(dimension.id(), STATIC_CENTER, List.of(), List.of(), dimension.airshipModels());
+                }).toList();
+                var integrations = part == MapHttp.FramePart.MARKERS ? frame.integrations() : List.<Integration>of();
+                var current = new Frame(frame.schemaVersion(), frame.sampledAt(), dimensions, integrations);
+                var before = previous == null ? null : previous.parts.get(part);
+                if (before != null && before.frame.dimensions().equals(dimensions)
+                        && before.frame.integrations().equals(integrations)) {
+                    parts.put(part, before);
+                } else {
+                    parts.put(part, new EncodedFrame(current));
+                }
+            }
+        }
 
         synchronized byte[] json() {
             if (encoded == null) encoded = JSON.toJson(frame).getBytes(StandardCharsets.UTF_8);
@@ -436,6 +495,19 @@ final class MapSnapshots {
 
         private static boolean validMaterial(String key) {
             return !key.isEmpty() && key.length() <= 512;
+        }
+    }
+
+    private static final class EncodedFrame {
+        private final Frame frame;
+        private final String etag = '"' + UUID.randomUUID().toString() + '"';
+        private byte[] bytes;
+
+        private EncodedFrame(Frame frame) { this.frame = frame; }
+
+        private synchronized byte[] json() {
+            if (bytes == null) bytes = JSON.toJson(frame).getBytes(StandardCharsets.UTF_8);
+            return bytes;
         }
     }
 }

@@ -13,6 +13,14 @@ public final class ObservatoryConfig {
     public static final ModConfigSpec.IntValue mapPort;
     public static final ModConfigSpec.IntValue mapOverviewDistance;
     public static final ModConfigSpec.IntValue mapDetailDistance;
+    public static final ModConfigSpec.IntValue liveDetailDistance;
+    public static final ModConfigSpec.IntValue captureBudgetMicros;
+    public static final ModConfigSpec.IntValue overviewChunksPerTick;
+    public static final ModConfigSpec.IntValue detailChunksPerTick;
+    public static final ModConfigSpec.IntValue liveRefreshTicks;
+    public static final ModConfigSpec.IntValue airshipModelRefreshTicks;
+    public static final ModConfigSpec.IntValue detailCacheChunks;
+    public static final ModConfigSpec.IntValue detailCacheMiB;
 
     static {
         var builder = new ModConfigSpec.Builder();
@@ -28,7 +36,7 @@ public final class ObservatoryConfig {
         refreshTicks = builder.comment("Minimum ticks between observation snapshots; 20 ticks is about one second.")
                 .defineInRange("refreshTicks", 20, 10, 200);
         builder.pop();
-        builder.comment("The read-only browser map listens on server loopback. Use observatory_map to manage access.")
+        builder.comment("The browser map listens on server loopback. Use observatory_map to manage access.")
                 .push("browserMap");
         autoStartDedicatedMap = builder.comment("Start the map by default for dedicated worlds without a saved map setting.")
                 .define("autoStartDedicated", false);
@@ -40,6 +48,25 @@ public final class ObservatoryConfig {
         mapDetailDistance = builder.comment("Saved block detail radius in chunks. Zero follows the effective player view distance.",
                 "The background survey captures only chunks already loaded by the game.")
                 .defineInRange("detailDistance", 0, 0, 32);
+        liveDetailDistance = builder.comment("Radius of frequently refreshed block detail around players and airships.",
+                "Zero updates only the center chunk. The background detail radius is configured separately.")
+                .defineInRange("liveDetailDistance", 4, 0, 8);
+        captureBudgetMicros = builder.comment("Target CPU time for terrain sampling each server tick, in microseconds.",
+                "A chunk already being sampled is allowed to finish. 1,000 microseconds is 1 millisecond.")
+                .defineInRange("captureBudgetMicros", 3000, 500, 12000);
+        overviewChunksPerTick = builder.comment("Maximum new coarse overview chunks per tick. Zero pauses the overview survey.")
+                .defineInRange("overviewChunksPerTick", 10, 0, 32);
+        detailChunksPerTick = builder.comment("Maximum new background block-detail chunks per tick. Zero pauses the detail survey.")
+                .defineInRange("detailChunksPerTick", 5, 0, 16);
+        liveRefreshTicks = builder.comment("Minimum ticks before resampling an existing nearby live terrain chunk.")
+                .defineInRange("liveRefreshTicks", 100, 20, 1200);
+        airshipModelRefreshTicks = builder.comment("Minimum ticks between hull captures for each airship. Pose updates remain live.")
+                .defineInRange("airshipModelRefreshTicks", 100, 20, 1200);
+        detailCacheChunks = builder.comment("Maximum saved detail chunks per world. Applies when the map opens.")
+                .defineInRange("detailCacheChunks", 16384, 1024, 32768);
+        detailCacheMiB = builder.comment("Maximum saved detail size in MiB. Applies when the map opens.",
+                "At either limit, the oldest saved detail is removed. The overview is kept.")
+                .defineInRange("detailCacheMiB", 256, 32, 1024);
         builder.pop();
         SPEC = builder.build();
     }

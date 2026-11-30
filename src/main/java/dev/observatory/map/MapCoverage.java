@@ -15,11 +15,8 @@ final class MapCoverage {
     static final int MAX_DISTANCE = 32;
     private static final int MAX_ACTIVE_VIEWS = 12;
     private static final int MAX_ATTEMPTS = 64;
-    private static final int MAX_OVERVIEW_SAMPLES = 10;
-    private static final int MAX_DETAIL_SAMPLES = 5;
-    private static final long OVERVIEW_NANOS = 600_000;
-    private static final long DETAIL_NANOS = 1_500_000;
     private static final int RESCAN_DELAY = 20;
+    private static final int MAX_RESCAN_DELAY = 160;
     private static final List<ChunkPos> OFFSETS = offsets();
 
     private final MapAtlas atlas;
@@ -51,7 +48,11 @@ final class MapCoverage {
             if (sweep == null || sweep.level != anchor.level() || sweep.distance != anchor.distance()) {
                 sweep = new Sweep(anchor);
             }
-            sweep.center = anchor.center();
+            if (!anchor.center().equals(sweep.center)) {
+                sweep.center = anchor.center();
+                sweep.nextCycle = 0;
+                sweep.delay = RESCAN_DELAY;
+            }
             updated.put(anchor.player(), sweep);
             if (index < count) selected.add(sweep);
         }
@@ -59,24 +60,28 @@ final class MapCoverage {
         active = selected;
     }
 
-    void sample(long tick) {
-        if (active.isEmpty() || details != null && !details.canQueueSurvey()) return;
-        long deadline = System.nanoTime() + (details == null ? OVERVIEW_NANOS : DETAIL_NANOS);
-        int limit = details == null ? MAX_OVERVIEW_SAMPLES : MAX_DETAIL_SAMPLES;
+    void sample(long tick, long deadline, int limit) {
+        if (limit == 0 || active.isEmpty() || details != null && !details.canQueueSurvey()
+                || active.stream().noneMatch(sweep -> tick >= sweep.nextCycle)) return;
         int sampled = 0;
         for (int attempt = 0; attempt < MAX_ATTEMPTS && sampled < limit; attempt++) {
-            if (attempt > 0 && System.nanoTime() >= deadline) break;
+            if (System.nanoTime() >= deadline) break;
             var sweep = active.get(Math.floorMod(turn++, active.size()));
             if (tick < sweep.nextCycle) continue;
             var offset = OFFSETS.get(sweep.cursor++);
-            if (sweep.cursor == sweep.limit) {
-                sweep.cursor = 0;
-                sweep.nextCycle = tick + RESCAN_DELAY;
-            }
             int x = sweep.center.x + offset.x;
             int z = sweep.center.z + offset.z;
-            if (!ChunkTrackingView.isInViewDistance(sweep.center.x, sweep.center.z, sweep.distance, x, z)) continue;
-            if (capture(sweep, x, z)) sampled++;
+            if (ChunkTrackingView.isInViewDistance(sweep.center.x, sweep.center.z, sweep.distance, x, z)
+                    && capture(sweep, x, z)) {
+                sampled++;
+                sweep.captured = true;
+            }
+            if (sweep.cursor == sweep.limit) {
+                sweep.cursor = 0;
+                sweep.nextCycle = tick + sweep.delay;
+                sweep.delay = sweep.captured ? RESCAN_DELAY : Math.min(MAX_RESCAN_DELAY, sweep.delay * 2);
+                sweep.captured = false;
+            }
         }
     }
 
@@ -118,6 +123,8 @@ final class MapCoverage {
         ChunkPos center;
         int cursor;
         long nextCycle;
+        int delay = RESCAN_DELAY;
+        boolean captured;
 
         Sweep(Anchor anchor) {
             level = anchor.level();

@@ -19,6 +19,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -38,10 +39,14 @@ import org.slf4j.LoggerFactory;
 final class MapDetailStore implements AutoCloseable {
     private static final Logger LOGGER = LoggerFactory.getLogger(MapDetailStore.class);
     private static final int MAGIC = 0x4f424431; // OBD1
-    private static final int MAX_TILES = 16_384;
+    private static final int DEFAULT_TILES = 16_384;
+    private static final int MAX_TILES = 32_768;
     private static final int MAX_PENDING = 512;
     private static final int CHECKPOINT_MILLIS = 250;
-    private static final long MAX_BYTES = 256L * 1024 * 1024;
+    private static final long DEFAULT_BYTES = 256L * 1024 * 1024;
+    private static final long MAX_BYTES = 1024L * 1024 * 1024;
+    private static final int MAX_HOT_TILES = 512;
+    private static final long MAX_HOT_BYTES = 12L * 1024 * 1024;
     private static final int MAX_TILE_BYTES = 256 * 1024;
     private static final int MAX_CHUNK_COORDINATE = 1_875_000;
     private static final int CELLS = 16 * 16;
@@ -54,24 +59,35 @@ final class MapDetailStore implements AutoCloseable {
 
     private final Path directory;
     private final int maxTiles;
+    private final long maxBytes;
     private final Object lease = new Object();
     private final FileGate gate;
     private final ScheduledThreadPoolExecutor worker;
     private final LinkedHashMap<Key, MapTerrain.Tile> pending = new LinkedHashMap<>();
     private Map<Key, MapTerrain.Tile> writing = Map.of();
-    // The worker owns writes and eviction. Readers hold this monitor only for a membership lookup.
-    private final LinkedHashMap<String, Entry> stored = new LinkedHashMap<>();
+    // The worker owns writes and disk eviction. These indexes share the stored monitor, never disk IO.
+    private final LinkedHashMap<Position, Entry> stored = new LinkedHashMap<>();
+    private final Map<Region, IndexState> regions = new HashMap<>();
+    private final Map<String, IndexState> dimensions = new HashMap<>();
+    private final LinkedHashMap<Position, HotTile> hot = new LinkedHashMap<>(64, .75f, true);
     private volatile Prefix priorPrefix;
     private volatile boolean ready;
     private volatile long revision;
     private boolean closed;
     private long storedBytes;
+    private long hotBytes;
 
-    MapDetailStore(Path worldDirectory) { this(worldDirectory, MAX_TILES); }
+    MapDetailStore(Path worldDirectory) { this(worldDirectory, DEFAULT_TILES, DEFAULT_BYTES); }
 
     MapDetailStore(Path worldDirectory, int maxTiles) {
+        this(worldDirectory, maxTiles, DEFAULT_BYTES);
+    }
+
+    MapDetailStore(Path worldDirectory, int maxTiles, long maxBytes) {
         if (maxTiles < 1 || maxTiles > MAX_TILES) throw new IllegalArgumentException("Invalid detail cache limit");
+        if (maxBytes < MAX_TILE_BYTES || maxBytes > MAX_BYTES) throw new IllegalArgumentException("Invalid detail cache byte limit");
         this.maxTiles = maxTiles;
+        this.maxBytes = maxBytes;
         directory = worldDirectory.toAbsolutePath().normalize().resolve("observatory-map/detail-v1");
         gate = FILE_GATES.compute(directory, (path, current) -> {
             var selected = current == null ? new FileGate() : current;
@@ -113,28 +129,61 @@ final class MapDetailStore implements AutoCloseable {
         synchronized (pending) {
             if (pending.containsKey(key) || writing.containsKey(key)) return true;
         }
-        String name = name(key);
-        synchronized (stored) { return stored.containsKey(name); }
+        Position position = position(key);
+        synchronized (stored) { return stored.containsKey(position); }
     }
 
     boolean ready() { return ready; }
 
     long revision() { return revision; }
 
+    long indexRevision(String dimension) {
+        String prefix = dimensionPrefix(dimension);
+        synchronized (stored) { return stamp(dimensions.get(prefix)); }
+    }
+
+    /** A page only depends on its intersecting regions, even during captures elsewhere in the world. */
+    long[] viewRevisions(MapDetail.Query query) {
+        String prefix = dimensionPrefix(query.dimension());
+        int minX = query.x();
+        int minZ = query.z();
+        int maxX;
+        int maxZ;
+        if (query.size() == MapDetail.REGION_SIZE) {
+            maxX = minX + MapDetail.REGION_SIZE - 1;
+            maxZ = minZ + MapDetail.REGION_SIZE - 1;
+        } else {
+            minX -= MapDetail.RADIUS;
+            minZ -= MapDetail.RADIUS;
+            maxX = query.x() + MapDetail.RADIUS;
+            maxZ = query.z() + MapDetail.RADIUS;
+        }
+        minX = regionCoordinate(minX);
+        minZ = regionCoordinate(minZ);
+        maxX = regionCoordinate(maxX);
+        maxZ = regionCoordinate(maxZ);
+        var revisions = new long[(maxX - minX + 1) * (maxZ - minZ + 1)];
+        int i = 0;
+        synchronized (stored) {
+            for (int z = minZ; z <= maxZ; z++) {
+                for (int x = minX; x <= maxX; x++) {
+                    revisions[i++] = stamp(regions.get(new Region(prefix, x, z)));
+                }
+            }
+        }
+        return revisions;
+    }
+
     int count() {
         synchronized (stored) { return stored.size(); }
     }
 
     List<int[]> coordinates(String dimension) {
-        String prefix = dimensionPrefix(dimension) + ".";
+        String prefix = dimensionPrefix(dimension);
         var coordinates = new ArrayList<int[]>();
         synchronized (stored) {
-            for (String name : stored.keySet()) {
-                if (!name.startsWith(prefix)) continue;
-                int separator = name.indexOf('.', prefix.length());
-                int end = name.lastIndexOf('.');
-                coordinates.add(new int[]{Integer.parseInt(name, prefix.length(), separator, 10),
-                        Integer.parseInt(name, separator + 1, end, 10)});
+            for (var position : stored.keySet()) {
+                if (position.prefix().equals(prefix)) coordinates.add(new int[]{position.x(), position.z()});
             }
         }
         return coordinates;
@@ -145,12 +194,20 @@ final class MapDetailStore implements AutoCloseable {
         if (!ready) return Optional.empty();
         var key = new Key(dimension, x, z);
         if (!key.valid()) return Optional.empty();
-        var name = name(key);
+        var position = position(key);
+        Entry entry;
         synchronized (stored) {
-            if (!stored.containsKey(name)) return Optional.empty();
+            entry = stored.get(position);
+            if (entry == null) return Optional.empty();
+            var cached = hot.get(position);
+            if (cached != null) return Optional.of(cached.tile());
         }
         try {
-            return Optional.of(decode(key, readFile(directory.resolve(name))));
+            var tile = decode(key, readFile(file(position)));
+            synchronized (stored) {
+                if (stored.get(position) == entry) remember(position, tile);
+            }
+            return Optional.of(tile);
         } catch (IOException | RuntimeException unreadable) {
             return Optional.empty();
         }
@@ -182,6 +239,8 @@ final class MapDetailStore implements AutoCloseable {
                     for (Path file : files) {
                         String name = file.getFileName().toString();
                         if (!FILE_NAME.matcher(name).matches()) continue;
+                        var position = Position.parse(name);
+                        if (!position.valid() || !position.fileName().equals(name)) continue;
                         var metadata = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
                         if (!metadata.isRegularFile()) continue;
                         if (metadata.size() == 0 || metadata.size() > MAX_TILE_BYTES) {
@@ -193,8 +252,12 @@ final class MapDetailStore implements AutoCloseable {
                     }
                 }
                 synchronized (stored) {
+                    long loadedRevision = ++revision;
                     for (var info : newest.stream().sorted(SAVE_ORDER).toList()) {
-                        stored.put(info.name(), new Entry(info.size(), null));
+                        var position = Position.parse(info.name());
+                        stored.put(position, new Entry(info.size(), null));
+                        track(regions, position.region(), 1, loadedRevision);
+                        track(dimensions, position.prefix(), 1, loadedRevision);
                         storedBytes += info.size();
                     }
                 }
@@ -228,21 +291,26 @@ final class MapDetailStore implements AutoCloseable {
     }
 
     private void write(Key key, MapTerrain.Tile tile) throws IOException {
+        var position = position(key);
+        Entry previous;
+        synchronized (stored) {
+            previous = stored.get(position);
+            var cached = hot.get(position);
+            if (cached != null && cached.tile().equals(tile)) return;
+        }
         if (!validTile(tile)) return;
         byte[] payload = encode(key, tile);
         if (payload.length > MAX_TILE_BYTES) return;
-        String name = name(key);
         byte[] digest = digest(payload);
-        Entry previous;
-        synchronized (stored) { previous = stored.get(name); }
-        Path target = directory.resolve(name);
+        Path target = file(position);
         if (previous != null && previous.size() == payload.length) {
             boolean same = previous.digest() == null ? Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)
                     && Arrays.equals(payload, readFile(target)) : Arrays.equals(previous.digest(), digest);
             if (same) {
                 // Seed the digest after the first observation of a tile restored from disk.
-                if (previous.digest() == null) {
-                    synchronized (stored) { stored.put(name, new Entry(payload.length, digest)); }
+                synchronized (stored) {
+                    if (previous.digest() == null) stored.put(position, new Entry(payload.length, digest));
+                    remember(position, tile);
                 }
                 return;
             }
@@ -253,18 +321,22 @@ final class MapDetailStore implements AutoCloseable {
             Path temporary = Files.createTempFile(directory, "detail-", ".tmp");
             try {
                 Files.write(temporary, payload);
-                makeRoom(name, payload.length);
+                makeRoom(position, payload.length);
                 try {
                     Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
                 } catch (AtomicMoveNotSupportedException unsupported) {
                     Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
                 }
                 synchronized (stored) {
-                    Entry replaced = stored.remove(name);
+                    Entry replaced = stored.remove(position);
                     if (replaced != null) storedBytes -= replaced.size();
-                    stored.put(name, new Entry(payload.length, digest));
+                    stored.put(position, new Entry(payload.length, digest));
                     storedBytes += payload.length;
-                    revision++;
+                    long changed = ++revision;
+                    int added = replaced == null ? 1 : 0;
+                    track(regions, position.region(), added, changed);
+                    if (added != 0) track(dimensions, position.prefix(), added, changed);
+                    remember(position, tile);
                 }
             } finally {
                 Files.deleteIfExists(temporary);
@@ -272,28 +344,59 @@ final class MapDetailStore implements AutoCloseable {
         }
     }
 
-    private void makeRoom(String replacement, long bytes) throws IOException {
+    private void makeRoom(Position replacement, long bytes) throws IOException {
         for (;;) {
-            String discard;
+            Position discard;
             synchronized (stored) {
                 Entry old = stored.get(replacement);
                 int additional = replacement == null || old != null ? 0 : 1;
                 long increase = bytes - (old == null ? 0 : old.size());
-                if (stored.size() + additional <= maxTiles && storedBytes + increase <= MAX_BYTES) return;
+                if (stored.size() + additional <= maxTiles && storedBytes + increase <= maxBytes) return;
                 var iterator = stored.keySet().iterator();
                 discard = iterator.next();
                 if (discard.equals(replacement)) discard = iterator.next();
             }
-            Files.deleteIfExists(directory.resolve(discard));
+            Files.deleteIfExists(file(discard));
             synchronized (stored) {
                 storedBytes -= stored.remove(discard).size();
-                revision++;
+                long changed = ++revision;
+                track(regions, discard.region(), -1, changed);
+                track(dimensions, discard.prefix(), -1, changed);
+                forget(discard);
             }
         }
     }
 
-    private String name(Key key) {
-        return dimensionPrefix(key.dimension()) + "." + key.x() + "." + key.z() + ".tile";
+    private void remember(Position position, MapTerrain.Tile tile) {
+        var entry = new HotTile(tile, MapDetail.wireBytes(tile));
+        forget(position);
+        hot.put(position, entry);
+        hotBytes += entry.bytes();
+        while (hot.size() > MAX_HOT_TILES || hotBytes > MAX_HOT_BYTES) {
+            hotBytes -= hot.pollFirstEntry().getValue().bytes();
+        }
+    }
+
+    private void forget(Position position) {
+        var entry = hot.remove(position);
+        if (entry != null) hotBytes -= entry.bytes();
+    }
+
+    private static <K> void track(Map<K, IndexState> index, K key, int change, long revision) {
+        var state = index.computeIfAbsent(key, ignored -> new IndexState());
+        state.count += change;
+        state.revision = revision;
+        if (state.count == 0) index.remove(key);
+    }
+
+    private static long stamp(IndexState state) { return state == null ? 0 : state.revision; }
+
+    private static int regionCoordinate(int coordinate) { return Math.floorDiv(coordinate, MapDetail.REGION_SIZE); }
+
+    private Position position(Key key) { return new Position(dimensionPrefix(key.dimension()), key.x(), key.z()); }
+
+    private Path file(Position position) {
+        return directory.resolve(position.fileName());
     }
 
     private String dimensionPrefix(String dimension) {
@@ -408,6 +511,30 @@ final class MapDetailStore implements AutoCloseable {
     private record Existing(String name, long size, FileTime modified) {}
     private record Entry(long size, byte[] digest) {}
     private record Prefix(String dimension, String hex) {}
+    private record Region(String prefix, int x, int z) {}
+    private record HotTile(MapTerrain.Tile tile, long bytes) {}
+
+    private record Position(String prefix, int x, int z) {
+        static Position parse(String file) {
+            int separator = file.indexOf('.', 65);
+            int end = file.length() - ".tile".length();
+            return new Position(file.substring(0, 64), Integer.parseInt(file, 65, separator, 10),
+                    Integer.parseInt(file, separator + 1, end, 10));
+        }
+
+        boolean valid() {
+            return Math.abs((long) x) <= MAX_CHUNK_COORDINATE && Math.abs((long) z) <= MAX_CHUNK_COORDINATE;
+        }
+
+        String fileName() { return prefix + "." + x + "." + z + ".tile"; }
+
+        Region region() { return new Region(prefix, regionCoordinate(x), regionCoordinate(z)); }
+    }
+
+    private static final class IndexState {
+        int count;
+        long revision;
+    }
 
     private static final class FileGate {
         volatile Object owner;
