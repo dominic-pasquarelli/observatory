@@ -8,6 +8,14 @@ updated: 2026-11-30
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
 
+## 2026-11-30 — Alpha.30 render-distance detail and explored-world view
+
+On Java 21, Minecraft 1.21.1 and NeoForge 21.1.265, the build passed 111 Java tests, 31 required GameTests and the SDK consumer check. The 23 Python and PowerShell distribution tests passed on Linux with mocked Windows process discovery. The installer checksum and nested JAR matched the exact tested build.
+
+A dedicated test client requested render distance 32 in a preloaded flat world. Observatory saved 3,399 detailed chunks in 35 seconds and captured slab roofs and colored supports at all four cardinal edges. After restarting, Chromium drew 960 saved surface tiles in the wide view and textured slab relief in unloaded chunk 32,0 at closer zoom. The four edge chunks and their overview tiles stayed available without Minecraft reloading them. A separate dedicated run repeated the capture and restart checks with Create 6.0.10, Create Aeronautics 1.3.2 and Sable 2.0.6.
+
+An atlas stress test reopened 8,300 archived regions and read the first region after restart. Chromium fitted a synthetic 17,042-chunk overview with widely separated areas in 2D and 3D, showed both distant areas at world scale, and kept the overview visible while zooming in loaded regional terrain. Chromium reported zero page or WebGL errors. The full All of Create profile and integrated client still need a playtest. [Browser map](WORLD_MAP.md#explored-terrain)
+
 ## 2026-11-30 — Alpha.29 airship names and follow controls
 
 Java 21.0.9, Minecraft 1.21.1 and NeoForge 21.1.265 passed 107 Java tests, 31 required GameTests and the SDK consumer check. The 23 Python and PowerShell distribution tests passed on the Linux host with mocked Windows process discovery.
