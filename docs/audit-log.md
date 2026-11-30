@@ -1,12 +1,20 @@
 ---
 title: Validation and audit evidence
 status: living
-updated: 2026-11-29
+updated: 2026-11-30
 ---
 
 # Validation and audit evidence
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
+
+## 2026-11-30 — Alpha.28 terrain detail during flight
+
+For source commit `fb26e8a`, Java 21 passed 102 tests and the SDK consumer through `check build`. The headless `runGameTestServer -x downloadAssets` task passed 31 required GameTests on Minecraft 1.21.1 and NeoForge 21.1.265. The targeted tests covered negative aligned pages, the per-dimension saved coordinate index, bounded material page queries, authorization, and continued availability of the legacy centered query. All 23 distribution tests, the offline installer checksums, and the credential-free CurseForge preview passed.
+
+A Chromium regression using the alpha.27 assets left a stored base 23 chunks away on both axes at overview detail while it remained visible in the Low camera. The final alpha.28 assets requested multiple visible pages and a combined texture bank. Six ship position updates during a 1.5-second detail response left the request intact. Previously live geometry stayed visible during the handoff, a current live sample took precedence over its saved copy, and the browser reported zero WebGL errors. Revoking the map key cleared the terrain.
+
+The final JAR ran on a dedicated server with Create 6.0.10, Create Aeronautics 1.3.2, and Sable 2.0.6. Five controlled craft moves sampled 81 live chunks each and filled the 384-tile detail buffer, evicting an unloaded base. Its saved geometry and material bank remained available beyond the original centered query. Chromium followed the assembled craft through four controlled positions 25–33 chunks away on each axis while the base stayed detailed in the Low view. Both the base and an unrelated distant chunk remained unloaded during browser requests. Restarting the server recovered the same detailed tile before Minecraft loaded that chunk. The owner's full All of Create profile remains untested for this release.
 
 ## 2026-11-29 — Alpha.27 saved terrain detail
 

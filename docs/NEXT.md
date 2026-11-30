@@ -1,19 +1,20 @@
 ---
 title: Current work and resume point
 status: living
-updated: 2026-11-29
+updated: 2026-11-30
 ---
 
 # Current work and resume point
 
 ## Active focus
 
-Open the alpha.27 [browser map](WORLD_MAP.md) in a cloned profile on Minecraft 1.21.1 and NeoForge 21.1.265. Refresh the browser once if the tab was open during the update. Capture a build at close range and reopen the save from another area. Pan back and zoom in to check the saved geometry. [Install the offline Windows bundle](TESTING_AND_UPDATES.md#install-from-a-downloaded-bundle)
+Open the alpha.28 [browser map](WORLD_MAP.md) in a cloned profile on Minecraft 1.21.1 and NeoForge 21.1.265. Refresh the browser once if the tab was open during the update. Follow a departing airship in the tilted map and keep a previously detailed base in view while the ship moves away. [Install the offline Windows bundle](TESTING_AND_UPDATES.md#install-from-a-downloaded-bundle)
 
 ## Current evidence
 
 | Area | State |
 | --- | --- |
+| Alpha.28 terrain detail during flight | 102 Java tests, 31 required GameTests and 23 distribution tests passed. On the pinned dedicated server, Chromium followed a real Sable craft and kept a base detailed after the 384-tile live buffer had evicted it. [Browser map](WORLD_MAP.md#saved-terrain-detail) · [Audit log](audit-log.md#2026-11-30--alpha28-terrain-detail-during-flight) |
 | Alpha.27 saved terrain detail | 102 Java tests, 31 required GameTests and 23 distribution tests passed. A pinned dedicated restart and Chromium verified that saved geometry and textures returned while the remote chunk stayed unloaded. [Browser map](WORLD_MAP.md#saved-terrain-detail) · [Audit log](audit-log.md#2026-11-29--alpha27-saved-terrain-detail) |
 | Alpha.26 wide browser map coverage | 96 Java tests, 31 required GameTests and 23 distribution tests passed. The pinned dedicated map reached 32 chunks in each cardinal direction. Moving added coverage that survived restart. Chromium verified 2D and 3D. [Browser map](WORLD_MAP.md#explored-terrain) · [Audit log](audit-log.md#2026-11-29--alpha26-wide-browser-map-coverage) |
 | Alpha.25 browser session continuity | 95 Java tests, 30 required GameTests and 23 distribution tests passed. A Chromium tab preserved its view and resumed live layers across a pinned dedicated process restart. The fixture also verified explicit stop, key revocation and copied-save access isolation. [Browser map](WORLD_MAP.md#keep-a-tab-open-across-world-restarts) · [Audit log](audit-log.md#2026-11-29--alpha25-browser-session-continuity) |
