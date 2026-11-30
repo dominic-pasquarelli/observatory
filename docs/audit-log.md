@@ -8,6 +8,16 @@ updated: 2026-11-30
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
 
+## 2026-11-30 — Alpha.31 map performance and settings
+
+On Java 21, Minecraft 1.21.1 and NeoForge 21.1.265, 114 Java tests, 31 required GameTests and the SDK consumer check passed. The 23 Python and PowerShell distribution tests passed on Linux with mocked Windows process discovery. The installer contains the tested JAR and its four browser assets.
+
+The dedicated server with Create 6.0.10, Create Aeronautics 1.3.2 and Sable 2.0.6 kept the existing alpha.30 cache readable, including relief and overview for unloaded terrain. It served unchanged map partitions with `304` and compressed a 640,414-byte aggregate frame to 9,537 bytes for a client accepting gzip. A real 32-chunk client reached all four view edges under the default capture settings. A separate server run used a one-chunk live radius and disabled background detail. It stayed at nine saved detail tiles while the coarse archive continued growing.
+
+A paired Chromium/SwiftShader pan stress test reused regional archive meshes with the same detailed terrain, reducing median synchronized render time from 106.3 ms to 14.1 ms and vertex upload bytes by 96%. The stationary render median remained 7.3 ms. Separate visual checks covered material repetition, translucent water and instanced foliage.
+
+In paired 10-second captures on the modded server, browser API transfer fell from 2,829,521 to 184,193 bytes at idle and from 4,839,023 to 304,622 bytes in flight. The browser held follow during approximately 126 blocks of movement, rendered saved detail, and reported zero JavaScript and WebGL errors. The Performance preset reduced a 1,280-pixel render canvas to 960 pixels wide during follow and persisted after reload. The full All of Create profile still needs a playtest. [Browser settings](WORLD_MAP.md#browser-settings)
+
 ## 2026-11-30 — Alpha.30 render-distance detail and explored-world view
 
 On Java 21, Minecraft 1.21.1 and NeoForge 21.1.265, the build passed 111 Java tests, 31 required GameTests and the SDK consumer check. The 23 Python and PowerShell distribution tests passed on Linux with mocked Windows process discovery. The installer checksum and nested JAR matched the exact tested build.
