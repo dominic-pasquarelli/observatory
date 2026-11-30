@@ -304,9 +304,13 @@ function archiveSamples(entry, grid) {
     return sampled;
 }
 
-function archiveGrid(count, scale, span) {
-    let grid = ARCHIVE_GRID;
-    while (grid > 1 && (count * grid * grid > MAX_ARCHIVE_CELLS || scale * TILE_SIZE * span / grid < 1)) grid /= 2;
+function archiveGrid(count, scale, span, previous = null) {
+    let grid = previous ?? ARCHIVE_GRID;
+    const pixels = scale * TILE_SIZE * span;
+    // A small hysteresis band avoids rebuilding regions when the wheel or view edge straddles a tier.
+    while (grid > 1 && (count * grid * grid > MAX_ARCHIVE_CELLS || pixels < grid * (previous ? .84 : 1))) grid /= 2;
+    while (previous && grid < ARCHIVE_GRID && count * (grid * 2) ** 2 <= MAX_ARCHIVE_CELLS * .92
+        && pixels >= grid * 2 * 1.16) grid *= 2;
     return grid;
 }
 
@@ -763,6 +767,41 @@ function visibleTile(x, z, minimum, maximum, orientation, camera, view, margin =
     return cy + height >= 0 && cy - height <= view.height;
 }
 
+function projectedDistance(x, y, z, orientation, camera, view, focus) {
+    const point = project(orientation, x, y, z, camera, view);
+    return (point.x - (focus?.x ?? view.width / 2)) ** 2 + (point.y - (focus?.y ?? view.height / 2)) ** 2;
+}
+
+function sameSurfaceTile(a, b) {
+    return a === b || !!a && !!b && a.x === b.x && a.z === b.z && a.heights === b.heights
+        && a.colors === b.colors && a.materialIndices === b.materialIndices && a.palette === b.palette;
+}
+
+function hasProfile(tile) {
+    // Map tiles expose parsed relief lazily. Leave it cold until a visible tile needs a mesh.
+    return "reliefSource" in tile ? !!tile.reliefSource : !!tile.relief;
+}
+
+function drawSurfaceChunks(opaque, covered, mesh, region, translation, indices = null) {
+    if (indices === null) {
+        opaque.push({ mesh, translation });
+        for (const id of region.ids) covered.add(id);
+        return;
+    }
+    // Consecutive chunks share a single draw. Completed relief only replaces the matching chunks.
+    let run = null;
+    for (const index of indices) {
+        covered.add(region.ids[index]);
+        const [first, count] = mesh.ranges[index];
+        if (!count) continue;
+        if (run && run.first + run.count === first) run.count += count;
+        else {
+            run = { mesh, translation, first, count };
+            opaque.push(run);
+        }
+    }
+}
+
 /** WebGL2 orthographic renderer. Public points use the same projection as the depth-tested scene. */
 export class ReliefRenderer {
     constructor(canvas) {
@@ -859,17 +898,17 @@ export class ReliefRenderer {
         return vao;
     }
 
-    draw(mesh, translation, orientation = IDENTITY) {
-        if (!mesh.count && !mesh.batches?.length) return;
+    draw(mesh, translation, orientation = IDENTITY, first = 0, count = mesh.count) {
+        if (!count && !mesh.batches?.length) return;
         const gl = this.gl;
         gl.uniform3fv(this.uniforms.translation, translation);
         if (orientation !== this.drawOrientation) {
             gl.uniform4fv(this.uniforms.orientation, orientation);
             this.drawOrientation = orientation;
         }
-        if (mesh.count) {
+        if (count) {
             gl.bindVertexArray(mesh.vao);
-            gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
+            gl.drawArrays(gl.TRIANGLES, first, count);
         }
         if (mesh.batches?.length) {
             for (const batch of mesh.batches) {
@@ -1008,7 +1047,7 @@ export class ReliefRenderer {
     }
 
     render({ tiles, archiveTiles, archivePreview, archivePreviewSize = 1, ships = [], trail = [],
-        camera, view, materials = null, surfaceStep = 1, refine = null }) {
+        camera, view, materials = null, surfaceStep = 1, refine = null, focus = null }) {
         if (view.width <= 0 || view.height <= 0 || camera.scale <= 0) return;
         const gl = this.gl;
         if (gl.isContextLost()) throw new Error("WebGL2 context was lost");
@@ -1034,15 +1073,15 @@ export class ReliefRenderer {
         gl.uniform3fv(this.uniforms.depth, orientation.near.map(value => -value / depth));
 
         const byLocation = this.indexTerrain(tiles);
-        const terrain = this.prepareTerrain(byLocation, orientation, camera, view, surfaceStep, refine);
+        const terrain = this.prepareTerrain(byLocation, orientation, camera, view, surfaceStep, refine, focus);
         const archiveWork = refine ? { deadline: performance.now() + ARCHIVE_BUILD_MILLIS, deferred: false } : null;
         if (this.drawArchive(this.archivePreview, archivePreview, NO_LIVE_TILES, orientation, camera, view,
             archivePreviewSize, archiveWork)) {
             // A coarse preview estimates the height of a wide area. Closer terrain owns its depth.
             gl.clear(gl.DEPTH_BUFFER_BIT);
         }
-        this.drawArchive(this.archive, archiveTiles, terrain.covered, orientation, camera, view, 1, archiveWork);
-        for (const { mesh, translation } of terrain.opaque) this.draw(mesh, translation);
+        this.drawArchive(this.archive, archiveTiles, terrain.covered, orientation, camera, view, 1, archiveWork, focus);
+        for (const { mesh, translation, first, count } of terrain.opaque) this.draw(mesh, translation, IDENTITY, first, count);
         this.drawShips(ships, camera);
 
         gl.enable(gl.BLEND);
@@ -1092,9 +1131,10 @@ export class ReliefRenderer {
         layer.bytes = 0;
     }
 
-    drawArchive(layer, source, live, orientation, camera, view, span, work = null) {
+    drawArchive(layer, source, live, orientation, camera, view, span, work = null, focus = null) {
         if (source !== layer.source || span !== layer.span) {
             const previous = span === layer.span ? layer.index : null;
+            if (!previous) layer.grid = null;
             layer.source = source;
             layer.span = span;
             layer.index = source ? indexArchive(source, span, previous) : null;
@@ -1115,14 +1155,15 @@ export class ReliefRenderer {
             regions.push(region);
             count += region.tiles.length;
         }
-        if (!count) {
-            this.clearArchiveMesh(layer);
-            this.clearArchiveBatches(layer);
-            return false;
-        }
-        const grid = archiveGrid(count, camera.scale, span);
+        if (!count) return false;
+        const grid = layer.grid = archiveGrid(count, camera.scale, span, layer.grid);
         if (span === 1 && regions.length <= MAX_ARCHIVE_BATCHES) {
             this.clearArchiveMesh(layer);
+            if (work) {
+                const distance = region => projectedDistance((region.x + .5) * regionSize,
+                    (region.minimum + region.maximum) / 2, (region.z + .5) * regionSize, orientation, camera, view, focus);
+                regions.sort((a, b) => distance(a) - distance(b));
+            }
             this.drawArchiveBatches(layer, regions, live, grid, camera, regionSize, work);
             return true;
         }
@@ -1172,6 +1213,13 @@ export class ReliefRenderer {
                 || !hidden.every((candidate, i) => sameSet(candidate, entry.hidden[i]))) {
                 if (work && performance.now() >= work.deadline) {
                     work.deferred = true;
+                    // Keep an already-drawn region until its next resolution is ready, provided it
+                    // still avoids all chunks drawn by the finer terrain layer.
+                    if (entry?.region === region && sameSet(hidden[0], entry.hidden[0])) {
+                        batches.delete(region.id);
+                        batches.set(region.id, entry);
+                        this.draw(entry.mesh, [x - camera.x, -camera.y, z - camera.z]);
+                    }
                     continue;
                 }
                 if (entry) {
@@ -1229,10 +1277,16 @@ export class ReliefRenderer {
             region.edges = region.tiles.flatMap(tile => TILE_NEIGHBORS.map(([dx, dz]) =>
                 tiles.get(tileId(tile.x + dx, tile.z + dz))));
             const previous = this.surfaceRegions.get(id);
-            if (previous && region.tiles.length === previous.tiles.length
-                && region.tiles.every((tile, index) => tile === previous.tiles[index])
-                && region.edges.every((tile, index) => tile === previous.edges[index])) {
-                regions.set(id, previous);
+            const sameSize = region.tiles.length === previous?.tiles.length;
+            if (sameSize && region.tiles.every((tile, index) => tile === previous.tiles[index])
+                && region.edges.every((tile, index) => tile === previous.edges[index])) regions.set(id, previous);
+            else {
+                // A full page may replace a surface page while leaving the sampled tops unchanged.
+                // Keep the GPU proxy in place until those tiles have their relief meshes.
+                region.surfaceKey = sameSize && region.tiles.every((tile, index) => sameSurfaceTile(tile, previous.tiles[index]))
+                    && region.edges.every((tile, index) => sameSurfaceTile(tile, previous.edges[index]))
+                    ? previous.surfaceKey : {};
+                region.ids = region.tiles.map(tile => tileId(tile.x, tile.z));
             }
         }
         this.surfaceSource = tiles;
@@ -1243,20 +1297,20 @@ export class ReliefRenderer {
     surfaceBatch(id, region, step, deadline) {
         const key = step + "/" + id;
         const previous = this.surfaceBatches.get(key);
-        if (previous?.region === region && previous.table === this.materialTable) {
+        const sameSurface = previous?.surfaceKey === region.surfaceKey;
+        if (sameSurface && previous.table === this.materialTable) {
+            previous.region = region;
             this.surfaceBatches.delete(key);
             this.surfaceBatches.set(key, previous);
             return previous.mesh;
         }
-        if (previous?.region !== region && performance.now() >= deadline) return null;
-        let layers;
-        if (!previous || previous.region !== region || previous.table !== this.materialTable) {
-            layers = region.tiles.map(tile => this.layersForPalette(tile.palette));
-        }
-        if (previous?.region === region && (!layers || layers.every((mapping, index) => {
+        if (!sameSurface && performance.now() >= deadline) return null;
+        const layers = region.tiles.map(tile => this.layersForPalette(tile.palette));
+        if (sameSurface && layers.every((mapping, index) => {
             const saved = previous.layers[index];
             return mapping.length === saved.length && mapping.every((layer, i) => layer === saved[i]);
-        }))) {
+        })) {
+            previous.region = region;
             previous.table = this.materialTable;
             this.surfaceBatches.delete(key);
             this.surfaceBatches.set(key, previous);
@@ -1268,17 +1322,29 @@ export class ReliefRenderer {
             this.surfaceBatches.delete(key);
         }
         const vertices = [];
+        const ranges = [];
         for (let index = 0; index < region.tiles.length; index++) {
             const tile = region.tiles[index];
             const samples = TILE_NEIGHBORS.map((_, side) =>
                 this.wideSurface(region.edges[index * TILE_NEIGHBORS.length + side], step));
+            const first = vertices.length / VERTEX_SIZE;
             surfaceVertices(this.wideSurface(tile, step), samples, layers[index], step, vertices,
                 (tile.x - region.x) * TILE_SIZE, (tile.z - region.z) * TILE_SIZE);
+            ranges.push([first, vertices.length / VERTEX_SIZE - first]);
         }
         const mesh = this.createMesh(vertices);
+        mesh.ranges = ranges;
         this.surfaceBytes += mesh.count * STRIDE;
-        this.surfaceBatches.set(key, { mesh, region, table: this.materialTable, layers });
+        this.surfaceBatches.set(key, { mesh, region, surfaceKey: region.surfaceKey, table: this.materialTable, layers });
         return mesh;
+    }
+
+    retainedSurface(id, region) {
+        for (const step of [2, 4]) {
+            const entry = this.surfaceBatches.get(step + "/" + id);
+            if (entry?.surfaceKey === region.surfaceKey && entry.table === this.materialTable) return entry.mesh;
+        }
+        return null;
     }
 
     removeSurfaceBatch(entry) {
@@ -1297,10 +1363,10 @@ export class ReliefRenderer {
         }
     }
 
-    prepareTerrain(tiles, orientation, camera, view, step, refine) {
+    prepareTerrain(tiles, orientation, camera, view, step, refine, focus) {
         const opaque = [];
         const water = [];
-        const missing = [];
+        const covered = new Set();
         let deferred = false;
         const surface = step > 1;
         const padding = surface ? 0 : RELIEF_CULL_PADDING + MODEL_MARGIN;
@@ -1310,28 +1376,31 @@ export class ReliefRenderer {
             const x = region.x * TILE_SIZE;
             const z = region.z * TILE_SIZE;
             if (visibleTile(x, z, region.minimum, region.maximum, orientation, camera, view, padding, regionSize)) {
-                regions.push({ id, region, translation: [x - camera.x, -camera.y, z - camera.z] });
+                const distance = refine ? projectedDistance(x + regionSize / 2, (region.minimum + region.maximum) / 2,
+                    z + regionSize / 2, orientation, camera, view, focus) : 0;
+                regions.push({ id, region, distance, translation: [x - camera.x, -camera.y, z - camera.z] });
             }
         }
-        // Cold regions closest to the camera finish first. Existing meshes do not spend the build budget.
-        if (refine) regions.sort((a, b) => (a.translation[0] + regionSize / 2) ** 2 + (a.translation[2] + regionSize / 2) ** 2
-            - ((b.translation[0] + regionSize / 2) ** 2 + (b.translation[2] + regionSize / 2) ** 2));
+        if (refine) regions.sort((a, b) => a.distance - b.distance);
         const deadline = refine ? performance.now() + TERRAIN_BUILD_MILLIS : Infinity;
         for (const { id, region, translation } of regions) {
             if (surface) {
                 const mesh = this.surfaceBatch(id, region, step, deadline);
-                if (mesh) opaque.push({ mesh, translation });
-                else {
-                    deferred = true;
-                    for (const tile of region.tiles) missing.push(tileId(tile.x, tile.z));
+                if (!mesh) deferred = true;
+                const ready = mesh ?? this.retainedSurface(id, region);
+                if (ready) drawSurfaceChunks(opaque, covered, ready, region, translation);
+                else for (const [index, tile] of region.tiles.entries()) {
+                    const cached = this.terrain.get(tile);
+                    if (cached?.table !== this.materialTable || !cached) continue;
+                    const offset = [tile.x * TILE_SIZE - camera.x, -camera.y, tile.z * TILE_SIZE - camera.z];
+                    opaque.push({ mesh: cached.mesh, translation: offset });
+                    if (cached.mesh.water) water.push({ mesh: cached.mesh.water, translation: offset });
+                    covered.add(region.ids[index]);
                 }
                 continue;
             }
-            const fullMeshes = [];
-            const missingDetails = [];
-            const stillCold = refine && region.tiles.some(tile => !this.terrain.has(tile));
-            // Show a small textured surface while a cold region's relief is assembled over several frames.
-            const preview = stillCold ? this.surfaceBatch(id, region, 4, deadline) : null;
+            const detailed = [];
+            const surfaceOnly = [];
             for (let index = 0; index < region.tiles.length; index++) {
                 const tile = region.tiles[index];
                 const x = tile.x * TILE_SIZE;
@@ -1342,27 +1411,40 @@ export class ReliefRenderer {
                 if (!Number.isFinite(range.maximum)) continue;
                 if (!visibleTile(x, z, range.minimum - (ready ? 0 : RELIEF_CULL_PADDING), range.maximum,
                     orientation, camera, view, MODEL_MARGIN)) continue;
-                const neighbors = region.edges.slice(index * TILE_NEIGHBORS.length, (index + 1) * TILE_NEIGHBORS.length);
-                const mesh = this.fullTerrainMesh(tile, neighbors, deadline);
-                if (mesh) fullMeshes.push({ mesh, translation: [x - camera.x, -camera.y, z - camera.z] });
-                else missingDetails.push(tileId(tile.x, tile.z));
-            }
-            if (missingDetails.length) {
-                deferred = true;
-                if (preview) {
-                    opaque.push({ mesh: preview, translation });
+                if (refine && !hasProfile(tile)) {
+                    surfaceOnly.push(index);
                     continue;
                 }
-                missing.push(...missingDetails);
+                const distance = refine ? projectedDistance(x + TILE_SIZE / 2, (range.minimum + range.maximum) / 2,
+                    z + TILE_SIZE / 2, orientation, camera, view, focus) : 0;
+                detailed.push({ index, x, z, distance });
             }
-            opaque.push(...fullMeshes);
-            for (const { mesh, translation } of fullMeshes) {
-                if (mesh.water) water.push({ mesh: mesh.water, translation });
+            if (refine) detailed.sort((a, b) => a.distance - b.distance);
+            const stillCold = refine && detailed.some(({ index }) => !this.terrain.has(region.tiles[index]));
+            const resident = this.retainedSurface(id, region);
+            const batched = surfaceOnly.length ? this.surfaceBatch(id, region, 2, deadline) : null;
+            if (surfaceOnly.length && !batched) deferred = true;
+            const proxy = batched ?? resident ?? (stillCold ? this.surfaceBatch(id, region, 4, deadline) : null);
+            const pending = [];
+            for (const { index, x, z } of detailed) {
+                const tile = region.tiles[index];
+                const neighbors = region.edges.slice(index * TILE_NEIGHBORS.length, (index + 1) * TILE_NEIGHBORS.length);
+                const mesh = this.fullTerrainMesh(tile, neighbors, deadline);
+                if (!mesh) {
+                    pending.push(index);
+                    continue;
+                }
+                const offset = [x - camera.x, -camera.y, z - camera.z];
+                opaque.push({ mesh, translation: offset });
+                if (mesh.water) water.push({ mesh: mesh.water, translation: offset });
+                covered.add(region.ids[index]);
+            }
+            if (pending.length) deferred = true;
+            if (proxy && (surfaceOnly.length || pending.length)) {
+                drawSurfaceChunks(opaque, covered, proxy, region, translation, surfaceOnly.concat(pending).sort((a, b) => a - b));
             }
         }
         this.trimSurfaceBatches(opaque);
-        const covered = missing.length ? new Set(tiles.keys()) : tiles;
-        for (const id of missing) covered.delete(id);
         return { opaque, water, covered, deferred };
     }
 

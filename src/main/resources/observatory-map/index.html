@@ -23,7 +23,8 @@
           </select>
         </div>
         <div class="view-modes" role="group" aria-label="Map view">
-          <button id="view-2d" type="button" aria-pressed="true" title="Overhead map">2D</button>
+          <button id="view-explore" type="button" aria-pressed="true" title="Start overhead and tilt in as you zoom">Explore</button>
+          <button id="view-2d" type="button" aria-pressed="false" title="Fixed overhead map">2D</button>
           <button id="view-3d" type="button" aria-pressed="false" title="3D view" disabled>3D</button>
         </div>
         <button id="fit" class="button" type="button" title="Fit explored map (F)" aria-label="Fit map" disabled>
@@ -36,6 +37,7 @@
           <label class="camera-angle-picker" for="camera-angle">
             <span class="visually-hidden">Camera angle</span>
             <select id="camera-angle" title="Camera angle above the horizon">
+              <option value="auto" id="automatic-camera-angle" hidden disabled>Automatic</option>
               <option value="18">Low · 18°</option>
               <option value="35">Isometric · 35°</option>
               <option value="54" selected>Classic · 54°</option>

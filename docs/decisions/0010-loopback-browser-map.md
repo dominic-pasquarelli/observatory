@@ -22,6 +22,8 @@ Let clients request markers, terrain, and hull geometry separately at different 
 
 Serve an optional surface form of each detail page for overhead maps and wide tilted views. The same saved tile supplies the surface and full relief forms. The browser draws bounded terrain batches and keeps coarse coverage while preparing finer meshes. Airship pose and hull data are shared across the overhead projection and the tilted renderer.
 
+In Explore, blend the two renderers while their north-up projections agree, then tilt in the WebGL view. Ease the zoom around a pointer anchor on sampled terrain or in a followed ship's frame. Prioritize visible pages at that anchor, fetch a cold surface before its relief, and keep coarse coverage under pending replacements. Hold resolution near the transition boundaries to avoid repeated swaps.
+
 Collect optional browser diagnostics on demand within a bounded view. Use the same map key. HTTP workers publish requests and encode immutable results. The server tick reads active mob paths and loaded structure metadata under the existing inspection limits without triggering chunk loads or refreshing mob navigation.
 
 Issue a separate management bearer through the authorized map command for airship naming. Migrate older installations by preserving the read key and adding the management key to the local access record. Both keys are revoked on explicit stop. Airship naming uses immutable captures to validate UUIDs, updates an atomically replaced alias file inside the save, and leaves the external craft data alone.

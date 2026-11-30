@@ -6,8 +6,8 @@ const elements = Object.fromEntries([
   "map", "viewport", "connection", "updated", "dimension", "fit", "zoom-out", "zoom-in",
   "empty", "empty-title", "empty-detail", "coords", "scale", "coverage", "players", "airships",
   "integration", "entities", "count", "entity-empty", "selection", "selected-name",
-  "selected-position", "selected-model", "follow", "relief", "view-2d", "view-3d", "rotate",
-  "rotate-left", "rotate-right", "camera-angle", "custom-camera-angle", "map-help", "trajectory-key", "material-key",
+  "selected-position", "selected-model", "follow", "relief", "view-explore", "view-2d", "view-3d", "rotate",
+  "rotate-left", "rotate-right", "camera-angle", "automatic-camera-angle", "custom-camera-angle", "map-help", "trajectory-key", "material-key",
   "archive-key", "map-drawer", "mob-paths", "structures", "diagnostics-status", "selected-diagnostic",
   "rename-airship", "airship-rename", "airship-name", "save-airship-name", "reset-airship-name",
   "cancel-airship-rename", "rename-airship-status", "map-settings", "quality-preset", "terrain-quality",
@@ -21,6 +21,7 @@ const overheadTextureScale = 3;
 const keyStorage = "observatory.map.key";
 const manageKeyStorage = "observatory.map.manage";
 const settingsStorage = "observatory.map.settings";
+const viewStorage = "observatory.map.view";
 const pollInterval = 2500;
 const materialInterval = 6000;
 const atlasInterval = 12000;
@@ -56,6 +57,10 @@ const tiltPresets = [18, 35, 54, 72];
 const defaultTilt = 54 * radiansPerDegree;
 const minimumTilt = 12 * radiansPerDegree;
 const maximumTilt = 82 * radiansPerDegree;
+const overheadTilt = Math.PI / 2;
+const exploreCloseTilt = 27 * radiansPerDegree;
+const zoomSettleMillis = 240;
+const zoomFocusMillis = 760;
 const maximumShips = 96;
 const maximumAirshipNameLength = 48;
 const maximumModels = 8;
@@ -103,6 +108,7 @@ const presets = {
 };
 const presetsEntries = Object.entries(presets);
 const resolutionOptions = ["50", "75", "100"];
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 let settings = readSettings();
 const decodedProfiles = new WeakMap();
 
@@ -111,8 +117,13 @@ const state = {
   camera: { x: 0, y: 0, z: 0, scale: 4, azimuth: Math.PI * .25, tilt: defaultTilt },
   view: { width: 0, height: 0, pixelRatio: 1 },
   pointer: null, drag: null, hovered: null, frame: 0, sceneDirty: true, firstFit: true,
-  mapSampledAt: null, mode: "2d", preferredMode: null, drawnMarkers: new Map(), drawnStructures: new Map()
+  mapSampledAt: null, mode: "2d", preferredMode: readViewMode(), overviewScale: 0, exploreMix: 0,
+  zoomFocus: null, drawnMarkers: new Map(), drawnStructures: new Map()
 };
+const manualView = { azimuth: Math.PI / 4, tilt: defaultTilt };
+let viewPresentation = "";
+let appliedPreference = null;
+let zoomMotion = null;
 const live = {
   current: null, previous: null, trail: null, requestedTrail: null, timer: null, request: null, available: true
 };
@@ -122,10 +133,11 @@ const materialFeed = { table: null, source: null, query: "", etag: null, etagQue
   timer: null, nextAt: 0, request: null, available: true };
 const atlasFeed = { dimensions: new Map(), etag: null, source: null, timer: null, request: null,
   available: true, paged: true, dimension: null, index: null, loaded: false, initialView: null };
-const atlasPages = { scopes: [], pages: new Map(), visible: null, revision: 0, timer: null, nextAt: 0, request: null };
+const atlasPages = { scopes: [], pages: new Map(), visible: null, revision: 0, timer: null, nextAt: 0, request: null, loading: null };
 const detailIndex = { sample: null, dimension: null, timer: null, request: null, available: true };
 const detailFeed = { scopes: [], pages: new Map(), recent: new Map(), visible: null,
-  coverage: null, revision: 0, timer: null, nextAt: 0, request: null, handoff: null, available: true, surfaceAvailable: true };
+  coverage: null, revision: 0, timer: null, nextAt: 0, request: null, loading: null, handoff: null,
+  available: true, surfaceAvailable: true, tier: "overview", tierDimension: null };
 const diagnostics = { scope: null, sample: null, visible: null, timer: null, request: null, unavailable: false, delayed: false };
 const renameEditor = { id: null, request: null, feedback: null, names: new Map() };
 let relief = null;
@@ -154,6 +166,16 @@ function readSettings() {
     // The current tab can still apply view settings when storage is disabled.
   }
   return presets.balanced;
+}
+
+function readViewMode() {
+  try {
+    const mode = localStorage.getItem(viewStorage);
+    if (mode === "2d" || mode === "3d") return mode;
+  } catch {
+    // The current tab can still choose a view when storage is disabled.
+  }
+  return "explore";
 }
 
 function showSettings() {
@@ -239,8 +261,7 @@ function currentArchive() {
 
 function currentDetail() {
   const sample = detailFeed.visible;
-  return sample?.dimension === state.dimension
-    && state.camera.scale >= terrainQuality[settings.terrain].detailScale ? sample : null;
+  return sample?.dimension === state.dimension && detailEnabled() ? sample : null;
 }
 
 function terrainTiles(dimension, detail) {
@@ -816,11 +837,14 @@ async function pollMapLayer(feed) {
 }
 
 function resetWorldFeeds() {
-  for (const feed of [live, materialFeed, atlasFeed, detailFeed, detailIndex]) {
+  cancelZoom();
+  for (const feed of [live, materialFeed, atlasFeed, detailIndex]) {
     stopFeed(feed);
     feed.available = true;
   }
-  stopFeed(atlasPages);
+  stopTerrainPage(atlasPages);
+  stopTerrainPage(detailFeed);
+  detailFeed.available = true;
   for (const feed of [terrainFeed, modelFeed]) {
     stopFeed(feed);
     feed.etag = null;
@@ -834,6 +858,8 @@ function resetWorldFeeds() {
   }
   detailFeed.scopes = [];
   detailFeed.surfaceAvailable = true;
+  detailFeed.tier = "overview";
+  detailFeed.tierDimension = null;
   terrainPlan = null;
   detailIndex.dimension = null;
   for (const page of detailFeed.pages.values()) {
@@ -848,6 +874,7 @@ function resetWorldFeeds() {
 }
 
 function waitForWorld(starting) {
+  cancelZoom();
   mapEtag = null;
   if (worldReady) {
     worldReady = false;
@@ -856,7 +883,7 @@ function waitForWorld(starting) {
     syncTelemetry();
     syncMaterials();
     syncAtlas();
-    stopFeed(atlasPages);
+    stopTerrainPage(atlasPages);
     updateDetailScope();
     updateDiagnosticsScope();
     invalidateMap();
@@ -993,6 +1020,11 @@ function stopFeed(feed) {
   feed.timer = null;
   feed.request?.abort();
   feed.request = null;
+}
+
+function stopTerrainPage(feed) {
+  stopFeed(feed);
+  feed.loading = null;
 }
 
 function updateDiagnosticsScope() {
@@ -1213,9 +1245,14 @@ function updateAtlasScope(projection) {
   const index = atlasFeed.paged && atlasFeed.index?.dimension === state.dimension ? atlasFeed.index : null;
   const scopes = index?.count ? visibleAtlasScopes(index, projection) : [];
   atlasPages.scopes = scopes;
-  if (!scopes.length || !wantsAtlas()) stopFeed(atlasPages);
-  else scheduleAtlasPages();
-  const pages = scopes.map(scope => atlasPages.pages.get(scope.query)).filter(page => page?.tiles?.size);
+  if (!scopes.length || !wantsAtlas()) stopTerrainPage(atlasPages);
+  else {
+    cancelDistantPage(atlasPages, projection, archivePageSize, index.lowest, index.highest);
+    scheduleAtlasPages();
+  }
+  const pages = index && state.camera.scale * archivePageSize * 16 >= archivePagePixels * .7
+    ? [...atlasPages.pages.values()].filter(page => page.dimension === index.dimension && page.tiles?.size
+      && Number.isFinite(projection(page.x, page.z, archivePageSize, page.lowest, page.highest, 80))) : [];
   if (!pages.length) {
     atlasPages.visible = null;
     return;
@@ -1224,14 +1261,12 @@ function updateAtlasScope(projection) {
   // Use coordinate order so camera movement within the same set of pages preserves renderer caches.
   pages.sort((a, b) => a.z - b.z || a.x - b.x);
   if (previous?.index === index && sameList(previous.pages, pages)) return;
-  const previews = new Map(index.previews);
   const tiles = new Map(), regions = new Map();
   for (const page of pages) {
-    if (index.previewSize === archivePageSize) previews.delete(page.id);
     for (const [id, tile] of page.tiles) tiles.set(id, tile);
     for (const [id, region] of page.regions) regions.set(id, region);
   }
-  atlasPages.visible = { ...index, index, pages, previews, tiles, regions };
+  atlasPages.visible = { ...index, index, pages, tiles, regions };
 }
 
 function scheduleAtlasPages() {
@@ -1244,11 +1279,12 @@ async function pollAtlasPage() {
   atlasPages.timer = null;
   if (!wantsAtlas() || !atlasFeed.paged) return;
   const now = performance.now();
-  const scope = atlasPages.scopes.find(candidate => (atlasPages.pages.get(candidate.query)?.retryAt ?? 0) <= now);
+  const scope = nextTerrainPage(atlasPages, candidate => atlasPages.pages.get(candidate.query)?.retryAt ?? 0, now);
   if (!scope) return scheduleAtlasPages();
   const previous = atlasPages.pages.get(scope.query);
   const controller = new AbortController();
   atlasPages.request = controller;
+  atlasPages.loading = scope;
   const timeout = setTimeout(() => controller.abort(), 5000);
   let page = previous ?? scope;
   let delay = pollInterval;
@@ -1268,6 +1304,7 @@ async function pollAtlasPage() {
     clearTimeout(timeout);
     if (atlasPages.request === controller) {
       atlasPages.request = null;
+      atlasPages.loading = null;
       page.retryAt = performance.now() + delay;
       atlasPages.pages.delete(scope.query);
       atlasPages.pages.set(scope.query, page);
@@ -1293,25 +1330,49 @@ function queuePoll(feed, poller, delay) {
   feed.timer = setTimeout(poller, delay);
 }
 
+function nextTerrainPage(feed, retryAt, now) {
+  let refresh;
+  for (const scope of feed.scopes) {
+    if (retryAt(scope) > now) continue;
+    if (!feed.pages.get(scope.query)?.tiles) return scope;
+    refresh ??= scope;
+  }
+  return refresh;
+}
+
 function detailPage(dimension, x, z, size) {
   return { dimension, x, z, size, query: "?" + new URLSearchParams(size ? { dimension, x, z, size } : { dimension, x, z }) };
 }
 
-function surfaceDetail() {
-  return state.mode === "2d" || state.camera.scale < terrainQuality[settings.terrain].reliefScale;
+function detailEnabled() {
+  const retaining = detailFeed.tierDimension === state.dimension && detailFeed.tier !== "overview";
+  return state.camera.scale >= terrainQuality[settings.terrain].detailScale * (retaining ? .76 : .9);
 }
 
-function pageProfile(page) {
-  if (!surfaceDetail() || !detailFeed.surfaceAvailable) return page;
+function surfaceDetail() {
+  const retaining = detailFeed.tierDimension === state.dimension && detailFeed.tier === "relief";
+  return state.mode === "2d" || state.camera.scale < terrainQuality[settings.terrain].reliefScale * (retaining ? .82 : 1);
+}
+
+function surfacePage(page) {
+  if (!detailFeed.surfaceAvailable) return page;
   return { ...page, surface: true, fullQuery: page.query, query: page.query + "&profile=surface" };
+}
+
+function terrainFocus() {
+  const focus = state.zoomFocus;
+  return focus?.until > performance.now() ? focus : null;
 }
 
 function updateTerrainView(dimension) {
   const { camera, view, mode } = state;
+  const enabled = detailEnabled();
+  const surface = surfaceDetail();
+  const focus = terrainFocus();
   const inputs = [state.dimension, dimension?.tiles, mode, view.width, view.height, settings.terrain,
     atlasFeed.index, atlasFeed.dimensions, atlasPages.revision, detailIndex.sample,
     detailIndex.available, detailFeed.revision, detailFeed.surfaceAvailable, detailFeed.available,
-    worldReady, denied, document.hidden, surfaceDetail(), camera.scale >= terrainQuality[settings.terrain].detailScale];
+    worldReady, denied, document.hidden, surface, enabled, focus?.x, focus?.y];
   if (terrainPlan && sameList(terrainPlan.inputs, inputs)) {
     const previous = terrainPlan.camera;
     const vertical = mode === "3d" ? camera.y - previous.y : 0;
@@ -1319,8 +1380,10 @@ function updateTerrainView(dimension) {
         && Math.abs(Math.log(camera.scale / previous.scale)) < .035
         && Math.abs(camera.azimuth - previous.azimuth) < .02 && Math.abs(camera.tilt - previous.tilt) < .02) return;
   }
+  detailFeed.tier = enabled ? (surface ? "surface" : "relief") : "overview";
+  detailFeed.tierDimension = state.dimension;
   terrainPlan = { inputs, camera: { ...camera } };
-  const projection = detailProjection();
+  const projection = detailProjection(focus);
   updateAtlasScope(projection);
   updateDetailScope(projection);
   const visible = visibleDetail(projection, dimension, detailFeed.visible);
@@ -1330,13 +1393,16 @@ function updateTerrainView(dimension) {
   }
 }
 
-function detailProjection() {
+function detailProjection(focus = terrainFocus()) {
   const { camera, view } = state;
   const tilted = state.mode === "3d";
   const cosine = tilted ? Math.cos(camera.azimuth) : 1;
   const sine = tilted ? Math.sin(camera.azimuth) : 0;
   const down = tilted ? Math.sin(camera.tilt) : 1;
   const vertical = tilted ? Math.cos(camera.tilt) : 0;
+  const focusX = focus ? focus.x - view.width / 2 : 0;
+  const focusY = focus ? focus.y - view.height / 2 : 0;
+  const viewportPenalty = Math.hypot(view.width, view.height);
   return (x, z, side, lowest, highest, margin) => {
     const half = side * 8;
     const dx = x * 16 + half - camera.x, dz = z * 16 + half - camera.z;
@@ -1344,11 +1410,23 @@ function detailProjection() {
     const sx = (cosine * dx + sine * dz) * camera.scale;
     const sy = (down * (cosine * dz - sine * dx) - vertical * dy) * camera.scale;
     const extent = half * (Math.abs(cosine) + Math.abs(sine));
-    const xRadius = extent * camera.scale + margin;
-    const yRadius = (extent * down + (highest - lowest) / 2 * vertical) * camera.scale + margin;
-    return Math.abs(sx) <= view.width / 2 + xRadius && Math.abs(sy) <= view.height / 2 + yRadius
-      ? sx * sx + sy * sy : Infinity;
+    const xRadius = extent * camera.scale;
+    const yRadius = (extent * down + (highest - lowest) / 2 * vertical) * camera.scale;
+    const fringe = Math.max(Math.abs(sx) - view.width / 2 - xRadius, Math.abs(sy) - view.height / 2 - yRadius);
+    if (fringe > margin) return Infinity;
+    const dxToFocus = Math.abs(sx - focusX), dyToFocus = Math.abs(sy - focusY);
+    const distanceToPage = Math.hypot(Math.max(0, dxToFocus - xRadius), Math.max(0, dyToFocus - yRadius));
+    return (fringe > 0 ? viewportPenalty : 0) + distanceToPage + Math.hypot(dxToFocus, dyToFocus) * .1;
   };
+}
+
+function cancelDistantPage(feed, projection, side, lowest, highest, centered = false) {
+  const page = feed.loading;
+  const offset = centered ? side / 2 : 0;
+  if (feed.request && page && (page.dimension !== state.dimension
+      || !Number.isFinite(projection(page.x - offset, page.z - offset, side, lowest, highest, 160)))) {
+    stopTerrainPage(feed);
+  }
 }
 
 function indexedPages(dimension, pairs) {
@@ -1448,7 +1526,11 @@ function visibleDetailScopes(projection) {
   const indexed = detailIndex.sample?.dimension === dimension ? detailIndex.sample.pages : null;
   if (!detailIndex.available && !indexed) {
     const chunk = value => Math.max(-maximumChunkCoordinate, Math.min(maximumChunkCoordinate, Math.round(value / 64) * 4));
-    return [pageProfile(detailPage(dimension, chunk(state.camera.x), chunk(state.camera.z), null))];
+    const focus = terrainFocus();
+    const point = focus ? worldPoint(focus.x, focus.y) : state.camera;
+    const page = detailPage(dimension, chunk(point.x), chunk(point.z), null);
+    if (!detailFeed.surfaceAvailable) return [page];
+    return surfaceDetail() ? [surfacePage(page)] : [surfacePage(page), page];
   }
   if (!indexed?.length) return [];
   const coverage = detailCoverage(indexed, currentArchive()?.tiles, currentDimension()?.tiles);
@@ -1460,31 +1542,50 @@ function visibleDetailScopes(projection) {
     if (Number.isFinite(distance)) candidates.push({ page, distance });
   }
   const quality = terrainQuality[settings.terrain];
-  const limit = surfaceDetail() ? quality.surfacePages : quality.reliefPages;
-  return candidates.sort((a, b) => a.distance - b.distance).slice(0, limit).map(({ page }) => pageProfile(page));
+  const ordered = candidates.sort((a, b) => a.distance - b.distance);
+  if (surfaceDetail()) return ordered.slice(0, quality.surfacePages).map(({ page }) => surfacePage(page));
+  if (!detailFeed.surfaceAvailable) return ordered.slice(0, quality.reliefPages).map(({ page }) => page);
+  // Establish usable surfaces before spending time on relief. Keep the rest of the viewport
+  // populated at surface fidelity while the few pages around the zoom focus are refined.
+  const limit = Math.min(quality.surfacePages, maximumDetailPages - quality.reliefPages - 1);
+  const pages = ordered.slice(0, limit).map(({ page }) => page);
+  const first = pages[0];
+  return first ? [surfacePage(first), ...pages.slice(0, quality.reliefPages),
+    ...pages.slice(1).map(surfacePage)] : [];
 }
 
 function updateDetailScope(projection = detailProjection()) {
-  const dimension = worldReady && !denied && !document.hidden && state.camera.scale >= terrainQuality[settings.terrain].detailScale
+  const dimension = worldReady && !denied && !document.hidden && detailEnabled()
     ? state.dimension : null;
   updateDetailIndex(dimension && detailFeed.available ? dimension : null);
   detailFeed.scopes = dimension && detailFeed.available ? visibleDetailScopes(projection) : [];
-  if (!dimension || !detailFeed.available) stopFeed(detailFeed);
-  else scheduleDetails();
+  if (!dimension || !detailFeed.available || !detailFeed.scopes.length) stopTerrainPage(detailFeed);
+  else {
+    const page = detailFeed.loading;
+    if (page) cancelDistantPage(detailFeed, projection, page.size ?? detailRadius * 2 + 1,
+      state.camera.y - 48, state.camera.y + 64, !page.size);
+    scheduleDetails();
+  }
 }
 
 function scheduleDetails() {
   if (!detailFeed.scopes.length) return;
   const next = Math.min(...detailFeed.scopes.map(detailRetryAt));
-  queuePoll(detailFeed, pollDetails, Math.max(20, next - performance.now()));
+  if (Number.isFinite(next)) queuePoll(detailFeed, pollDetails, Math.max(20, next - performance.now()));
 }
 
 function detailRetryAt(scope) {
-  return detailFeed.pages.get(scope.query)?.retryAt ?? detailFeed.pages.get(scope.fullQuery)?.retryAt ?? 0;
+  const full = detailFeed.pages.get(scope.fullQuery);
+  if (full?.tiles?.size && !surfaceDetail()) return Infinity;
+  return Math.max(detailFeed.pages.get(scope.query)?.retryAt ?? 0, full?.retryAt ?? 0);
 }
 
 function retainPage(page) {
   detailFeed.pages.delete(page.query);
+  if (!page.surface && page.tiles?.size) {
+    const preview = detailFeed.pages.get(page.query + "&profile=surface");
+    if (preview?.tiles && [...preview.tiles.keys()].every(id => page.tiles.has(id))) detailFeed.pages.delete(preview.query);
+  }
   detailFeed.pages.set(page.query, page);
   if (detailFeed.pages.size > maximumDetailPages) {
     const wanted = new Set(detailFeed.scopes.map(scope => scope.query));
@@ -1492,19 +1593,20 @@ function retainPage(page) {
     const display = detailFeed.visible;
     const discarded = outside.find(candidate => candidate.dimension !== display?.dimension
       || ![...(candidate.tiles?.keys() ?? [])].some(id => display.tiles.has(id))) ?? outside[0];
-    detailFeed.pages.delete(discarded.query);
+    detailFeed.pages.delete(discarded?.query ?? detailFeed.pages.keys().next().value);
   }
 }
 
 async function pollDetails() {
   detailFeed.timer = null;
   const now = performance.now();
-  const scope = detailFeed.scopes.find(candidate => detailRetryAt(candidate) <= now);
+  const scope = nextTerrainPage(detailFeed, detailRetryAt, now);
   if (document.hidden || denied || !detailFeed.available) return;
   if (!scope) return scheduleDetails();
   const previous = detailFeed.pages.get(scope.query);
   const controller = new AbortController();
   detailFeed.request = controller;
+  detailFeed.loading = scope;
   const timeout = setTimeout(() => controller.abort(), 10000);
   let page = { ...previous, ...scope };
   let delay = pollInterval;
@@ -1527,7 +1629,8 @@ async function pollDetails() {
     const data = JSON.parse(source);
     if (data?.schemaVersion !== 1 || data.dimension !== scope.dimension || data.x !== scope.x || data.z !== scope.z
       || !Array.isArray(data.tiles) || data.tiles.length > (scope.size ? scope.size ** 2 : maximumDetailTiles)) return;
-    const remembered = new Map(previous?.tiles);
+    const counterpart = detailFeed.pages.get(scope.fullQuery ?? scope.query + "&profile=surface");
+    const remembered = new Map(previous?.tiles ?? counterpart?.tiles);
     for (const { dimension, id, tile } of detailFeed.recent.values()) {
       if (dimension === scope.dimension) remembered.set(id, tile);
     }
@@ -1554,6 +1657,7 @@ async function pollDetails() {
     clearTimeout(timeout);
     if (detailFeed.request === controller) {
       detailFeed.request = null;
+      detailFeed.loading = null;
       retainPage({ ...page, retryAt: performance.now() + delay });
       if (detailFeed.available) scheduleDetails();
       if (handoff) scheduleDetailHandoff();
@@ -1583,7 +1687,7 @@ function scheduleDetailHandoff() {
 
 function visibleDetail(projection, live, previous) {
   const quality = terrainQuality[settings.terrain];
-  if (!live || state.camera.scale < quality.detailScale) return null;
+  if (!live || !detailEnabled()) return null;
   const surface = surfaceDetail();
   const candidates = new Map();
   const include = (id, tile, page, recent = false) => {
@@ -1613,10 +1717,10 @@ function visibleDetail(projection, live, previous) {
   }
   if (!candidates.size) return null;
   const displayed = previous?.dimension === state.dimension ? previous.tiles : new Map();
-  const pages = surface ? quality.surfacePages : quality.reliefPages;
-  const limit = pages * detailPageSide ** 2;
-  const selected = [...candidates.values()].sort((a, b) => Number(displayed.has(b.id)) - Number(displayed.has(a.id))
-    || a.distance - b.distance).slice(0, limit);
+  const limit = quality.surfacePages * detailPageSide ** 2;
+  const retainedBias = 24;
+  const selected = [...candidates.values()].sort((a, b) => a.distance - b.distance
+    + (Number(displayed.has(b.id)) - Number(displayed.has(a.id))) * retainedBias).slice(0, limit);
   const tiles = new Map(selected.map(({ id, tile }) => [id, tile]));
   const origins = new Set();
   let legacy;
@@ -1736,11 +1840,12 @@ async function pollMaterials() {
     let response = await fetchLocal("/api/v1/materials" + query, controller.signal,
       query === materialFeed.etagQuery ? materialFeed.etag : null);
     if (materialFeed.request !== controller) return;
-    if (query && response.status === 404) {
+    if (query && (response.status === 404 || response.status === 400)) {
       query = "";
       response = await fetchLocal("/api/v1/materials", controller.signal, materialFeed.etagQuery === "" ? materialFeed.etag : null);
     }
     if (materialFeed.request !== controller) return;
+    if (response.status === 401 || response.status === 403) return loseAccess();
     if (response.status === 404) materialFeed.available = false;
     if (!response.ok) return;
     const source = await response.text();
@@ -1770,6 +1875,7 @@ async function pollMaterials() {
 }
 
 function loseAccess() {
+  cancelZoom();
   if (denied) return;
   denied = true;
   mapEtag = null;
@@ -1789,7 +1895,7 @@ function loseAccess() {
   atlasFeed.dimensions.clear();
   atlasFeed.source = atlasFeed.etag = atlasFeed.initialView = atlasFeed.index = null;
   syncAtlas();
-  stopFeed(atlasPages);
+  stopTerrainPage(atlasPages);
   atlasPages.scopes = [];
   atlasPages.pages.clear();
   atlasPages.visible = null;
@@ -1801,7 +1907,7 @@ function loseAccess() {
   detailFeed.coverage = null;
   detailIndex.sample = detailIndex.dimension = null;
   stopFeed(detailIndex);
-  stopFeed(detailFeed);
+  stopTerrainPage(detailFeed);
   materialFeed.table = materialFeed.source = null;
   elements.updated.hidden = true;
   selectDimension(null);
@@ -1994,7 +2100,20 @@ function disableRelief() {
   updatePanels();
 }
 
-function updateViewMode(dimension) {
+function smoothLogScale(scale, from, to) {
+  const t = Math.max(0, Math.min(1, Math.log(scale / from) / Math.log(to / from)));
+  return t * t * (3 - 2 * t);
+}
+
+function explorePose(scale) {
+  const start = Math.max(.28, state.overviewScale);
+  const blendEnd = Math.max(.57, start * 1.45);
+  const close = Math.max(3.75, start * 4);
+  const tilt = smoothLogScale(scale, blendEnd, close);
+  return { mix: smoothLogScale(scale, start, blendEnd), tilt: overheadTilt + (exploreCloseTilt - overheadTilt) * tilt };
+}
+
+function updateViewMode(dimension, duringZoom = false) {
   let hasRelief = !reliefUnavailable && (Number.isFinite(dimension?.lowest)
     || Number.isFinite(currentDetail()?.lowest)
     || Number.isFinite(currentArchive()?.lowest)
@@ -2007,37 +2126,70 @@ function updateViewMode(dimension) {
       reliefUnavailable = true;
     }
   }
-  const mode = hasRelief && relief && state.preferredMode !== "2d" ? "3d" : "2d";
-  const changed = mode !== state.mode;
-  const followPoint = changed ? followedShipPoint() : null;
+  const explore = state.preferredMode === "explore";
+  const pose = explore ? explorePose(state.camera.scale) : null;
+  const capable = hasRelief && !!relief;
+  state.exploreMix = explore && capable ? pose.mix : 0;
+  const mode = capable && (state.preferredMode === "3d" || state.exploreMix > 0) ? "3d" : "2d";
+  const changed = mode !== state.mode || appliedPreference !== state.preferredMode;
+  const followPoint = changed && !duringZoom ? followedShipPoint() : null;
   state.mode = mode;
-  elements.viewport.dataset.mode = mode;
-  const tilted = mode === "3d";
-  elements["view-2d"].setAttribute("aria-pressed", String(!tilted));
-  elements["view-3d"].setAttribute("aria-pressed", String(tilted));
-  elements["view-3d"].disabled = !hasRelief;
-  elements["view-3d"].title = reliefUnavailable ? "WebGL2 unavailable · overhead map active"
-    : hasRelief ? "Tilted view" : "Waiting for elevation or craft data";
-  elements.relief.hidden = elements.rotate.hidden = !tilted;
-  setText(elements["map-help"], tilted
-    ? "Drag to pan. Right-drag or Shift-drag to tilt and turn. Scroll to zoom. Q and E rotate, and F fits the map."
-    : "Drag to pan. Scroll to zoom. With the map focused, use arrow keys, + or −, and F to fit.");
+  appliedPreference = state.preferredMode;
+  if (explore) {
+    state.camera.azimuth = 0;
+    state.camera.tilt = capable ? pose.tilt : overheadTilt;
+  } else if (mode === "3d" && changed) {
+    Object.assign(state.camera, manualView);
+  }
   if (changed) {
     state.hovered = null;
     canvas.classList.remove("over-marker");
     if (followPoint) restoreFollowPoint(followPoint);
-    else if (tilted && dimension) {
-      const marker = currentMarker();
-      if (marker) centerOn(marker);
-      else state.camera.y = referenceHeight(dimension);
-    }
+    else if (mode === "3d" && !explore && !duringZoom && dimension) state.camera.y = referenceHeight(dimension);
   }
-  syncTelemetry();
-  syncMaterials();
+  const tilted = mode === "3d";
+  const presentation = [state.preferredMode, mode, hasRelief, reliefUnavailable].join("/");
+  if (viewPresentation !== presentation) {
+    viewPresentation = presentation;
+    elements.viewport.dataset.mode = mode;
+    elements["view-explore"].setAttribute("aria-pressed", String(explore));
+    elements["view-2d"].setAttribute("aria-pressed", String(!explore && !tilted));
+    elements["view-3d"].setAttribute("aria-pressed", String(!explore && tilted));
+    elements["view-3d"].disabled = !hasRelief;
+    elements["view-3d"].title = reliefUnavailable ? "WebGL2 unavailable · overhead map active"
+      : hasRelief ? "Fixed tilted view" : "Waiting for elevation or craft data";
+    elements.relief.hidden = elements.rotate.hidden = !tilted;
+    elements["automatic-camera-angle"].hidden = !explore;
+    if (explore) {
+      elements["custom-camera-angle"].hidden = true;
+      elements["camera-angle"].value = "auto";
+    } else refreshManualAngle();
+    setText(elements["map-help"], explore
+      ? "Scroll over a place to zoom in and tilt. Drag to pan, or press F to fit the map."
+      : tilted ? "Drag to pan. Right-drag or Shift-drag to tilt and turn. Scroll to zoom. Q and E rotate, and F fits the map."
+        : "Drag to pan. Scroll to zoom. With the map focused, use arrow keys, + or −, and F to fit.");
+    syncMapLayers();
+  }
+  if (changed || !duringZoom) {
+    syncTelemetry();
+    syncMaterials();
+  }
+}
+
+function saveViewMode(mode) {
+  state.preferredMode = mode;
+  try {
+    localStorage.setItem(viewStorage, mode);
+  } catch {
+    // The current selection still applies in this tab.
+  }
 }
 
 function selectViewMode(mode) {
-  state.preferredMode = mode;
+  cancelZoom();
+  saveViewMode(mode);
+  state.firstFit = false;
+  atlasFeed.initialView = null;
   updatePanels();
 }
 
@@ -2046,6 +2198,7 @@ function coordinates(x, z) {
 }
 
 function changeFollowing(follow, marker) {
+  if (state.following !== follow) cancelZoom();
   state.following = follow;
   state.followOffset = follow && marker?.kind === "aeronautics" ? { x: 0, z: 0 } : null;
   if (state.followOffset) state.firstFit = false;
@@ -2333,6 +2486,7 @@ function updatePanels() {
 }
 
 function selectDimension(id) {
+  state.overviewScale = 0;
   state.dimension = id;
   state.selected = null;
   state.selectedStructure = null;
@@ -2350,6 +2504,7 @@ function selectDimension(id) {
 function selectMarker(id, center) {
   const marker = markerById(id);
   if (!marker || !isVisible(marker)) return;
+  cancelZoom();
   if (state.selected !== id) changeFollowing(false);
   state.selected = id;
   state.selectedStructure = null;
@@ -2369,6 +2524,7 @@ function revealSelection() {
 
 function selectStructure(id) {
   if (!elements.structures.checked || !currentDiagnostics()?.structures.has(id)) return;
+  cancelZoom();
   state.selected = null;
   state.selectedStructure = id;
   changeFollowing(false);
@@ -2412,14 +2568,13 @@ function restoreFollowPoint(point) {
   translateCamera(camera.x - followOffset.x - position.x, camera.z - followOffset.z - position.z);
 }
 
-function referenceHeight(dimension) {
-  const { x, y, z } = state.camera;
+function terrainHeightAt(x, z, dimension = currentDimension()) {
   const key = Math.floor(x / 16) + "/" + Math.floor(z / 16);
-  const tile = dimension.tiles.get(key) ?? currentDetail()?.tiles.get(key);
+  const tile = dimension?.tiles.get(key) ?? currentDetail()?.tiles.get(key);
   const height = tile?.heights?.[(Math.floor(z) - tile.z * 16) * 16 + Math.floor(x) - tile.x * 16];
   if (height !== undefined && height !== missingHeight) return height;
   const archive = currentArchive();
-  let saved = !tile ? archive?.tiles.get(key) : null;
+  let saved = archive?.tiles.get(key);
   let size = 1;
   if (!saved && archive?.previews) {
     size = archive.previewSize;
@@ -2432,6 +2587,14 @@ function referenceHeight(dimension) {
     const stored = saved.heights[iz * archiveGrid + ix];
     if (stored !== undefined && stored !== missingHeight) return stored;
   }
+  return null;
+}
+
+function referenceHeight(dimension) {
+  const { x, y, z } = state.camera;
+  const surface = terrainHeightAt(x, z, dimension);
+  if (surface !== null) return surface;
+  const archive = currentArchive();
   if (Number.isFinite(dimension.lowest)) return (dimension.lowest + dimension.highest) / 2;
   const detail = currentDetail();
   if (Number.isFinite(detail?.lowest)) return (detail.lowest + detail.highest) / 2;
@@ -2446,6 +2609,7 @@ function fitMap() {
   const detail = currentDetail();
   const { width, height } = state.view;
   if (!dimension || !width || !height) return;
+  cancelZoom();
   let x0 = Infinity, y0 = dimension.lowest, z0 = Infinity;
   let x1 = -Infinity, y1 = dimension.highest, z1 = -Infinity;
   const include = (x, z, y) => {
@@ -2479,7 +2643,10 @@ function fitMap() {
   }
   const center = { x: (x0 + x1) / 2, y: Number.isFinite(y0) ? (y0 + y1) / 2 : state.camera.y, z: (z0 + z1) / 2 };
   let spanX = x1 - x0, spanY = z1 - z0;
-  if (state.mode === "3d") {
+  const fitScale = (x, z) => Math.max(minimumScale, Math.min(8,
+    (width - 64) / Math.max(16, x), (height - 64) / Math.max(16, z)));
+  state.overviewScale = fitScale(spanX, spanY);
+  if (state.mode === "3d" && state.preferredMode !== "explore") {
     const unitCamera = { ...state.camera, ...center, scale: 1 };
     let right = 0, down = 0;
     for (const x of [x0, x1]) for (const z of [z0, z1]) {
@@ -2492,10 +2659,10 @@ function fitMap() {
     spanX = right * 2;
     spanY = down * 2;
   }
-  state.camera.scale = Math.max(minimumScale, Math.min(8,
-    (width - 64) / Math.max(16, spanX), (height - 64) / Math.max(16, spanY)));
+  state.camera.scale = fitScale(spanX, spanY);
   state.firstFit = dimension.tiles.size === 0 && !detail?.tiles.size && !archive;
   centerOn(center);
+  updateViewMode(dimension);
 }
 
 function screenPoint(x, z, y = state.camera.y) {
@@ -2504,10 +2671,10 @@ function screenPoint(x, z, y = state.camera.y) {
   return { x: view.width / 2 + (x - camera.x) * camera.scale, y: view.height / 2 + (z - camera.z) * camera.scale };
 }
 
-function worldPoint(x, y) {
+function worldPoint(x, y, height = state.camera.y) {
   const { camera, view } = state;
-  if (state.mode === "3d") return unproject3D(x, y, camera.y, camera, view);
-  return { x: camera.x + (x - view.width / 2) / camera.scale, z: camera.z + (y - view.height / 2) / camera.scale };
+  if (state.mode === "3d") return unproject3D(x, y, height, camera, view);
+  return { x: camera.x + (x - view.width / 2) / camera.scale, y: height, z: camera.z + (y - view.height / 2) / camera.scale };
 }
 
 function invalidateMap(scene = true) {
@@ -2729,7 +2896,7 @@ function drawMap(now) {
   state.frame = 0;
   const { width, height, pixelRatio } = state.view;
   if (!width || !height) return;
-  const sceneDirty = state.sceneDirty;
+  const sceneDirty = state.sceneDirty || !!zoomMotion;
   state.sceneDirty = false;
   context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
   context.imageSmoothingEnabled = false;
@@ -2749,6 +2916,7 @@ function drawMap(now) {
       const marker = state.drawnMarkers.get(state.selected);
       if (marker) followMarker(marker);
     }
+    advanceZoom(now);
     updateTerrainView(dimension);
   }
   const withOverheadTextures = state.mode === "2d" && state.camera.scale >= overheadTextureScale;
@@ -2761,7 +2929,8 @@ function drawMap(now) {
   const tiles = dimension ? terrainTiles(dimension, detail) : null;
   const trail = selectedTrail();
   const ships = [];
-  if (dimension && (sceneDirty || state.mode === "2d")) {
+  const blendingOverhead = state.preferredMode === "explore" && state.exploreMix < 1;
+  if (dimension && (sceneDirty || state.mode === "2d" || blendingOverhead)) {
     for (const marker of state.drawnMarkers.values()) {
       if (marker.kind !== "aeronautics") continue;
       const model = dimension.models.get(marker.id);
@@ -2774,8 +2943,9 @@ function drawMap(now) {
         const quality = terrainQuality[settings.terrain];
         relief.render({
           tiles, ships, trail, materials: materialFeed.table, refine: invalidateMap,
-          archiveTiles: archive?.tiles, archivePreview: archive?.previews, archivePreviewSize: archive?.previewSize,
-          surfaceStep: state.camera.scale < quality.reliefScale ? quality.surfaceStep : 1,
+          archiveTiles: archive?.tiles, archivePreview: archive?.index?.previews ?? archive?.previews,
+          archivePreviewSize: archive?.previewSize, focus: state.zoomFocus?.until >= now ? state.zoomFocus : null,
+          surfaceStep: surfaceDetail() ? quality.surfaceStep : 1,
           camera: state.camera, view: { width, height, pixelRatio: pixelRatio * Number(settings.resolution) / 100 }
         });
       }
@@ -2791,11 +2961,14 @@ function drawMap(now) {
     Math.cos(state.camera.azimuth) * Math.sin(state.camera.tilt)) : 0;
   compassNeedle.style.transform = "rotate(" + north + "rad)";
   let overheadHulls;
-  if (!tilted) {
+  if (!tilted || blendingOverhead) {
+    context.save();
+    context.globalAlpha = tilted ? 1 - state.exploreMix : 1;
     overheadTerrain.draw(context, { camera: state.camera, view: state.view, tiles, archive,
       materials: materialFeed.table, refine: () => invalidateMap(false) });
     drawOverheadTrail(trail);
     overheadHulls = overheadShips.draw(context, ships, materialFeed.table, state.camera, state.view);
+    context.restore();
   }
   if (dimension) {
     drawDiagnostics(diagnostics.visible);
@@ -2822,25 +2995,70 @@ function updateCoordinates() {
   setText(elements.coords, coordinates(position.x, position.z));
 }
 
-function zoomAt(factor, x = state.view.width / 2, y = state.view.height / 2) {
-  if (!currentDimension()) return;
+function cancelZoom() {
+  zoomMotion = null;
+  state.zoomFocus = null;
+}
+
+function zoomPivotAt(x, y) {
   const { camera } = state;
-  const pivot = worldPoint(x, y);
-  camera.scale = Math.min(maximumScale, Math.max(minimumScale, camera.scale * factor));
-  const adjusted = worldPoint(x, y);
-  translateCamera(pivot.x - adjusted.x, pivot.z - adjusted.z);
+  const base = worldPoint(x, y);
+  if (state.followOffset) {
+    return { x: base.x - camera.x + state.followOffset.x, y: base.y - camera.y,
+      z: base.z - camera.z + state.followOffset.z };
+  }
+  const height = state.preferredMode === "explore" ? terrainHeightAt(base.x, base.z) : null;
+  return height === null ? base : worldPoint(x, y, height);
+}
+
+function zoomAt(factor, x = state.view.width / 2, y = state.view.height / 2) {
+  if (!currentDimension() || !state.view.width || !state.view.height || !(factor > 0)) return;
+  if (!state.followOffset) changeFollowing(false);
+  const { camera } = state;
+  const now = performance.now();
+  const prior = zoomMotion;
+  const target = Math.max(Math.log(minimumScale), Math.min(Math.log(maximumScale),
+    (prior?.target ?? Math.log(camera.scale)) + Math.log(factor)));
+  const place = prior && Math.hypot(x - prior.x, y - prior.y) < 1
+    ? { x: prior.x, y: prior.y, pivot: prior.pivot } : { x, y, pivot: zoomPivotAt(x, y) };
+  zoomMotion = { ...place, target, at: now, lastFrame: prior?.lastFrame ?? now };
+  state.zoomFocus = { x: place.x, y: place.y, until: now + zoomFocusMillis };
+  state.firstFit = false;
+  atlasFeed.initialView = null;
+  if (reducedMotion.matches) advanceZoom(now + zoomSettleMillis);
   invalidateMap();
 }
 
+function advanceZoom(now) {
+  const motion = zoomMotion;
+  if (!motion) return;
+  const { camera, followOffset } = state;
+  const current = Math.log(camera.scale);
+  const done = now - motion.at >= zoomSettleMillis || Math.abs(motion.target - current) < .001;
+  const progress = done ? 1 : 1 - Math.exp(-Math.max(0, now - motion.lastFrame) / 52);
+  motion.lastFrame = Math.max(motion.lastFrame, now);
+  const point = followOffset ? { x: camera.x - followOffset.x + motion.pivot.x, y: camera.y + motion.pivot.y,
+    z: camera.z - followOffset.z + motion.pivot.z } : motion.pivot;
+  camera.scale = Math.exp(current + (motion.target - current) * progress);
+  if (!followOffset && state.preferredMode === "explore") camera.y += (point.y - camera.y) * progress;
+  updateViewMode(currentDimension(), true);
+  const adjusted = worldPoint(motion.x, motion.y, point.y);
+  translateCamera(point.x - adjusted.x, point.z - adjusted.z);
+  if (done) zoomMotion = null;
+  else invalidateMap();
+}
+
 function moveCamera(dx, dy) {
+  cancelZoom();
+  state.firstFit = false;
+  atlasFeed.initialView = null;
   if (!state.followOffset) changeFollowing(false);
   const position = worldPoint(state.view.width / 2 + dx, state.view.height / 2 + dy);
   translateCamera(position.x - state.camera.x, position.z - state.camera.z);
   invalidateMap();
 }
 
-function setCameraTilt(tilt) {
-  state.camera.tilt = Math.max(minimumTilt, Math.min(maximumTilt, tilt));
+function refreshManualAngle() {
   const degrees = state.camera.tilt / radiansPerDegree;
   const preset = tiltPresets.find(value => Math.abs(value - degrees) < .000001);
   const custom = elements["custom-camera-angle"];
@@ -2851,9 +3069,19 @@ function setCameraTilt(tilt) {
 
 function rotateCamera(turn, tilt = 0) {
   if (state.mode !== "3d") return;
+  cancelZoom();
+  state.firstFit = false;
+  atlasFeed.initialView = null;
   const followPoint = followedShipPoint();
-  state.camera.azimuth = (state.camera.azimuth + turn) % (Math.PI * 2);
-  if (tilt !== 0) setCameraTilt(state.camera.tilt + tilt);
+  const explore = state.preferredMode === "explore";
+  manualView.azimuth = (state.camera.azimuth + turn) % (Math.PI * 2);
+  manualView.tilt = Math.max(minimumTilt, Math.min(maximumTilt, state.camera.tilt + tilt));
+  Object.assign(state.camera, manualView);
+  if (explore) {
+    saveViewMode("3d");
+    updateViewMode(currentDimension(), true);
+  }
+  refreshManualAngle();
   if (followPoint) restoreFollowPoint(followPoint);
   invalidateMap();
 }
@@ -2870,7 +3098,7 @@ function nearestMarker(point) {
       best = distance;
     }
   }
-  if (hit || state.mode !== "2d") return hit;
+  if (hit || state.mode !== "2d" && !(state.preferredMode === "explore" && state.exploreMix < 1)) return hit;
   const hull = overheadShips.hit(point.x, point.y);
   const id = "aeronautics/" + hull;
   return hull && elements.airships.checked && state.drawnMarkers.has(id) ? id : null;
@@ -2915,6 +3143,7 @@ new ResizeObserver(() => {
 canvas.addEventListener("pointerdown", event => {
   const rotate = state.mode === "3d" && (event.shiftKey || event.button === 2);
   if (!currentDimension() || event.button !== 0 && !rotate || state.drag) return;
+  cancelZoom();
   const point = pointerPosition(event);
   state.drag = { id: event.pointerId, start: point, last: point, moved: false, rotate };
   canvas.setPointerCapture(event.pointerId);
@@ -2984,7 +3213,6 @@ canvas.addEventListener("wheel", event => {
   event.preventDefault();
   const point = pointerPosition(event);
   const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? state.view.height : 1);
-  if (!state.followOffset) changeFollowing(false);
   zoomAt(Math.exp(Math.max(-1, Math.min(1, -delta * .002))), point.x, point.y);
 }, { passive: false });
 
@@ -3007,6 +3235,7 @@ canvas.addEventListener("keydown", event => {
 });
 
 elements.dimension.addEventListener("change", () => selectDimension(elements.dimension.value));
+elements["view-explore"].addEventListener("click", () => selectViewMode("explore"));
 elements["view-2d"].addEventListener("click", () => selectViewMode("2d"));
 elements["view-3d"].addEventListener("click", () => selectViewMode("3d"));
 elements.fit.addEventListener("click", fitMap);
@@ -3070,6 +3299,7 @@ elements.follow.addEventListener("click", () => {
 document.addEventListener("visibilitychange", () => {
   clearTimeout(pollTimer);
   if (document.hidden) {
+    cancelZoom();
     request?.abort();
     request = null;
   } else poll();
@@ -3091,6 +3321,7 @@ window.addEventListener("hashchange", () => {
 
 elements["map-drawer"].open = matchMedia("(min-width: 760px) and (min-height: 500px)").matches;
 showSettings();
+updateViewMode(null);
 
 if (key) poll();
 else {
