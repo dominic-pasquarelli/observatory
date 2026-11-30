@@ -314,15 +314,51 @@ button:disabled, select:disabled { opacity: .55; }
 .entity-name, .selection strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .8rem; }
 .entity-location { color: var(--muted); font: .65rem var(--mono); white-space: nowrap; }
 .selection {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: start;
-  justify-content: space-between;
   gap: 8px;
   margin-top: 8px;
   padding: 8px 5px 1px;
   border-top: 1px solid var(--divider);
 }
 .selection-info { display: grid; min-width: 0; gap: 3px; }
+.selection-title { display: flex; min-width: 0; align-items: center; gap: 3px; }
+.rename-button {
+  display: grid;
+  flex: 0 0 26px;
+  height: 24px;
+  place-items: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--quiet);
+}
+.rename-button:enabled:hover, .rename-button[aria-expanded="true"] {
+  border-color: var(--edge);
+  background: var(--raised);
+  color: var(--teal);
+}
+.airship-rename, .rename-status { grid-column: 1 / -1; }
+.airship-rename { display: grid; gap: 6px; }
+.airship-rename input {
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 8px;
+  border: 1px solid var(--edge);
+  border-radius: 5px;
+  background: var(--floating);
+  color: inherit;
+  font-size: .8rem;
+}
+.airship-rename input[aria-invalid="true"] { border-color: var(--gold); }
+.rename-actions { display: flex; flex-wrap: wrap; gap: 5px; }
+#save-airship-name { border-color: #3f776c; background: #203733; color: var(--teal); }
+#save-airship-name:enabled:hover { background: #2c4843; }
+#reset-airship-name { margin-inline-start: auto; }
+.rename-status { margin: 0; color: var(--muted); font-size: .72rem; line-height: 1.4; }
+.rename-status[data-error="true"] { color: var(--gold); }
 #selected-position { color: var(--muted); font: .68rem var(--mono); }
 #selected-model, #selected-diagnostic { color: var(--quiet); font-size: .72rem; line-height: 1.4; }
 .help { margin: 0; border-top: 1px solid var(--divider); padding: 9px 16px; color: var(--quiet); font-size: .73rem; line-height: 1.45; }

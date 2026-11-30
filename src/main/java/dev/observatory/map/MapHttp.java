@@ -1,11 +1,15 @@
 package dev.observatory.map;
 
+import com.google.gson.stream.JsonReader;
+import com.google.gson.stream.JsonToken;
 import com.sun.net.httpserver.Headers;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
+import java.io.StringReader;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
@@ -32,8 +36,13 @@ public final class MapHttp implements AutoCloseable {
     private static final String MATERIALS_PATH = "/api/v1/materials";
     private static final String CAPABILITIES_PATH = "/api/v1/capabilities";
     private static final String AIRSHIPS_PATH = "/api/v1/airships";
-    private static final Pattern AIRSHIP_PATH = Pattern.compile(AIRSHIPS_PATH
-            + "/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(/trajectory)?");
+    private static final String AIRSHIP_ID_PATH = AIRSHIPS_PATH
+            + "/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})";
+    private static final Pattern AIRSHIP_PATH = Pattern.compile(AIRSHIP_ID_PATH + "(/trajectory)?");
+    private static final Pattern AIRSHIP_NAME_PATH = Pattern.compile(AIRSHIP_ID_PATH + "/name");
+    private static final Pattern JSON_TYPE = Pattern.compile("application/json(?:;\\s*charset=utf-8)?", Pattern.CASE_INSENSITIVE);
+    private static final Pattern RENAME_LENGTH = Pattern.compile("[1-9][0-9]*");
+    private static final int MAX_RENAME_BYTES = 1024;
     private static final Pattern TELEMETRY_TOKEN = Pattern.compile("[A-Za-z0-9_-]{32,128}");
     private static final String TEXT = "text/plain; charset=utf-8";
     private static final String JSON = "application/json; charset=utf-8";
@@ -50,6 +59,8 @@ public final class MapHttp implements AutoCloseable {
     private final String run = UUID.randomUUID().toString();
     private final byte[] expectedAuthorization;
     private final byte[] telemetryAuthorization;
+    private final byte[] managementAuthorization;
+    private final AirshipEditing editing;
     private final Supplier<byte[]> frames;
     private final Supplier<byte[]> materials;
     private final Supplier<MapAtlas.Snapshot> atlas;
@@ -60,7 +71,8 @@ public final class MapHttp implements AutoCloseable {
 
     private MapHttp(HttpServer server, ThreadPoolExecutor workers, Supplier<byte[]> frames, Supplier<byte[]> materials,
             Supplier<MapAtlas.Snapshot> atlas, Function<MapDiagnostics.Query, byte[]> diagnostics,
-            Map<String, Resource> assets, Telemetry telemetry, String telemetryToken, String key, SavedDetail detail) {
+            Map<String, Resource> assets, Telemetry telemetry, String telemetryToken, String key, SavedDetail detail,
+            AirshipEditing editing) {
         this.server = server;
         this.workers = workers;
         this.port = server.getAddress().getPort();
@@ -72,6 +84,8 @@ public final class MapHttp implements AutoCloseable {
         this.assets = assets;
         this.telemetry = telemetry;
         this.telemetryAuthorization = telemetryToken == null ? null : utf8("Bearer " + telemetryToken);
+        this.editing = editing;
+        this.managementAuthorization = editing == null ? null : utf8("Bearer " + editing.key());
         this.key = key;
         this.expectedAuthorization = utf8("Bearer " + key);
     }
@@ -129,10 +143,20 @@ public final class MapHttp implements AutoCloseable {
     static MapHttp start(int port, Supplier<byte[]> frames, Supplier<byte[]> materials,
             Supplier<MapAtlas.Snapshot> atlas, Function<MapDiagnostics.Query, byte[]> diagnostics,
             Telemetry telemetry, String telemetryToken, String key, SavedDetail detail) throws IOException {
+        return start(port, frames, materials, atlas, diagnostics, telemetry, telemetryToken, key, detail, null);
+    }
+
+    static MapHttp start(int port, Supplier<byte[]> frames, Supplier<byte[]> materials,
+            Supplier<MapAtlas.Snapshot> atlas, Function<MapDiagnostics.Query, byte[]> diagnostics,
+            Telemetry telemetry, String telemetryToken, String key, SavedDetail detail, AirshipEditing editing) throws IOException {
         Objects.requireNonNull(frames, "frames");
         if (!MapAccess.validKey(key)) throw new IOException("Invalid Observatory map key.");
         if (telemetryToken != null && !TELEMETRY_TOKEN.matcher(telemetryToken).matches()) {
             throw new IOException("OBSERVATORY_TELEMETRY_TOKEN must contain 32 to 128 base64url characters.");
+        }
+        if (editing != null && (!MapAccess.validKey(editing.key()) || key.equals(editing.key())
+                || editing.key().equals(telemetryToken))) {
+            throw new IOException("Invalid Observatory management key.");
         }
         Map<String, Resource> assets = Map.of(
                 "/", readAsset("index.html", "text/html; charset=utf-8"),
@@ -144,7 +168,8 @@ public final class MapHttp implements AutoCloseable {
         var workers = new ThreadPoolExecutor(WORKERS, WORKERS, 0, TimeUnit.MILLISECONDS,
                 new ArrayBlockingQueue<>(QUEUE_CAPACITY), Thread.ofPlatform().daemon().name("Observatory map ", 1).factory());
         try {
-            var http = new MapHttp(server, workers, frames, materials, atlas, diagnostics, assets, telemetry, telemetryToken, key, detail);
+            var http = new MapHttp(server, workers, frames, materials, atlas, diagnostics, assets, telemetry,
+                    telemetryToken, key, detail, editing);
             server.setExecutor(workers);
             server.createContext("/", http::handle);
             server.start();
@@ -160,6 +185,8 @@ public final class MapHttp implements AutoCloseable {
 
     /** This URL grants live map access. Give it only to the authorized recipient. */
     public String url() { return "http://127.0.0.1:" + port + "/#key=" + key; }
+
+    String managementUrl() { return url() + "&manage=" + editing.key(); }
 
     @Override
     public void close() {
@@ -182,10 +209,23 @@ public final class MapHttp implements AutoCloseable {
 
             var target = exchange.getRequestURI();
             var headers = exchange.getRequestHeaders();
+            var nameRoute = AIRSHIP_NAME_PATH.matcher(Objects.toString(target.getRawPath(), ""));
+            boolean rename = editing != null && nameRoute.matches();
+            boolean post = "POST".equals(exchange.getRequestMethod());
             // Closing before a response prevents the JDK server from draining an unneeded body.
-            if (hasRequestBody(headers)) return;
+            if ((!rename || !post) && hasRequestBody(headers)) return;
             if (target.isAbsolute() || target.getRawAuthority() != null || !isLocalRequest(headers)) {
-                sendText(exchange, 403, "Forbidden");
+                if (hasRequestBody(headers)) exchange.sendResponseHeaders(403, -1);
+                else sendText(exchange, 403, "Forbidden");
+            } else if (rename && target.getRawQuery() == null) {
+                if (post) {
+                    serveRename(exchange, UUID.fromString(nameRoute.group(1)));
+                } else {
+                    response.set("Allow", "POST");
+                    sendText(exchange, 405, "Method not allowed");
+                }
+            } else if (rename && post) {
+                exchange.sendResponseHeaders(404, -1);
             } else if (!"GET".equals(exchange.getRequestMethod())) {
                 response.set("Allow", "GET");
                 sendText(exchange, 405, "Method not allowed");
@@ -225,6 +265,68 @@ public final class MapHttp implements AutoCloseable {
     private static boolean hasRequestBody(Headers headers) {
         List<String> lengths = headers.get("Content-Length");
         return headers.containsKey("Transfer-Encoding") || (lengths != null && !lengths.equals(List.of("0")));
+    }
+
+    private void serveRename(HttpExchange exchange, UUID id) throws IOException {
+        var headers = exchange.getRequestHeaders();
+        List<String> credentials = headers.get("Authorization");
+        if (credentials == null || credentials.size() != 1
+                || !MessageDigest.isEqual(managementAuthorization, utf8(credentials.getFirst()))) {
+            exchange.getResponseHeaders().set("WWW-Authenticate", "Bearer");
+            exchange.sendResponseHeaders(401, -1);
+            return;
+        }
+        List<String> types = headers.get("Content-Type");
+        if (types == null || types.size() != 1 || !JSON_TYPE.matcher(types.getFirst()).matches()) {
+            exchange.sendResponseHeaders(415, -1);
+            return;
+        }
+        List<String> lengths = headers.get("Content-Length");
+        if (headers.containsKey("Transfer-Encoding") || lengths == null || lengths.size() != 1
+                || !RENAME_LENGTH.matcher(lengths.getFirst()).matches()) {
+            exchange.sendResponseHeaders(400, -1);
+            return;
+        }
+        String declared = lengths.getFirst();
+        if (declared.length() > 4 || Integer.parseInt(declared) > MAX_RENAME_BYTES) {
+            exchange.sendResponseHeaders(413, -1);
+            return;
+        }
+        String name;
+        try {
+            name = readRename(exchange, Integer.parseInt(declared));
+        } catch (IOException | IllegalStateException malformed) {
+            sendText(exchange, 400, "Send a JSON object with one string field named name.");
+            return;
+        }
+        byte[] result;
+        try {
+            result = editing.rename().rename(id, name);
+        } catch (IllegalArgumentException invalid) {
+            sendText(exchange, 400, "Use up to 48 characters on a single line.");
+            return;
+        } catch (IllegalStateException | IOException unavailable) {
+            sendText(exchange, 503, "The airship name could not be saved.");
+            return;
+        }
+        if (result == null) sendText(exchange, 404, "Airship not found");
+        else send(exchange, 200, JSON, result);
+    }
+
+    private static String readRename(HttpExchange exchange, int length) throws IOException {
+        byte[] body = exchange.getRequestBody().readNBytes(length);
+        if (body.length != length) throw new IOException("Incomplete rename body");
+        String decoded = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(body)).toString();
+        try (var reader = new JsonReader(new StringReader(decoded))) {
+            reader.beginObject();
+            if (!"name".equals(reader.nextName()) || reader.peek() != JsonToken.STRING) {
+                throw new IOException("Missing name");
+            }
+            String name = reader.nextString();
+            reader.endObject();
+            if (reader.peek() != JsonToken.END_DOCUMENT) throw new IOException("Unexpected rename data");
+            return name;
+        }
     }
 
     private void serveMapData(HttpExchange exchange, Supplier<byte[]> source, String waiting) throws IOException {
@@ -401,6 +503,15 @@ public final class MapHttp implements AutoCloseable {
 
     record SavedDetail(Function<MapDetail.Query, MapDetail.View> views, Function<List<MapDetail.View>, byte[]> materials,
             Function<String, byte[]> index) {}
+
+    record AirshipEditing(String key, AirshipRename rename) {
+        @Override public String toString() { return "AirshipEditing[configured]"; }
+    }
+
+    @FunctionalInterface
+    interface AirshipRename {
+        byte[] rename(UUID id, String name) throws IOException;
+    }
 
     /** Supplies immutable, ready-to-serve JSON snapshots to HTTP workers. */
     public interface Telemetry {

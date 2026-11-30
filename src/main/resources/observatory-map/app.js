@@ -6,11 +6,14 @@ const elements = Object.fromEntries([
   "integration", "entities", "count", "entity-empty", "selection", "selected-name",
   "selected-position", "selected-model", "follow", "relief", "view-2d", "view-3d", "rotate",
   "rotate-left", "rotate-right", "camera-angle", "custom-camera-angle", "map-help", "trajectory-key", "material-key",
-  "archive-key", "map-drawer", "mob-paths", "structures", "diagnostics-status", "selected-diagnostic"
+  "archive-key", "map-drawer", "mob-paths", "structures", "diagnostics-status", "selected-diagnostic",
+  "rename-airship", "airship-rename", "airship-name", "save-airship-name", "reset-airship-name",
+  "cancel-airship-rename", "rename-airship-status"
 ].map(id => [id, document.getElementById(id)]));
 const canvas = elements.map;
 const context = canvas.getContext("2d");
 const keyStorage = "observatory.map.key";
+const manageKeyStorage = "observatory.map.manage";
 const pollInterval = 2500;
 const telemetryInterval = 250;
 const trajectoryInterval = 1000;
@@ -46,6 +49,7 @@ const defaultTilt = 54 * radiansPerDegree;
 const minimumTilt = 12 * radiansPerDegree;
 const maximumTilt = 82 * radiansPerDegree;
 const maximumShips = 96;
+const maximumAirshipNameLength = 48;
 const maximumModels = 8;
 const maximumModelBlocks = 1024;
 const maximumModelFaces = 8192;
@@ -77,7 +81,7 @@ const knownDimensions = new Map([
 ]);
 
 const state = {
-  dimensions: new Map(), dimension: null, selected: null, selectedStructure: null, following: false, rows: new Map(),
+  dimensions: new Map(), dimension: null, selected: null, selectedStructure: null, following: false, followOffset: null, rows: new Map(),
   camera: { x: 0, y: 0, z: 0, scale: 4, azimuth: Math.PI * .25, tilt: defaultTilt },
   view: { width: 0, height: 0, pixelRatio: 1 },
   pointer: null, drag: null, hovered: null, frame: 0, firstFit: true,
@@ -93,33 +97,41 @@ const detailIndex = { sample: null, dimension: null, timer: null, request: null,
 const detailFeed = { scopes: [], pages: new Map(), recent: new Map(), visible: null,
   timer: null, nextAt: 0, request: null, available: true };
 const diagnostics = { scope: null, sample: null, visible: null, timer: null, request: null, unavailable: false, delayed: false };
+const renameEditor = { id: null, request: null, feedback: null, names: new Map() };
 let relief = null;
 let reliefUnavailable = false;
 
-const key = readAccessKey();
+const access = readAccessKeys();
+const key = access.key;
+let manageKey = access.manage;
 let pollTimer;
 let request;
 let denied = false;
 let worldReady = false;
 let worldRun = null;
 
-function readAccessKey() {
+function readAccessKeys() {
   const fragment = new URLSearchParams(location.hash.slice(1));
-  if (fragment.has("key")) {
-    const supplied = fragment.get("key").trim();
+  if (fragment.has("key") || fragment.has("manage")) {
     history.replaceState(null, "", location.pathname + location.search);
+  }
+  if (fragment.has("key")) {
+    const key = fragment.get("key").trim();
+    const manage = key ? fragment.get("manage")?.trim() ?? "" : "";
     try {
-      if (supplied) sessionStorage.setItem(keyStorage, supplied);
+      if (key) sessionStorage.setItem(keyStorage, key);
       else sessionStorage.removeItem(keyStorage);
+      if (manage) sessionStorage.setItem(manageKeyStorage, manage);
+      else sessionStorage.removeItem(manageKeyStorage);
     } catch {
-      // The supplied key still works if storage is disabled.
+      // The supplied keys still work if storage is disabled.
     }
-    return supplied;
+    return { key, manage };
   }
   try {
-    return sessionStorage.getItem(keyStorage) ?? "";
+    return { key: sessionStorage.getItem(keyStorage) ?? "", manage: sessionStorage.getItem(manageKeyStorage) ?? "" };
   } catch {
-    return "";
+    return { key: "", manage: "" };
   }
 }
 
@@ -527,7 +539,7 @@ function receiveSnapshot(data, run) {
   } else {
     updatePanels();
     if (state.firstFit && (currentDimension().tiles.size || currentArchive()?.tiles.size)) fitMap();
-    else if (state.following) {
+    else if (state.following && !state.followOffset) {
       const marker = currentMarker();
       if (marker) centerOn(marker);
     }
@@ -558,6 +570,7 @@ function resetWorldFeeds() {
   detailIndex.dimension = null;
   for (const page of detailFeed.pages.values()) page.retryAt = 0;
   live.current = live.previous = live.trail = live.requestedTrail = null;
+  renameEditor.names.clear();
   stopFeed(diagnostics);
   diagnostics.scope = diagnostics.sample = null;
   diagnostics.unavailable = diagnostics.delayed = false;
@@ -566,6 +579,7 @@ function resetWorldFeeds() {
 function waitForWorld(starting) {
   if (worldReady) {
     worldReady = false;
+    updateAirshipEditor(selectedShip());
     syncTelemetry();
     syncMaterials();
     syncAtlas();
@@ -1191,6 +1205,9 @@ function loseAccess() {
   denied = true;
   clearTimeout(pollTimer);
   request?.abort();
+  renameEditor.request?.abort();
+  renameEditor.names.clear();
+  clearManageKey();
   try {
     sessionStorage.removeItem(keyStorage);
   } catch {
@@ -1231,8 +1248,13 @@ function syncTelemetry(delay = 0) {
 }
 
 function selectedShip() {
-  const id = currentDimension()?.markers.get(state.selected)?.id;
-  return typeof id === "string" && id.startsWith("sable:") && uuid.test(id.slice(6)) ? id.slice(6) : null;
+  return airshipId(currentDimension()?.markers.get(state.selected));
+}
+
+function airshipId(marker) {
+  if (marker?.kind !== "aeronautics" || !marker.id.startsWith("sable:")) return null;
+  const id = marker.id.slice(6);
+  return uuid.test(id) ? id : null;
 }
 
 function finitePosition(position) {
@@ -1368,6 +1390,8 @@ function airshipPose(marker, now) {
 }
 
 function displayMarker(marker, now) {
+  const label = airshipLabel(marker);
+  if (label !== marker.label) marker = { ...marker, label };
   if (state.mode !== "3d" || marker.kind !== "aeronautics") return marker;
   const ship = airshipPose(marker, now);
   const yaw = ship?.yaw ?? marker.yaw;
@@ -1405,6 +1429,7 @@ function updateViewMode(dimension) {
   }
   const mode = hasRelief && relief && state.preferredMode !== "2d" ? "3d" : "2d";
   const changed = mode !== state.mode;
+  const followPoint = changed ? followedShipPoint() : null;
   state.mode = mode;
   const tilted = mode === "3d";
   elements["view-2d"].setAttribute("aria-pressed", String(!tilted));
@@ -1419,7 +1444,8 @@ function updateViewMode(dimension) {
   if (changed) {
     state.hovered = null;
     canvas.classList.remove("over-marker");
-    if (tilted && dimension) {
+    if (followPoint) restoreFollowPoint(followPoint);
+    else if (tilted && dimension) {
       const marker = currentMarker();
       if (marker) centerOn(marker);
       else state.camera.y = referenceHeight(dimension);
@@ -1438,8 +1464,10 @@ function coordinates(x, z) {
   return "X " + number.format(Math.floor(x)) + "  Z " + number.format(Math.floor(z));
 }
 
-function changeFollowing(follow) {
+function changeFollowing(follow, marker) {
   state.following = follow;
+  state.followOffset = follow && marker?.kind === "aeronautics" ? { x: 0, z: 0 } : null;
+  if (state.followOffset) state.firstFit = false;
   elements.follow.setAttribute("aria-pressed", String(follow));
   setText(elements.follow, follow ? "Stop follow" : "Follow");
 }
@@ -1449,11 +1477,139 @@ function registryLabel(kind) {
     .map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
 }
 
+function clearManageKey() {
+  manageKey = "";
+  try {
+    sessionStorage.removeItem(manageKeyStorage);
+  } catch {
+    // The current tab no longer holds the key.
+  }
+}
+
+function airshipLabel(marker) {
+  if (!renameEditor.names.size) return marker.label;
+  const id = airshipId(marker);
+  const pending = renameEditor.names.get(id);
+  if (!pending) return marker.label;
+  if (marker.label === pending.name || performance.now() > pending.until) {
+    renameEditor.names.delete(id);
+    return marker.label;
+  }
+  return pending.name;
+}
+
+function updateAirshipEditor(id) {
+  const pencil = elements["rename-airship"];
+  const form = elements["airship-rename"];
+  const status = elements["rename-airship-status"];
+  const editable = Boolean(id && manageKey);
+  if (!editable || renameEditor.id !== id) renameEditor.id = null;
+  if (renameEditor.feedback?.id !== id) renameEditor.feedback = null;
+  const pending = Boolean(renameEditor.request);
+  const open = renameEditor.id !== null;
+  pencil.hidden = !editable;
+  pencil.disabled = !worldReady || pending;
+  pencil.setAttribute("aria-expanded", String(open));
+  form.hidden = !open;
+  elements["airship-name"].readOnly = pending;
+  elements["save-airship-name"].disabled = !worldReady || pending;
+  elements["reset-airship-name"].disabled = !worldReady || pending;
+  status.hidden = !renameEditor.feedback;
+  setText(status, renameEditor.feedback?.message ?? "");
+  status.dataset.error = String(Boolean(renameEditor.feedback?.error));
+}
+
+function closeAirshipEditor(restoreFocus = false) {
+  renameEditor.id = null;
+  renameEditor.feedback = null;
+  updateAirshipEditor(selectedShip());
+  const pencil = elements["rename-airship"];
+  if (restoreFocus && !pencil.hidden) pencil.focus();
+}
+
+function toggleAirshipEditor() {
+  if (renameEditor.id) return closeAirshipEditor(true);
+  const marker = currentMarker();
+  const id = airshipId(marker);
+  if (!id || !manageKey || !worldReady || renameEditor.request) return;
+  renameEditor.id = id;
+  renameEditor.feedback = null;
+  updateAirshipEditor(id);
+  const input = elements["airship-name"];
+  input.value = marker.label;
+  input.removeAttribute("aria-invalid");
+  input.select();
+  input.focus();
+}
+
+async function saveAirshipName(value) {
+  const id = renameEditor.id;
+  if (!id || !manageKey || !worldReady || renameEditor.request) return;
+  const name = value.trim();
+  const input = elements["airship-name"];
+  if ([...name].length > maximumAirshipNameLength || /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(name)) {
+    renameEditor.feedback = { id, message: "Use up to 48 characters on one line.", error: true };
+    updateAirshipEditor(id);
+    input.setAttribute("aria-invalid", "true");
+    input.focus();
+    return;
+  }
+  input.removeAttribute("aria-invalid");
+  const controller = new AbortController();
+  renameEditor.request = controller;
+  renameEditor.feedback = { id, message: name ? "Saving name…" : "Resetting name…" };
+  updateAirshipEditor(id);
+  const timeout = setTimeout(() => controller.abort(), 10000);
+  let message = "Couldn’t save the name. Try again.";
+  let saved = false;
+  try {
+    const response = await fetch("/api/v1/airships/" + id + "/name", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + manageKey, "Content-Type": "application/json" },
+      body: JSON.stringify({ name }),
+      cache: "no-store",
+      credentials: "omit",
+      redirect: "error",
+      referrerPolicy: "no-referrer",
+      signal: controller.signal
+    });
+    if (response.ok) {
+      const renamed = await response.json();
+      if (renamed?.id === id && typeof renamed.name === "string" && renamed.name) {
+        renameEditor.names.set(id, { name: renamed.name, until: performance.now() + maximumSnapshotGap });
+        while (renameEditor.names.size > maximumShips) renameEditor.names.delete(renameEditor.names.keys().next().value);
+        message = name ? "Name saved." : "Name reset.";
+        saved = true;
+      }
+    } else if (response.status === 401 || response.status === 403) {
+      clearManageKey();
+      message = "Open a new Observatory management link to rename airships.";
+    } else if (response.status === 400) {
+      message = "Use up to 48 characters on one line.";
+    } else if (response.status === 404) {
+      message = "Airship unavailable. Try again when it’s tracked.";
+    } else if (response.status === 503) {
+      message = "World unavailable. Try again when it’s live.";
+    }
+  } catch {
+    // Connection and timeout failures use the retry message.
+  } finally {
+    clearTimeout(timeout);
+    renameEditor.request = null;
+  }
+  const editorOpen = renameEditor.id === id;
+  if (editorOpen && saved) renameEditor.id = null;
+  if (selectedShip() === id) renameEditor.feedback = { id, message, error: !saved };
+  updateEntities(currentDimension());
+  if (editorOpen && saved) elements["rename-airship"].focus();
+  invalidateMap();
+}
+
 function updateEntities(dimension) {
   const sample = currentDiagnostics();
   const visible = [...(dimension?.markers ?? []), ...(sample?.mobs ?? [])].filter(([, marker]) => isVisible(marker));
   visible.sort(([, first], [, second]) =>
-    Number(first.kind === "mob") - Number(second.kind === "mob") || first.label.localeCompare(second.label));
+    Number(first.kind === "mob") - Number(second.kind === "mob") || airshipLabel(first).localeCompare(airshipLabel(second)));
   const ids = new Set(visible.map(([id]) => id));
   const focused = document.activeElement;
   for (const [id, row] of state.rows) {
@@ -1544,6 +1700,7 @@ function updateEntities(dimension) {
     else if (model?.blocks.length) description = "Sampled hull · " + number.format(model.blocks.length) + " blocks";
     setText(elements["selected-model"], description);
   }
+  updateAirshipEditor(airshipId(selected));
   elements.selection.hidden = !selected && !structure;
 }
 
@@ -1608,7 +1765,10 @@ function selectMarker(id, center) {
   if (state.selected !== id) changeFollowing(false);
   state.selected = id;
   state.selectedStructure = null;
-  if (center) centerOn(displayMarker(marker));
+  if (center) {
+    if (state.followOffset) state.followOffset = { x: 0, z: 0 };
+    centerOn(displayMarker(marker));
+  }
   updateEntities(currentDimension());
   if (marker.kind === "mob") revealSelection();
   invalidateMap();
@@ -1634,6 +1794,34 @@ function centerOn(position) {
   if (Number.isFinite(position.y)) state.camera.y = position.y;
   state.camera.z = position.z;
   invalidateMap();
+}
+
+function followMarker(marker) {
+  const { camera, followOffset } = state;
+  camera.x = marker.x + (followOffset?.x ?? 0);
+  camera.y = marker.y;
+  camera.z = marker.z + (followOffset?.z ?? 0);
+}
+
+function translateCamera(dx, dz) {
+  const { camera, followOffset } = state;
+  camera.x += dx;
+  camera.z += dz;
+  if (followOffset) {
+    followOffset.x += dx;
+    followOffset.z += dz;
+  }
+}
+
+function followedShipPoint() {
+  const { camera, followOffset } = state;
+  return followOffset ? screenPoint(camera.x - followOffset.x, camera.z - followOffset.z) : null;
+}
+
+function restoreFollowPoint(point) {
+  const position = worldPoint(point.x, point.y);
+  const { camera, followOffset } = state;
+  translateCamera(camera.x - followOffset.x - position.x, camera.z - followOffset.z - position.z);
 }
 
 function referenceHeight(dimension) {
@@ -2003,9 +2191,9 @@ function drawMap(now) {
   for (const [id, marker] of [...(dimension?.markers ?? []), ...(sample?.mobs ?? [])]) {
     if (isVisible(marker)) state.drawnMarkers.set(id, displayMarker(marker, now));
   }
-  if (worldReady && state.mode === "3d" && state.following) {
+  if (worldReady && state.following && (state.mode === "3d" || state.followOffset)) {
     const marker = state.drawnMarkers.get(state.selected);
-    if (marker) Object.assign(state.camera, { x: marker.x, y: marker.y, z: marker.z });
+    if (marker) followMarker(marker);
   }
   const detailView = detailProjection();
   updateDetailScope(detailView);
@@ -2071,16 +2259,14 @@ function zoomAt(factor, x = state.view.width / 2, y = state.view.height / 2) {
   const pivot = worldPoint(x, y);
   camera.scale = Math.min(maximumScale, Math.max(minimumScale, camera.scale * factor));
   const adjusted = worldPoint(x, y);
-  camera.x += pivot.x - adjusted.x;
-  camera.z += pivot.z - adjusted.z;
+  translateCamera(pivot.x - adjusted.x, pivot.z - adjusted.z);
   invalidateMap();
 }
 
 function moveCamera(dx, dy) {
-  changeFollowing(false);
+  if (!state.followOffset) changeFollowing(false);
   const position = worldPoint(state.view.width / 2 + dx, state.view.height / 2 + dy);
-  state.camera.x = position.x;
-  state.camera.z = position.z;
+  translateCamera(position.x - state.camera.x, position.z - state.camera.z);
   invalidateMap();
 }
 
@@ -2096,8 +2282,10 @@ function setCameraTilt(tilt) {
 
 function rotateCamera(turn, tilt = 0) {
   if (state.mode !== "3d") return;
+  const followPoint = followedShipPoint();
   state.camera.azimuth = (state.camera.azimuth + turn) % (Math.PI * 2);
   if (tilt !== 0) setCameraTilt(state.camera.tilt + tilt);
+  if (followPoint) restoreFollowPoint(followPoint);
   invalidateMap();
 }
 
@@ -2218,7 +2406,7 @@ canvas.addEventListener("wheel", event => {
   event.preventDefault();
   const point = pointerPosition(event);
   const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? state.view.height : 1);
-  changeFollowing(false);
+  if (!state.followOffset) changeFollowing(false);
   zoomAt(Math.exp(Math.max(-1, Math.min(1, -delta * .002))), point.x, point.y);
 }, { passive: false });
 
@@ -2249,11 +2437,30 @@ elements["rotate-right"].addEventListener("click", () => rotateCamera(Math.PI / 
 elements["camera-angle"].addEventListener("change", event => {
   const degrees = Number(event.target.value);
   if (state.mode !== "3d" || !tiltPresets.includes(degrees)) return;
-  setCameraTilt(degrees * radiansPerDegree);
-  invalidateMap();
+  rotateCamera(0, degrees * radiansPerDegree - state.camera.tilt);
 });
 elements["zoom-out"].addEventListener("click", () => zoomAt(1 / 1.45));
 elements["zoom-in"].addEventListener("click", () => zoomAt(1.45));
+elements["rename-airship"].addEventListener("click", toggleAirshipEditor);
+elements["airship-rename"].addEventListener("submit", event => {
+  event.preventDefault();
+  saveAirshipName(elements["airship-name"].value);
+});
+elements["airship-rename"].addEventListener("keydown", event => {
+  if (event.key === "Escape") {
+    event.preventDefault();
+    closeAirshipEditor(true);
+  }
+});
+elements["airship-name"].addEventListener("input", event => {
+  event.target.removeAttribute("aria-invalid");
+  if (renameEditor.feedback?.error) {
+    renameEditor.feedback = null;
+    updateAirshipEditor(renameEditor.id);
+  }
+});
+elements["reset-airship-name"].addEventListener("click", () => saveAirshipName(""));
+elements["cancel-airship-rename"].addEventListener("click", () => closeAirshipEditor(true));
 elements.players.addEventListener("change", updatePanels);
 elements.airships.addEventListener("change", updatePanels);
 for (const layer of [elements["mob-paths"], elements.structures]) {
@@ -2266,7 +2473,7 @@ for (const layer of [elements["mob-paths"], elements.structures]) {
 elements.follow.addEventListener("click", () => {
   const marker = currentMarker();
   if (!marker) return;
-  changeFollowing(!state.following);
+  changeFollowing(!state.following, marker);
   if (state.following) centerOn(marker);
 });
 
@@ -2285,7 +2492,8 @@ document.addEventListener("visibilitychange", () => {
 });
 
 window.addEventListener("hashchange", () => {
-  if (new URLSearchParams(location.hash.slice(1)).has("key")) location.reload();
+  const fragment = new URLSearchParams(location.hash.slice(1));
+  if (fragment.has("key") || fragment.has("manage")) location.reload();
 });
 
 elements["map-drawer"].open = matchMedia("(min-width: 760px) and (min-height: 500px)").matches;

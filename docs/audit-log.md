@@ -8,6 +8,14 @@ updated: 2026-11-30
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
 
+## 2026-11-30 — Alpha.29 airship names and follow controls
+
+Java 21.0.9, Minecraft 1.21.1 and NeoForge 21.1.265 passed 107 Java tests, 31 required GameTests and the SDK consumer check. The 23 Python and PowerShell distribution tests passed on the Linux host with mocked Windows process discovery.
+
+The packaged JAR ran on the pinned dedicated server with Create 6.0.10, Create Aeronautics 1.3.2 and Sable 2.0.6. In Chromium, a private management tab renamed a loaded craft. A read-only tab and the telemetry endpoint picked up the Unicode name. Both links and the name survived a full dedicated process restart. Reset restored the captured native label. The command to stop and start the listener rotated both keys. In 3D, wheel zoom, drag pan and right-drag orbit preserved active follow. In 2D, keyboard zoom and pan did the same. Each view preserved the adjusted offset within one block as the actual craft moved. Chromium reported zero page or WebGL errors. A separate browser fixture exercised the editor's validation, focus and reload behavior, camera mode changes, angle presets, recentering and exiting follow.
+
+The full All of Create profile and integrated client still need a playtest. [Browser map](WORLD_MAP.md#rename-an-airship)
+
 ## 2026-11-30 — Alpha.28 terrain detail during flight
 
 For source commit `fb26e8a`, Java 21 passed 102 tests and the SDK consumer through `check build`. The headless `runGameTestServer -x downloadAssets` task passed 31 required GameTests on Minecraft 1.21.1 and NeoForge 21.1.265. The targeted tests covered negative aligned pages, the per-dimension saved coordinate index, bounded material page queries, authorization, and continued availability of the legacy centered query. All 23 distribution tests, the offline installer checksums, and the credential-free CurseForge preview passed.

@@ -32,6 +32,7 @@ class MapHttpTest {
     private static final UUID SHIP = UUID.fromString("fa348f2c-0522-41a8-8877-3e4227c79840");
     private static final String DETAIL = AIRSHIPS + "/" + SHIP;
     private static final String TRAJECTORY = DETAIL + "/trajectory";
+    private static final String NAME = DETAIL + "/name";
 
     @Test
     void mapDataRequiresTheSessionKeyInTheAuthorizationHeader() throws Exception {
@@ -195,6 +196,54 @@ class MapHttpTest {
     }
 
     @Test
+    void renamingRequiresThePrivateManagementKeyAndAnExactJsonPost() throws Exception {
+        String view = MapHttp.newKey();
+        String manage = MapHttp.newKey();
+        String telemetry = "t".repeat(32);
+        String validBody = "{\"name\":\"Cloud Skipper\"}";
+        String renamed = "{\"id\":\"" + SHIP + "\",\"name\":\"Cloud Skipper\"}";
+        var saved = new AtomicReference<String>();
+        var editing = new MapHttp.AirshipEditing(manage, (id, name) -> {
+            if (!SHIP.equals(id)) return null;
+            saved.set(name);
+            return utf8(renamed);
+        });
+        try (var map = MapHttp.start(0, () -> utf8(FRAME), null, null, null, new Fixture(), telemetry, view, null, editing);
+                var client = HttpClient.newHttpClient()) {
+            assertEquals(map.url() + "&manage=" + manage, map.managementUrl());
+            assertFalse(map.url().contains(manage));
+            assertFalse(editing.toString().contains(manage));
+            assertEquals(401, get(client, map, API, manage).statusCode());
+            assertEquals(401, get(client, map, CAPABILITIES, manage).statusCode());
+            assertEquals("POST", get(client, map, NAME, manage).headers().firstValue("Allow").orElseThrow());
+            for (String key : List.of(view, telemetry, "invalid")) {
+                assertEquals(401, rename(client, map, NAME, key, "application/json", validBody).statusCode());
+            }
+            var wrongOrigin = HttpRequest.newBuilder(uri(map, NAME)).header("Authorization", "Bearer " + manage)
+                    .header("Content-Type", "application/json").header("Origin", "https://untrusted.example")
+                    .POST(HttpRequest.BodyPublishers.ofString(validBody)).build();
+            assertEquals(403, client.send(wrongOrigin, HttpResponse.BodyHandlers.discarding()).statusCode());
+            assertEquals(404, rename(client, map, NAME + "?name=other", manage, "application/json", validBody).statusCode());
+            assertEquals(415, rename(client, map, NAME, manage, "text/plain", validBody).statusCode());
+            assertEquals(413, rename(client, map, NAME, manage, "application/json", "x".repeat(1025)).statusCode());
+            for (String invalid : List.of("", "{}", "{\"name\":7}", "{\"name\":\"A\",\"name\":\"B\"}",
+                    "{name:\"A\"}", validBody + "{}", "{\"name\":\"A\"", "{\"name\":null}")) {
+                assertEquals(400, rename(client, map, NAME, manage, "application/json", invalid).statusCode());
+            }
+            assertEquals(404, rename(client, map, AIRSHIPS + "/00000000-0000-0000-0000-000000000000/name",
+                    manage, "application/json", validBody).statusCode());
+            assertEquals(null, saved.get());
+
+            var result = rename(client, map, NAME, manage, "application/json; charset=utf-8", validBody);
+            assertEquals(200, result.statusCode());
+            assertEquals(renamed, result.body());
+            assertEquals("Cloud Skipper", saved.get());
+            assertEquals(200, rename(client, map, NAME, manage, "application/json", "{\"name\":\"\"}").statusCode());
+            assertEquals("", saved.get());
+        }
+    }
+
+    @Test
     void archiveRequiresMapAuthorizationBeforeReadingOrRevalidating() throws Exception {
         String telemetryToken = "a".repeat(32);
         String tag = "\"" + "f".repeat(64) + "\"";
@@ -338,6 +387,14 @@ class MapHttpTest {
         var request = HttpRequest.newBuilder(uri(map, path)).timeout(Duration.ofSeconds(3));
         if (key != null) request.header("Authorization", "Bearer " + key);
         return client.send(request.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private static HttpResponse<String> rename(HttpClient client, MapHttp map, String path, String key,
+            String contentType, String body) throws Exception {
+        var request = HttpRequest.newBuilder(uri(map, path)).timeout(Duration.ofSeconds(3))
+                .header("Authorization", "Bearer " + key).header("Content-Type", contentType)
+                .POST(HttpRequest.BodyPublishers.ofString(body)).build();
+        return client.send(request, HttpResponse.BodyHandlers.ofString());
     }
 
     private static URI uri(MapHttp map, String path) { return URI.create("http://127.0.0.1:" + map.port() + path); }

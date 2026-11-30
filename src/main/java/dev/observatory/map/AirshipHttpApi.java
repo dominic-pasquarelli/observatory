@@ -6,6 +6,7 @@ import dev.observatory.api.AirshipTelemetry;
 import dev.observatory.api.AirshipTelemetry.State;
 import dev.observatory.api.ObservatoryAirships;
 import dev.observatory.telemetry.AirshipTelemetryService;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.UUID;
@@ -19,6 +20,7 @@ final class AirshipHttpApi implements MapHttp.Telemetry {
             new Endpoint("GET", "/api/v1/airships", "telemetry"),
             new Endpoint("GET", "/api/v1/airships/{id}", "telemetry"),
             new Endpoint("GET", "/api/v1/airships/{id}/trajectory", "telemetry"),
+            new Endpoint("POST", "/api/v1/airships/{id}/name", "manage"),
             new Endpoint("GET", "/api/v1/map", "map"),
             new Endpoint("GET", "/api/v1/atlas", "map"),
             new Endpoint("GET", "/api/v1/detail", "map"),
@@ -51,6 +53,11 @@ final class AirshipHttpApi implements MapHttp.Telemetry {
 
     @Override
     public byte[] trajectory(UUID id) { return ObservatoryAirships.trajectory(server, id).map(AirshipHttpApi::encode).orElse(null); }
+
+    byte[] rename(UUID id, String name) throws IOException {
+        var change = AirshipTelemetryService.rename(server, id, name);
+        return change == null ? null : encode(change);
+    }
 
     private static byte[] encode(Object value) { return JSON.toJson(value).getBytes(StandardCharsets.UTF_8); }
 

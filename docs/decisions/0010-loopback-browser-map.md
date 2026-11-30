@@ -20,6 +20,8 @@ Retain a separate bounded per-save detail cache from the same block and relief o
 
 Collect optional browser diagnostics on demand within a bounded view. Use the same map key. HTTP workers publish requests and encode immutable results. The server tick reads active mob paths and loaded structure metadata under the existing inspection limits without triggering chunk loads or refreshing mob navigation.
 
+Issue a separate management bearer through the authorized map command for airship naming. Migrate older installations by preserving the read key and adding the management key to the local access record. Both keys are revoked on explicit stop. Airship naming uses immutable captures to validate UUIDs, updates an atomically replaced alias file inside the save, and leaves the external craft data alone.
+
 ## Consequences
 
 The mod serves its own frontend on singleplayer and dedicated hosts with Java 21. A live tab can resume observation when the same save opens again. The bounded surface atlas and saved detail survive map and server restarts. A publicly hosted viewer and frame-aware diagnostic geometry require their own access and data contracts. [Browser world map](../WORLD_MAP.md)

@@ -7,6 +7,7 @@ import dev.observatory.api.AirshipTelemetry.Trajectory;
 import dev.observatory.api.AirshipTelemetry.Vector;
 import dev.observatory.integration.OptionalIntegrations;
 import dev.observatory.integration.SableMapMarkers;
+import java.io.IOException;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -14,6 +15,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.world.level.storage.LevelResource;
 
 /** Captures on the server tick thread and publishes immutable position and history frames. */
 public final class AirshipTelemetryService {
@@ -24,15 +26,39 @@ public final class AirshipTelemetryService {
 
     public static void tick(MinecraftServer server) {
         if (server.getTickCount() % AirshipTelemetry.INTERVAL_TICKS != 0) return;
-        COLLECTORS.computeIfAbsent(server, key -> new Collector()).capture(server);
+        COLLECTORS.computeIfAbsent(server, Collector::new).capture(server);
     }
 
-    public static void stop(MinecraftServer server) { COLLECTORS.remove(server); }
+    public static void stop(MinecraftServer server) {
+        var collector = COLLECTORS.remove(server);
+        if (collector != null && collector.names != null) collector.names.close();
+    }
 
     public static Optional<Snapshot> snapshot(MinecraftServer server) {
-        var frame = latest(server);
-        return frame == null ? Optional.empty() : Optional.of(frame.snapshot());
+        var collector = COLLECTORS.get(server);
+        var frame = collector == null ? null : collector.published;
+        if (frame == null) return Optional.empty();
+        var snapshot = frame.snapshot();
+        return Optional.of(collector.names == null ? snapshot : withNames(snapshot, collector.names.snapshot()));
     }
+
+    /** Changes an Observatory label for a tracked airship. An empty name restores the captured native name. */
+    public static NameChange rename(MinecraftServer server, UUID id, String name) throws IOException {
+        String normalized = AirshipNames.normalize(name);
+        var collector = COLLECTORS.get(server);
+        var frame = collector == null ? null : collector.published;
+        if (frame == null || collector.names == null || !frame.snapshot().availability().equals("available")) {
+            throw new IllegalStateException("Airship tracking is unavailable");
+        }
+        for (State state : frame.snapshot().airships()) {
+            if (!state.id().equals(id)) continue;
+            collector.names.update(id, normalized);
+            return new NameChange(id.toString(), normalized.isEmpty() ? state.name() : normalized);
+        }
+        return null;
+    }
+
+    public record NameChange(String id, String name) {}
 
     public static Optional<Trajectory> trajectory(MinecraftServer server, UUID id) {
         var frame = latest(server);
@@ -44,12 +70,29 @@ public final class AirshipTelemetryService {
         return collector == null ? null : collector.published;
     }
 
+    private static Snapshot withNames(Snapshot snapshot, Map<UUID, String> names) {
+        if (names.isEmpty() || snapshot.airships().isEmpty()) return snapshot;
+        List<State> states = snapshot.airships().stream().map(state -> {
+            String name = names.get(state.id());
+            if (name == null || name.equals(state.name())) return state;
+            return new State(state.id(), state.dimension(), name, state.position(), state.orientation(),
+                    state.headingDegrees(), state.linearVelocity(), state.angularVelocity());
+        }).toList();
+        return new Snapshot(snapshot.schemaVersion(), snapshot.sampledAt(), snapshot.sequence(), snapshot.intervalTicks(),
+                snapshot.availability(), snapshot.truncated(), states);
+    }
+
     private static final class Collector {
         private final boolean installed = OptionalIntegrations.isModLoaded("aeronautics")
                 && OptionalIntegrations.isModLoaded("sable");
+        private final AirshipNames names;
         private final Map<UUID, AirshipTrack> tracks = new LinkedHashMap<>();
         private volatile Frame published;
         private long sequence;
+
+        private Collector(MinecraftServer server) {
+            names = installed ? new AirshipNames(server.getWorldPath(LevelResource.ROOT)) : null;
+        }
 
         private void capture(MinecraftServer server) {
             if (!installed) {

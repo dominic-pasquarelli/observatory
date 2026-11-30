@@ -8,12 +8,13 @@ updated: 2026-11-30
 
 ## Active focus
 
-Open the alpha.28 [browser map](WORLD_MAP.md) in a cloned profile on Minecraft 1.21.1 and NeoForge 21.1.265. Refresh the browser once if the tab was open during the update. Follow a departing airship in the tilted map and keep a previously detailed base in view while the ship moves away. [Install the offline Windows bundle](TESTING_AND_UPDATES.md#install-from-a-downloaded-bundle)
+Open the alpha.29 [browser map](WORLD_MAP.md) in a cloned profile on Minecraft 1.21.1 and NeoForge 21.1.265. Run `/observatory_map manage` to rename a loaded airship. Follow it and adjust the camera while the ship is in motion. Check that the new name reappears after reopening the world. [Install the offline Windows bundle](TESTING_AND_UPDATES.md#install-from-a-downloaded-bundle)
 
 ## Current evidence
 
 | Area | State |
 | --- | --- |
+| Alpha.29 airship names and follow controls | 107 Java tests, 31 required GameTests and 23 distribution tests passed. Chromium and the pinned dedicated server verified saved airship names, private management access, and sustained follow framing in 3D and 2D as a real Sable craft moved. [Browser map](WORLD_MAP.md#rename-an-airship) · [Audit log](audit-log.md#2026-11-30--alpha29-airship-names-and-follow-controls) |
 | Alpha.28 terrain detail during flight | 102 Java tests, 31 required GameTests and 23 distribution tests passed. On the pinned dedicated server, Chromium followed a real Sable craft and kept a base detailed after the 384-tile live buffer had evicted it. [Browser map](WORLD_MAP.md#saved-terrain-detail) · [Audit log](audit-log.md#2026-11-30--alpha28-terrain-detail-during-flight) |
 | Alpha.27 saved terrain detail | 102 Java tests, 31 required GameTests and 23 distribution tests passed. A pinned dedicated restart and Chromium verified that saved geometry and textures returned while the remote chunk stayed unloaded. [Browser map](WORLD_MAP.md#saved-terrain-detail) · [Audit log](audit-log.md#2026-11-29--alpha27-saved-terrain-detail) |
 | Alpha.26 wide browser map coverage | 96 Java tests, 31 required GameTests and 23 distribution tests passed. The pinned dedicated map reached 32 chunks in each cardinal direction. Moving added coverage that survived restart. Chromium verified 2D and 3D. [Browser map](WORLD_MAP.md#explored-terrain) · [Audit log](audit-log.md#2026-11-29--alpha26-wide-browser-map-coverage) |

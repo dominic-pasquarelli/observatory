@@ -30,9 +30,10 @@ public final class WorldMapService {
     public static void register(RegisterCommandsEvent event) {
         event.getDispatcher().register(Commands.literal("observatory_map")
                 .requires(WorldMapService::canManage)
-                .executes(WorldMapService::startFromCommand)
-                .then(Commands.literal("start").executes(WorldMapService::startFromCommand))
+                .executes(context -> openFromCommand(context, false))
+                .then(Commands.literal("start").executes(context -> openFromCommand(context, false)))
                 .then(Commands.literal("link").executes(WorldMapService::linkFromCommand))
+                .then(Commands.literal("manage").executes(context -> openFromCommand(context, true)))
                 .then(Commands.literal("stop").executes(WorldMapService::stopFromCommand)));
     }
 
@@ -68,7 +69,7 @@ public final class WorldMapService {
                 && source.getServer().isSingleplayerOwner(player.getGameProfile()));
     }
 
-    private static int startFromCommand(CommandContext<CommandSourceStack> context) {
+    private static int openFromCommand(CommandContext<CommandSourceStack> context, boolean manage) {
         CommandSourceStack source = context.getSource();
         try {
             var server = source.getServer();
@@ -77,7 +78,7 @@ public final class WorldMapService {
                 var access = access(server);
                 session = start(server, access, access.load());
             }
-            showLink(source, session);
+            showLink(source, session, manage);
             return 1;
         } catch (IOException | RuntimeException | LinkageError failure) {
             LOGGER.warn("Observatory could not start the browser map", failure);
@@ -95,6 +96,7 @@ public final class WorldMapService {
         int port = ObservatoryConfig.mapPort.get();
         if (port == 0 && stored != null) port = stored.port();
         String key = resume ? stored.key() : MapHttp.newKey();
+        String manageKey = resume && stored.manageKey() != null ? stored.manageKey() : MapHttp.newKey();
         var world = server.getWorldPath(LevelResource.ROOT);
         var atlas = new MapAtlas(world);
         var detailStore = new MapDetailStore(world);
@@ -102,10 +104,14 @@ public final class WorldMapService {
         try {
             var snapshots = new MapSnapshots(atlas, detailStore);
             var diagnostics = new MapDiagnostics();
+            var telemetry = new AirshipHttpApi(server);
             http = MapHttp.start(port, snapshots::json, snapshots::materialsJson, atlas::snapshot, diagnostics::json,
-                    new AirshipHttpApi(server), System.getenv("OBSERVATORY_TELEMETRY_TOKEN"), key,
-                    new MapHttp.SavedDetail(snapshots::savedDetail, snapshots::materialsJson, snapshots::savedDetailIndex));
-            if (!resume || http.port() != stored.port()) access.enable(http.port(), key);
+                    telemetry, System.getenv("OBSERVATORY_TELEMETRY_TOKEN"), key,
+                    new MapHttp.SavedDetail(snapshots::savedDetail, snapshots::materialsJson, snapshots::savedDetailIndex),
+                    new MapHttp.AirshipEditing(manageKey, telemetry::rename));
+            if (!resume || http.port() != stored.port() || stored.manageKey() == null) {
+                access.enable(http.port(), key, manageKey);
+            }
             var session = new Session(snapshots, atlas, detailStore, diagnostics, http);
             SESSIONS.put(server, session);
             return session;
@@ -127,16 +133,21 @@ public final class WorldMapService {
             source.sendFailure(Component.literal("Start the browser map with /observatory_map start."));
             return 0;
         }
-        showLink(source, session);
+        showLink(source, session, false);
         return 1;
     }
 
-    private static void showLink(CommandSourceStack source, Session session) {
-        String url = session.http().url();
+    private static void showLink(CommandSourceStack source, Session session, boolean manage) {
+        String url = manage ? session.http().managementUrl() : session.http().url();
         Component link = Component.literal(url).withStyle(style -> style.withColor(ChatFormatting.AQUA)
                 .withUnderlined(true).withClickEvent(new ClickEvent(ClickEvent.Action.OPEN_URL, url))
                 .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, Component.literal("Open browser map"))));
         source.sendSuccess(() -> Component.literal("Observatory World Map ").append(link), false);
+        if (manage) {
+            source.sendSuccess(() -> Component.literal("This private management link grants permission to rename airships."), false);
+        } else {
+            source.sendSuccess(() -> Component.literal("To rename airships, use /observatory_map manage."), false);
+        }
         if (source.getServer().isDedicatedServer()) {
             source.sendSuccess(() -> Component.literal("For access from another computer, forward server loopback port "
                     + session.http().port() + " to the same local port."), false);

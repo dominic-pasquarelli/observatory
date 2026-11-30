@@ -96,12 +96,33 @@
             <ul id="entities" class="entities" aria-label="Tracked entities in this dimension"></ul>
             <div id="selection" class="selection" hidden>
               <div class="selection-info">
-                <strong id="selected-name"></strong>
+                <div class="selection-title">
+                  <strong id="selected-name"></strong>
+                  <button id="rename-airship" class="rename-button" type="button" aria-label="Rename airship"
+                          aria-expanded="false" aria-controls="airship-rename" title="Rename airship" hidden>
+                    <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor"
+                         stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="m3 10 7-7a1.4 1.4 0 0 1 2 0l1 1a1.4 1.4 0 0 1 0 2l-7 7-3.8.8L3 10Zm6-6 3 3"/>
+                    </svg>
+                  </button>
+                </div>
                 <span id="selected-position"></span>
                 <span id="selected-model" hidden></span>
                 <span id="selected-diagnostic" hidden></span>
               </div>
               <button id="follow" class="button" type="button" aria-pressed="false">Follow</button>
+              <form id="airship-rename" class="airship-rename" hidden>
+                <label class="visually-hidden" for="airship-name">Airship name</label>
+                <input id="airship-name" type="text" autocomplete="off"
+                       aria-describedby="rename-airship-status" placeholder="Airship name">
+                <div class="rename-actions">
+                  <button id="save-airship-name" class="button" type="submit">Save</button>
+                  <button id="cancel-airship-rename" class="button" type="button">Cancel</button>
+                  <button id="reset-airship-name" class="button" type="button" aria-label="Reset name to default"
+                          title="Reset name to default">Reset</button>
+                </div>
+              </form>
+              <p id="rename-airship-status" class="rename-status" role="status" hidden></p>
             </div>
           </section>
 

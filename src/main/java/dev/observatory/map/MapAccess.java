@@ -22,10 +22,10 @@ import java.util.regex.Pattern;
 final class MapAccess {
     private static final String MARKER = "observatory-map/world-id-v1";
     private static final Pattern KEY = Pattern.compile("[A-Za-z0-9_-]{43}");
-    private static final Pattern ENABLED = Pattern.compile("enabled ([1-9][0-9]{0,4}) ([A-Za-z0-9_-]{43})\\n");
+    private static final Pattern ENABLED = Pattern.compile("enabled ([1-9][0-9]{0,4}) ([A-Za-z0-9_-]{43})(?: ([A-Za-z0-9_-]{43}))?\\n");
     private static final Pattern DISABLED = Pattern.compile("disabled (0|[1-9][0-9]{0,4})\\n");
     private static final int MARKER_BYTES = 37;
-    private static final int MAX_STATE_BYTES = 64;
+    private static final int MAX_STATE_BYTES = 128;
 
     private final Path worldDirectory;
     private final Path settingsDirectory;
@@ -50,7 +50,7 @@ final class MapAccess {
         var stopped = DISABLED.matcher(stored);
         if (stopped.matches()) {
             int port = Integer.parseInt(stopped.group(1));
-            if (port <= 65535) return new State(false, port, null);
+            if (port <= 65535) return new State(false, port, null, null);
             throw new IOException("Invalid Observatory map access state");
         }
 
@@ -58,14 +58,18 @@ final class MapAccess {
         if (!match.matches()) throw new IOException("Invalid Observatory map access state");
         int port = Integer.parseInt(match.group(1));
         String key = match.group(2);
+        String manageKey = match.group(3);
         if (!validPort(port) || !validKey(key)) throw new IOException("Invalid Observatory map access state");
-        return new State(true, port, key);
+        if (manageKey != null && !validManagementKey(key, manageKey)) throw new IOException("Invalid Observatory map access state");
+        return new State(true, port, key, manageKey);
     }
 
-    State enable(int port, String key) throws IOException {
-        if (!validPort(port) || !validKey(key)) throw new IllegalArgumentException("Invalid Observatory map access");
-        writeState("enabled " + port + " " + key + "\n");
-        return new State(true, port, key);
+    State enable(int port, String key, String manageKey) throws IOException {
+        if (!validPort(port) || !validKey(key) || !validManagementKey(key, manageKey)) {
+            throw new IllegalArgumentException("Invalid Observatory map access");
+        }
+        writeState("enabled " + port + " " + key + " " + manageKey + "\n");
+        return new State(true, port, key, manageKey);
     }
 
     void disable(int rememberedPort) throws IOException {
@@ -76,6 +80,10 @@ final class MapAccess {
     static boolean validKey(String key) {
         if (key == null || !KEY.matcher(key).matches()) return false;
         return Base64.getUrlEncoder().withoutPadding().encodeToString(Base64.getUrlDecoder().decode(key)).equals(key);
+    }
+
+    private static boolean validManagementKey(String key, String manageKey) {
+        return validKey(manageKey) && !manageKey.equals(key);
     }
 
     private void writeState(String state) throws IOException {
@@ -146,7 +154,7 @@ final class MapAccess {
 
     private static boolean validPort(int port) { return port > 0 && port <= 65535; }
 
-    record State(boolean enabled, int port, String key) {
+    record State(boolean enabled, int port, String key, String manageKey) {
         @Override public String toString() { return "State[enabled=" + enabled + ", port=" + port + "]"; }
     }
 }

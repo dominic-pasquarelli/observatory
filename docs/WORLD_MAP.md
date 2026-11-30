@@ -6,7 +6,7 @@ updated: 2026-11-30
 
 # Browser world map
 
-Observatory serves a read-only browser map from the logical Minecraft server. The map shows recent terrain, live player positions, and optional layers for mob navigation and generated structures. It also shows loaded moving sub-levels when Create Aeronautics and Sable are installed. The browser needs no Minecraft installation or separate web service.
+Observatory serves a browser map from the logical Minecraft server. The map shows recent terrain, live player positions, and optional layers for mob navigation and generated structures. It also shows loaded moving sub-levels when Create Aeronautics and Sable are installed. The browser needs no Minecraft installation or separate web service.
 
 ## Open the map
 
@@ -16,9 +16,9 @@ On a dedicated server, run `observatory_map start` from the server console. A le
 
 ### Keep a tab open across world restarts
 
-Start the map once in this version. The same save automatically restores its listener, address, and access key when it reopens, including after Minecraft or the dedicated server exits. Keep the map tab open. While the world is closed, it shows the last map and retries. The live view resumes with the same camera and layer settings when samples return. The world must be open and ticking for live data.
+Start the map once. The same save automatically restores its listener, address, and access keys when it reopens, including after Minecraft or the dedicated server exits. Keep the map tab open. While the world is closed, it shows the last map and retries. The live view resumes with the same camera and layer settings when samples return. The world must be open and ticking for live data.
 
-Use `/observatory_map stop` to close the listener, disable the automatic restart, and revoke the current link. An explicit start issues a fresh key and reopens the explored terrain cache. The saved permission and key stay in this Minecraft installation. A copy of the save in another folder or installation has its own map access.
+Use `/observatory_map stop` to close the listener, disable the automatic restart, and revoke the current links. An explicit start issues fresh keys and reopens the explored terrain cache. The saved permission and keys stay in this Minecraft installation. A copy of the save in another folder or installation has its own map access.
 
 With port `0`, the first start chooses an available port and remembers it. If that port is busy when the world reopens, free it and run `/observatory_map start` to restore the same link. To choose a different port, edit the installation's `config/observatory_debug-server.toml` or the save's override at `serverconfig/observatory_debug-server.toml`. After reopening the world, use `/observatory_map link` for the updated address.
 
@@ -44,11 +44,15 @@ Keep the tunnel open and use the same link in your local browser. Set `autoStart
 - The **3D** view shows tilted terrain relief and loaded craft. Use **2D** for a north-up overhead map. The 3D view uses WebGL2 and works with the same map link.
 - Drag to pan and scroll to zoom. With the map focused, use arrow keys, **+** or **−**, and **F** to fit the visible coverage.
 - In 3D, right-drag or Shift-drag to orbit and tilt. The toolbar and **Q** and **E** rotate in steps. Select **Low** for a shallower view across terrain and structures. **Isometric**, **Classic**, and **Steep** provide higher angles.
-- Use the dimension selector and the Players or Aeronautics layer toggles. Select a marker to see coordinates. **Follow** keeps it centered.
+- Use the dimension selector and the Players or Aeronautics layer toggles. Select a marker to see coordinates. When following an airship, zoom, drag to pan, or orbit in 3D and the camera keeps that framing as the ship moves. Click the tracked airship again to recenter. **Stop follow**, **Fit**, and **Esc** exit follow.
 - The 3D map captures detailed terrain within four chunks of players and loaded sub-levels, with world spawn as a fallback. It keeps up to 384 live detailed tiles in memory. Zoom in to see saved detail in previously sampled areas. The wider overview fills in as the world ticks. Ceiling dimensions such as the Nether can show markers with no terrain background.
 - An Aeronautics craft uses its real altitude and full orientation in the parent world. The browser draws adjoining exterior faces as a continuous hull and keeps actual openings in the voxel geometry. A selected craft can show its recent observed flight path. The layer also includes other loaded Sable contraptions.
 - The overhead map uses one visible surface per block column. The 3D view samples up to 32 blocks down from each column's top in loaded chunks, so roofs and ledges can show the actual walls and air below. Deeper geometry is outside this preview.
 - The map samples one loaded craft model per update and retains up to eight. Each model can include up to 8,192 combined faces from a scan of up to 131,072 candidate cells. Shapes exceeding the capture limits use an orientation-aware symbol.
+
+### Rename an airship
+
+As the singleplayer owner or a level-four operator, run `/observatory_map manage` and open the private management link. The dedicated console can issue it with `observatory_map manage`. Select a loaded airship and click the pencil beside its name in **Layers**. Enter a name and choose **Save**. **Reset** restores the default label. Observatory saves the name with the world and shows it on the map and in telemetry. The airship keeps its UUID and its name in Create Aeronautics. Use the regular read-only map link for viewers.
 
 ### Inspect mobs and structures
 
