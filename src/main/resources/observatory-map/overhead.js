@@ -1,0 +1,385 @@
+const chunkSide = 16;
+const pageSide = 8;
+const overviewGrid = 4;
+const archiveRegionSide = 16 * chunkSide;
+const missingHeight = -32768;
+const textureScale = 4;
+const rasterLimit = 96;
+const rasterByteLimit = 24 * 1024 * 1024;
+const rasterBuildMillis = 4;
+const maximumTexturedPages = 12;
+const backdrop = "#101d25";
+const grid = "#1b2a32";
+
+const keyOf = (x, z) => x + "/" + z;
+const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
+const mapOrigin = (camera, view) => ({
+  x: view.width / 2 - camera.x * camera.scale,
+  y: view.height / 2 - camera.z * camera.scale
+});
+
+function canvasOf(width, height) {
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  return canvas;
+}
+
+function looksLikeWater(r, g, b) {
+  // Vanilla's water map color has equal red and green and nearly four times as much blue.
+  return Math.abs(g - r) <= 3 && b >= 120 && b >= r * 3.7;
+}
+
+function terrainColor(destination, offset, r, g, b, shade, water) {
+  if (water) {
+    const light = (b - 120) / 135;
+    destination[offset] = 24 + light * 15 + shade;
+    destination[offset + 1] = 67 + light * 29 + shade;
+    destination[offset + 2] = 85 + light * 24 + shade;
+  } else {
+    const tone = r * .22 + g * .65 + b * .13;
+    destination[offset] = r * .82 + tone * .16 + shade;
+    destination[offset + 1] = g * .82 + tone * .16 + shade + 2;
+    destination[offset + 2] = b * .82 + tone * .16 + shade + 4;
+  }
+  destination[offset + 3] = 255;
+}
+
+function terrainShade(heights, index, side) {
+  const y = heights?.[index];
+  if (y == null || y === missingHeight) return 0;
+  const north = index >= side ? heights[index - side] : y;
+  const west = index % side ? heights[index - 1] : y;
+  const delta = (north === missingHeight ? 0 : y - north) * 2 + (west === missingHeight ? 0 : y - west);
+  return clamp(delta * 1.5, -12, 12);
+}
+
+function visibleCells(cells, side, box) {
+  const x0 = Math.floor(box.left / side), z0 = Math.floor(box.top / side);
+  const x1 = Math.floor(box.right / side), z1 = Math.floor(box.bottom / side);
+  const span = (x1 - x0 + 1) * (z1 - z0 + 1);
+  if (span >= cells.size) return cells.values();
+  const visible = [];
+  for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) {
+    const entry = cells.get(keyOf(x, z));
+    if (entry) visible.push(entry);
+  }
+  return visible;
+}
+
+function visibleRect(box, x, z, width, height) {
+  return x < box.right && x + width > box.left && z < box.bottom && z + height > box.top;
+}
+
+function paintAt(ctx, raster, x, z, width, height, origin, scale) {
+  const left = Math.round(origin.x + x * scale);
+  const top = Math.round(origin.y + z * scale);
+  const right = Math.round(origin.x + (x + width) * scale);
+  const bottom = Math.round(origin.y + (z + height) * scale);
+  if (right > left && bottom > top) ctx.drawImage(raster, left, top, right - left, bottom - top);
+}
+
+function buildPages(tiles, previous) {
+  const pages = new Map();
+  for (const tile of tiles?.values() ?? []) {
+    const column = Math.floor(tile.x / pageSide), row = Math.floor(tile.z / pageSide);
+    const key = keyOf(column, row);
+    let page = pages.get(key);
+    if (!page) {
+      page = { x: column * pageSide, z: row * pageSide, tiles: [] };
+      pages.set(key, page);
+    }
+    page.tiles.push(tile);
+  }
+  for (const [id, page] of pages) {
+    page.tiles.sort((a, b) => a.z - b.z || a.x - b.x);
+    const saved = previous.get(id);
+    if (saved?.tiles.length === page.tiles.length && page.tiles.every((tile, index) => tile === saved.tiles[index])) {
+      pages.set(id, saved);
+    }
+  }
+  return pages;
+}
+
+function blockTexture(bytes) {
+  const result = new Uint8ClampedArray(textureScale * textureScale * 4);
+  const step = 16 / textureScale;
+  for (let z = 0; z < textureScale; z++) for (let x = 0; x < textureScale; x++) {
+    const dest = (z * textureScale + x) * 4;
+    let r = 0, g = 0, b = 0, opacity = 0;
+    for (let j = 0; j < step; j++) for (let i = 0; i < step; i++) {
+      const source = ((z * step + j) * 16 + x * step + i) * 4;
+      const alpha = bytes[source + 3] / 255;
+      r += bytes[source] * alpha;
+      g += bytes[source + 1] * alpha;
+      b += bytes[source + 2] * alpha;
+      opacity += alpha;
+    }
+    if (opacity === 0) continue;
+    result[dest] = r / opacity;
+    result[dest + 1] = g / opacity;
+    result[dest + 2] = b / opacity;
+    result[dest + 3] = opacity * 255 / (step * step);
+  }
+  return result;
+}
+
+function blendBlock(rgba, offset, base, texture, texel, tinted) {
+  const weight = texture ? texture[texel + 3] / 255 * .54 : 0;
+  const light = texture && tinted ? (texture[texel] * .22 + texture[texel + 1] * .65
+    + texture[texel + 2] * .13 - 115) * .34 : 0;
+  for (let channel = 0; channel < 3; channel++) {
+    const surface = tinted ? base[channel] + light : texture?.[texel + channel] ?? base[channel];
+    rgba[offset + channel] = base[channel] + (surface - base[channel]) * weight;
+  }
+  rgba[offset + 3] = 255;
+}
+
+function tileImage(page, factor, materialTable, sprites) {
+  const width = pageSide * chunkSide * factor;
+  const raster = canvasOf(width, width);
+  const ctx = raster.getContext("2d");
+  const image = ctx.createImageData(width, width);
+  const base = new Uint8ClampedArray(4);
+  for (const tile of page.tiles) {
+    const originX = (tile.x - page.x) * chunkSide, originZ = (tile.z - page.z) * chunkSide;
+    for (let i = 0; i < chunkSide ** 2; i++) {
+      if (tile.heights?.[i] === missingHeight) continue;
+      const x = originX + i % chunkSide, z = originZ + Math.floor(i / chunkSide);
+      const r = tile.colors[i * 3], g = tile.colors[i * 3 + 1], b = tile.colors[i * 3 + 2];
+      const material = tile.palette?.[tile.materialIndices?.[i]];
+      const water = material ? material === "minecraft:water" || material.startsWith("minecraft:water[") : looksLikeWater(r, g, b);
+      const shade = water ? 0 : terrainShade(tile.heights, i, chunkSide);
+      if (factor === 1) {
+        terrainColor(image.data, (z * width + x) * 4, r, g, b, shade, water);
+        continue;
+      }
+      terrainColor(base, 0, r, g, b, shade, water);
+      const index = materialTable.materials.get(material)?.[0];
+      const bytes = materialTable.textures[index];
+      let texture = bytes && sprites.get(bytes);
+      if (bytes && !texture) {
+        texture = blockTexture(bytes);
+        sprites.set(bytes, texture);
+      }
+      const tinted = water || /(?:grass|leaves|vine)/.test(material ?? "");
+      for (let j = 0; j < factor; j++) for (let k = 0; k < factor; k++) {
+        const offset = ((z * factor + j) * width + x * factor + k) * 4;
+        blendBlock(image.data, offset, base, texture, (j * factor + k) * 4, tinted);
+      }
+    }
+  }
+  ctx.putImageData(image, 0, 0);
+  return raster;
+}
+
+function paintOverviewTile(tile, image, x, z) {
+  for (let i = 0; i < tile.heights.length; i++) {
+    if (tile.heights[i] === missingHeight) continue;
+    const offset = ((z + Math.floor(i / overviewGrid)) * image.width + x + i % overviewGrid) * 4;
+    const r = tile.colors[i * 3], g = tile.colors[i * 3 + 1], b = tile.colors[i * 3 + 2];
+    const water = looksLikeWater(r, g, b);
+    terrainColor(image.data, offset, r, g, b, water ? 0 : terrainShade(tile.heights, i, overviewGrid), water);
+  }
+}
+
+function archiveImage(region) {
+  const width = (region.maxX - region.minX + 1) * overviewGrid;
+  const height = (region.maxZ - region.minZ + 1) * overviewGrid;
+  const raster = canvasOf(width, height);
+  const ctx = raster.getContext("2d");
+  const image = ctx.createImageData(width, height);
+  for (const tile of region.tiles) {
+    paintOverviewTile(tile, image, (tile.x - region.minX) * overviewGrid, (tile.z - region.minZ) * overviewGrid);
+  }
+  ctx.putImageData(image, 0, 0);
+  return raster;
+}
+
+function previewImage(previews) {
+  const columns = Math.min(128, previews.size);
+  const width = columns * overviewGrid;
+  const height = Math.ceil(previews.size / columns) * overviewGrid;
+  const raster = canvasOf(width, height);
+  const ctx = raster.getContext("2d");
+  const image = ctx.createImageData(width, height);
+  const positions = new Map();
+  for (const preview of previews.values()) {
+    const x = positions.size % columns * overviewGrid;
+    const z = Math.floor(positions.size / columns) * overviewGrid;
+    positions.set(preview, { x, z });
+    paintOverviewTile(preview, image, x, z);
+  }
+  ctx.putImageData(image, 0, 0);
+  return { raster, positions };
+}
+
+function drawBackdrop(ctx, view, camera, origin) {
+  ctx.fillStyle = backdrop;
+  ctx.fillRect(0, 0, view.width, view.height);
+  // Keep the coordinate grid legible on unsampled terrain at any zoom.
+  const step = 2 ** Math.ceil(Math.log2(72 / camera.scale)) * camera.scale;
+  ctx.beginPath();
+  for (let x = origin.x % step; x <= view.width; x += step) {
+    ctx.moveTo(Math.floor(x) + .5, 0);
+    ctx.lineTo(Math.floor(x) + .5, view.height);
+  }
+  for (let y = origin.y % step; y <= view.height; y += step) {
+    ctx.moveTo(0, Math.floor(y) + .5);
+    ctx.lineTo(view.width, Math.floor(y) + .5);
+  }
+  ctx.strokeStyle = grid;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+}
+
+/** North-up cartography composed from retained tile batches. Dynamic overlays draw separately. */
+export class OverheadTerrainRenderer {
+  constructor() {
+    this.viewport = canvasOf(1, 1);
+    this.context = this.viewport.getContext("2d");
+    this.source = null;
+    this.plan = null;
+    this.pages = new Map();
+    this.rasters = new Map();
+    this.bytes = 0;
+    this.sprites = new WeakMap();
+    this.previews = null;
+    this.previewCells = new Map();
+    this.previewAtlas = null;
+  }
+
+  rasterFor(key, table, make, work) {
+    let entry = this.rasters.get(key);
+    if (entry?.table === table) this.rasters.delete(key);
+    else {
+      if (work.built && performance.now() >= work.deadline) {
+        work.pending = true;
+        return null;
+      }
+      if (entry) this.bytes -= entry.bytes;
+      const canvas = make();
+      work.built = true;
+      entry = { table, canvas, bytes: canvas.width * canvas.height * 4 };
+      this.bytes += entry.bytes;
+    }
+    this.rasters.set(key, entry);
+    while (this.rasters.size > rasterLimit || this.bytes > rasterByteLimit) {
+      const oldest = this.rasters.keys().next().value;
+      this.bytes -= this.rasters.get(oldest).bytes;
+      this.rasters.delete(oldest);
+    }
+    return entry.canvas;
+  }
+
+  draw(context, { camera, view, tiles, archive, materials, refine }) {
+    const table = camera.scale >= 3 && materials?.textures.length ? materials : null;
+    const previous = this.plan;
+    if (!previous || previous.pending || previous.tiles !== tiles || previous.archive !== archive || previous.view !== view
+      || previous.table !== table || previous.x !== camera.x || previous.z !== camera.z || previous.scale !== camera.scale) {
+      const pending = this.paint({ camera, view, tiles, archive, table });
+      this.plan = { tiles, archive, view, table, x: camera.x, z: camera.z, scale: camera.scale, pending };
+      if (pending) refine?.();
+    }
+    context.drawImage(this.viewport, 0, 0, view.width, view.height);
+  }
+
+  paint({ camera, view, tiles, archive, table }) {
+    if (this.source !== tiles) {
+      this.pages = buildPages(tiles, tiles ? this.pages : new Map());
+      this.source = tiles;
+    }
+    if (!tiles && !archive) {
+      this.rasters.clear();
+      this.previewCells.clear();
+      this.previews = null;
+      this.previewAtlas = null;
+      this.bytes = 0;
+    }
+    const width = Math.max(1, Math.round(view.width * view.pixelRatio));
+    const height = Math.max(1, Math.round(view.height * view.pixelRatio));
+    if (this.viewport.width !== width || this.viewport.height !== height) {
+      this.viewport.width = width;
+      this.viewport.height = height;
+    }
+    const ctx = this.context;
+    ctx.setTransform(view.pixelRatio, 0, 0, view.pixelRatio, 0, 0);
+    ctx.imageSmoothingEnabled = false;
+    const origin = mapOrigin(camera, view);
+    const scale = camera.scale;
+    const box = { left: -origin.x / scale, top: -origin.y / scale,
+      right: (view.width - origin.x) / scale, bottom: (view.height - origin.y) / scale };
+    const work = { deadline: performance.now() + rasterBuildMillis, built: false, pending: false };
+    drawBackdrop(ctx, view, camera, origin);
+    if (archive) this.paintArchive(ctx, box, origin, scale, archive, work);
+    const side = pageSide * chunkSide;
+    const pages = [...visibleCells(this.pages, side, box)].filter(page =>
+      visibleRect(box, page.x * chunkSide, page.z * chunkSide, side, side));
+    const texturedPages = table && pages.length > maximumTexturedPages ? new Set([...pages].sort((a, b) =>
+      Math.hypot((a.x + pageSide / 2) * chunkSide - camera.x, (a.z + pageSide / 2) * chunkSide - camera.z)
+      - Math.hypot((b.x + pageSide / 2) * chunkSide - camera.x, (b.z + pageSide / 2) * chunkSide - camera.z)
+    ).slice(0, maximumTexturedPages)) : null;
+    for (const page of pages) {
+      const x = page.x * chunkSide, z = page.z * chunkSide;
+      const wantsTexture = table && (!texturedPages || texturedPages.has(page));
+      const textureKey = wantsTexture ? page.textureKey ??= {} : null;
+      const textured = wantsTexture && (this.rasters.get(textureKey)?.table === table || !work.built
+        || performance.now() < work.deadline);
+      if (wantsTexture && !textured) work.pending = true;
+      const raster = this.rasterFor(textured ? textureKey : page, textured ? table : null, () =>
+        tileImage(page, textured ? textureScale : 1, table, this.sprites), work);
+      if (raster) paintAt(ctx, raster, x, z, side, side, origin, scale);
+    }
+    return work.pending;
+  }
+
+  paintArchive(ctx, box, origin, scale, archive, work) {
+    const side = archive.previewSize * chunkSide;
+    if (archive.previews?.size) {
+      const previewSource = archive.index?.previews ?? archive.previews;
+      if (side * scale >= 2 && this.previewAtlas?.source !== previewSource) {
+        this.previewAtlas = { source: previewSource, ...previewImage(previewSource) };
+      }
+      if (this.previews !== archive.previews) {
+        this.previews = archive.previews;
+        this.previewCells = new Map();
+        for (const preview of archive.previews.values()) {
+          this.previewCells.set(keyOf(Math.floor(preview.x / archive.previewSize), Math.floor(preview.z / archive.previewSize)), preview);
+        }
+      }
+      for (const preview of visibleCells(this.previewCells, side, box)) {
+        const x = preview.x * chunkSide, z = preview.z * chunkSide;
+        if (!visibleRect(box, x, z, side, side)) continue;
+        if (side * scale < 2) this.paintDistantPoint(ctx, preview, x, z, side, origin, scale);
+        else {
+          const { raster, positions } = this.previewAtlas;
+          const source = positions.get(preview);
+          const left = Math.round(origin.x + x * scale), top = Math.round(origin.y + z * scale);
+          const width = Math.round(origin.x + (x + side) * scale) - left;
+          const height = Math.round(origin.y + (z + side) * scale) - top;
+          if (source) ctx.drawImage(raster, source.x, source.z, overviewGrid, overviewGrid, left, top, width, height);
+        }
+      }
+    }
+    if (!archive.regions?.size) return;
+    for (const region of visibleCells(archive.regions, archiveRegionSide, box)) {
+      const x = region.minX * chunkSide, z = region.minZ * chunkSide;
+      const width = (region.maxX - region.minX + 1) * chunkSide;
+      const height = (region.maxZ - region.minZ + 1) * chunkSide;
+      if (!visibleRect(box, x, z, width, height)) continue;
+      const raster = this.rasterFor(region, null, () => archiveImage(region), work);
+      if (raster) paintAt(ctx, raster, x, z, width, height, origin, scale);
+    }
+  }
+
+  paintDistantPoint(ctx, tile, x, z, side, origin, scale) {
+    const cell = tile.heights.findIndex(height => height !== missingHeight);
+    if (cell < 0) return;
+    const offset = cell * 3;
+    const spacing = side / overviewGrid;
+    const left = x + (cell % overviewGrid + .5) * spacing;
+    const top = z + (Math.floor(cell / overviewGrid) + .5) * spacing;
+    ctx.fillStyle = `rgb(${tile.colors[offset]}, ${tile.colors[offset + 1]}, ${tile.colors[offset + 2]})`;
+    ctx.fillRect(Math.round(origin.x + left * scale) - 1, Math.round(origin.y + top * scale) - 1, 2, 2);
+  }
+}

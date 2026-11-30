@@ -20,6 +20,8 @@ Retain a separate bounded per-save detail cache. Continue to refresh nearby bloc
 
 Let clients request markers, terrain, and hull geometry separately at different rates. Keep immutable responses and their validators while the relevant data is unchanged. Reuse hot overview pages and invalidate saved detail views only when an intersecting cache region changes. Negotiate gzip for larger JSON. Keep the aggregate map route available to existing clients. Share the server's configured terrain budget among live detail and the two background surveys. Browser rendering quality and update cadence are local preferences.
 
+Serve an optional surface form of each detail page for overhead maps and wide tilted views. The same saved tile supplies the surface and full relief forms. The browser draws bounded terrain batches and keeps coarse coverage while preparing finer meshes. Airship pose and hull data are shared across the overhead projection and the tilted renderer.
+
 Collect optional browser diagnostics on demand within a bounded view. Use the same map key. HTTP workers publish requests and encode immutable results. The server tick reads active mob paths and loaded structure metadata under the existing inspection limits without triggering chunk loads or refreshing mob navigation.
 
 Issue a separate management bearer through the authorized map command for airship naming. Migrate older installations by preserving the read key and adding the management key to the local access record. Both keys are revoked on explicit stop. Airship naming uses immutable captures to validate UUIDs, updates an atomically replaced alias file inside the save, and leaves the external craft data alone.

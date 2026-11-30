@@ -8,7 +8,7 @@ updated: 2026-11-30
 
 ## Active focus
 
-Open the alpha.31 [browser map](WORLD_MAP.md) in a cloned profile on Minecraft 1.21.1 and NeoForge 21.1.265. Follow an airship across explored terrain, switch between **Balanced** and **Performance** in Settings, and check that the camera and selected ship stay in place. Adjust the [server capture settings](WORLD_MAP.md#server-capture-settings) if terrain sampling competes with gameplay. [Install the offline Windows bundle](TESTING_AND_UPDATES.md#install-from-a-downloaded-bundle)
+Open the alpha.32 [browser map](WORLD_MAP.md) in a cloned profile on Minecraft 1.21.1 and NeoForge 21.1.265. Pan across a wide cached area in both views, click a visible airship hull in 2D, then follow it through a turn. Zoom back into a previously sampled build in 3D and compare the surfaces and relief. [Install the offline Windows bundle](TESTING_AND_UPDATES.md#install-from-a-downloaded-bundle)
 
 ## Current evidence
 

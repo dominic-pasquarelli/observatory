@@ -128,6 +128,8 @@ class MapHttpTest {
             assertEquals(200, get(client, map, "/app.css", null).statusCode());
             assertEquals(200, get(client, map, "/app.js", null).statusCode());
             assertEquals(200, get(client, map, "/relief.js", null).statusCode());
+            assertEquals(200, get(client, map, "/overhead.js", null).statusCode());
+            assertEquals(200, get(client, map, "/airship-top.js", null).statusCode());
             assertEquals(404, get(client, map, "/observatory-map/index.html", null).statusCode());
 
             var post = HttpRequest.newBuilder(uri(map, API)).POST(HttpRequest.BodyPublishers.noBody()).build();
@@ -463,6 +465,9 @@ class MapHttpTest {
             String aligned = scoped.replace("z=20", "z=16") + "&size=8";
             assertEquals(200, get(client, map, detail + aligned, key).statusCode());
             assertEquals(new MapDetail.Query("minecraft:overworld", -8, 16, 8), accessed.get());
+            assertEquals(200, get(client, map, detail + aligned + "&profile=surface", key).statusCode());
+            assertEquals(new MapDetail.Query("minecraft:overworld", -8, 16, 8, true), accessed.get());
+            assertEquals(400, get(client, map, detail + aligned + "&profile=full", key).statusCode());
 
             String multiple = MATERIALS + "?dimension=minecraft%3Aoverworld&regions=";
             assertEquals(401, get(client, map, multiple + "-8:16,0:16", telemetryToken).statusCode());
@@ -470,6 +475,8 @@ class MapHttpTest {
             assertEquals(400, get(client, map, multiple + "0:0,".repeat(8) + "0:0", key).statusCode());
             assertEquals("scoped materials", get(client, map, multiple + "-8:16,0:16,-8:16", key).body());
             assertEquals(2, materialViews.get().size());
+            assertEquals("scoped materials", get(client, map, multiple + "-8:16,0:16&profile=surface", key).body());
+            assertEquals(new MapDetail.Query("minecraft:overworld", 0, 16, 8, true), accessed.get());
         }
     }
 

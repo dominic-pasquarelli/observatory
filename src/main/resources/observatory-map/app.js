@@ -1,4 +1,6 @@
 import { ReliefRenderer, project3D, unproject3D } from "/relief.js";
+import { TopAirshipRenderer } from "/airship-top.js";
+import { OverheadTerrainRenderer } from "/overhead.js";
 
 const elements = Object.fromEntries([
   "map", "viewport", "connection", "updated", "dimension", "fit", "zoom-out", "zoom-in",
@@ -13,6 +15,9 @@ const elements = Object.fromEntries([
 ].map(id => [id, document.getElementById(id)]));
 const canvas = elements.map;
 const context = canvas.getContext("2d");
+const overheadTerrain = new OverheadTerrainRenderer();
+const overheadShips = new TopAirshipRenderer();
+const overheadTextureScale = 3;
 const keyStorage = "observatory.map.key";
 const manageKeyStorage = "observatory.map.manage";
 const settingsStorage = "observatory.map.settings";
@@ -117,15 +122,17 @@ const materialFeed = { table: null, source: null, query: "", etag: null, etagQue
   timer: null, nextAt: 0, request: null, available: true };
 const atlasFeed = { dimensions: new Map(), etag: null, source: null, timer: null, request: null,
   available: true, paged: true, dimension: null, index: null, loaded: false, initialView: null };
-const atlasPages = { scopes: [], pages: new Map(), visible: null, timer: null, nextAt: 0, request: null };
+const atlasPages = { scopes: [], pages: new Map(), visible: null, revision: 0, timer: null, nextAt: 0, request: null };
 const detailIndex = { sample: null, dimension: null, timer: null, request: null, available: true };
 const detailFeed = { scopes: [], pages: new Map(), recent: new Map(), visible: null,
-  coverage: null, timer: null, nextAt: 0, request: null, handoff: null, available: true };
+  coverage: null, revision: 0, timer: null, nextAt: 0, request: null, handoff: null, available: true, surfaceAvailable: true };
 const diagnostics = { scope: null, sample: null, visible: null, timer: null, request: null, unavailable: false, delayed: false };
 const renameEditor = { id: null, request: null, feedback: null, names: new Map() };
 let relief = null;
 let reliefUnavailable = false;
 let tileView = null;
+let overheadTextureActive = false;
+let terrainPlan = null;
 let splitMap = true;
 let mapEtag = null;
 
@@ -377,21 +384,6 @@ function readRelief(source) {
   return offset === bytes.length ? { palette, colors, tops, columns, lowest, highest } : null;
 }
 
-function tileRaster(rgb) {
-  const raster = document.createElement("canvas");
-  raster.width = raster.height = 16;
-  const tile = raster.getContext("2d");
-  const image = tile.createImageData(16, 16);
-  for (let source = 0, dest = 0; source < rgb.length; source += 3, dest += 4) {
-    image.data[dest] = rgb[source];
-    image.data[dest + 1] = rgb[source + 1];
-    image.data[dest + 2] = rgb[source + 2];
-    image.data[dest + 3] = 255;
-  }
-  tile.putImageData(image, 0, 0);
-  return raster;
-}
-
 function readArchiveTile(item, saved) {
   if (saved?.rgb === item.rgb && saved.height === item.height) return saved;
   const count = archiveGrid ** 2;
@@ -554,10 +546,9 @@ function readTile(item, saved) {
       }
     }
   }
-  const raster = saved?.rgb === item.rgb ? saved.raster : null;
   return {
     x: item.x, z: item.z, rgb: item.rgb, height: item.height, materials: item.materials,
-    palette, materialIndices, colors, heights, raster,
+    palette, materialIndices, colors, heights,
     get relief() {
       if (!reliefSource) return null;
       let decoded = decodedProfiles.get(reliefSource);
@@ -774,7 +765,7 @@ function receiveMapLayer(data, part) {
 
 function syncMapLayers() {
   const active = splitMap && worldReady && !denied && !document.hidden;
-  const wantsModels = active && state.preferredMode !== "2d" && elements.airships.checked
+  const wantsModels = active && elements.airships.checked
     && [...(currentDimension()?.markers.values() ?? [])].some(marker => marker.kind === "aeronautics");
   if (!active) stopFeed(terrainFeed);
   else scheduleMapLayer(terrainFeed, 0);
@@ -842,6 +833,8 @@ function resetWorldFeeds() {
     page.etag = null;
   }
   detailFeed.scopes = [];
+  detailFeed.surfaceAvailable = true;
+  terrainPlan = null;
   detailIndex.dimension = null;
   for (const page of detailFeed.pages.values()) {
     page.retryAt = 0;
@@ -1244,7 +1237,7 @@ function updateAtlasScope(projection) {
 function scheduleAtlasPages() {
   if (!atlasPages.scopes.length || !wantsAtlas()) return;
   const next = Math.min(...atlasPages.scopes.map(scope => atlasPages.pages.get(scope.query)?.retryAt ?? 0));
-  queuePoll(atlasPages, pollAtlasPage, Math.max(70, next - performance.now()));
+  queuePoll(atlasPages, pollAtlasPage, Math.max(20, next - performance.now()));
 }
 
 async function pollAtlasPage() {
@@ -1284,7 +1277,10 @@ async function pollAtlasPage() {
         atlasPages.pages.delete(discarded);
       }
       scheduleAtlasPages();
-      if (page !== previous) invalidateMap();
+      if (page !== previous) {
+        atlasPages.revision++;
+        invalidateMap();
+      }
     }
   }
 }
@@ -1299,6 +1295,39 @@ function queuePoll(feed, poller, delay) {
 
 function detailPage(dimension, x, z, size) {
   return { dimension, x, z, size, query: "?" + new URLSearchParams(size ? { dimension, x, z, size } : { dimension, x, z }) };
+}
+
+function surfaceDetail() {
+  return state.mode === "2d" || state.camera.scale < terrainQuality[settings.terrain].reliefScale;
+}
+
+function pageProfile(page) {
+  if (!surfaceDetail() || !detailFeed.surfaceAvailable) return page;
+  return { ...page, surface: true, fullQuery: page.query, query: page.query + "&profile=surface" };
+}
+
+function updateTerrainView(dimension) {
+  const { camera, view, mode } = state;
+  const inputs = [state.dimension, dimension?.tiles, mode, view.width, view.height, settings.terrain,
+    atlasFeed.index, atlasFeed.dimensions, atlasPages.revision, detailIndex.sample,
+    detailIndex.available, detailFeed.revision, detailFeed.surfaceAvailable, detailFeed.available,
+    worldReady, denied, document.hidden, surfaceDetail(), camera.scale >= terrainQuality[settings.terrain].detailScale];
+  if (terrainPlan && sameList(terrainPlan.inputs, inputs)) {
+    const previous = terrainPlan.camera;
+    const vertical = mode === "3d" ? camera.y - previous.y : 0;
+    if (Math.hypot(camera.x - previous.x, vertical, camera.z - previous.z) * camera.scale < 20
+        && Math.abs(Math.log(camera.scale / previous.scale)) < .035
+        && Math.abs(camera.azimuth - previous.azimuth) < .02 && Math.abs(camera.tilt - previous.tilt) < .02) return;
+  }
+  terrainPlan = { inputs, camera: { ...camera } };
+  const projection = detailProjection();
+  updateAtlasScope(projection);
+  updateDetailScope(projection);
+  const visible = visibleDetail(projection, dimension, detailFeed.visible);
+  if (detailFeed.visible !== visible) {
+    detailFeed.visible = visible;
+    updatePanels();
+  }
 }
 
 function detailProjection() {
@@ -1419,7 +1448,7 @@ function visibleDetailScopes(projection) {
   const indexed = detailIndex.sample?.dimension === dimension ? detailIndex.sample.pages : null;
   if (!detailIndex.available && !indexed) {
     const chunk = value => Math.max(-maximumChunkCoordinate, Math.min(maximumChunkCoordinate, Math.round(value / 64) * 4));
-    return [detailPage(dimension, chunk(state.camera.x), chunk(state.camera.z), null)];
+    return [pageProfile(detailPage(dimension, chunk(state.camera.x), chunk(state.camera.z), null))];
   }
   if (!indexed?.length) return [];
   const coverage = detailCoverage(indexed, currentArchive()?.tiles, currentDimension()?.tiles);
@@ -1431,8 +1460,8 @@ function visibleDetailScopes(projection) {
     if (Number.isFinite(distance)) candidates.push({ page, distance });
   }
   const quality = terrainQuality[settings.terrain];
-  const limit = state.camera.scale < quality.reliefScale ? quality.surfacePages : quality.reliefPages;
-  return candidates.sort((a, b) => a.distance - b.distance).slice(0, limit).map(item => item.page);
+  const limit = surfaceDetail() ? quality.surfacePages : quality.reliefPages;
+  return candidates.sort((a, b) => a.distance - b.distance).slice(0, limit).map(({ page }) => pageProfile(page));
 }
 
 function updateDetailScope(projection = detailProjection()) {
@@ -1446,8 +1475,12 @@ function updateDetailScope(projection = detailProjection()) {
 
 function scheduleDetails() {
   if (!detailFeed.scopes.length) return;
-  const next = Math.min(...detailFeed.scopes.map(scope => detailFeed.pages.get(scope.query)?.retryAt ?? 0));
-  queuePoll(detailFeed, pollDetails, Math.max(140, next - performance.now()));
+  const next = Math.min(...detailFeed.scopes.map(detailRetryAt));
+  queuePoll(detailFeed, pollDetails, Math.max(20, next - performance.now()));
+}
+
+function detailRetryAt(scope) {
+  return detailFeed.pages.get(scope.query)?.retryAt ?? detailFeed.pages.get(scope.fullQuery)?.retryAt ?? 0;
 }
 
 function retainPage(page) {
@@ -1466,7 +1499,7 @@ function retainPage(page) {
 async function pollDetails() {
   detailFeed.timer = null;
   const now = performance.now();
-  const scope = detailFeed.scopes.find(candidate => (detailFeed.pages.get(candidate.query)?.retryAt ?? 0) <= now);
+  const scope = detailFeed.scopes.find(candidate => detailRetryAt(candidate) <= now);
   if (document.hidden || denied || !detailFeed.available) return;
   if (!scope) return scheduleDetails();
   const previous = detailFeed.pages.get(scope.query);
@@ -1480,6 +1513,12 @@ async function pollDetails() {
     const response = await fetchLocal("/api/v1/detail" + scope.query, controller.signal, previous?.etag);
     if (detailFeed.request !== controller) return;
     if (response.status === 401 || response.status === 403) return loseAccess();
+    if (scope.surface && (response.status === 400 || response.status === 404)) {
+      detailFeed.surfaceAvailable = false;
+      detailFeed.scopes = [];
+      invalidateMap();
+      return;
+    }
     if (response.status === 404) detailFeed.available = false;
     if (response.status === 304) delay = detailInterval;
     if (!response.ok) return;
@@ -1497,7 +1536,7 @@ async function pollDetails() {
       const key = scope.dimension + "\0" + id;
       const recent = detailFeed.recent.get(key);
       if (tile === recent?.tile) detailFeed.recent.delete(key);
-      else if (recent && recent.replaceAfter === undefined) {
+      else if (recent && recent.replaceAfter === undefined && (!scope.surface || surfaceDetail())) {
         recent.replaceAfter = performance.now() + 5000;
         handoff = true;
       }
@@ -1518,7 +1557,10 @@ async function pollDetails() {
       retainPage({ ...page, retryAt: performance.now() + delay });
       if (detailFeed.available) scheduleDetails();
       if (handoff) scheduleDetailHandoff();
-      if (handoff || page.tiles !== previous?.tiles) invalidateMap();
+      if (handoff || page.tiles !== previous?.tiles) {
+        detailFeed.revision++;
+        invalidateMap();
+      }
     }
   }
 }
@@ -1533,6 +1575,7 @@ function scheduleDetailHandoff() {
     if (replaceAfter > now) deadline = Math.min(deadline, replaceAfter);
   }
   if (Number.isFinite(deadline)) detailFeed.handoff = setTimeout(() => {
+    detailFeed.revision++;
     invalidateMap();
     scheduleDetailHandoff();
   }, Math.max(1, deadline - now));
@@ -1541,9 +1584,12 @@ function scheduleDetailHandoff() {
 function visibleDetail(projection, live, previous) {
   const quality = terrainQuality[settings.terrain];
   if (!live || state.camera.scale < quality.detailScale) return null;
+  const surface = surfaceDetail();
   const candidates = new Map();
-  const include = (id, tile, page) => {
+  const include = (id, tile, page, recent = false) => {
     if (live.tiles.has(id)) return;
+    const saved = candidates.get(id);
+    if (!recent && saved && !surface && saved.tile.reliefSource && !tile.reliefSource) return;
     const low = Number.isFinite(tile.lowest) ? tile.lowest : state.camera.y;
     const high = Number.isFinite(tile.highest) ? tile.highest : low;
     const distance = projection(tile.x, tile.z, 1, low, high, 64);
@@ -1557,15 +1603,17 @@ function visibleDetail(projection, live, previous) {
   }
   const now = performance.now();
   for (const [key, { dimension, id, tile, replaceAfter }] of detailFeed.recent) {
-    if (replaceAfter <= now && candidates.has(id) && dimension === state.dimension) {
+    const saved = candidates.get(id);
+    if (replaceAfter <= now && saved && dimension === state.dimension
+        && (surface || saved.tile.reliefSource || !tile.reliefSource)) {
       detailFeed.recent.delete(key);
       continue;
     }
-    if (dimension === state.dimension) include(id, tile, candidates.get(id)?.page);
+    if (dimension === state.dimension) include(id, tile, saved?.page, true);
   }
   if (!candidates.size) return null;
   const displayed = previous?.dimension === state.dimension ? previous.tiles : new Map();
-  const pages = state.camera.scale < quality.reliefScale ? quality.surfacePages : quality.reliefPages;
+  const pages = surface ? quality.surfacePages : quality.reliefPages;
   const limit = pages * detailPageSide ** 2;
   const selected = [...candidates.values()].sort((a, b) => Number(displayed.has(b.id)) - Number(displayed.has(a.id))
     || a.distance - b.distance).slice(0, limit);
@@ -1580,8 +1628,9 @@ function visibleDetail(projection, live, previous) {
       origins.add(x + ":" + z);
     }
   }
-  const query = detailIndex.available
+  let query = detailIndex.available
     ? "?" + new URLSearchParams({ dimension: state.dimension, regions: [...origins].sort().join(",") }) : legacy ?? "";
+  if (query && detailIndex.available && surface && detailFeed.surfaceAvailable) query += "&profile=surface";
   if (previous?.dimension === state.dimension && previous.query === query && previous.tiles.size === tiles.size
     && [...tiles].every(([id, tile]) => previous.tiles.get(id) === tile)) return previous;
   return { dimension: state.dimension, query, tiles, ...terrainMetadata(tiles) };
@@ -1591,7 +1640,7 @@ function updateMaterialKey() {
   const liveKeys = currentDimension()?.materialKeys;
   const savedKeys = currentDetail()?.materialKeys;
   const legend = elements["material-key"];
-  legend.hidden = state.mode !== "3d" || !(liveKeys?.size || savedKeys?.size);
+  legend.hidden = state.mode !== "3d" && state.camera.scale < overheadTextureScale || !(liveKeys?.size || savedKeys?.size);
   if (legend.hidden) return;
   const textures = materialFeed.table?.materials;
   const textured = !!textures && ([...(liveKeys ?? []), ...(savedKeys ?? [])].some(key => textures.has(key)));
@@ -1601,8 +1650,11 @@ function updateMaterialKey() {
 }
 
 function wantsMaterials() {
-  return materialFeed.available && worldReady && !denied && !document.hidden && state.mode === "3d"
-    && !!(currentDimension()?.materialKeys.size || currentDetail()?.materialKeys.size);
+  if (!materialFeed.available || !worldReady || denied || document.hidden) return false;
+  const dimension = currentDimension();
+  const terrain = (state.mode === "3d" || state.camera.scale >= overheadTextureScale)
+    && (dimension?.materialKeys.size || currentDetail()?.materialKeys.size);
+  return !!(terrain || dimension?.models.size && elements.airships.checked);
 }
 
 function syncMaterials(delay = 0) {
@@ -1760,7 +1812,7 @@ function loseAccess() {
 }
 
 function wantsTelemetry() {
-  return live.available && worldReady && !denied && !document.hidden && state.mode === "3d" && !!state.dimension
+  return live.available && worldReady && !denied && !document.hidden && !!state.dimension
     && elements.airships.checked
     && [...(currentDimension()?.markers.values() ?? [])].some(marker => marker.kind === "aeronautics");
 }
@@ -1887,7 +1939,7 @@ async function pollTelemetry() {
 }
 
 function airshipPose(marker, now) {
-  const frame = state.mode === "3d" ? live.current : null;
+  const frame = live.current;
   if (!frame || !coherentTime(frame.sampledAt) || performance.now() - frame.received > maximumLiveDelay) return null;
   const ship = frame.ships.get(marker.id);
   if (ship?.dimension !== state.dimension) return null;
@@ -1920,7 +1972,7 @@ function airshipPose(marker, now) {
 function displayMarker(marker, now) {
   const label = airshipLabel(marker);
   if (label !== marker.label) marker = { ...marker, label };
-  if (state.mode !== "3d" || marker.kind !== "aeronautics") return marker;
+  if (marker.kind !== "aeronautics") return marker;
   const ship = airshipPose(marker, now);
   const yaw = ship?.yaw ?? marker.yaw;
   const angle = -yaw * Math.PI / 360;
@@ -1959,6 +2011,7 @@ function updateViewMode(dimension) {
   const changed = mode !== state.mode;
   const followPoint = changed ? followedShipPoint() : null;
   state.mode = mode;
+  elements.viewport.dataset.mode = mode;
   const tilted = mode === "3d";
   elements["view-2d"].setAttribute("aria-pressed", String(!tilted));
   elements["view-3d"].setAttribute("aria-pressed", String(tilted));
@@ -2462,89 +2515,6 @@ function invalidateMap(scene = true) {
   if (!state.frame) state.frame = requestAnimationFrame(drawMap);
 }
 
-function drawGrid() {
-  const { camera, view } = state;
-  context.fillStyle = "#10191f";
-  context.fillRect(0, 0, view.width, view.height);
-  context.strokeStyle = "#192830";
-  context.lineWidth = 1;
-  let spacing = 16;
-  while (spacing * camera.scale < 31) spacing *= 2;
-  const start = worldPoint(0, 0);
-  const top = screenPoint(Math.floor(start.x / spacing) * spacing, Math.floor(start.z / spacing) * spacing);
-  const step = spacing * camera.scale;
-  context.beginPath();
-  for (let x = top.x; x < view.width; x += step) {
-    context.moveTo(Math.floor(x) + .5, 0);
-    context.lineTo(Math.floor(x) + .5, view.height);
-  }
-  for (let y = top.y; y < view.height; y += step) {
-    context.moveTo(0, Math.floor(y) + .5);
-    context.lineTo(view.width, Math.floor(y) + .5);
-  }
-  context.stroke();
-}
-
-function drawTile(tile) {
-  const { view } = state;
-  const start = screenPoint(tile.x * 16, tile.z * 16);
-  const end = screenPoint((tile.x + 1) * 16, (tile.z + 1) * 16);
-  if (end.x <= 0 || start.x >= view.width || end.y <= 0 || start.y >= view.height) return;
-  const x = Math.round(start.x), y = Math.round(start.y);
-  const width = Math.max(1, Math.round(end.x) - x), height = Math.max(1, Math.round(end.y) - y);
-  tile.raster ??= tileRaster(tile.colors);
-  context.drawImage(tile.raster, x, y, width, height);
-}
-
-function archiveRaster(region) {
-  const raster = document.createElement("canvas");
-  const width = (region.maxX - region.minX + 1) * archiveGrid;
-  const height = (region.maxZ - region.minZ + 1) * archiveGrid;
-  raster.width = width;
-  raster.height = height;
-  const ctx = raster.getContext("2d");
-  const image = ctx.createImageData(width, height);
-  for (const tile of region.tiles) {
-    const x = (tile.x - region.minX) * archiveGrid, z = (tile.z - region.minZ) * archiveGrid;
-    for (let i = 0; i < tile.heights.length; i++) {
-      if (tile.heights[i] === missingHeight) continue;
-      const dest = ((z + Math.floor(i / archiveGrid)) * width + x + i % archiveGrid) * 4;
-      image.data[dest] = tile.colors[i * 3];
-      image.data[dest + 1] = tile.colors[i * 3 + 1];
-      image.data[dest + 2] = tile.colors[i * 3 + 2];
-      image.data[dest + 3] = 220;
-    }
-  }
-  ctx.putImageData(image, 0, 0);
-  return raster;
-}
-
-function atlasPreviewRaster(previews) {
-  const raster = document.createElement("canvas");
-  const columns = Math.min(128, previews.size);
-  const width = columns * archiveGrid, height = Math.ceil(previews.size / columns) * archiveGrid;
-  raster.width = width;
-  raster.height = height;
-  const tile = raster.getContext("2d");
-  const image = tile.createImageData(width, height);
-  const positions = new Map();
-  for (const [id, preview] of previews) {
-    const x = positions.size % columns * archiveGrid;
-    const z = Math.floor(positions.size / columns) * archiveGrid;
-    positions.set(id, { x, z });
-    for (let i = 0; i < preview.heights.length; i++) {
-      if (preview.heights[i] === missingHeight) continue;
-      const dest = ((z + Math.floor(i / archiveGrid)) * width + x + i % archiveGrid) * 4;
-      image.data[dest] = preview.colors[i * 3];
-      image.data[dest + 1] = preview.colors[i * 3 + 1];
-      image.data[dest + 2] = preview.colors[i * 3 + 2];
-      image.data[dest + 3] = 220;
-    }
-  }
-  tile.putImageData(image, 0, 0);
-  return { raster, positions };
-}
-
 function drawAtlasPoints(archive) {
   if (!archive?.previews?.size || archive.previewSize * 16 * state.camera.scale >= 2) return false;
   const spacing = archive.previewSize * 16 / archiveGrid;
@@ -2564,51 +2534,6 @@ function drawAtlasPoints(archive) {
   }
   context.restore();
   return true;
-}
-
-function drawAtlasPreview(archive) {
-  if (!archive.previews?.size || drawAtlasPoints(archive)) return;
-  const index = archive.index ?? archive;
-  const { raster, positions } = index.previewRaster ??= atlasPreviewRaster(index.previews);
-  const { width, height } = state.view;
-  for (const [id, tile] of archive.previews) {
-    const start = screenPoint(tile.x * 16, tile.z * 16);
-    const end = screenPoint((tile.x + archive.previewSize) * 16, (tile.z + archive.previewSize) * 16);
-    if (end.x <= 0 || start.x >= width || end.y <= 0 || start.y >= height) continue;
-    const x = Math.round(start.x), y = Math.round(start.y);
-    const source = positions.get(id);
-    context.drawImage(raster, source.x, source.z, archiveGrid, archiveGrid,
-      x, y, Math.max(1, Math.round(end.x) - x), Math.max(1, Math.round(end.y) - y));
-  }
-}
-
-function* visibleArchiveRegions(archive) {
-  const start = worldPoint(0, 0), end = worldPoint(state.view.width, state.view.height);
-  const step = 16 * archiveRegion;
-  const minX = Math.floor(start.x / step), minZ = Math.floor(start.z / step);
-  const maxX = Math.floor(end.x / step), maxZ = Math.floor(end.z / step);
-  if ((maxX - minX + 1) * (maxZ - minZ + 1) > archive.regions.size) {
-    yield* archive.regions.values();
-    return;
-  }
-  for (let z = minZ; z <= maxZ; z++) for (let x = minX; x <= maxX; x++) {
-    const region = archive.regions.get(x + "/" + z);
-    if (region) yield region;
-  }
-}
-
-function drawArchive(archive) {
-  drawAtlasPreview(archive);
-  const { width, height } = state.view;
-  for (const region of visibleArchiveRegions(archive)) {
-    const start = screenPoint(region.minX * 16, region.minZ * 16);
-    const end = screenPoint((region.maxX + 1) * 16, (region.maxZ + 1) * 16);
-    if (end.x <= 0 || start.x >= width || end.y <= 0 || start.y >= height) continue;
-    const x = Math.round(start.x), y = Math.round(start.y);
-    region.raster ??= archiveRaster(region);
-    context.drawImage(region.raster, x, y, Math.max(1, Math.round(end.x) - x),
-      Math.max(1, Math.round(end.y) - y));
-  }
 }
 
 function projectPosition({ x, y, z }) {
@@ -2719,7 +2644,7 @@ function drawDiagnostics(sample) {
   context.restore();
 }
 
-function drawMarker(id, marker, dimension) {
+function drawMarker(id, marker, dimension, overheadHulls) {
   if (!isVisible(marker)) return;
   const { x, y } = screenPoint(marker.x, marker.z, marker.y);
   if (x < -10 || x > state.view.width + 10 || y < -10 || y > state.view.height + 10) return;
@@ -2727,7 +2652,8 @@ function drawMarker(id, marker, dimension) {
   const mob = marker.kind === "mob";
   const color = mob ? mobColor : player ? "#7fefd0" : "#f6c581";
   const focus = id === state.selected || id === state.hovered;
-  const showHull = state.mode === "3d" && !player && marker.orientation && dimension.models.has(marker.id);
+  const showHull = state.mode === "3d" ? !player && marker.orientation && dimension.models.has(marker.id)
+    : overheadHulls?.has(marker.id);
   if (showHull && !focus && state.camera.scale >= 2.5) return;
   context.save();
   context.translate(x, y);
@@ -2771,12 +2697,31 @@ function drawMarker(id, marker, dimension) {
     context.font = "600 12px system-ui";
     const width = Math.min(168, Math.max(24, context.measureText(marker.label).width + 14));
     const left = x + width + 15 <= state.view.width ? 13 : -width - 13;
-    context.fillStyle = "#122028";
-    context.fillRect(left, -10, width, 20);
+    context.beginPath();
+    context.roundRect(left, -11, width, 22, 5);
+    context.fillStyle = "rgba(14, 24, 29, .96)";
+    context.fill();
+    context.strokeStyle = "rgba(161, 192, 202, .32)";
+    context.lineWidth = 1;
+    context.stroke();
     context.fillStyle = "#edf5f5";
     context.textBaseline = "middle";
     context.fillText(marker.label, left + 7, 0, width - 14);
   }
+  context.restore();
+}
+
+function drawOverheadTrail(trail) {
+  if (trail.length < 2) return;
+  context.save();
+  context.lineCap = context.lineJoin = "round";
+  context.beginPath();
+  for (const { position, breakBefore } of trail) {
+    const point = projectPosition(position);
+    if (breakBefore) context.moveTo(point.x, point.y);
+    else context.lineTo(point.x, point.y);
+  }
+  strokeDiagnostic("rgba(251, 206, 139, .85)", 1.5);
   context.restore();
 }
 
@@ -2804,31 +2749,31 @@ function drawMap(now) {
       const marker = state.drawnMarkers.get(state.selected);
       if (marker) followMarker(marker);
     }
-    const detailView = detailProjection();
-    updateAtlasScope(detailView);
-    updateDetailScope(detailView);
-    const visible = visibleDetail(detailView, dimension, detailFeed.visible);
-    if (detailFeed.visible !== visible) {
-      detailFeed.visible = visible;
-      updatePanels();
-    }
+    updateTerrainView(dimension);
+  }
+  const withOverheadTextures = state.mode === "2d" && state.camera.scale >= overheadTextureScale;
+  if (overheadTextureActive !== withOverheadTextures) {
+    overheadTextureActive = withOverheadTextures;
+    syncMaterials();
   }
   const archive = currentArchive();
   const detail = currentDetail();
-  let trail = [];
+  const tiles = dimension ? terrainTiles(dimension, detail) : null;
+  const trail = selectedTrail();
+  const ships = [];
+  if (dimension && (sceneDirty || state.mode === "2d")) {
+    for (const marker of state.drawnMarkers.values()) {
+      if (marker.kind !== "aeronautics") continue;
+      const model = dimension.models.get(marker.id);
+      ships.push({ id: marker.id, position: marker, orientation: marker.orientation, ...model });
+    }
+  }
   if (state.mode === "3d" && dimension) {
-    trail = selectedTrail();
     try {
       if (sceneDirty) {
-        const ships = [];
-        for (const marker of state.drawnMarkers.values()) {
-          if (marker.kind !== "aeronautics") continue;
-          const model = marker.orientation ? dimension.models.get(marker.id) : null;
-          ships.push({ id: marker.id, position: marker, orientation: marker.orientation, ...model });
-        }
         const quality = terrainQuality[settings.terrain];
         relief.render({
-          tiles: terrainTiles(dimension, detail), ships, trail, materials: materialFeed.table,
+          tiles, ships, trail, materials: materialFeed.table, refine: invalidateMap,
           archiveTiles: archive?.tiles, archivePreview: archive?.previews, archivePreviewSize: archive?.previewSize,
           surfaceStep: state.camera.scale < quality.reliefScale ? quality.surfaceStep : 1,
           camera: state.camera, view: { width, height, pixelRatio: pixelRatio * Number(settings.resolution) / 100 }
@@ -2838,7 +2783,6 @@ function drawMap(now) {
       drawAtlasPoints(archive);
     } catch {
       disableRelief();
-      trail = [];
     }
   }
   const tilted = state.mode === "3d";
@@ -2846,19 +2790,21 @@ function drawMap(now) {
   const north = tilted ? Math.atan2(-Math.sin(state.camera.azimuth),
     Math.cos(state.camera.azimuth) * Math.sin(state.camera.tilt)) : 0;
   compassNeedle.style.transform = "rotate(" + north + "rad)";
-  if (!tilted) drawGrid();
+  let overheadHulls;
+  if (!tilted) {
+    overheadTerrain.draw(context, { camera: state.camera, view: state.view, tiles, archive,
+      materials: materialFeed.table, refine: () => invalidateMap(false) });
+    drawOverheadTrail(trail);
+    overheadHulls = overheadShips.draw(context, ships, materialFeed.table, state.camera, state.view);
+  }
   if (dimension) {
-    if (!tilted) {
-      if (archive) drawArchive(archive);
-      for (const tile of terrainTiles(dimension, detail).values()) drawTile(tile);
-    }
     drawDiagnostics(diagnostics.visible);
     for (const [id, marker] of state.drawnMarkers) {
-      if (id !== state.selected && id !== state.hovered) drawMarker(id, marker, dimension);
+      if (id !== state.selected && id !== state.hovered) drawMarker(id, marker, dimension, overheadHulls);
     }
     for (const id of new Set([state.selected, state.hovered])) {
       const marker = state.drawnMarkers.get(id);
-      if (marker) drawMarker(id, marker, dimension);
+      if (marker) drawMarker(id, marker, dimension, overheadHulls);
     }
     updateCoordinates();
     const blocks = 2 ** Math.max(0, Math.floor(Math.log2(86 / state.camera.scale)));
@@ -2924,7 +2870,10 @@ function nearestMarker(point) {
       best = distance;
     }
   }
-  return hit;
+  if (hit || state.mode !== "2d") return hit;
+  const hull = overheadShips.hit(point.x, point.y);
+  const id = "aeronautics/" + hull;
+  return hull && elements.airships.checked && state.drawnMarkers.has(id) ? id : null;
 }
 
 function nearestStructure(point) {

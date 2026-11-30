@@ -73,6 +73,9 @@ final class MapDetail {
             var saved = store.get(query.dimension(), query.x() + offset.x, query.z() + offset.z);
             if (saved.isEmpty()) continue;
             var tile = saved.get();
+            if (query.surface() && tile.relief() != null) {
+                tile = new MapTerrain.Tile(tile.x(), tile.z(), tile.rgb(), tile.height(), tile.palette(), tile.materials(), null);
+            }
             bytes += wireBytes(tile);
             if (bytes > MAX_BYTES) break;
             tiles.add(tile);
@@ -164,8 +167,9 @@ final class MapDetail {
         }
     }
 
-    record Query(String dimension, int x, int z, int size) {
+    record Query(String dimension, int x, int z, int size, boolean surface) {
         Query(String dimension, int x, int z) { this(dimension, x, z, 0); }
+        Query(String dimension, int x, int z, int size) { this(dimension, x, z, size, false); }
 
         static Query parse(String query) {
             return coordinates(fields(query));
@@ -181,7 +185,9 @@ final class MapDetail {
             }
             String dimension = MapDetail.dimension(values);
             var origins = regions.split(",", -1);
-            if (dimension == null || values.size() != 2 || origins.length > MAX_MATERIAL_REGIONS) return null;
+            String profile = values.get("profile");
+            if (dimension == null || values.size() != (profile == null ? 2 : 3)
+                    || (profile != null && !"surface".equals(profile)) || origins.length > MAX_MATERIAL_REGIONS) return null;
             var pages = new LinkedHashSet<Query>();
             try {
                 for (String origin : origins) {
@@ -190,7 +196,7 @@ final class MapDetail {
                     int x = Integer.parseInt(coordinates[0]);
                     int z = Integer.parseInt(coordinates[1]);
                     if (!validPosition(x, z) || x % REGION_SIZE != 0 || z % REGION_SIZE != 0) return null;
-                    pages.add(new Query(dimension, x, z, REGION_SIZE));
+                    pages.add(new Query(dimension, x, z, REGION_SIZE, profile != null));
                 }
                 return List.copyOf(pages);
             } catch (IllegalArgumentException malformed) {
@@ -202,14 +208,16 @@ final class MapDetail {
             if (values == null) return null;
             String requestedSize = values.get("size");
             boolean region = requestedSize != null;
-            if (values.size() != (region ? 4 : 3) || region && !"8".equals(requestedSize)) return null;
+            String profile = values.get("profile");
+            if (values.size() != (region ? 4 : 3) + (profile == null ? 0 : 1)
+                    || region && !"8".equals(requestedSize) || profile != null && !"surface".equals(profile)) return null;
             String dimension = MapDetail.dimension(values);
             if (dimension == null) return null;
             try {
                 int x = Integer.parseInt(values.get("x"));
                 int z = Integer.parseInt(values.get("z"));
                 if (!validPosition(x, z) || region && (x % REGION_SIZE != 0 || z % REGION_SIZE != 0)) return null;
-                return new Query(dimension, x, z, region ? REGION_SIZE : 0);
+                return new Query(dimension, x, z, region ? REGION_SIZE : 0, profile != null);
             } catch (IllegalArgumentException malformed) {
                 return null;
             }

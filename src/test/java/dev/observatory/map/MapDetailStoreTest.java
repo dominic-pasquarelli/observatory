@@ -3,6 +3,7 @@ package dev.observatory.map;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -44,7 +45,14 @@ class MapDetailStoreTest {
             var detail = new MapDetail(store);
             assertEquals("{\"schemaVersion\":1,\"dimension\":\"minecraft:overworld\",\"tiles\":[[-8,42]]}",
                     new String(detail.indexSnapshot(OVERWORLD).json(), java.nio.charset.StandardCharsets.UTF_8));
-            assertEquals(List.of(detailed), detail.view(new MapDetail.Query(OVERWORLD, -8, 40, 8)).tiles());
+            var full = detail.view(new MapDetail.Query(OVERWORLD, -8, 40, 8));
+            var surface = detail.view(new MapDetail.Query(OVERWORLD, -8, 40, 8, true));
+            assertEquals(List.of(detailed), full.tiles());
+            assertEquals(List.of(new MapTerrain.Tile(detailed.x(), detailed.z(), detailed.rgb(), detailed.height(),
+                    detailed.palette(), detailed.materials(), null)), surface.tiles());
+            assertNotEquals(full.etag(), surface.etag());
+            assertTrue(surface.json().length < full.json().length);
+            assertEquals(detailed, store.get(OVERWORLD, -8, 42).orElseThrow());
             assertTrue(detail.view(new MapDetail.Query(OVERWORLD, -16, 40, 8)).tiles().isEmpty());
             assertFalse(Files.exists(saves.resolve("other")));
             assertThrows(UnsupportedOperationException.class,
