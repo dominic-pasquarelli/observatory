@@ -8,12 +8,13 @@ updated: 2026-11-30
 
 ## Active focus
 
-Open the alpha.33 [browser map](WORLD_MAP.md) in a cloned profile on Minecraft 1.21.1 and NeoForge 21.1.265. Start in **Explore**, fit the map, and scroll over a distant build until the camera tilts into close 3D. Zoom out and repeat while following a moving craft. Use **2D** or **3D** to hold the projection at any zoom. [Install the offline Windows bundle](TESTING_AND_UPDATES.md#install-from-a-downloaded-bundle)
+Open alpha.34 in a cloned profile on Minecraft 1.21.1 and NeoForge 21.1.265. Place a dock waypoint, draft an approach from a flown arrival, and confirm its altitude and bow settings against the actual ship. Use `/observatory navigation` to view the gates in Minecraft. [Navigation workflow](NAVIGATION.md) · [Install the offline Windows bundle](TESTING_AND_UPDATES.md#install-from-a-downloaded-bundle)
 
 ## Current evidence
 
 | Area | State |
 | --- | --- |
+| Alpha.34 waypoints and approaches | 134 Java tests, 31 required GameTests and 23 distribution tests passed. A pinned modded server provided live Sable guidance, flight drafts and expiring contacts in Chromium. Integrated Survival showed the selected gate on the Radar and in JourneyMap 6.0.10. [Navigation](NAVIGATION.md) · [Audit log](audit-log.md#2026-11-30--alpha34-waypoints-and-approaches) |
 | Alpha.33 Explore zoom and terrain priority | 114 Java tests, 31 required GameTests and 23 distribution tests passed. On the pinned modded server, Chromium held the cursor target from overhead to 27° and back, loaded its archived surface first, and retained Follow across the tilt. [Browser map](WORLD_MAP.md#explore) · [Audit log](audit-log.md#2026-11-30--alpha33-explore-zoom-and-terrain-priority) |
 | Alpha.32 responsive map and overhead airships | 114 Java tests, 31 required GameTests and 23 distribution tests passed. The pinned modded server and Chromium verified faster archived jumps, staged 3D terrain and a real moving airship hull under 2D Follow. Browser fixtures verified overhead hull selection and whole-world Fit. [Browser map](WORLD_MAP.md#explore) · [Audit log](audit-log.md#2026-11-30--alpha32-responsive-map-and-overhead-airships) |
 | Alpha.31 map performance and settings | 114 Java tests, 31 required GameTests and 23 distribution tests passed. With the pinned modded server and Chromium, map API transfer dropped by about 94% while following a real moving craft. Browser presets persisted and earlier cached terrain stayed readable. [Settings](WORLD_MAP.md#browser-settings) · [Audit log](audit-log.md#2026-11-30--alpha31-map-performance-and-settings) |

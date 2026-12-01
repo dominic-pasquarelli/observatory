@@ -187,6 +187,7 @@ public final class ObservatoryScreen extends Screen {
         serverOverlays.clear();
 
         addExportButton();
+        addNavigationButton();
         addTabs();
 
         switch (tab) {
@@ -213,6 +214,16 @@ public final class ObservatoryScreen extends Screen {
         exportButton = addRenderableWidget(Button.builder(label, button -> ClientSnapshotExport.request())
                 .bounds(x, top + 3, buttonWidth, 18).build());
         exportButton.setTooltip(Tooltip.create(Component.translatable("observatory_debug.export.tooltip")));
+    }
+
+    private void addNavigationButton() {
+        var title = Component.literal("Navigation");
+        int x = exportButton == null ? innerLeft() + font.width(getTitle()) + 10 : exportButton.getRight() + GAP;
+        int buttonWidth = font.width(title) + 12;
+        if (x + buttonWidth + GAP > innerRight() - font.width("Server data · Waiting")) return;
+        var navigation = addRenderableWidget(Button.builder(title, button -> NavigationClient.open())
+                .bounds(x, top + 3, buttonWidth, 18).build());
+        navigation.setTooltip(Tooltip.create(Component.literal("Show shared pins and saved approaches.")));
     }
 
     private void addTabs() {

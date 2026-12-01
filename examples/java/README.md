@@ -2,7 +2,7 @@
 
 `./gradlew apiJar apiSourcesJar` builds the compile-time SDK and its sources under `build/sdk`. Use the SDK as `compileOnly` in a NeoForge mod and install the full Observatory mod to provide the API at runtime.
 
-- `desktop/ObservationConsumer.java` summarizes an observation and a scan job in plain Java 21. `./gradlew checkApiConsumer` compiles and runs it with only the SDK and Java.
+- `desktop/ObservationConsumer.java` summarizes an observation and a scan job, then evaluates an airship against a saved dock approach in plain Java 21. `./gradlew checkApiConsumer` compiles and runs it with only the SDK and Java.
 - `neoforge/` builds a separate example mod with `./gradlew apiExampleMod`. Put the example JAR from `build/examples` and the matching Observatory mod JAR in a test instance. Join a world and run `/observatory_sdk_count` in chat. The command reads authoritative data under the current player's inspection permissions.
 
 The example also starts a block-light World scan at the current player's feet with `/observatory_sdk_scan start`. Copy the returned job ID and run `/observatory_sdk_scan status <id>` to read its state or completed cell count. Use `/observatory_sdk_scan cancel <id>` while the scan is queued or running.

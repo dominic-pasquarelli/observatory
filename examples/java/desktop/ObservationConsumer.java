@@ -1,3 +1,6 @@
+import dev.observatory.api.AirshipTelemetry;
+import dev.observatory.api.ApproachNavigation;
+import dev.observatory.api.MapMarkers;
 import dev.observatory.api.Observation;
 import dev.observatory.api.ClientDisplay;
 import dev.observatory.api.ClientSession;
@@ -16,7 +19,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
-/** A dashboard's summary function and a fixture that runs on Java 21 alone. */
+/** A dashboard's summaries and fixtures that run on Java 21 alone. */
 public final class ObservationConsumer {
     private ObservationConsumer() {}
 
@@ -65,5 +68,25 @@ public final class ObservationConsumer {
             throw new AssertionError("Unexpected SDK scan consumer result " + scanSummary);
         }
         System.out.println(scanSummary);
+        checkNavigation(snapshot.dimension());
+    }
+
+    private static void checkNavigation(String dimension) {
+        var dock = new MapMarkers.Marker("east-dock", MapMarkers.MANUAL_SOURCE, "East Dock", "dock", dimension,
+                12, 67, -4, null, null, null, null, null);
+        var markers = new MapMarkers.Snapshot(MapMarkers.SCHEMA_VERSION, dimension, List.of(dock));
+        var entry = new ApproachNavigation.Gate("Entry", 0, 75, -4, 90, 4, 4, 30, 10.0);
+        var finalGate = new ApproachNavigation.Gate("Dock", dock.x(), dock.y(), dock.z(), 90, 1, 1, 10, 2.0);
+        var route = new ApproachNavigation.Route("east-dock", "East Dock", dimension, 1, List.of(entry, finalGate));
+        UUID airship = new UUID(0, 2);
+        var state = new AirshipTelemetry.State(airship, dimension, "Surveyor", finalGate.position(), null, -90.0,
+                new AirshipTelemetry.Vector(1, 0, 0), null);
+        var telemetry = new AirshipTelemetry.Snapshot(AirshipTelemetry.SCHEMA_VERSION, 1_000, 20,
+                AirshipTelemetry.INTERVAL_TICKS, "available", false, List.of(state));
+        var guidance = ApproachNavigation.guide(route, 1, airship, telemetry, 0, 1_000);
+        if (markers.markers().size() != 1 || !guidance.withinGate() || guidance.noseHeadingDegrees() != 90) {
+            throw new AssertionError("Unexpected SDK navigation consumer result " + guidance);
+        }
+        System.out.println("East Dock · 1 waypoint · Dock gate within tolerances");
     }
 }

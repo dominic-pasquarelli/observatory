@@ -2,6 +2,8 @@
   "key.categories.observatory_debug": "Observatory",
   "key.observatory_debug.open": "Open Observatory",
   "key.observatory_debug.inspect": "Toggle mob inspection",
+  "key.observatory_debug.navigation": "Open navigation",
+  "key.observatory_debug.next_gate": "Select next approach gate",
   "observatory_debug.inspect_hint": "Inspect mode • Left-click a mob • %s to exit",
   "observatory_debug.export.button": "Export JSON",
   "observatory_debug.export.tooltip": "Save the current observation to observatory/exports",

@@ -36,24 +36,34 @@ public final class ClientGameEvents {
                 .then(Commands.literal("export").executes(context -> {
                     Minecraft.getInstance().execute(ClientSnapshotExport::request);
                     return 1;
+                }))
+                .then(Commands.literal("navigation").executes(context -> {
+                    Minecraft.getInstance().execute(NavigationClient::open);
+                    return 1;
                 })));
     }
 
     @SubscribeEvent
     public static void tick(ClientTickEvent.Post event) {
         while (ClientModEvents.OPEN.consumeClick()) ClientState.openScreen();
+        while (ClientModEvents.NAVIGATION.consumeClick()) NavigationClient.open();
+        while (ClientModEvents.NEXT_GATE.consumeClick()) {
+            if (Minecraft.getInstance().screen == null) NavigationClient.changeGate(1);
+        }
         while (ClientModEvents.INSPECT.consumeClick()) {
             if (Minecraft.getInstance().player != null && Minecraft.getInstance().screen == null) {
                 ClientState.toggleInspect();
             }
         }
         ClientState.tick();
+        NavigationClient.tick();
     }
 
     @SubscribeEvent
     public static void logout(ClientPlayerNetworkEvent.LoggingOut event) {
         ClientState.reset();
         OverlayRenderer.reset();
+        NavigationClient.reset();
     }
 
     @SubscribeEvent
@@ -110,6 +120,7 @@ public final class ClientGameEvents {
     @SubscribeEvent
     public static void hud(RenderGuiEvent.Post event) {
         Minecraft game = Minecraft.getInstance();
+        NavigationHud.render(event.getGuiGraphics(), game);
         if (!ClientState.enabled || game.screen != null || game.options.hideGui) return;
         if (ClientState.inspect) {
             Component key = ClientModEvents.INSPECT.getTranslatedKeyMessage();

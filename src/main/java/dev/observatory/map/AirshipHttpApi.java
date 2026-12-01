@@ -31,10 +31,25 @@ final class AirshipHttpApi implements MapHttp.Telemetry {
             new Endpoint("GET", "/api/v1/detail", "map"),
             new Endpoint("GET", "/api/v1/detail-index", "map"),
             new Endpoint("GET", "/api/v1/diagnostics", "map"));
+    private static final List<Endpoint> NAVIGATION_ENDPOINTS = List.of(
+            new Endpoint("GET", "/api/v1/markers", "telemetry"),
+            new Endpoint("PUT", "/api/v1/markers/{id}", "manage or marker publisher"),
+            new Endpoint("DELETE", "/api/v1/markers/{id}", "manage or marker publisher"),
+            new Endpoint("GET", "/api/v1/approaches", "telemetry"),
+            new Endpoint("GET", "/api/v1/approaches/{id}", "telemetry"),
+            new Endpoint("PUT", "/api/v1/approaches/{id}", "manage"),
+            new Endpoint("DELETE", "/api/v1/approaches/{id}", "manage"),
+            new Endpoint("GET", "/api/v1/approaches/{id}/guidance", "telemetry"),
+            new Endpoint("GET", "/api/v1/approaches/draft", "telemetry"));
 
     private final MinecraftServer server;
+    private final List<Endpoint> endpoints;
 
-    AirshipHttpApi(MinecraftServer server) { this.server = server; }
+    AirshipHttpApi(MinecraftServer server, boolean navigationAvailable) {
+        this.server = server;
+        endpoints = navigationAvailable
+                ? java.util.stream.Stream.concat(ENDPOINTS.stream(), NAVIGATION_ENDPOINTS.stream()).toList() : ENDPOINTS;
+    }
 
     @Override
     public byte[] capabilities() {
@@ -42,7 +57,7 @@ final class AirshipHttpApi implements MapHttp.Telemetry {
                 .orElse("starting");
         return encode(new Capabilities(AirshipTelemetry.SCHEMA_VERSION, AirshipTelemetry.INTERVAL_TICKS,
                 AirshipTelemetryService.MAX_AIRSHIPS, AirshipTelemetry.MAX_TRAJECTORY_SAMPLES,
-                List.of(new Integration("aeronautics", availability)), ENDPOINTS));
+                List.of(new Integration("aeronautics", availability)), endpoints));
     }
 
     @Override

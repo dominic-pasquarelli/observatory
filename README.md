@@ -1,7 +1,7 @@
 ---
 title: Observatory
 status: living
-updated: 2026-11-28
+updated: 2026-11-30
 ---
 
 # Observatory
@@ -62,6 +62,7 @@ For a first smoke test and server settings, use [onboarding](docs/ONBOARDING.md)
 | Drive the inspector and its panel from a NeoForge mod | [Client controls](docs/CLIENT_API.md) |
 | Explore terrain and airships, follow mobs, and inspect structures in a browser | [Browser world map](docs/WORLD_MAP.md) |
 | Read airship pose, velocity and trajectory from another tool | [Airship telemetry](docs/AIRSHIP_TELEMETRY.md) |
+| Mark a dock, build an approach chart, or show flight guidance | [Waypoints and approaches](docs/NAVIGATION.md) |
 | Start scans from a NeoForge mod or read observations in a desktop tool | [Integration API](docs/API.md) |
 | Register optional mod diagnostics | [Optional integrations](docs/COMPATIBILITY.md#optional-integrations) |
 | Check loader, version and moving-structure limits | [Compatibility](docs/COMPATIBILITY.md) |

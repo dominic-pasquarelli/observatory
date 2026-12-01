@@ -8,6 +8,16 @@ updated: 2026-11-30
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
 
+## 2026-11-30 — Alpha.34 waypoints and approaches
+
+On Temurin Java 21.0.9, Minecraft 1.21.1 and NeoForge 21.1.265, `./gradlew --offline --max-workers=4 check build runGameTestServer -x downloadAssets` passed using the verified asset index. The run included 134 Java tests, 31 required GameTests and the standalone SDK consumer. All 23 distribution tests also passed under Linux with PowerShell and simulated Windows process discovery.
+
+On the dedicated server with Create 6.0.10, Create Aeronautics 1.3.2 and Sable 2.0.6, the packaged JAR verified marker and credential isolation, revision conflicts, signed lateral and vertical guidance, a craft-local reference point, gate acceptance, flight draft capture and attachment expiry. A server process restart preserved the save ID, permanent waypoint and edited revision. Chromium displayed the saved waypoint, selected route, altitude profile and guidance from a real Sable craft in 2D and 3D with zero page errors. Three separate Chromium tests covered read-only access, mobile editing, reconnecting to the same save and isolation when switching saves.
+
+The CC: Tweaked script passed five Lua 5.2 fixtures. An in-game CraftOS session, the original All of Create save and flight control under live gameplay remain unverified. [Navigation](NAVIGATION.md)
+
+The integrated Survival client displayed the API-seeded pin and approach. The command opened the chart, **Done** returned directly to the game, and the Radar showed the selected gate's altitude and nose heading. JourneyMap 6.0.10 loaded the optional plugin and displayed the navigation overlays in its minimap. The packaged JAR contains no JourneyMap classes.
+
 ## 2026-11-30 — Alpha.33 Explore zoom and terrain priority
 
 On Java 21, Minecraft 1.21.1 and NeoForge 21.1.265, 114 Java tests, 31 required GameTests and the SDK consumer check passed. The 23 Python and PowerShell distribution tests passed on Linux with mocked Windows process discovery. The installer contains the exact browser-tested JAR and all six browser assets.

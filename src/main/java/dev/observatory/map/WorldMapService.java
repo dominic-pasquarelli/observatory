@@ -2,8 +2,10 @@ package dev.observatory.map;
 
 import com.mojang.brigadier.context.CommandContext;
 import dev.observatory.ObservatoryConfig;
+import dev.observatory.api.ObservatoryNavigation;
 import java.io.IOException;
 import java.net.BindException;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
@@ -24,6 +26,7 @@ import org.slf4j.LoggerFactory;
 public final class WorldMapService {
     private static final Logger LOGGER = LoggerFactory.getLogger(WorldMapService.class);
     private static final ConcurrentHashMap<MinecraftServer, Session> SESSIONS = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<MinecraftServer, SavedNavigation> NAVIGATION = new ConcurrentHashMap<>();
 
     private WorldMapService() {}
 
@@ -40,6 +43,11 @@ public final class WorldMapService {
     public static void onStarted(ServerStartedEvent event) {
         MinecraftServer server = event.getServer();
         try {
+            NAVIGATION.put(server, new SavedNavigation(server.getWorldPath(LevelResource.ROOT), server));
+        } catch (IOException | RuntimeException failure) {
+            LOGGER.warn("Observatory could not open the save's navigation data", failure);
+        }
+        try {
             var access = access(server);
             var stored = access.load();
             boolean enabled = stored == null ? server.isDedicatedServer() && ObservatoryConfig.autoStartDedicatedMap.get()
@@ -53,7 +61,19 @@ public final class WorldMapService {
         }
     }
 
-    public static void onStopping(ServerStoppingEvent event) { close(event.getServer()); }
+    public static void onStopping(ServerStoppingEvent event) {
+        MinecraftServer server = event.getServer();
+        try {
+            close(server);
+        } finally {
+            var navigation = NAVIGATION.remove(server);
+            if (navigation != null) navigation.close();
+        }
+    }
+
+    public static Optional<ObservatoryNavigation> navigation(MinecraftServer server) {
+        return Optional.ofNullable(NAVIGATION.get(server));
+    }
 
     public static void tick(MinecraftServer server) {
         Session session = SESSIONS.get(server);
@@ -105,13 +125,16 @@ public final class WorldMapService {
         try {
             var snapshots = new MapSnapshots(atlas, detailStore);
             var diagnostics = new MapDiagnostics();
-            var telemetry = new AirshipHttpApi(server);
+            var savedNavigation = NAVIGATION.get(server);
+            var telemetry = new AirshipHttpApi(server, savedNavigation != null);
+            var navigation = savedNavigation == null ? null
+                    : new NavigationHttp(savedNavigation, System.getenv("OBSERVATORY_MARKER_PUBLISHERS"));
             http = MapHttp.start(port, snapshots::json, snapshots::materialsJson, atlas::snapshot, diagnostics::json,
                     telemetry, System.getenv("OBSERVATORY_TELEMETRY_TOKEN"), key,
                     new MapHttp.SavedDetail(snapshots::savedDetail, snapshots::materialsJson, snapshots::savedDetailIndex),
                     new MapHttp.AirshipEditing(manageKey, telemetry::rename),
                     new MapHttp.SavedAtlas(atlas::index, scope -> atlas.region(scope.dimension(), scope.x(), scope.z())),
-                    snapshots::part);
+                    snapshots::part, navigation);
             if (!resume || http.port() != stored.port() || stored.manageKey() == null) {
                 access.enable(http.port(), key, manageKey);
             }
@@ -147,9 +170,9 @@ public final class WorldMapService {
                 .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, Component.literal("Open browser map"))));
         source.sendSuccess(() -> Component.literal("Observatory World Map ").append(link), false);
         if (manage) {
-            source.sendSuccess(() -> Component.literal("This private management link grants permission to rename airships."), false);
+            source.sendSuccess(() -> Component.literal("This private link can edit airship names, waypoints, and approaches."), false);
         } else {
-            source.sendSuccess(() -> Component.literal("To rename airships, use /observatory_map manage."), false);
+            source.sendSuccess(() -> Component.literal("For editing, open /observatory_map manage."), false);
         }
         if (source.getServer().isDedicatedServer()) {
             source.sendSuccess(() -> Component.literal("For access from another computer, forward server loopback port "

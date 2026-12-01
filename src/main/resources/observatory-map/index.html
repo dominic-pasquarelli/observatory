@@ -86,6 +86,16 @@
               <span>Structures</span>
               <input id="structures" type="checkbox">
             </label>
+            <label class="layer">
+              <span class="waypoint-key" aria-hidden="true"></span>
+              <span>Waypoints</span>
+              <input id="map-waypoints" type="checkbox" checked>
+            </label>
+            <label class="layer">
+              <span class="approach-key" aria-hidden="true"></span>
+              <span>Approaches</span>
+              <input id="map-approaches" type="checkbox" checked>
+            </label>
             <p id="diagnostics-status" class="integration" hidden role="status"></p>
           </section>
 
@@ -132,6 +142,125 @@
         </div>
       </details>
 
+      <details class="map-drawer navigation-drawer" id="map-navigation" name="map-panel">
+        <summary class="drawer-toggle" title="Waypoints and airship approaches">
+          <svg class="navigation-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"
+               fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M13.8 2.2 9.6 13.8 7.5 8.5 2.2 6.4Z"/>
+          </svg>
+          <span class="navigation-label">Navigation</span>
+        </summary>
+        <div class="drawer-panel navigation-panel">
+          <div class="navigation-tabs" role="tablist" aria-label="Navigation views">
+            <button id="waypoints-tab" type="button" role="tab" aria-selected="true" aria-controls="waypoints-panel">Waypoints</button>
+            <button id="approaches-tab" type="button" role="tab" aria-selected="false" aria-controls="approaches-panel" tabindex="-1">Approaches</button>
+          </div>
+          <div id="waypoints-panel" class="navigation-section" role="tabpanel" aria-labelledby="waypoints-tab">
+            <div class="navigation-actions">
+              <label class="visually-hidden" for="waypoint-category-filter">Waypoint category</label>
+              <select id="waypoint-category-filter"><option value="">All categories</option></select>
+              <button id="waypoint-new" class="button navigation-primary" type="button" disabled>＋ Waypoint</button>
+            </div>
+            <p id="waypoints-empty" class="navigation-message">Waiting for world</p>
+            <ul id="waypoints-list" class="navigation-list" aria-label="Waypoints in this dimension"></ul>
+            <div id="waypoint-detail" class="navigation-details" hidden>
+              <div class="navigation-title">
+                <strong id="waypoint-title"></strong>
+                <button id="waypoint-edit" class="button" type="button">Edit</button>
+                <button id="waypoint-remove-external" class="button navigation-delete" type="button" hidden>Remove</button>
+              </div>
+              <span id="waypoint-description" class="navigation-message"></span>
+            </div>
+            <form id="waypoint-form" class="navigation-form" hidden>
+              <label>Name <input name="label" type="text" maxlength="64" required></label>
+              <label>Category
+                <select name="category">
+                  <option value="waypoint">Waypoint</option>
+                  <option value="base">Base</option>
+                  <option value="dock">Dock</option>
+                  <option value="landing_pad">Landing pad</option>
+                  <option value="entrance">Entrance</option>
+                </select>
+              </label>
+              <div id="waypoint-coordinates" class="navigation-coordinates"></div>
+              <button id="waypoint-pick" class="button navigation-pick" type="button" aria-pressed="false">Pick on map</button>
+              <div class="navigation-actions">
+                <button class="button navigation-primary" type="submit">Save</button>
+                <button id="waypoint-cancel" class="button" type="button">Cancel</button>
+                <button id="waypoint-delete" class="button navigation-delete" type="button" hidden>Delete</button>
+              </div>
+            </form>
+          </div>
+          <div id="approaches-panel" class="navigation-section" role="tabpanel" aria-labelledby="approaches-tab" hidden>
+            <div class="navigation-actions">
+              <label class="visually-hidden" for="approach-select">Saved approach</label>
+              <select id="approach-select"><option value="">Select approach</option></select>
+              <button id="approach-new" class="button navigation-primary" type="button" disabled>＋ Approach</button>
+            </div>
+            <p id="approaches-empty" class="navigation-message">Waiting for world</p>
+            <div id="approach-tools" class="navigation-tools" hidden>
+              <label>Airship <select id="approach-ship"><option value="">Select airship</option></select></label>
+              <label id="bow-offset-field" title="Clockwise offset from the hull's local +Z axis to the actual nose">Bow offset (°)
+                <input id="bow-offset" type="number" min="-360" max="360" step="any" value="0">
+              </label>
+              <button id="approach-draft" class="button" type="button" disabled>Draft from flight</button>
+            </div>
+            <div id="approach-detail" class="navigation-details" hidden>
+              <div class="navigation-title">
+                <strong id="approach-title"></strong>
+                <div class="navigation-actions">
+                  <button id="approach-focus" class="button" type="button">Center</button>
+                  <button id="approach-edit" class="button" type="button">Edit</button>
+                </div>
+              </div>
+            </div>
+            <form id="approach-form" class="navigation-form" hidden>
+              <label>Approach name <input name="name" type="text" maxlength="64" required></label>
+              <ol id="gate-editor-list" class="navigation-list gate-list" aria-label="Approach gates"></ol>
+              <div id="gate-fields" class="navigation-gate-fields" hidden>
+                <label>Gate name <input name="gateName" type="text" maxlength="48" required></label>
+                <div id="gate-coordinates" class="navigation-coordinates"></div>
+                <div class="navigation-coordinates gate-tolerances">
+                  <label>Nose (°) <input type="number" name="headingDegrees" min="-360" max="360" step="any" required></label>
+                  <label>X/Z radius <input type="number" name="horizontalTolerance" min="0.125" max="1024" step="any" required></label>
+                  <label>Y tolerance <input type="number" name="verticalTolerance" min="0.125" max="1024" step="any" required></label>
+                  <label>Nose tolerance (°) <input type="number" name="headingToleranceDegrees" min="0" max="180" step="any" required></label>
+                  <label>Max speed (b/s) <input type="number" name="maxSpeed" min="0" max="1024" step="any" placeholder="Any"></label>
+                </div>
+                <div class="navigation-actions gate-actions">
+                  <button id="gate-pick" class="button navigation-pick" type="button" aria-pressed="false">Pick on map</button>
+                  <button id="gate-earlier" class="button" type="button" title="Move gate earlier" aria-label="Move gate earlier">↑</button>
+                  <button id="gate-later" class="button" type="button" title="Move gate later" aria-label="Move gate later">↓</button>
+                  <button id="gate-remove" class="button navigation-delete" type="button">Remove</button>
+                </div>
+              </div>
+              <div class="navigation-actions">
+                <button id="gate-add" class="button" type="button">＋ Gate</button>
+              </div>
+              <div class="navigation-actions">
+                <button class="button navigation-primary" type="submit">Save approach</button>
+                <button id="approach-cancel" class="button" type="button">Cancel</button>
+                <button id="approach-delete" class="button navigation-delete" type="button" hidden>Delete</button>
+              </div>
+            </form>
+            <div id="approach-guidance" class="navigation-details" hidden>
+              <div class="navigation-actions">
+                <label class="visually-hidden" for="active-gate">Active gate</label>
+                <select id="active-gate"></select>
+                <button id="next-gate" class="button" type="button">Next gate</button>
+              </div>
+              <p id="guidance-status" class="navigation-message" data-state="pending">Select an airship for live guidance</p>
+              <dl id="guidance-metrics" class="guidance-metrics" hidden></dl>
+            </div>
+            <figure id="altitude-profile" class="altitude-profile" hidden>
+              <figcaption>Altitude profile <span id="approach-length"></span></figcaption>
+              <canvas id="profile-chart" width="600" height="212" role="img" aria-label="Approach altitude profile"></canvas>
+            </figure>
+          </div>
+          <p id="navigation-feedback" class="navigation-message navigation-feedback" role="status" hidden></p>
+        </div>
+      </details>
+
       <details class="map-drawer" id="map-settings" name="map-panel">
         <summary class="drawer-toggle" title="Map settings">
           <svg class="settings-icon" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor"
@@ -170,6 +299,21 @@
         </div>
       </details>
     </div>
+
+    <div id="navigation-placement" class="navigation-placement" hidden>
+      <span id="navigation-placement-label" role="status"></span>
+      <button id="navigation-placement-cancel" class="button" type="button">Cancel</button>
+    </div>
+
+    <dialog id="navigation-delete-dialog" class="navigation-delete-dialog" aria-labelledby="navigation-delete-title">
+      <form method="dialog">
+        <strong id="navigation-delete-title"></strong>
+        <div class="navigation-actions">
+          <button class="button" value="cancel" autofocus>Cancel</button>
+          <button class="button navigation-delete" value="delete">Delete</button>
+        </div>
+      </form>
+    </dialog>
 
     <div class="map-message" id="empty" role="status">
       <span class="message-symbol" aria-hidden="true"></span>

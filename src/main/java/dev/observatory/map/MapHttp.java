@@ -71,13 +71,15 @@ public final class MapHttp implements AutoCloseable {
     private final Function<MapDiagnostics.Query, byte[]> diagnostics;
     private final SavedDetail detail;
     private final Telemetry telemetry;
+    private final NavigationHttp navigation;
     private final Map<String, Resource> assets;
     private final MapEncoding encoding = new MapEncoding();
 
     private MapHttp(HttpServer server, ThreadPoolExecutor workers, Supplier<byte[]> frames, Supplier<byte[]> materials,
             Supplier<MapAtlas.Snapshot> atlas, Function<MapDiagnostics.Query, byte[]> diagnostics,
             Map<String, Resource> assets, Telemetry telemetry, String telemetryToken, String key, SavedDetail detail,
-            AirshipEditing editing, SavedAtlas archive, Function<FramePart, PublishedPart> parts) {
+            AirshipEditing editing, SavedAtlas archive, Function<FramePart, PublishedPart> parts,
+            NavigationHttp navigation) {
         this.server = server;
         this.workers = workers;
         this.port = server.getAddress().getPort();
@@ -90,6 +92,7 @@ public final class MapHttp implements AutoCloseable {
         this.detail = detail;
         this.assets = assets;
         this.telemetry = telemetry;
+        this.navigation = navigation;
         this.telemetryAuthorization = telemetryToken == null ? null : utf8("Bearer " + telemetryToken);
         this.editing = editing;
         this.managementAuthorization = editing == null ? null : utf8("Bearer " + editing.key());
@@ -170,6 +173,14 @@ public final class MapHttp implements AutoCloseable {
             Supplier<MapAtlas.Snapshot> atlas, Function<MapDiagnostics.Query, byte[]> diagnostics,
             Telemetry telemetry, String telemetryToken, String key, SavedDetail detail, AirshipEditing editing,
             SavedAtlas archive, Function<FramePart, PublishedPart> parts) throws IOException {
+        return start(port, frames, materials, atlas, diagnostics, telemetry, telemetryToken, key, detail, editing,
+                archive, parts, null);
+    }
+
+    static MapHttp start(int port, Supplier<byte[]> frames, Supplier<byte[]> materials,
+            Supplier<MapAtlas.Snapshot> atlas, Function<MapDiagnostics.Query, byte[]> diagnostics,
+            Telemetry telemetry, String telemetryToken, String key, SavedDetail detail, AirshipEditing editing,
+            SavedAtlas archive, Function<FramePart, PublishedPart> parts, NavigationHttp navigation) throws IOException {
         Objects.requireNonNull(frames, "frames");
         if (!MapAccess.validKey(key)) throw new IOException("Invalid Observatory map key.");
         if (telemetryToken != null && !TELEMETRY_TOKEN.matcher(telemetryToken).matches()) {
@@ -179,10 +190,12 @@ public final class MapHttp implements AutoCloseable {
                 || editing.key().equals(telemetryToken))) {
             throw new IOException("Invalid Observatory management key.");
         }
+        if (navigation != null) navigation.requireSeparateCredentials(key, telemetryToken, editing == null ? null : editing.key());
         Map<String, Resource> assets = Map.of(
                 "/", readAsset("index.html", "text/html; charset=utf-8"),
                 "/app.css", readAsset("app.css", "text/css; charset=utf-8"),
                 "/app.js", readAsset("app.js", "text/javascript; charset=utf-8"),
+                "/navigation.js", readAsset("navigation.js", "text/javascript; charset=utf-8"),
                 "/relief.js", readAsset("relief.js", "text/javascript; charset=utf-8"),
                 "/overhead.js", readAsset("overhead.js", "text/javascript; charset=utf-8"),
                 "/airship-top.js", readAsset("airship-top.js", "text/javascript; charset=utf-8"));
@@ -192,7 +205,7 @@ public final class MapHttp implements AutoCloseable {
                 new ArrayBlockingQueue<>(QUEUE_CAPACITY), Thread.ofPlatform().daemon().name("Observatory map ", 1).factory());
         try {
             var http = new MapHttp(server, workers, frames, materials, atlas, diagnostics, assets, telemetry,
-                    telemetryToken, key, detail, editing, archive, parts);
+                    telemetryToken, key, detail, editing, archive, parts, navigation);
             server.setExecutor(workers);
             server.createContext("/", http::handle);
             server.start();
@@ -233,13 +246,21 @@ public final class MapHttp implements AutoCloseable {
             var target = exchange.getRequestURI();
             var headers = exchange.getRequestHeaders();
             var nameRoute = AIRSHIP_NAME_PATH.matcher(Objects.toString(target.getRawPath(), ""));
+            var navRoute = navigation == null ? null : NavigationHttp.Route.match(target.getRawPath());
             boolean rename = editing != null && nameRoute.matches();
             boolean post = "POST".equals(exchange.getRequestMethod());
             // Closing before a response prevents the JDK server from draining an unneeded body.
-            if ((!rename || !post) && hasRequestBody(headers)) return;
+            boolean writeBody = rename && post || navRoute != null && navRoute.acceptsBody(exchange.getRequestMethod());
+            if (!writeBody && hasRequestBody(headers)) return;
             if (target.isAbsolute() || target.getRawAuthority() != null || !isLocalRequest(headers)) {
                 if (hasRequestBody(headers)) exchange.sendResponseHeaders(403, -1);
                 else sendText(exchange, 403, "Forbidden");
+            } else if (navRoute != null) {
+                response.set("X-Observatory-Run", run);
+                navigation.serve(exchange, navRoute, expectedAuthorization, telemetryAuthorization,
+                        managementAuthorization, (body, revalidate) -> {
+                            if (!revalidate || !notModified(exchange, encoding.etag(body))) sendJson(exchange, body);
+                        });
             } else if (rename && target.getRawQuery() == null) {
                 if (post) {
                     serveRename(exchange, UUID.fromString(nameRoute.group(1)));
@@ -575,7 +596,7 @@ public final class MapHttp implements AutoCloseable {
         }
     }
 
-    private static void sendText(HttpExchange exchange, int status, String body) throws IOException {
+    static void sendText(HttpExchange exchange, int status, String body) throws IOException {
         send(exchange, status, TEXT, utf8(body));
     }
 

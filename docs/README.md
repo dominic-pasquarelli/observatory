@@ -1,7 +1,7 @@
 ---
 title: Documentation index
 status: living
-updated: 2026-11-28
+updated: 2026-11-30
 ---
 
 # Documentation index
@@ -19,6 +19,7 @@ Start with [NEXT](NEXT.md) to resume work. This small index is maintained by han
 | [Client controls](CLIENT_API.md) | GUI-to-Java mapping for inspection, panel navigation, overlays, recordings and exports |
 | [Browser world map](WORLD_MAP.md) | Map access, coverage, moving markers and HTTP schema |
 | [Airship telemetry](AIRSHIP_TELEMETRY.md) | Pose, velocity, flight history, HTTP routes and Java access |
+| [Waypoints and approaches](NAVIGATION.md) | Shared pins, chart editing, live airship guidance, minimaps and publisher access |
 | [Villager tools](VILLAGER_TOOLS.md) | Intended user behavior and overlay interpretation |
 | [Mob terrain and enclosures](MOB_TERRAIN.md) | Fence selection, enclosure rosters and horse pairing, gate comparisons and path design |
 | [Farm diagnostics](FARM_DIAGNOSTICS.md) | Species spawn overlays, monster spawner data, horse comparison, and allay diagnostics |

@@ -1,7 +1,7 @@
 ---
 title: Compatibility targets and support policy
 status: living
-updated: 2026-11-28
+updated: 2026-11-30
 ---
 
 # Compatibility targets and support policy
@@ -60,6 +60,8 @@ The built-in `observatory_debug:create_blocks` capability activates with Create'
 The Create Aeronautics release bundles the `aeronautics` module alongside Simulated and Offroad. Sable uses the runtime mod ID `sable`. These IDs are available for loader checks. [Aeronautics source metadata](https://github.com/Creators-of-Aeronautics/Simulated-Project/blob/main/aeronautics/gradle.properties) · [Aeronautics release build](https://github.com/Creators-of-Aeronautics/Simulated-Project/blob/main/aeronautics-bundled/build.gradle) · [Sable source metadata](https://github.com/ryanhcode/sable/blob/main/gradle.properties)
 
 Starting in alpha.13, `inspectBlock` reports `UNSUPPORTED_COORDINATE_FRAME` for a position in Sable's reserved plot grid or when Observatory cannot resolve its coordinate classifier. To inspect the parent world, pass a nearby parent-world block position. [Sable Companion coordinate guidance](https://github.com/ryanhcode/sable-companion#compatibility-advice)
+
+The client can mirror [navigation charts](NAVIGATION.md#read-the-chart-in-minecraft) through JourneyMap's optional 2.0.0 API for Minecraft 1.21.1. The built-in radar works independently. [JourneyMap API](https://github.com/TeamJM/journeymap-api/blob/1.21.1_2.0.0/docs/howto.md)
 
 ## Client and server roles
 

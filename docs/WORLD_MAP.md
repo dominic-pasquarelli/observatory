@@ -66,6 +66,10 @@ Open **Settings** in the top toolbar to choose a preset or adjust any of its con
 
 As the singleplayer owner or a level-four operator, run `/observatory_map manage` and open the private management link. The dedicated console can issue it with `observatory_map manage`. Select a loaded airship and click the pencil beside its name in **Layers**. Enter a name and choose **Save**. **Reset** restores the default label. Observatory saves the name with the world and shows it on the map and in telemetry. The airship keeps its UUID and its name in Create Aeronautics. Use the regular read-only map link for viewers.
 
+### Waypoints and flight charts
+
+Use **Navigation** to show shared waypoints and select an airship approach. The private management link can place pins, edit ordered gates and draft a route from a recent flight. The same chart is available on the in-game HUD. [Waypoints and approaches](NAVIGATION.md)
+
 ### Inspect mobs and structures
 
 - Turn on **Mob paths** to see loaded mobs and the routes their navigation is following. Click a mob or choose it from **Tracked entities** to inspect its next waypoint and requested destination. **Follow** keeps it centered. An idle mob can still be selected. A route can stop short of its requested destination.

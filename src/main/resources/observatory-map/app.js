@@ -1,6 +1,7 @@
 import { ReliefRenderer, project3D, unproject3D } from "/relief.js";
 import { TopAirshipRenderer } from "/airship-top.js";
 import { OverheadTerrainRenderer } from "/overhead.js";
+import { MapNavigation } from "/navigation.js";
 
 const elements = Object.fromEntries([
   "map", "viewport", "connection", "updated", "dimension", "fit", "zoom-out", "zoom-in",
@@ -156,6 +157,10 @@ let request;
 let denied = false;
 let worldReady = false;
 let worldRun = null;
+const navigation = new MapNavigation({
+  center: centerOnNavigation, placementPoint: navigationPlacementPoint, invalidated: () => invalidateMap(false),
+  onReadDenied: loseAccess, onWriteDenied: clearManageKey
+});
 
 function readSettings() {
   try {
@@ -204,6 +209,7 @@ function applySettings(next) {
     if (!request) poll();
     syncMapLayers();
     syncTelemetry();
+    syncNavigation();
   }
   invalidateMap();
 }
@@ -886,6 +892,7 @@ function waitForWorld(starting) {
     stopTerrainPage(atlasPages);
     updateDetailScope();
     updateDiagnosticsScope();
+    syncNavigation();
     invalidateMap();
   }
   setStatus(starting ? "pending" : "offline", starting ? "World starting" : "Reconnecting");
@@ -2218,6 +2225,7 @@ function clearManageKey() {
   } catch {
     // The current tab no longer holds the key.
   }
+  syncNavigation();
 }
 
 function airshipLabel(marker) {
@@ -2482,7 +2490,19 @@ function updatePanels() {
   }
   updateEntities(dimension);
   syncMapLayers();
+  syncNavigation();
   invalidateMap();
+}
+
+function syncNavigation() {
+  const ships = [];
+  for (const marker of currentDimension()?.markers.values() ?? []) {
+    const id = airshipId(marker);
+    if (id) ships.push({ id, label: airshipLabel(marker) });
+  }
+  navigation.setScope({ dimension: state.dimension, run: worldRun, key, manage: manageKey,
+    active: worldReady && !denied && !document.hidden, selectedShip: selectedShip() ?? "", ships,
+    reduced: settings.updates === "reduced" });
 }
 
 function selectDimension(id) {
@@ -2513,6 +2533,7 @@ function selectMarker(id, center) {
     centerOn(displayMarker(marker));
   }
   updateEntities(currentDimension());
+  syncNavigation();
   if (marker.kind === "mob") revealSelection();
   invalidateMap();
 }
@@ -2529,6 +2550,7 @@ function selectStructure(id) {
   state.selectedStructure = id;
   changeFollowing(false);
   updateEntities(currentDimension());
+  syncNavigation();
   revealSelection();
   invalidateMap();
 }
@@ -2538,6 +2560,23 @@ function centerOn(position) {
   if (Number.isFinite(position.y)) state.camera.y = position.y;
   state.camera.z = position.z;
   invalidateMap();
+}
+
+function centerOnNavigation(position) {
+  changeFollowing(false);
+  state.firstFit = false;
+  centerOn(position);
+}
+
+function navigationPlacementPoint(point) {
+  let position = point ? worldPoint(point.x, point.y) : { ...state.camera };
+  // Reproject onto the sampled terrain when available, then leave exact altitude editable.
+  for (let pass = 0; pass < 4; pass++) {
+    const y = terrainHeightAt(position.x, position.z);
+    if (y === null || y === position.y) break;
+    position = point ? worldPoint(point.x, point.y, y) : { ...position, y };
+  }
+  return Object.fromEntries(["x", "y", "z"].map(axis => [axis, Math.round(position[axis] * 10) / 10]));
 }
 
 function followMarker(marker) {
@@ -2972,6 +3011,7 @@ function drawMap(now) {
   }
   if (dimension) {
     drawDiagnostics(diagnostics.visible);
+    navigation.draw(context, projectPosition, state.view);
     for (const [id, marker] of state.drawnMarkers) {
       if (id !== state.selected && id !== state.hovered) drawMarker(id, marker, dimension, overheadHulls);
     }
@@ -3167,9 +3207,11 @@ canvas.addEventListener("pointermove", event => {
     }
   } else {
     const hovered = nearestMarker(point) ?? nearestStructure(point);
+    const navigationHit = hovered ? null : navigation.hit(point);
+    navigation.hover(navigationHit);
+    canvas.classList.toggle("over-marker", !!hovered || !!navigationHit);
     if (hovered !== state.hovered) {
       state.hovered = hovered;
-      canvas.classList.toggle("over-marker", !!hovered);
       invalidateMap(false);
     }
   }
@@ -3183,11 +3225,13 @@ function endDrag(event) {
   canvas.classList.remove("dragging");
   if (event.type === "pointerup" && !drag.moved && !drag.rotate) {
     const point = pointerPosition(event);
+    if (navigation.placeAt(point)) return;
     const marker = nearestMarker(point);
     if (marker) selectMarker(marker, false);
     else {
       const structure = nearestStructure(point);
       if (structure) selectStructure(structure);
+      else navigation.select(navigation.hit(point));
     }
   }
 }
@@ -3201,6 +3245,7 @@ canvas.addEventListener("contextmenu", event => {
 elements.relief.addEventListener("webglcontextlost", disableRelief);
 canvas.addEventListener("pointerleave", () => {
   state.pointer = null;
+  navigation.hover(null);
   const hadHover = state.hovered !== null;
   state.hovered = null;
   canvas.classList.remove("over-marker");
@@ -3228,7 +3273,7 @@ canvas.addEventListener("keydown", event => {
     case "q": case "Q": rotateCamera(-Math.PI / 4); break;
     case "e": case "E": rotateCamera(Math.PI / 4); break;
     case "f": case "F": fitMap(); break;
-    case "Escape": changeFollowing(false); break;
+    case "Escape": if (!navigation.stopPlacement(true)) changeFollowing(false); break;
     default: return;
   }
   event.preventDefault();
@@ -3311,6 +3356,7 @@ document.addEventListener("visibilitychange", () => {
   updateDetailScope();
   scheduleDetailHandoff();
   updateDiagnosticsScope();
+  syncNavigation();
   invalidateMap();
 });
 
