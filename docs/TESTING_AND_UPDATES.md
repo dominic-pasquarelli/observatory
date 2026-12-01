@@ -57,6 +57,7 @@ Develop with a **64-bit JDK 21**. CI should build distributable JARs and record 
 37. In **Explore**, use **Fit**, move the pointer over an archived area away from the screen center, and scroll to close 3D and back. Check the anchor, tilt, first requested page, and visible coverage through both transitions. Repeat with a delayed page response and a quick move elsewhere. Verify that **2D** and **3D** hold their chosen projection, the selection survives reload, and a followed moving airship keeps its framing as the camera tilts. [Browser map](WORLD_MAP.md#explore)
 38. In **Navigation**, place a waypoint and create or draft an approach. Check both projections, correct a gate's altitude, and compare live course, nose and ground track during a turn. Confirm a viewer cannot edit. Reopen the same world and check that the route revision and permanent pin survive, and that expired contacts are gone. Open `/observatory navigation` and check the selected gate in the Radar or optional JourneyMap display. [Navigation](NAVIGATION.md)
 39. Warm the map around a detailed build, then repeat a pan, orbit, and zoom across the surface and relief transition. Check that already loaded terrain and textures stay visible and that new pages load as their coverage enters view. Repeat with a delayed neighboring texture response. [Saved terrain detail](WORLD_MAP.md#saved-terrain-detail)
+40. Stage a compatible map update while the game runs. Confirm it requires management access, preserves the map URL and run, restores framing and follow after the browser refresh, and can be rolled back. In close 3D, compare center and edge relief. Toggle Orbit, Chase and Adaptive zoom while the tracked airship climbs and turns. [Browser-only updates](#update-only-the-browser-map) · [Follow cameras](WORLD_MAP.md#follow-an-airship)
 
 Only report checks actually run. Where diagnostics estimate reachability or future behavior, validate their labels and limits as well as their rendering.
 
@@ -124,6 +125,18 @@ Replace both example paths with the actual bundle and cloned profile. Minecraft 
 The installer validates bundle metadata, platform dependency declarations and checksums, stages and rechecks the JAR, and identifies installed Observatory files by mod metadata. It backs up those files to the profile's `observatory-backups` directory and restores them if the transaction fails. It preserves other mods, worlds and game configuration and refuses unrecognized destination-file collisions. Restart Minecraft after installation.
 
 To roll back, close Minecraft and reinstall an earlier verified bundle using the same command. Previous Observatory JARs are also retained in the printed backup directory; do not remove other mods during recovery.
+
+## Update only the browser map
+
+Install alpha.36 or newer once to enable browser-only updates. After that, a compatible `Observatory-<version>-Map-Update.zip` can update the map while Minecraft is running. This package works with integrated singleplayer and dedicated servers.
+
+1. Extract the map-update ZIP outside the profile on the machine that runs Minecraft. Use a bundle from the Observatory project, since its files are served as executable browser code from the map's origin.
+2. Run **Stage-Observatory-Map.cmd** and select the Minecraft profile or dedicated game directory. On Linux or macOS use `python3 observatory_map_bundle.py --profile /srv/minecraft` from the extracted folder. The stage updates `config/observatory-map/browser.zip`.
+3. Open `/observatory_map manage` and choose **Settings → Apply update**. In Minecraft, `/observatory_map reload` does the same activation. For a dedicated console, use `observatory_map reload`. Refresh an existing tab after command-based activation.
+
+The browser refresh from the management panel restores framing and follow on the same listener. The active update survives listener and game restarts. Use **Roll back** or `/observatory_map rollback` to switch to the previous map. The regular installer still handles updates to Java code or Minecraft-side capabilities.
+
+With a map bearer, `GET /api/v1/web-update` returns the active version, bundle ID, source, staged status and rollback availability. A management bearer can send an empty-body `POST` to activate the staged file, or `POST /api/v1/web-update?action=rollback` to switch to the previous generation. The loopback listener accepts a fixed bundle format and exact browser API version. It verifies all file hashes before activation.
 
 ## Script an update from GitHub
 

@@ -8,6 +8,14 @@ updated: 2026-12-01
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
 
+## 2026-12-01 — Alpha.36 live browser updates and follow cameras
+
+The exact target build passed 137 Java tests, 31 required NeoForge GameTests, and the standalone SDK check on Temurin Java 21.0.9. Nine Chromium tests and 29 Python and PowerShell distribution tests passed.
+
+Chromium exercised the map on a dedicated Minecraft 1.21.1 and NeoForge 21.1.265 fixture with Create 6.0.10, Create Aeronautics 1.3.2 and Sable 2.0.6. It drew and circled a real Sable craft, chased it through a turn and climb, and widened the framing in Adaptive zoom. While the dedicated process kept running, the management browser applied a staged update and returned to the same URL, zoom, center, and projection with the same listener run. Previous asset URLs and the saved dock kept working. The active update survived a server restart. Rollback switched the frontend while the server was running and persisted through another restart.
+
+Browser regressions covered following through the frontend refresh, a wider set of close-view relief pages, and unchanged terrain during a delayed adjacent page. The overhead texture fixture showed all 16 sampled pages on alpha.36, up from 12 on alpha.35. The running-game staging tests preserved all installed JAR and world bytes. The original All of Create save still needs a playtest. [Browser map](WORLD_MAP.md) · [Browser-only updates](TESTING_AND_UPDATES.md#update-only-the-browser-map)
+
 ## 2026-12-01 — Alpha.35 camera terrain reuse
 
 Five Chromium tests passed. Repeating the same warmed pan, orbit, and zoom on alpha.34 fetched four redundant full material responses. Alpha.35 fetched zero in the same sequence. A delayed neighboring page kept the original 2D texture pixels unchanged during transfer, after the new texture arrived with the same response-local index, and after panning back. A SwiftShader fixture reduced GPU vertex-buffer uploads from two to zero when revisiting a full-detail chunk. With texture replacement deferred, it drew the same surface in its map colors until the new texture was ready.

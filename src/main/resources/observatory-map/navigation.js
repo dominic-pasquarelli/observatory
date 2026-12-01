@@ -305,6 +305,9 @@ export class MapNavigation {
   }
 
   isWritable() { return !!(this.scope.active && this.scope.manage && !this.operation); }
+  hasOpenEdit() {
+    return Boolean(this.state.waypointEditor || this.state.approachEditor || this.operation || this.deleteAction);
+  }
   selectedWaypoint() { return this.state.markers.find(marker => markerKey(marker) === this.state.marker); }
   selectedApproach() { return this.state.approaches.find(approach => approach.id === this.state.approach); }
   bowOffset() { return readNumber(this.ui["bow-offset"]) ?? 0; }

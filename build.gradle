@@ -56,7 +56,8 @@ jar {
                 'Implementation-Version': project.version,
                 'Observatory-Minecraft': minecraft_version,
                 'Observatory-Loader': 'neoforge',
-                'Observatory-NeoForge': neo_version
+                'Observatory-NeoForge': neo_version,
+                'Observatory-Web-API': '1'
     }
 }
 

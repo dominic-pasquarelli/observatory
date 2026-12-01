@@ -3,11 +3,10 @@ const pageSide = 8;
 const overviewGrid = 4;
 const archiveRegionSide = 16 * chunkSide;
 const missingHeight = -32768;
-const textureScale = 4;
+const maximumTextureScale = 8;
 const rasterLimit = 96;
 const rasterByteLimit = 24 * 1024 * 1024;
 const rasterBuildMillis = 4;
-const maximumTexturedPages = 12;
 const backdrop = "#101d25";
 const grid = "#1b2a32";
 
@@ -126,11 +125,11 @@ function pageTextures(page, table, revision) {
   return page.images;
 }
 
-function blockTexture(bytes) {
-  const result = new Uint8ClampedArray(textureScale * textureScale * 4);
-  const step = 16 / textureScale;
-  for (let z = 0; z < textureScale; z++) for (let x = 0; x < textureScale; x++) {
-    const dest = (z * textureScale + x) * 4;
+function blockTexture(bytes, factor) {
+  const result = new Uint8ClampedArray(factor * factor * 4);
+  const step = 16 / factor;
+  for (let z = 0; z < factor; z++) for (let x = 0; x < factor; x++) {
+    const dest = (z * factor + x) * 4;
     let r = 0, g = 0, b = 0, opacity = 0;
     for (let j = 0; j < step; j++) for (let i = 0; i < step; i++) {
       const source = ((z * step + j) * 16 + x * step + i) * 4;
@@ -175,7 +174,7 @@ function tileImage(page, factor, images, sprites) {
       const material = tile.palette?.[tile.materialIndices?.[i]];
       const water = material ? material === "minecraft:water" || material.startsWith("minecraft:water[") : looksLikeWater(r, g, b);
       const shade = water ? 0 : terrainShade(tile.heights, i, chunkSide);
-      if (factor === 1) {
+      if (!images) {
         terrainColor(image.data, (z * width + x) * 4, r, g, b, shade, water);
         continue;
       }
@@ -183,7 +182,7 @@ function tileImage(page, factor, images, sprites) {
       const bytes = images.get(material);
       let texture = bytes && sprites.get(bytes);
       if (bytes && !texture) {
-        texture = blockTexture(bytes);
+        texture = blockTexture(bytes, factor);
         sprites.set(bytes, texture);
       }
       const tinted = water || /(?:grass|leaves|vine)/.test(material ?? "");
@@ -268,15 +267,15 @@ export class OverheadTerrainRenderer {
     this.rasters = new Map();
     this.bytes = 0;
     this.materialRevision = 0;
-    this.sprites = new WeakMap();
+    this.sprites = new Map();
     this.previews = null;
     this.previewCells = new Map();
     this.previewAtlas = null;
   }
 
-  rasterFor(key, images, make, work, page = null) {
+  rasterFor(key, images, make, work, page = null, factor = 1) {
     let entry = this.rasters.get(key);
-    if (!entry || entry.images !== images || entry.page !== page) {
+    if (!entry || entry.images !== images || entry.page !== page || entry.factor !== factor) {
       if (work.built && performance.now() >= work.deadline) {
         work.pending = true;
         // Baked pixels can still be displayed while assets for the same geometry refresh.
@@ -285,7 +284,7 @@ export class OverheadTerrainRenderer {
         if (entry) this.bytes -= entry.bytes;
         const canvas = make();
         work.built = true;
-        entry = { page, images, canvas, bytes: canvas.width * canvas.height * 4 };
+        entry = { page, images, factor, canvas, bytes: canvas.width * canvas.height * 4 };
         this.bytes += entry.bytes;
       }
     }
@@ -300,7 +299,7 @@ export class OverheadTerrainRenderer {
   }
 
   draw(context, { camera, view, tiles, archive, materials, refine }) {
-    const table = camera.scale >= 3 && materials?.textures.length ? materials : null;
+    const table = materials?.textures.length ? materials : null;
     const previous = this.plan;
     if (!previous || previous.pending || previous.tiles !== tiles || previous.archive !== archive || previous.view !== view
       || previous.table !== table || previous.x !== camera.x || previous.z !== camera.z || previous.scale !== camera.scale) {
@@ -343,23 +342,26 @@ export class OverheadTerrainRenderer {
     const side = pageSide * chunkSide;
     const pages = [...visibleCells(this.pages, side, box)].filter(page =>
       visibleRect(box, page.x * chunkSide, page.z * chunkSide, side, side));
-    const texturedPages = table && pages.length > maximumTexturedPages ? new Set([...pages].sort((a, b) =>
-      Math.hypot((a.x + pageSide / 2) * chunkSide - camera.x, (a.z + pageSide / 2) * chunkSide - camera.z)
-      - Math.hypot((b.x + pageSide / 2) * chunkSide - camera.x, (b.z + pageSide / 2) * chunkSide - camera.z)
-    ).slice(0, maximumTexturedPages)) : null;
+    // Budget texels across the entire viewport. Oversize views use fewer texels per
+    // block for every visible page, with room in the cache for nearby pan targets.
+    const pageBytes = side * side * 4;
+    const limit = Math.sqrt(rasterByteLimit * .75 / (pageBytes * Math.max(1, pages.length)));
+    const pixels = Math.max(1, Math.min(maximumTextureScale, limit, scale * view.pixelRatio));
+    const factor = 2 ** Math.floor(Math.log2(pixels));
+    let sprites = this.sprites.get(factor);
+    if (table && !sprites) this.sprites.set(factor, sprites = new WeakMap());
     for (const page of pages) {
       const x = page.x * chunkSide, z = page.z * chunkSide;
-      const mayBuildTexture = !texturedPages || texturedPages.has(page);
       const textureKey = "texture/" + page.id;
       const cached = this.rasters.get(textureKey);
       let raster;
-      if (table && (mayBuildTexture || cached?.page === page)) {
+      if (table) {
         const images = pageTextures(page, table, this.materialRevision);
-        if (images.size && (mayBuildTexture || cached?.images === images)) {
-          raster = this.rasterFor(textureKey, images, () => tileImage(page, textureScale, images, this.sprites), work, page);
+        if (images.size) {
+          raster = this.rasterFor(textureKey, images, () => tileImage(page, factor, images, sprites), work, page, factor);
         }
       }
-      raster ??= this.rasterFor("terrain/" + page.id, null, () => tileImage(page, 1, null, this.sprites), work, page);
+      raster ??= this.rasterFor("terrain/" + page.id, null, () => tileImage(page, 1, null), work, page);
       if (!raster && cached?.page === page) raster = cached.canvas;
       if (raster) paintAt(ctx, raster, x, z, side, side, origin, scale);
     }

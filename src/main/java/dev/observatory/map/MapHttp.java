@@ -1,5 +1,6 @@
 package dev.observatory.map;
 
+import com.google.gson.Gson;
 import com.google.gson.stream.JsonReader;
 import com.google.gson.stream.JsonToken;
 import com.sun.net.httpserver.Headers;
@@ -16,10 +17,11 @@ import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
@@ -37,6 +39,7 @@ public final class MapHttp implements AutoCloseable {
     private static final String DIAGNOSTICS_PATH = "/api/v1/diagnostics";
     private static final String MATERIALS_PATH = "/api/v1/materials";
     private static final String CAPABILITIES_PATH = "/api/v1/capabilities";
+    private static final String WEB_UPDATE_PATH = "/api/v1/web-update";
     private static final String AIRSHIPS_PATH = "/api/v1/airships";
     private static final String AIRSHIP_ID_PATH = AIRSHIPS_PATH
             + "/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})";
@@ -53,6 +56,7 @@ public final class MapHttp implements AutoCloseable {
     private static final int BACKLOG = 16;
     private static final int WORKERS = 2;
     private static final int QUEUE_CAPACITY = 32;
+    private static final Gson JSON_ENCODER = new Gson();
 
     private final HttpServer server;
     private final ThreadPoolExecutor workers;
@@ -72,12 +76,12 @@ public final class MapHttp implements AutoCloseable {
     private final SavedDetail detail;
     private final Telemetry telemetry;
     private final NavigationHttp navigation;
-    private final Map<String, Resource> assets;
+    private final WebMapAssets assets;
     private final MapEncoding encoding = new MapEncoding();
 
     private MapHttp(HttpServer server, ThreadPoolExecutor workers, Supplier<byte[]> frames, Supplier<byte[]> materials,
             Supplier<MapAtlas.Snapshot> atlas, Function<MapDiagnostics.Query, byte[]> diagnostics,
-            Map<String, Resource> assets, Telemetry telemetry, String telemetryToken, String key, SavedDetail detail,
+            WebMapAssets assets, Telemetry telemetry, String telemetryToken, String key, SavedDetail detail,
             AirshipEditing editing, SavedAtlas archive, Function<FramePart, PublishedPart> parts,
             NavigationHttp navigation) {
         this.server = server;
@@ -181,6 +185,15 @@ public final class MapHttp implements AutoCloseable {
             Supplier<MapAtlas.Snapshot> atlas, Function<MapDiagnostics.Query, byte[]> diagnostics,
             Telemetry telemetry, String telemetryToken, String key, SavedDetail detail, AirshipEditing editing,
             SavedAtlas archive, Function<FramePart, PublishedPart> parts, NavigationHttp navigation) throws IOException {
+        return start(port, frames, materials, atlas, diagnostics, telemetry, telemetryToken, key, detail, editing,
+                archive, parts, navigation, WebMapAssets.builtIn());
+    }
+
+    static MapHttp start(int port, Supplier<byte[]> frames, Supplier<byte[]> materials,
+            Supplier<MapAtlas.Snapshot> atlas, Function<MapDiagnostics.Query, byte[]> diagnostics,
+            Telemetry telemetry, String telemetryToken, String key, SavedDetail detail, AirshipEditing editing,
+            SavedAtlas archive, Function<FramePart, PublishedPart> parts, NavigationHttp navigation,
+            WebMapAssets assets) throws IOException {
         Objects.requireNonNull(frames, "frames");
         if (!MapAccess.validKey(key)) throw new IOException("Invalid Observatory map key.");
         if (telemetryToken != null && !TELEMETRY_TOKEN.matcher(telemetryToken).matches()) {
@@ -191,14 +204,6 @@ public final class MapHttp implements AutoCloseable {
             throw new IOException("Invalid Observatory management key.");
         }
         if (navigation != null) navigation.requireSeparateCredentials(key, telemetryToken, editing == null ? null : editing.key());
-        Map<String, Resource> assets = Map.of(
-                "/", readAsset("index.html", "text/html; charset=utf-8"),
-                "/app.css", readAsset("app.css", "text/css; charset=utf-8"),
-                "/app.js", readAsset("app.js", "text/javascript; charset=utf-8"),
-                "/navigation.js", readAsset("navigation.js", "text/javascript; charset=utf-8"),
-                "/relief.js", readAsset("relief.js", "text/javascript; charset=utf-8"),
-                "/overhead.js", readAsset("overhead.js", "text/javascript; charset=utf-8"),
-                "/airship-top.js", readAsset("airship-top.js", "text/javascript; charset=utf-8"));
         var address = new InetSocketAddress(InetAddress.getByAddress(new byte[]{127, 0, 0, 1}), port);
         var server = HttpServer.create(address, BACKLOG);
         var workers = new ThreadPoolExecutor(WORKERS, WORKERS, 0, TimeUnit.MILLISECONDS,
@@ -223,6 +228,16 @@ public final class MapHttp implements AutoCloseable {
     public String url() { return "http://127.0.0.1:" + port + "/#key=" + key; }
 
     String managementUrl() { return url() + "&manage=" + editing.key(); }
+
+    CompletableFuture<WebMapAssets.Status> updateBrowser(boolean rollback) {
+        return CompletableFuture.supplyAsync(() -> {
+            try {
+                return assets.update(rollback);
+            } catch (IOException failure) {
+                throw new CompletionException(failure);
+            }
+        }, workers);
+    }
 
     @Override
     public void close() {
@@ -270,6 +285,8 @@ public final class MapHttp implements AutoCloseable {
                 }
             } else if (rename && post) {
                 exchange.sendResponseHeaders(404, -1);
+            } else if (assets.canUpdate() && WEB_UPDATE_PATH.equals(target.getRawPath())) {
+                serveWebUpdate(exchange, target.getRawQuery());
             } else if (!"GET".equals(exchange.getRequestMethod())) {
                 response.set("Allow", "GET");
                 sendText(exchange, 405, "Method not allowed");
@@ -296,11 +313,60 @@ public final class MapHttp implements AutoCloseable {
             } else if (materials != null && MATERIALS_PATH.equals(target.getRawPath())) {
                 serveMapData(exchange, materials, "Waiting for the first material snapshot", true);
             } else if (!serveTelemetry(exchange, target.getRawPath())) {
-                var asset = assets.get(target.getRawPath());
+                var asset = assets.resource(target.getRawPath());
                 if (asset == null) sendText(exchange, 404, "Not found");
-                else send(exchange, 200, asset.contentType(), asset.body());
+                else {
+                    if (target.getRawPath().startsWith(WebMapAssets.PREFIX)) {
+                        response.set("Cache-Control", "private, max-age=31536000, immutable");
+                    }
+                    send(exchange, 200, asset.contentType(), asset.body());
+                }
             }
         }
+    }
+
+    private void serveWebUpdate(HttpExchange exchange, String query) throws IOException {
+        String method = exchange.getRequestMethod();
+        if ("GET".equals(method) && query == null) {
+            if (authorize(exchange, false)) sendWebStatus(exchange, assets.status());
+            return;
+        }
+        if (!"POST".equals(method)) {
+            if ("GET".equals(method)) sendText(exchange, 404, "Not found");
+            else {
+                exchange.getResponseHeaders().set("Allow", "GET, POST");
+                sendText(exchange, 405, "Method not allowed");
+            }
+            return;
+        }
+        List<String> credentials = exchange.getRequestHeaders().get("Authorization");
+        if (managementAuthorization == null || credentials == null || credentials.size() != 1
+                || !MessageDigest.isEqual(managementAuthorization, utf8(credentials.getFirst()))) {
+            exchange.getResponseHeaders().set("WWW-Authenticate", "Bearer");
+            sendText(exchange, 401, "Management access key required");
+            return;
+        }
+        boolean rollback = "action=rollback".equals(query);
+        if (query != null && !rollback) {
+            sendText(exchange, 404, "Not found");
+            return;
+        }
+        WebMapAssets.Status updated;
+        try {
+            updated = assets.update(rollback);
+        } catch (WebMapAssets.UpdateFailure rejected) {
+            sendText(exchange, rejected.status(), rejected.getMessage());
+            return;
+        } catch (IOException failure) {
+            sendText(exchange, 500, "The browser bundle could not be installed. Check the staged file and directory permissions.");
+            return;
+        }
+        sendWebStatus(exchange, updated);
+    }
+
+    private void sendWebStatus(HttpExchange exchange, WebMapAssets.Status status) throws IOException {
+        exchange.getResponseHeaders().set("X-Observatory-Run", run);
+        send(exchange, 200, JSON, utf8(JSON_ENCODER.toJson(status)));
     }
 
     private boolean isLocalRequest(Headers headers) {
@@ -589,13 +655,6 @@ public final class MapHttp implements AutoCloseable {
         return false;
     }
 
-    private static Resource readAsset(String name, String contentType) throws IOException {
-        try (var resource = MapHttp.class.getResourceAsStream("/observatory-map/" + name)) {
-            if (resource == null) throw new IOException("Missing map asset: " + name);
-            return new Resource(contentType, resource.readAllBytes());
-        }
-    }
-
     static void sendText(HttpExchange exchange, int status, String body) throws IOException {
         send(exchange, status, TEXT, utf8(body));
     }
@@ -641,5 +700,4 @@ public final class MapHttp implements AutoCloseable {
         byte[] trajectory(UUID id);
     }
 
-    private record Resource(String contentType, byte[] body) {}
 }

@@ -1074,7 +1074,7 @@ export class ReliefRenderer {
     }
 
     render({ tiles, archiveTiles, archivePreview, archivePreviewSize = 1, ships = [], trail = [],
-        camera, view, materials = null, surfaceStep = 1, refine = null, focus = null }) {
+        camera, view, materials = null, surfaceStep = 1, fullRelief = surfaceStep === 1, refine = null, focus = null }) {
         if (view.width <= 0 || view.height <= 0 || camera.scale <= 0) return;
         const gl = this.gl;
         if (gl.isContextLost()) throw new Error("WebGL2 context was lost");
@@ -1102,7 +1102,7 @@ export class ReliefRenderer {
         gl.uniform3fv(this.uniforms.depth, orientation.near.map(value => -value / depth));
 
         const byLocation = this.indexTerrain(tiles);
-        const terrain = this.prepareTerrain(byLocation, orientation, camera, view, surfaceStep, refine, focus);
+        const terrain = this.prepareTerrain(byLocation, orientation, camera, view, surfaceStep, fullRelief, refine, focus);
         const archiveWork = refine ? { deadline: performance.now() + ARCHIVE_BUILD_MILLIS, deferred: false } : null;
         if (this.drawArchive(this.archivePreview, archivePreview, NO_LIVE_TILES, orientation, camera, view,
             archivePreviewSize, archiveWork)) {
@@ -1192,7 +1192,7 @@ export class ReliefRenderer {
             if (!visibleTile(region.x * regionSize, region.z * regionSize, region.minimum, region.maximum,
                 orientation, camera, view, ARCHIVE_MARGIN, regionSize)) continue;
             regions.push(region);
-            count += region.tiles.length;
+            for (const tile of region.tiles) if (!live.has(tile.id)) count++;
         }
         if (!count) return false;
         const grid = layer.grid = archiveGrid(count, camera.scale, span, layer.grid);
@@ -1282,7 +1282,7 @@ export class ReliefRenderer {
     }
 
     wideSurface(tile, step) {
-        if (!tile) return null;
+        if (!tile || step === 1) return tile;
         let matching = this.wideSurfaces.get(step);
         if (!matching) {
             matching = new WeakMap();
@@ -1380,10 +1380,10 @@ export class ReliefRenderer {
 
     retainedSurface(id, region) {
         let fallback = null;
-        for (const step of [2, 4]) {
+        for (const step of [1, 2, 4]) {
             const entry = this.surfaceBatches.get(step + "/" + id);
             if (!entry || entry.surfaceKey !== region.surfaceKey) continue;
-            if (entry.table === this.materialVersion) return entry;
+            if (this.canUseTextureLayers(entry.table)) return entry;
             fallback ??= entry;
         }
         return fallback;
@@ -1405,12 +1405,12 @@ export class ReliefRenderer {
         }
     }
 
-    prepareTerrain(tiles, orientation, camera, view, step, refine, focus) {
+    prepareTerrain(tiles, orientation, camera, view, step, fullRelief, refine, focus) {
         const opaque = [];
         const water = [];
         const covered = new Set();
         let deferred = false;
-        const surface = step > 1;
+        const surface = !fullRelief;
         const padding = surface ? 0 : RELIEF_CULL_PADDING + MODEL_MARGIN;
         const regionSize = SURFACE_REGION_CHUNKS * TILE_SIZE;
         const regions = [];
@@ -1420,10 +1420,11 @@ export class ReliefRenderer {
             if (visibleTile(x, z, region.minimum, region.maximum, orientation, camera, view, padding, regionSize)) {
                 const distance = refine ? projectedDistance(x + regionSize / 2, (region.minimum + region.maximum) / 2,
                     z + regionSize / 2, orientation, camera, view, focus) : 0;
-                regions.push({ id, region, distance, translation: [x - camera.x, -camera.y, z - camera.z] });
+                const inView = visibleTile(x, z, region.minimum, region.maximum, orientation, camera, view, 0, regionSize);
+                regions.push({ id, region, distance, inView, translation: [x - camera.x, -camera.y, z - camera.z] });
             }
         }
-        if (refine) regions.sort((a, b) => a.distance - b.distance);
+        if (refine) regions.sort((a, b) => Number(b.inView) - Number(a.inView) || a.distance - b.distance);
         const deadline = refine ? performance.now() + TERRAIN_BUILD_MILLIS : Infinity;
         for (const { id, region, translation } of regions) {
             if (surface) {
@@ -1456,21 +1457,22 @@ export class ReliefRenderer {
                 if (!Number.isFinite(range.maximum)) continue;
                 if (!visibleTile(x, z, range.minimum - (ready ? 0 : RELIEF_CULL_PADDING), range.maximum,
                     orientation, camera, view, MODEL_MARGIN)) continue;
-                if (refine && !hasProfile(tile)) {
+                if (!hasProfile(tile)) {
                     surfaceOnly.push(index);
                     continue;
                 }
                 const distance = refine ? projectedDistance(x + TILE_SIZE / 2, (range.minimum + range.maximum) / 2,
                     z + TILE_SIZE / 2, orientation, camera, view, focus) : 0;
-                detailed.push({ index, x, z, distance });
+                const inView = visibleTile(x, z, range.minimum, range.maximum, orientation, camera, view);
+                detailed.push({ index, x, z, distance, inView });
             }
-            if (refine) detailed.sort((a, b) => a.distance - b.distance);
+            if (refine) detailed.sort((a, b) => Number(b.inView) - Number(a.inView) || a.distance - b.distance);
             const stillCold = refine && detailed.some(({ index }) => {
                 const cached = this.terrain.get(region.tiles[index]);
                 return !cached || cached.table !== this.materialVersion;
             });
             const resident = this.retainedSurface(id, region);
-            const batched = surfaceOnly.length ? this.surfaceBatch(id, region, 2, deadline) : null;
+            const batched = surfaceOnly.length ? this.surfaceBatch(id, region, step, deadline) : null;
             if (surfaceOnly.length && !batched) deferred = true;
             const proxy = batched ?? resident?.mesh ?? (stillCold ? this.surfaceBatch(id, region, 4, deadline) : null);
             const pending = [];

@@ -11,6 +11,7 @@ import sys
 import tomllib
 from pathlib import Path
 from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
+from observatory_map_bundle import BROWSER_ZIP, WEB_API, browser_bundle, sha256, write_zip_file
 
 MOD_ID = "observatory_debug"
 MINECRAFT = "1.21.1"
@@ -24,6 +25,10 @@ INSTALLER_FILES = (
     "Install-Observatory.cmd", "Install-README.txt",
 )
 INSTALLER_ZIP = "Observatory-Windows-Install.zip"
+MAP_UPDATE_FILES = (
+    "Stage-Observatory-Map.cmd", "Stage-Observatory-Map.ps1", "ObservatoryDistribution.psm1",
+    "observatory_map_bundle.py", "Map-Update-README.txt",
+)
 
 
 def digest(path: Path) -> str:
@@ -86,8 +91,13 @@ def verify_jar(jar: Path) -> dict[str, str]:
         raise ValueError("Invalid or unexpanded mod version")
     if any(manifest.get(key) != value for key, value in expected.items()):
         raise ValueError("JAR manifest and mod metadata disagree")
-    return {"modId": MOD_ID, "modVersion": version, "minecraftVersion": MINECRAFT,
-            "loader": "neoforge", "neoForgeVersion": NEOFORGE}
+    details = {"modId": MOD_ID, "modVersion": version, "minecraftVersion": MINECRAFT,
+               "loader": "neoforge", "neoForgeVersion": NEOFORGE}
+    if "Observatory-Web-API" in manifest:
+        if manifest["Observatory-Web-API"] != str(WEB_API):
+            raise ValueError("Unsupported browser API in JAR metadata")
+        details["browserApiVersion"] = WEB_API
+    return details
 
 
 def write_windows_scripts(archive: ZipFile, names: tuple[str, ...]) -> None:
@@ -99,12 +109,25 @@ def write_windows_scripts(archive: ZipFile, names: tuple[str, ...]) -> None:
             archive.write(source, name)
 
 
+def write_map_update(path: Path, browser: bytes) -> None:
+    with ZipFile(path, "w") as archive:
+        for name in MAP_UPDATE_FILES:
+            source = Path(__file__).with_name(name)
+            text = source.read_text(encoding="utf-8")
+            if name.endswith((".cmd", ".ps1", ".psm1")):
+                text = text.replace("\n", "\r\n")
+            write_zip_file(archive, name, text.encode("utf-8"))
+        write_zip_file(archive, BROWSER_ZIP, browser)
+        write_zip_file(archive, "SHA256SUMS", f"{sha256(browser)}  {BROWSER_ZIP}\n".encode("ascii"))
+
+
 def package(jar: Path, output: Path, commit: str | None = None) -> dict:
     details = verify_jar(jar)
     if commit is not None and not re.fullmatch(r"[0-9a-fA-F]{40}", commit):
         raise ValueError("Commit must be a full 40-character Git commit SHA")
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]*\.jar", jar.name):
         raise ValueError("JAR filename must be a safe basename")
+    browser = browser_bundle(jar, details["modVersion"]) if "browserApiVersion" in details else None
     output.mkdir(parents=True, exist_ok=True)
     target = output / jar.name
     if target.resolve() != jar.resolve():
@@ -124,8 +147,13 @@ def package(jar: Path, output: Path, commit: str | None = None) -> dict:
         archive.write(target, target.name)
         archive.write(metadata_file, metadata_file.name)
         archive.writestr("SHA256SUMS", bundle_hashes)
+    products = [updater, installer]
+    if browser is not None:
+        live_update = output / f"Observatory-{details['modVersion']}-Map-Update.zip"
+        write_map_update(live_update, browser)
+        products.append(live_update)
     (output / "SHA256SUMS").write_text(
-        bundle_hashes + "".join(f"{digest(path)}  {path.name}\n" for path in (updater, installer)), encoding="ascii")
+        bundle_hashes + "".join(f"{digest(path)}  {path.name}\n" for path in products), encoding="ascii")
     return metadata
 
 

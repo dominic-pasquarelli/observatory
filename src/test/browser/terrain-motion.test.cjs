@@ -102,7 +102,8 @@ async function serve(req, res) {
   }
   if (pathname === "/api/v1/detail-index") return json(req, res, { ...frame, tiles: detailedTiles });
   if (pathname === "/api/v1/detail") {
-    if (hold?.page === page) await hold.promise;
+    if (hold && (hold.page === page || hold.page === undefined)
+        && (!hold.profile || hold.profile === (params.profile ?? "full"))) await hold.promise;
     return json(req, res, { ...frame, x, z, tiles: detail.get(page) ?? [] });
   }
   if (pathname === "/api/v1/materials") {
@@ -159,8 +160,8 @@ async function drag(page, dx, dy, button = "left") {
   await page.mouse.up({ button });
 }
 
-async function mapPage(mode) {
-  const page = await browser.newPage({ viewport: cameraSize, deviceScaleFactor: 1 });
+async function mapPage(mode, reducedMotion = "no-preference") {
+  const page = await browser.newPage({ viewport: cameraSize, deviceScaleFactor: 1, reducedMotion });
   page.setDefaultTimeout(5000);
   await page.addInitScript(mode => localStorage.setItem("observatory.map.view", mode), mode);
   await page.goto(origin + "/#key=fixture-read", { waitUntil: "domcontentloaded" });
@@ -286,6 +287,84 @@ test("a previously rendered surface keeps its texture when a neighboring materia
     await expect.poll(() => colorAt(page, initialWitness)).toEqual(originalColor);
   } finally {
     fixture.hold.resolve();
+    await page.close();
+  }
+});
+
+test("a close tilted view fills its surfaces and refines beyond the central eight pages", { timeout: 25_000 }, async () => {
+  const origins = [-16, -8, 0, 8, 16];
+  const terrain = new Map(origins.flatMap(x => origins.map(z => [x + "/" + z,
+    [detailTile(x + 4, z + 4, [196, 88, 52], material)]])));
+  const markers = [{ id: "center", kind: "player", label: "Terrain center", x: 0, y: 64, z: 0 }];
+  fixture = newFixture(terrain, nearbyArchive(), markers);
+  fixture.hold = { profile: "full", ...deferred() };
+  const page = await mapPage("3d", "reduce");
+  const requests = () => terrainRequests().filter(request => request.pathname === "/api/v1/detail");
+  const sides = ["-16/0", "8/0", "0/-16", "0/8"];
+  const covered = records => new Set(records.filter(record => record.status === 200)
+    .map(({ params: { x, z } }) => x + "/" + z));
+  try {
+    const drawer = page.locator("#map-drawer");
+    if (await drawer.getAttribute("open") === null) await drawer.locator("summary").click();
+    await page.locator("#entities").getByRole("button", { name: /Terrain center/ }).click();
+    await drawer.locator("summary").click();
+    const zoom = page.getByRole("button", { name: "Zoom in" });
+    await zoom.click();
+    await zoom.click();
+    await expect.poll(() => requests().some(record => !record.params.profile && !record.cancelled)).toBe(true);
+    const all = requests();
+    const beforeRelief = covered(all.slice(0, all.findIndex(record => !record.params.profile))
+      .filter(record => record.params.profile === "surface"));
+    assert.ok(beforeRelief.size > 8, "visible surface coverage should precede expensive relief");
+    assert.ok(sides.every(side => beforeRelief.has(side)),
+      "the viewport edges should already have surface coverage: " + [...beforeRelief].join(" "));
+    fixture.hold.resolve();
+    await expect.poll(() => covered(requests().filter(record => !record.params.profile)).size).toBeGreaterThan(8);
+    await expect.poll(() => sides.every(side => covered(requests().filter(record => !record.params.profile)).has(side)))
+      .toBe(true);
+  } finally {
+    fixture.hold.resolve();
+    await page.close();
+  }
+});
+
+test("overhead raster textures cover the view beyond twelve pages", { timeout: 15_000 }, async () => {
+  const page = await browser.newPage();
+  try {
+    await page.goto(origin + "/overhead.js");
+    const result = await page.evaluate(async () => {
+      const { OverheadTerrainRenderer } = await import("/overhead.js");
+      const view = { width: 1600, height: 1300, pixelRatio: 1 };
+      const camera = { x: 0, z: 0, scale: 3 };
+      const output = document.createElement("canvas");
+      output.width = view.width;
+      output.height = view.height;
+      const context = output.getContext("2d");
+      const renderer = new OverheadTerrainRenderer();
+      const tiles = new Map();
+      const materials = {
+        textures: [Uint8Array.from({ length: 1024 }, (_, i) => [235, 30, 200, 255][i % 4])],
+        materials: new Map([["minecraft:stone", [0]]])
+      };
+      for (const z of [-12, -4, 4, 12]) for (const x of [-12, -4, 4, 12]) {
+        tiles.set(x + "/" + z, { x, z, heights: new Int16Array(256).fill(64),
+          colors: Uint8Array.from({ length: 768 }, (_, i) => [214, 67, 38][i % 3]),
+          palette: ["", "minecraft:stone"], materialIndices: new Uint16Array(256).fill(1) });
+      }
+      for (let attempt = 0; attempt < 80; attempt++) {
+        let pending = false;
+        renderer.draw(context, { camera, view, tiles, archive: null, materials, refine: () => { pending = true; } });
+        if (!pending) break;
+        await new Promise(requestAnimationFrame);
+      }
+      return [...tiles.values()].map(({ x, z }) => {
+        const pixel = context.getImageData(view.width / 2 + (x * 16 + 8) * camera.scale,
+          view.height / 2 + (z * 16 + 8) * camera.scale, 1, 1).data;
+        return pixel[2] > 100;
+      });
+    });
+    assert.equal(result.filter(Boolean).length, 16, "each visible page should render texture information");
+  } finally {
     await page.close();
   }
 });

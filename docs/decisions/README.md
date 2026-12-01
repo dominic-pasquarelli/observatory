@@ -16,5 +16,6 @@ Decisions record why the implementation should take a particular shape. Their ac
 | [0010](0010-loopback-browser-map.md) | Accepted | Serve bounded world map frames from an opt-in loopback listener |
 | [0011](0011-published-airship-telemetry.md) | Accepted | Share bounded airship telemetry between the map, SDK and scoped HTTP routes |
 | [0012](0012-save-scoped-navigation.md) | Accepted | Share saved waypoints and revisioned approaches between readers and editors |
+| [0013](0013-live-browser-assets.md) | Accepted | Activate verified browser bundles on the running map listener |
 
 Number new decisions sequentially. Preserve their history when superseded and link to the replacement. Proposed decisions name a revisit trigger in [NEXT](../NEXT.md).

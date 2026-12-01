@@ -63,9 +63,14 @@ async function serve(req, res) {
   const base = { schemaVersion: 1, worldId: state.worldId, dimension };
   if (pathname === "/api/v1/map") {
     const part = searchParams.get("part");
+    const moving = state.airshipTelemetry ? { ...ship, ...state.airshipTelemetry.position } : ship;
     return send(res, 200, { schemaVersion: 1, sampledAt: Date.now(), dimensions: [{ id: dimension,
-      center: { x: 0, z: 0 }, tiles: part === "terrain" ? tiles : [], markers: part === "markers" ? [ship] : [] }] });
+      center: { x: 0, z: 0 }, tiles: part === "terrain" ? tiles : [], markers: part === "markers" ? [moving] : [] }] });
   }
+  if (pathname === "/api/v1/airships" && state.airshipTelemetry) return send(res, 200, {
+    schemaVersion: 1, availability: "available", sampledAt: Date.now(),
+    airships: [{ id: shipId, dimension, ...state.airshipTelemetry }]
+  });
   if (pathname === "/api/v1/markers") return send(res, 200, { ...base, markers: state.markers }, req, true);
   if (pathname === "/api/v1/approaches") return send(res, 200, { ...base, approaches: state.approaches }, req, true);
   if (pathname === "/api/v1/approaches/draft") {
@@ -259,6 +264,52 @@ test("a connected browser restores navigation only for the same save", async () 
     await page.getByRole("tab", { name: "Waypoints" }).click();
     await expect(page.locator("#waypoints-list")).toContainText("Other Pier");
     await expect(page.locator("#waypoints-list")).not.toContainText("North Pier");
+    assert.deepEqual(errors, []);
+  } finally { await page.close(); }
+});
+
+test("airship orbit and chase hold the ship in view while adaptive zoom responds to flight", { timeout: 25000 }, async () => {
+  resetFixture();
+  state.airshipTelemetry = { position: { x: ship.x, y: ship.y, z: ship.z },
+    headingDegrees: 180, linearVelocity: { x: 0, y: 0, z: 0 } };
+  const { page, errors } = await openMap({ viewport: { width: 1200, height: 800 } }, false);
+  const angle = () => page.locator(".compass i").evaluate(element => Number.parseFloat(element.style.transform.slice(7)));
+  const scale = () => page.locator("#scale").evaluate(element =>
+    Number.parseFloat(element.style.width) / Number.parseInt(element.textContent));
+  try {
+    await page.locator("#map-drawer summary").click();
+    await page.locator("#entities").getByRole("button", { name: /Cloud Ferry/ }).click();
+    await page.getByRole("button", { name: "Follow", exact: true }).click();
+    const camera = page.getByLabel("Camera", { exact: true });
+    await camera.selectOption("orbit");
+    await expect(page.locator("#viewport")).toHaveAttribute("data-mode", "3d");
+    const initial = await angle();
+    await expect.poll(async () => Math.abs(await angle() - initial)).toBeGreaterThan(.04);
+
+    await camera.selectOption("chase");
+    const base = await scale();
+    await page.getByLabel("Adaptive zoom").check();
+    state.airshipTelemetry.linearVelocity = { x: 48, y: 0, z: 0 };
+    await expect.poll(async () => Math.abs(await angle() + Math.PI / 2)).toBeLessThan(.15);
+    await expect.poll(scale).toBeLessThan(base * .65);
+    state.airshipTelemetry.linearVelocity = { x: 0, y: 0, z: 0 };
+    await expect.poll(scale).toBeGreaterThan(base * .93);
+
+    state.airshipTelemetry.position = { x: 3, y: 260, z: 7 };
+    await expect(page.locator("#selected-position")).toContainText("Y 260");
+    await expect.poll(scale).toBeLessThan(base * .50);
+    const raisedScale = await scale();
+    await page.getByRole("button", { name: "Zoom in" }).click();
+    await expect.poll(scale).toBeGreaterThan(raisedScale * 1.25);
+    const atCenter = await page.locator("#map").evaluate(canvas => {
+      const data = canvas.getContext("2d").getImageData(canvas.width / 2 - 8, canvas.height / 2 - 8, 16, 16).data;
+      return data.some((value, i) => i % 4 === 0 && value === 246 && data[i + 1] === 197
+        && data[i + 2] === 129 && data[i + 3] === 255);
+    });
+    assert.equal(atCenter, true, "the selected ship marker should remain at the camera centre");
+    await page.locator("#view-2d").click();
+    await expect(camera).toHaveValue("fixed");
+    await expect(page.getByRole("button", { name: "Stop follow" })).toBeVisible();
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
 });

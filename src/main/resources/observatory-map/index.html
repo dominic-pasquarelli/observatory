@@ -123,6 +123,18 @@
                 <span id="selected-diagnostic" hidden></span>
               </div>
               <button id="follow" class="button" type="button" aria-pressed="false">Follow</button>
+              <div id="follow-controls" class="follow-controls" hidden>
+                <label for="follow-camera">Camera</label>
+                <select id="follow-camera" title="Choose how the map follows this airship">
+                  <option value="fixed">Fixed</option>
+                  <option value="chase">Chase</option>
+                  <option value="orbit">Orbit</option>
+                </select>
+                <label class="follow-auto" title="Zoom out as the airship climbs or accelerates">
+                  <input id="follow-adaptive" type="checkbox">
+                  Adaptive zoom
+                </label>
+              </div>
               <form id="airship-rename" class="airship-rename" hidden>
                 <label class="visually-hidden" for="airship-name">Airship name</label>
                 <input id="airship-name" type="text" autocomplete="off"
@@ -295,6 +307,18 @@
               <option value="standard" selected>Standard</option>
               <option value="reduced">Reduced</option>
             </select>
+          </section>
+          <section class="side-section map-update-section" id="map-update" aria-label="Browser map updates" hidden>
+            <div class="map-update-heading">
+              <strong>Browser map</strong>
+              <span id="map-update-version" class="map-update-version"></span>
+            </div>
+            <p id="map-update-status" role="status"></p>
+            <div class="map-update-actions">
+              <button class="button" id="map-update-apply" type="button" hidden>Apply update</button>
+              <button class="button" id="map-update-refresh" type="button" hidden>Refresh map</button>
+              <button class="button" id="map-update-rollback" type="button" hidden>Roll back</button>
+            </div>
           </section>
         </div>
       </details>

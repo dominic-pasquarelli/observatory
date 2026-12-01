@@ -345,6 +345,18 @@ button:disabled, select:disabled { opacity: .55; }
 }
 .selection-info { display: grid; min-width: 0; gap: 3px; }
 .selection-title { display: flex; min-width: 0; align-items: center; gap: 3px; }
+.follow-controls {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 5px 8px;
+  color: var(--muted);
+  font-size: .75rem;
+}
+.follow-controls select { min-width: 0; min-height: 30px; padding-inline: 6px; }
+.follow-auto { display: flex; grid-column: 1 / -1; align-items: center; gap: 6px; cursor: pointer; }
+.follow-auto input { margin: 2px; accent-color: var(--teal); }
 .rename-button {
   display: grid;
   flex: 0 0 26px;
@@ -521,6 +533,13 @@ button:disabled, select:disabled { opacity: .55; }
 .navigation-delete-dialog::backdrop { background: rgb(9 17 21 / .62); }
 .navigation-delete-dialog form { display: grid; gap: 14px; }
 .navigation-delete-dialog strong { font-size: .9rem; overflow-wrap: anywhere; }
+
+.map-update-heading, .map-update-actions { display: flex; align-items: center; gap: 7px; }
+.map-update-heading { justify-content: space-between; }
+.map-update-version { color: var(--muted); font: .7rem var(--mono); }
+.map-update-section p { margin: 5px 0; color: var(--muted); font-size: .72rem; }
+.map-update-actions { flex-wrap: wrap; }
+#map-settings[data-update-ready="true"] .settings-icon { color: #80d7c4; }
 
 @media (max-width: 880px) {
   .last-update { display: none; }
