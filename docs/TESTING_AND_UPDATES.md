@@ -1,7 +1,7 @@
 ---
 title: Testing and update workflow
 status: living
-updated: 2026-11-30
+updated: 2026-12-01
 ---
 
 # Testing and update workflow
@@ -56,6 +56,7 @@ Develop with a **64-bit JDK 21**. CI should build distributable JARs and record 
 36. Pan across a populated map in both views, then jump to an archived area. Check that coarse terrain stays visible while finer pages arrive. In 2D, compare coastlines, elevation shading, and close block textures with the game. Find a moving airship, select it by clicking its hull away from the marker, and follow it through a turn. Switch to close 3D and verify that the saved surface is replaced with full relief. [Browser map](WORLD_MAP.md)
 37. In **Explore**, use **Fit**, move the pointer over an archived area away from the screen center, and scroll to close 3D and back. Check the anchor, tilt, first requested page, and visible coverage through both transitions. Repeat with a delayed page response and a quick move elsewhere. Verify that **2D** and **3D** hold their chosen projection, the selection survives reload, and a followed moving airship keeps its framing as the camera tilts. [Browser map](WORLD_MAP.md#explore)
 38. In **Navigation**, place a waypoint and create or draft an approach. Check both projections, correct a gate's altitude, and compare live course, nose and ground track during a turn. Confirm a viewer cannot edit. Reopen the same world and check that the route revision and permanent pin survive, and that expired contacts are gone. Open `/observatory navigation` and check the selected gate in the Radar or optional JourneyMap display. [Navigation](NAVIGATION.md)
+39. Warm the map around a detailed build, then repeat a pan, orbit, and zoom across the surface and relief transition. Check that already loaded terrain and textures stay visible and that new pages load as their coverage enters view. Repeat with a delayed neighboring texture response. [Saved terrain detail](WORLD_MAP.md#saved-terrain-detail)
 
 Only report checks actually run. Where diagnostics estimate reachability or future behavior, validate their labels and limits as well as their rendering.
 

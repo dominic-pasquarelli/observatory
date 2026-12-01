@@ -1,12 +1,18 @@
 ---
 title: Validation and audit evidence
 status: living
-updated: 2026-11-30
+updated: 2026-12-01
 ---
 
 # Validation and audit evidence
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
+
+## 2026-12-01 — Alpha.35 camera terrain reuse
+
+Five Chromium tests passed. Repeating the same warmed pan, orbit, and zoom on alpha.34 fetched four redundant full material responses. Alpha.35 fetched zero in the same sequence. A delayed neighboring page kept the original 2D texture pixels unchanged during transfer, after the new texture arrived with the same response-local index, and after panning back. A SwiftShader fixture reduced GPU vertex-buffer uploads from two to zero when revisiting a full-detail chunk. With texture replacement deferred, it drew the same surface in its map colors until the new texture was ready.
+
+On Temurin Java 21.0.9, Minecraft 1.21.1 and NeoForge 21.1.265, `./gradlew --offline --max-workers=4 check build runGameTestServer -x downloadAssets` passed with the verified asset index. The run included 134 Java tests, 31 required GameTests and the SDK consumer. All 23 distribution tests passed under Linux with PowerShell and simulated Windows process discovery. The standalone dedicated world returned matching surfaces for 30 saved chunks through both detail profiles, with distinct conditional response validators. Chromium showed real terrain in 2D and in four 3D movement frames. It recorded ten scoped requests during warmup and one repeat request during movement, with zero page errors. The original All of Create save still needs a camera playtest. [Browser map](WORLD_MAP.md#saved-terrain-detail)
 
 ## 2026-11-30 — Alpha.34 waypoints and approaches
 

@@ -24,6 +24,8 @@ Serve an optional surface form of each detail page for overhead maps and wide ti
 
 In Explore, blend the two renderers while their north-up projections agree, then tilt in the WebGL view. Ease the zoom around a pointer anchor on sampled terrain or in a followed ship's frame. Prioritize visible pages at that anchor, fetch a cold surface before its relief, and keep coarse coverage under pending replacements. Hold resolution near the transition boundaries to avoid repeated swaps.
 
+Retain aligned detail pages beyond the viewport, reuse complete full-detail captures in the surface view, and keep recently displayed geometry within bounded browser caches. Request missing material states through the relevant saved pages. Translate response-local texture indices into stable tab-local slots so adding a texture does not force the surrounding map to rebuild. Keep existing rasters or compatible terrain geometry visible while a replacement prepares.
+
 Collect optional browser diagnostics on demand within a bounded view. Use the same map key. HTTP workers publish requests and encode immutable results. The server tick reads active mob paths and loaded structure metadata under the existing inspection limits without triggering chunk loads or refreshing mob navigation.
 
 Issue a separate management bearer through the authorized map command for airship naming. Migrate older installations by preserving the read key and adding the management key to the local access record. Both keys are revoked on explicit stop. Airship naming uses immutable captures to validate UUIDs, updates an atomically replaced alias file inside the save, and leaves the external craft data alone.

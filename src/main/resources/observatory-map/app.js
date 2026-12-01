@@ -31,7 +31,8 @@ const detailIndexInterval = 6000;
 const detailPageSide = 8;
 const detailRadius = 16;
 const maximumMaterialPages = 8;
-const maximumDetailPages = 28;
+const activeDetailPages = 28;
+const maximumDetailPages = 36;
 const maximumRecentTiles = 256;
 const maximumDetailIndexTiles = 32768;
 const maximumDetailIndexBytes = 1024 * 1024;
@@ -70,6 +71,9 @@ const maximumModelFaces = 8192;
 const maximumModelDetails = 1024;
 const maximumModelMaterials = 1024;
 const maximumTextures = 256;
+const maximumRetainedTextures = 1024;
+const maximumMaterialBanks = 24;
+const missingMaterialInterval = 30000;
 const maximumMaterialStates = 4096;
 const maximumBlockModelTriangles = 2400;
 const maximumMaterialTriangles = 24000;
@@ -130,12 +134,12 @@ const live = {
 };
 const terrainFeed = { part: "terrain", etag: null, timer: null, request: null };
 const modelFeed = { part: "models", etag: null, timer: null, request: null };
-const materialFeed = { table: null, source: null, query: "", etag: null, etagQuery: null,
+const materialFeed = { table: null, banks: new Map(), attempted: new Map(), liveAt: 0, scoped: true,
   timer: null, nextAt: 0, request: null, available: true };
 const atlasFeed = { dimensions: new Map(), etag: null, source: null, timer: null, request: null,
   available: true, paged: true, dimension: null, index: null, loaded: false, initialView: null };
 const atlasPages = { scopes: [], pages: new Map(), visible: null, revision: 0, timer: null, nextAt: 0, request: null, loading: null };
-const detailIndex = { sample: null, dimension: null, timer: null, request: null, available: true };
+const detailIndex = { sample: null, dimension: null, retryAt: 0, timer: null, request: null, available: true };
 const detailFeed = { scopes: [], pages: new Map(), recent: new Map(), visible: null,
   coverage: null, revision: 0, timer: null, nextAt: 0, request: null, loading: null, handoff: null,
   available: true, surfaceAvailable: true, tier: "overview", tierDimension: null };
@@ -529,6 +533,10 @@ function readAtlasPage(data, scope, previous, etag) {
     const saved = previous?.regions?.get(id);
     if (sameList(saved?.tiles, region.tiles)) archive.regions.set(id, saved);
   }
+  if (sameEntries(previous?.tiles, archive.tiles)) {
+    previous.etag = etag;
+    return previous;
+  }
   return { ...scope, ...archive, etag };
 }
 
@@ -855,7 +863,11 @@ function resetWorldFeeds() {
     stopFeed(feed);
     feed.etag = null;
   }
-  atlasFeed.etag = materialFeed.etag = materialFeed.etagQuery = null;
+  atlasFeed.etag = null;
+  materialFeed.banks.clear();
+  materialFeed.attempted.clear();
+  materialFeed.liveAt = 0;
+  materialFeed.scoped = true;
   if (atlasFeed.index) atlasFeed.index.etag = null;
   if (detailIndex.sample) detailIndex.sample.etag = null;
   for (const page of atlasPages.pages.values()) {
@@ -868,6 +880,7 @@ function resetWorldFeeds() {
   detailFeed.tierDimension = null;
   terrainPlan = null;
   detailIndex.dimension = null;
+  detailIndex.retryAt = 0;
   for (const page of detailFeed.pages.values()) {
     page.retryAt = 0;
     page.etag = null;
@@ -1252,9 +1265,9 @@ function updateAtlasScope(projection) {
   const index = atlasFeed.paged && atlasFeed.index?.dimension === state.dimension ? atlasFeed.index : null;
   const scopes = index?.count ? visibleAtlasScopes(index, projection) : [];
   atlasPages.scopes = scopes;
-  if (!scopes.length || !wantsAtlas()) stopTerrainPage(atlasPages);
-  else {
-    cancelDistantPage(atlasPages, projection, archivePageSize, index.lowest, index.highest);
+  if (!wantsAtlas() || atlasPages.loading && atlasPages.loading.dimension !== state.dimension) stopTerrainPage(atlasPages);
+  if (scopes.length && wantsAtlas()) {
+    if (!zoomMotion) cancelDistantPage(atlasPages, projection, archivePageSize, index.lowest, index.highest);
     scheduleAtlasPages();
   }
   const pages = index && state.camera.scale * archivePageSize * 16 >= archivePagePixels * .7
@@ -1267,7 +1280,10 @@ function updateAtlasScope(projection) {
   const previous = atlasPages.visible;
   // Use coordinate order so camera movement within the same set of pages preserves renderer caches.
   pages.sort((a, b) => a.z - b.z || a.x - b.x);
-  if (previous?.index === index && sameList(previous.pages, pages)) return;
+  if (sameList(previous?.pages, pages)) {
+    if (previous.index !== index) atlasPages.visible = { ...index, index, pages, tiles: previous.tiles, regions: previous.regions };
+    return;
+  }
   const tiles = new Map(), regions = new Map();
   for (const page of pages) {
     for (const [id, tile] of page.tiles) tiles.set(id, tile);
@@ -1363,6 +1379,8 @@ function surfaceDetail() {
 
 function surfacePage(page) {
   if (!detailFeed.surfaceAvailable) return page;
+  const full = detailFeed.pages.get(page.query)?.tiles;
+  if (full?.size && (!page.chunks || page.chunks.every(id => full.has(id)))) return page;
   return { ...page, surface: true, fullQuery: page.query, query: page.query + "&profile=surface" };
 }
 
@@ -1457,7 +1475,8 @@ function updateDetailIndex(dimension) {
     detailIndex.dimension = dimension;
   }
   if (dimension && detailIndex.available && !detailIndex.request && detailIndex.timer === null) {
-    detailIndex.timer = setTimeout(pollDetailIndex, 0);
+    const wait = dimension === detailIndex.sample?.dimension ? detailIndex.retryAt - performance.now() : 0;
+    detailIndex.timer = setTimeout(pollDetailIndex, Math.max(0, wait));
   }
 }
 
@@ -1500,6 +1519,7 @@ async function pollDetailIndex() {
     clearTimeout(timeout);
     if (detailIndex.request === controller) {
       detailIndex.request = null;
+      detailIndex.retryAt = performance.now() + delay;
       if (detailIndex.available) detailIndex.timer = setTimeout(pollDetailIndex, delay);
     }
   }
@@ -1536,8 +1556,8 @@ function visibleDetailScopes(projection) {
     const focus = terrainFocus();
     const point = focus ? worldPoint(focus.x, focus.y) : state.camera;
     const page = detailPage(dimension, chunk(point.x), chunk(point.z), null);
-    if (!detailFeed.surfaceAvailable) return [page];
-    return surfaceDetail() ? [surfacePage(page)] : [surfacePage(page), page];
+    const preview = surfacePage(page);
+    return surfaceDetail() || preview === page ? [preview] : [preview, page];
   }
   if (!indexed?.length) return [];
   const coverage = detailCoverage(indexed, currentArchive()?.tiles, currentDimension()?.tiles);
@@ -1554,22 +1574,23 @@ function visibleDetailScopes(projection) {
   if (!detailFeed.surfaceAvailable) return ordered.slice(0, quality.reliefPages).map(({ page }) => page);
   // Establish usable surfaces before spending time on relief. Keep the rest of the viewport
   // populated at surface fidelity while the few pages around the zoom focus are refined.
-  const limit = Math.min(quality.surfacePages, maximumDetailPages - quality.reliefPages - 1);
+  const limit = Math.min(quality.surfacePages, activeDetailPages - quality.reliefPages - 1);
   const pages = ordered.slice(0, limit).map(({ page }) => page);
-  const first = pages[0];
-  return first ? [surfacePage(first), ...pages.slice(0, quality.reliefPages),
-    ...pages.slice(1).map(surfacePage)] : [];
+  const relief = pages.slice(0, quality.reliefPages);
+  const first = pages.length ? surfacePage(pages[0]) : null;
+  return [...(first?.surface ? [first] : []), ...relief,
+    ...pages.slice(1).map(surfacePage).filter(page => !relief.includes(page))];
 }
 
 function updateDetailScope(projection = detailProjection()) {
-  const dimension = worldReady && !denied && !document.hidden && detailEnabled()
-    ? state.dimension : null;
+  const active = worldReady && !denied && !document.hidden && state.dimension && detailFeed.available;
+  const dimension = active && detailEnabled() ? state.dimension : null;
   updateDetailIndex(dimension && detailFeed.available ? dimension : null);
   detailFeed.scopes = dimension && detailFeed.available ? visibleDetailScopes(projection) : [];
-  if (!dimension || !detailFeed.available || !detailFeed.scopes.length) stopTerrainPage(detailFeed);
-  else {
-    const page = detailFeed.loading;
-    if (page) cancelDistantPage(detailFeed, projection, page.size ?? detailRadius * 2 + 1,
+  const page = detailFeed.loading;
+  if (!active || page && page.dimension !== state.dimension) stopTerrainPage(detailFeed);
+  if (detailFeed.scopes.length) {
+    if (page && !zoomMotion) cancelDistantPage(detailFeed, projection, page.size ?? detailRadius * 2 + 1,
       state.camera.y - 48, state.camera.y + 64, !page.size);
     scheduleDetails();
   }
@@ -1651,12 +1672,8 @@ async function pollDetails() {
         handoff = true;
       }
     }
-    let lowest = Infinity, highest = -Infinity;
-    for (const tile of tiles.values()) {
-      lowest = Math.min(lowest, tile.lowest);
-      highest = Math.max(highest, tile.highest);
-    }
-    page = { ...scope, etag: response.headers.get("ETag"), tiles, lowest, highest };
+    page = tiles === previous?.tiles ? { ...previous, etag: response.headers.get("ETag") }
+      : { ...scope, etag: response.headers.get("ETag"), tiles, ...terrainMetadata(tiles), capturedAt: performance.now() };
     delay = detailInterval;
   } catch {
     // Keep saved detail visible while moving across pages and during listener changes.
@@ -1693,58 +1710,61 @@ function scheduleDetailHandoff() {
 }
 
 function visibleDetail(projection, live, previous) {
-  const quality = terrainQuality[settings.terrain];
   if (!live || !detailEnabled()) return null;
-  const surface = surfaceDetail();
-  const candidates = new Map();
-  const include = (id, tile, page, recent = false) => {
-    if (live.tiles.has(id)) return;
-    const saved = candidates.get(id);
-    if (!recent && saved && !surface && saved.tile.reliefSource && !tile.reliefSource) return;
-    const low = Number.isFinite(tile.lowest) ? tile.lowest : state.camera.y;
-    const high = Number.isFinite(tile.highest) ? tile.highest : low;
-    const distance = projection(tile.x, tile.z, 1, low, high, 64);
-    if (Number.isFinite(distance)) candidates.set(id, { id, tile, page, distance });
-  };
+  const previousOrigins = previous?.dimension === state.dimension ? previous.origins : null;
+  const groups = new Map();
   for (const page of detailFeed.pages.values()) {
     if (page.dimension !== state.dimension || !page.tiles?.size) continue;
-    if (page.size && Number.isFinite(page.lowest) && !Number.isFinite(
-      projection(page.x, page.z, page.size, page.lowest - 32, page.highest + 32, 64))) continue;
-    for (const [id, tile] of page.tiles) include(id, tile, page);
+    const id = page.fullQuery ?? page.query;
+    const retained = previousOrigins?.has(id);
+    const side = page.size ?? detailRadius * 2 + 1;
+    const start = page.size ? 0 : detailRadius;
+    const lowest = Number.isFinite(page.lowest) ? page.lowest : state.camera.y;
+    const highest = Number.isFinite(page.highest) ? page.highest : lowest;
+    const distance = projection(page.x - start, page.z - start, side,
+      lowest - 32, highest + 32, retained ? 224 : 128);
+    if (!Number.isFinite(distance)) continue;
+    const group = groups.get(id) ?? { id, pages: [], distance: Infinity };
+    group.pages.push(page);
+    group.distance = Math.min(group.distance, distance - (retained ? 64 : 0));
+    groups.set(id, group);
+  }
+
+  // Keep whole pages ready a little beyond the screen. The renderers clip their own draws.
+  const selected = [...groups.values()].sort((a, b) => a.distance - b.distance)
+    .slice(0, terrainQuality[settings.terrain].surfacePages);
+  const origins = new Map();
+  const tiles = new Map();
+  for (const group of selected.sort((a, b) => a.id.localeCompare(b.id))) {
+    group.pages.sort((a, b) => a.capturedAt - b.capturedAt);
+    const last = group.pages.at(-1);
+    const saved = new Map();
+    for (const page of group.pages) for (const [id, tile] of page.tiles) {
+      const prior = saved.get(id);
+      const unchangedTop = prior && prior.rgb === tile.rgb && prior.height === tile.height
+        && prior.materials === tile.materials && sameList(prior.palette, tile.palette);
+      if (prior?.reliefSource && !tile.reliefSource && unchangedTop) continue;
+      saved.set(id, tile);
+    }
+    origins.set(group.id, { page: last, keys: new Set(group.pages.flatMap(page => [...page.materialKeys])) });
+    for (const [id, tile] of saved) if (!live.tiles.has(id)) tiles.set(id, tile);
   }
   const now = performance.now();
   for (const [key, { dimension, id, tile, replaceAfter }] of detailFeed.recent) {
-    const saved = candidates.get(id);
-    if (replaceAfter <= now && saved && dimension === state.dimension
-        && (surface || saved.tile.reliefSource || !tile.reliefSource)) {
+    if (dimension !== state.dimension || live.tiles.has(id)) continue;
+    const saved = tiles.get(id);
+    if (replaceAfter <= now && saved && (surfaceDetail() || saved.reliefSource || !tile.reliefSource)) {
       detailFeed.recent.delete(key);
       continue;
     }
-    if (dimension === state.dimension) include(id, tile, saved?.page, true);
+    const low = Number.isFinite(tile.lowest) ? tile.lowest : state.camera.y;
+    const high = Number.isFinite(tile.highest) ? tile.highest : low;
+    if (Number.isFinite(projection(tile.x, tile.z, 1, low, high, 160))) tiles.set(id, tile);
   }
-  if (!candidates.size) return null;
-  const displayed = previous?.dimension === state.dimension ? previous.tiles : new Map();
-  const limit = quality.surfacePages * detailPageSide ** 2;
-  const retainedBias = 24;
-  const selected = [...candidates.values()].sort((a, b) => a.distance - b.distance
-    + (Number(displayed.has(b.id)) - Number(displayed.has(a.id))) * retainedBias).slice(0, limit);
-  const tiles = new Map(selected.map(({ id, tile }) => [id, tile]));
-  const origins = new Set();
-  let legacy;
-  for (const { page, tile } of selected) {
-    if (page && !page.size) legacy ??= page.query;
-    if (origins.size < maximumMaterialPages) {
-      const x = page?.size ? page.x : Math.floor(tile.x / detailPageSide) * detailPageSide;
-      const z = page?.size ? page.z : Math.floor(tile.z / detailPageSide) * detailPageSide;
-      origins.add(x + ":" + z);
-    }
-  }
-  let query = detailIndex.available
-    ? "?" + new URLSearchParams({ dimension: state.dimension, regions: [...origins].sort().join(",") }) : legacy ?? "";
-  if (query && detailIndex.available && surface && detailFeed.surfaceAvailable) query += "&profile=surface";
-  if (previous?.dimension === state.dimension && previous.query === query && previous.tiles.size === tiles.size
-    && [...tiles].every(([id, tile]) => previous.tiles.get(id) === tile)) return previous;
-  return { dimension: state.dimension, query, tiles, ...terrainMetadata(tiles) };
+  if (!tiles.size) return null;
+  if (previous?.dimension === state.dimension && sameEntries(previous.tiles, tiles)
+      && sameList([...previous.origins.keys()], [...origins.keys()])) return previous;
+  return { dimension: state.dimension, origins, tiles, ...terrainMetadata(tiles) };
 }
 
 function updateMaterialKey() {
@@ -1768,16 +1788,56 @@ function wantsMaterials() {
   return !!(terrain || dimension?.models.size && elements.airships.checked);
 }
 
-function syncMaterials(delay = 0) {
-  updateMaterialKey();
+function materialRequest(now) {
+  const table = materialFeed.table;
+  const attempts = materialFeed.attempted;
+  const unresolved = key => !table?.materials.has(key) && !table?.models.has(key);
+  const live = currentDimension()?.materialKeys ?? [];
+  const liveMissing = [];
+  for (const key of live) {
+    if (unresolved(key) && (attempts.get(key) ?? 0) <= now) liveMissing.push(key);
+    if (liveMissing.length >= maximumMaterialStates) break;
+  }
   const saved = currentDetail();
-  const query = saved?.materialKeys.size ? saved.query : "";
-  const changed = materialFeed.query !== query;
-  materialFeed.query = query;
-  if (!wantsMaterials()) {
+  let retry = Infinity;
+  if (materialFeed.scoped && saved && (state.mode === "3d" || state.camera.scale >= overheadTextureScale)) {
+    const pages = [], missing = new Set(liveMissing);
+    for (const { page, keys } of saved.origins.values()) {
+      const needed = [];
+      for (const key of keys) {
+        if (!unresolved(key)) continue;
+        const at = attempts.get(key) ?? 0;
+        if (at > now) retry = Math.min(retry, at);
+        else needed.push(key);
+        if (needed.length >= maximumMaterialStates) break;
+      }
+      if (!needed.length) continue;
+      if (!page.size) return { query: page.query, missing: [...needed, ...liveMissing], at: now };
+      pages.push(page.x + ":" + page.z);
+      for (const key of needed) missing.add(key);
+      if (pages.length === maximumMaterialPages || missing.size >= maximumMaterialStates) break;
+    }
+    if (pages.length) {
+      const query = new URLSearchParams({ dimension: saved.dimension, regions: pages.join(",") });
+      if (surfaceDetail() && detailFeed.surfaceAvailable) query.set("profile", "surface");
+      return { query: "?" + query, missing, at: now };
+    }
+  }
+  const liveAt = live.size || !materialFeed.scoped ? materialFeed.liveAt : Infinity;
+  return { query: "", missing: liveMissing, at: liveMissing.length ? now : Math.min(liveAt, retry) };
+}
+
+function syncMaterials() {
+  updateMaterialKey();
+  if (!worldReady || denied || document.hidden) {
     stopFeed(materialFeed);
-  } else if (changed || materialFeed.timer === null) {
-    queuePoll(materialFeed, pollMaterials, changed ? 140 : delay);
+  } else if (wantsMaterials()) {
+    const now = performance.now();
+    const { at } = materialRequest(now);
+    if (Number.isFinite(at)) queuePoll(materialFeed, pollMaterials, Math.max(100, at - now));
+  } else {
+    clearTimeout(materialFeed.timer);
+    materialFeed.timer = null;
   }
 }
 
@@ -1807,76 +1867,142 @@ function readMaterialTable(source, previous) {
   const data = JSON.parse(source);
   if (data?.schemaVersion !== 1 || !Array.isArray(data.textures) || data.textures.length > maximumTextures
       || !data.materials || typeof data.materials !== "object" || Array.isArray(data.materials)) return null;
-  const reusableTextures = new Map(previous?.textureSources?.map((texture, index) => [texture, previous.textures[index]]));
-  const textures = sameList(previous?.textureSources, data.textures) ? previous.textures
-    : data.textures.map(texture => reusableTextures.get(texture) ?? binary(texture, 16 * 16 * 4));
-  if (textures.some(texture => !texture)) return null;
   const entries = Object.entries(data.materials);
   if (entries.length > maximumMaterialStates) return null;
-  const materials = new Map();
-  for (const [key, faces] of entries) {
-    if (materialKey(key) && Array.isArray(faces) && faces.length === 6
-        && faces.every(face => Number.isInteger(face) && face >= -1 && face < textures.length)
-        && faces.some(face => face >= 0)) materials.set(key, faces);
+
+  // Layer numbers in an HTTP response are local to that bank. Keep a stable index per image
+  // in this tab so unchanged meshes, models and rasters stay valid when another region arrives.
+  const limit = Math.min(maximumRetainedTextures, relief?.textureLimit ?? maximumRetainedTextures);
+  const reset = new Set([...(previous?.textureSources ?? []), ...data.textures]).size > limit;
+  const base = reset ? null : previous;
+  const textureSources = [...(base?.textureSources ?? [])];
+  const textures = [...(base?.textures ?? [])];
+  const indices = new Map(textureSources.map((image, index) => [image, index]));
+  const remap = [];
+  for (const image of data.textures) {
+    let layer = indices.get(image);
+    if (layer === undefined) {
+      const pixels = binary(image, 16 * 16 * 4);
+      if (!pixels || textures.length >= limit) return null;
+      layer = textures.length;
+      indices.set(image, layer);
+      textureSources.push(image);
+      textures.push(pixels);
+    }
+    remap.push(layer);
   }
-  const models = new Map();
+  const materials = new Map(base?.materials);
+  for (const [key, faces] of entries) {
+    if (!materialKey(key) || !Array.isArray(faces) || faces.length !== 6
+        || !faces.every(face => Number.isInteger(face) && face >= -1 && face < remap.length)
+        || !faces.some(face => face >= 0)) continue;
+    const mapped = faces.map(face => remap[face] ?? -1);
+    const saved = materials.get(key);
+    materials.delete(key);
+    materials.set(key, sameList(saved, mapped) ? saved : mapped);
+  }
+  let eviction = false;
+  while (materials.size > maximumMaterialStates) {
+    materials.delete(materials.keys().next().value);
+    eviction = true;
+  }
+  const models = new Map(base?.models);
   if (data.models && typeof data.models === "object" && !Array.isArray(data.models)) {
-    const modelEntries = Object.entries(data.models);
     let remaining = maximumMaterialTriangles;
-    for (const [key, encoded] of modelEntries.slice(0, maximumMaterialStates)) {
+    for (const [key, encoded] of Object.entries(data.models).slice(0, maximumMaterialStates)) {
       if (!materialKey(key)) continue;
-      const triangles = readBlockModel(encoded, textures.length, Math.min(maximumBlockModelTriangles, remaining));
+      const triangles = readBlockModel(encoded, remap.length, Math.min(maximumBlockModelTriangles, remaining));
       if (!triangles) continue;
-      const saved = previous?.models?.get(key);
+      for (let index = 15; index < triangles.length; index += triangleComponents) {
+        triangles[index] = remap[triangles[index]] ?? -1;
+      }
+      const saved = models.get(key);
+      models.delete(key);
       models.set(key, sameList(saved, triangles) ? saved : triangles);
       remaining -= triangles.length / triangleComponents;
     }
   }
-  return { materials, textures, textureSources: data.textures, models };
+  let modelVertices = 0;
+  for (const model of models.values()) modelVertices += model.length;
+  for (const [key, model] of models) {
+    if (modelVertices <= maximumMaterialTriangles * triangleComponents * 4 && models.size <= maximumMaterialStates) break;
+    modelVertices -= model.length;
+    models.delete(key);
+    eviction = true;
+  }
+  const table = base && base.textures.length === textures.length
+      && sameEntries(base.materials, materials) && sameEntries(base.models, models)
+    ? base : { materials, textures, textureSources, models };
+  return { table, eviction: reset || eviction };
 }
 
 async function pollMaterials() {
   materialFeed.timer = null;
   if (!wantsMaterials() || materialFeed.request) return;
+  const now = performance.now();
+  const desired = materialRequest(now);
+  if (desired.at > now) return syncMaterials();
   const controller = new AbortController();
   materialFeed.request = controller;
   const timeout = setTimeout(() => controller.abort(), 5000);
-  const requestedQuery = materialFeed.query;
-  let query = requestedQuery;
+  let query = desired.query;
+  let delay = pollInterval;
+  const fetchBank = scope => fetchLocal("/api/v1/materials" + scope,
+    controller.signal, materialFeed.banks.get(scope));
   try {
-    let response = await fetchLocal("/api/v1/materials" + query, controller.signal,
-      query === materialFeed.etagQuery ? materialFeed.etag : null);
+    let response = await fetchBank(query);
     if (materialFeed.request !== controller) return;
     if (query && (response.status === 404 || response.status === 400)) {
+      materialFeed.scoped = false;
       query = "";
-      response = await fetchLocal("/api/v1/materials", controller.signal, materialFeed.etagQuery === "" ? materialFeed.etag : null);
+      response = await fetchBank(query);
     }
     if (materialFeed.request !== controller) return;
     if (response.status === 401 || response.status === 403) return loseAccess();
     if (response.status === 404) materialFeed.available = false;
-    if (!response.ok) return;
-    const source = await response.text();
-    if (materialFeed.request !== controller || !wantsMaterials()) return;
-    const etag = response.headers.get("ETag");
-    if (source === materialFeed.source) {
-      materialFeed.etag = etag;
-      materialFeed.etagQuery = query;
-      return;
+    if (response.status !== 304) {
+      if (!response.ok) return;
+      const source = await response.text();
+      if (materialFeed.request !== controller || source.length > maximumDetailBytes) return;
+      const decoded = readMaterialTable(source, materialFeed.table);
+      if (!decoded) return;
+      if (decoded.eviction) {
+        materialFeed.banks.clear();
+        const retry = performance.now() + missingMaterialInterval;
+        const prior = materialFeed.table;
+        for (const keys of [prior?.materials.keys() ?? [], prior?.models.keys() ?? []]) {
+          for (const key of keys) {
+            if (!decoded.table.materials.has(key) && !decoded.table.models.has(key)) materialFeed.attempted.set(key, retry);
+          }
+        }
+      }
+      if (decoded.table !== materialFeed.table) {
+        materialFeed.table = decoded.table;
+        invalidateMap();
+      }
+      materialFeed.banks.delete(query);
+      const etag = response.headers.get("ETag");
+      if (etag) materialFeed.banks.set(query, etag);
+      if (materialFeed.banks.size > maximumMaterialBanks) materialFeed.banks.delete(materialFeed.banks.keys().next().value);
     }
-    const table = readMaterialTable(source, materialFeed.table);
-    if (!table) return;
-    materialFeed.source = source;
-    materialFeed.table = table;
-    materialFeed.etag = etag;
-    materialFeed.etagQuery = query;
-    invalidateMap();
+    delay = materialInterval;
   } catch {
-    // Keep rendering with the last material table or the map palette when this optional feed is unavailable.
+    // Existing textures stay resident while an unavailable bank is retried.
   } finally {
     clearTimeout(timeout);
     if (materialFeed.request === controller) {
       materialFeed.request = null;
-      syncMaterials(requestedQuery === materialFeed.query ? materialInterval : 140);
+      const completeAt = performance.now();
+      materialFeed.liveAt = completeAt + delay;
+      const retryAt = completeAt + (delay === materialInterval ? missingMaterialInterval : delay);
+      for (const key of desired.missing) {
+        materialFeed.attempted.delete(key);
+        materialFeed.attempted.set(key, retryAt);
+      }
+      while (materialFeed.attempted.size > maximumMaterialStates * 2) {
+        materialFeed.attempted.delete(materialFeed.attempted.keys().next().value);
+      }
+      syncMaterials();
     }
   }
 }
@@ -1915,7 +2041,9 @@ function loseAccess() {
   detailIndex.sample = detailIndex.dimension = null;
   stopFeed(detailIndex);
   stopTerrainPage(detailFeed);
-  materialFeed.table = materialFeed.source = null;
+  materialFeed.table = null;
+  materialFeed.banks.clear();
+  materialFeed.attempted.clear();
   elements.updated.hidden = true;
   selectDimension(null);
   updateDimensions();

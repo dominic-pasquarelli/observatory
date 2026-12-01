@@ -1,7 +1,7 @@
 ---
 title: Browser world map
 status: living
-updated: 2026-11-30
+updated: 2026-12-01
 ---
 
 # Browser world map
@@ -91,6 +91,8 @@ With the default `[browserMap] detailDistance = 0`, Observatory surveys across t
 By default, Observatory stores up to 16,384 detailed chunks or 256 MiB per save in `observatory-map/detail-v1/`. The browser requests compact block surfaces in 2D and at wider 3D zoom. It adds full sampled relief at close 3D zoom. This includes terrain in front of a tilted camera and behind a moving craft while it stays in view. Live samples take precedence. The browser holds recently drawn terrain during requests. Dragging around in the browser reads the cache and leaves Minecraft's chunk loading unchanged.
 
 As you zoom, the visible area near your pointer gets the first saved surface request. Close 3D fills in relief chunk by chunk over the surface. Existing terrain and the coarse overview stay visible while closer pages and meshes prepare. Requests that leave the view during large moves can give way to the newly visible area.
+
+The browser keeps recently viewed terrain pages, textures, and rendered geometry in bounded caches. Panning and orbiting reuse nearby data. Zooming out can reuse a cached full-detail page as a surface, while zooming in requests missing relief. Texture downloads follow newly visible block materials. Live terrain still refreshes on its normal schedule.
 
 Existing saved detail is reused. Revisit previously explored areas that have only an overview so the background survey can capture their block geometry.
 
