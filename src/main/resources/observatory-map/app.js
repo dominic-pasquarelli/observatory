@@ -1400,7 +1400,10 @@ function updateViewMode(dimension, duringZoom = false) {
     state.hovered = null;
     canvas.classList.remove("over-marker");
     if (followPoint) restoreFollowPoint(state, followPoint);
-    else if (mode === "3d" && !explore && !duringZoom && dimension) state.camera.y = referenceHeight(dimension);
+    // A remembered or linked camera keeps its own height when 3D becomes available after loading.
+    else if (mode === "3d" && !explore && !duringZoom && dimension && !state.cameraRestored) {
+      state.camera.y = referenceHeight(dimension);
+    }
   }
   const presentation = [state.preferredMode, mode, hasRelief, reliefUnavailable, reliefLost].join("/");
   if (viewPresentation !== presentation) {
