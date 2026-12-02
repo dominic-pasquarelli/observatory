@@ -17,6 +17,7 @@ import dev.observatory.model.InspectionData.WorldLayer;
 import dev.observatory.model.InspectionData.WorldOverlay;
 import dev.observatory.model.InspectionData.WorldRequest;
 import dev.observatory.model.InspectionLimits;
+import dev.observatory.network.OverlayDelta;
 import dev.observatory.network.SnapshotPayload;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -166,7 +167,7 @@ public final class SubscriptionService {
     }
 
     public static void handle(ServerPlayer player, boolean enabled, int radius,
-            UUID selected, ScanMode scan, WorldRequest world, EnclosureRequest enclosure) {
+            UUID selected, ScanMode scan, WorldRequest world, EnclosureRequest enclosure, boolean resync) {
         if (!enabled) {
             removeSubscription(player.getUUID());
             return;
@@ -189,6 +190,8 @@ public final class SubscriptionService {
             resetDimension(subscription, player);
         }
         subscription.renewedAt = clock;
+        // The viewer couldn't restore an overlay it was told it held; send everything in full.
+        if (resync) subscription.sent.reset();
         // Never discard the newest request because a client/server clock differs.
         // Applying state and starting scans happen later under the work budget.
         subscription.rates.offer(clock, bounded, selected, scan, world, enclosure);
@@ -332,7 +335,9 @@ public final class SubscriptionService {
                         .withEnclosure(subscription.enclosure == null ? null : subscription.enclosure.snapshot());
                 snapshot = InspectionNotices.withNotice(snapshot, subscription.notice);
                 subscription.notice = null;
-                send(player, snapshot);
+                // Finished overlays are referenced, not re-encoded, once the viewer holds them.
+                PacketDistributor.sendToPlayer(player, new SnapshotPayload(snapshot,
+                        subscription.sent.next(snapshot), subscription.radius));
                 subscription.latest = new CachedObservation(player, subscription.selected, subscription.radius,
                         System.nanoTime(), snapshot);
                 subscription.rates.snapshotSent(clock, ObservatoryConfig.refreshTicks.get());
@@ -468,6 +473,7 @@ public final class SubscriptionService {
         subscription.selected = null;
         subscription.initialized = false;
         subscription.notice = null;
+        subscription.sent.reset();
     }
 
     private static boolean allowed(ServerPlayer player) {
@@ -510,6 +516,8 @@ public final class SubscriptionService {
         private CachedObservation latest;
         /** Explanation carried by the next snapshot, then cleared. */
         private String notice;
+        /** Overlays this viewer already holds. */
+        private final OverlayDelta sent = new OverlayDelta();
         /** Smoothed cost of building and sending one snapshot. */
         private long snapshotCostNanos = INITIAL_SNAPSHOT_COST_NANOS;
 

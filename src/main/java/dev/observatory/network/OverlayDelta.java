@@ -1,0 +1,62 @@
+package dev.observatory.network;
+
+import dev.observatory.model.InspectionData.AreaScan;
+import dev.observatory.model.InspectionData.EnclosureView;
+import dev.observatory.model.InspectionData.Snapshot;
+import dev.observatory.model.InspectionData.WorldOverlay;
+
+import java.util.Objects;
+
+/**
+ * Sender-side record of the overlays a viewer already holds.
+ *
+ * <p>A finished terrain, World or enclosure result can stay visible for a minute or more.
+ * Instead of re-encoding thousands of unchanged tiles each second, the sender references
+ * the copy the receiver already has. The receiver mirrors this state in
+ * {@link SnapshotAssembler}; both change only when a snapshot is sent, in order.
+ */
+public final class OverlayDelta {
+    private AreaScan scan;
+    private WorldOverlay world;
+    private EnclosureView enclosure;
+
+    /** Compares with what was last sent, then records this snapshot as sent. */
+    public OverlayReuse next(Snapshot snapshot) {
+        boolean scanSame = snapshot.scan() != null && same(scan, snapshot.scan());
+        boolean worldSame = snapshot.world() != null && same(world, snapshot.world());
+        boolean enclosureSame = snapshot.enclosure() != null && same(enclosure, snapshot.enclosure());
+        scan = snapshot.scan();
+        world = snapshot.world();
+        enclosure = snapshot.enclosure();
+        return new OverlayReuse(scanSame, scanSame ? fingerprint(scan) : 0,
+                worldSame, worldSame ? fingerprint(world) : 0,
+                enclosureSame, enclosureSame ? fingerprint(enclosure) : 0);
+    }
+
+    /** Forget what was sent, so the next snapshot carries every overlay in full. */
+    public void reset() {
+        scan = null;
+        world = null;
+        enclosure = null;
+    }
+
+    private static boolean same(Object sent, Object current) {
+        return sent == current || sent != null && sent.equals(current);
+    }
+
+    // Fingerprints use only values that hash identically in every JVM (no enum identity hashes).
+    static int fingerprint(AreaScan scan) {
+        return Objects.hash(scan.mob(), scan.radius(), scan.tiles().size(), scan.truncated(), scan.note(), scan.mode(),
+                scan.complete(), scan.comparisonAvailable(), scan.connected(), scan.additional(), scan.gates());
+    }
+
+    static int fingerprint(WorldOverlay world) {
+        return Objects.hash(world.layer().ordinal(), world.requestId(), world.sampledAt(), world.radius(),
+                world.tiles().size(), world.complete(), world.note(), world.structures().size(), world.spawner() != null);
+    }
+
+    static int fingerprint(EnclosureView enclosure) {
+        return Objects.hash(enclosure.status().ordinal(), enclosure.requestId(), enclosure.sampledAt(),
+                enclosure.cells().size(), enclosure.animals().size(), enclosure.totalAnimals(), enclosure.note());
+    }
+}
