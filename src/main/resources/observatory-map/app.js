@@ -134,8 +134,10 @@ const rename = new AirshipRenameEditor(elements, {
   }
 });
 const rateOf = part => () => updateRates[settings.updates][part];
+// Live positions go first; bulk terrain, overview and texture requests yield to them on the
+// server's two workers and in the browser's connection queue.
 const feeds = {
-  markers: createFeed(session, { name: "markers", cycle: pollMarkers, interval: rateOf("markers"),
+  markers: createFeed(session, { name: "markers", cycle: pollMarkers, interval: rateOf("markers"), priority: "high",
     backoff: 2, wanted: () => !!key, failed: () => waitForWorld(false) }),
   terrain: createFeed(session, { name: "terrain", cycle: request => pollMapLayer(request, terrainFeed),
     interval: rateOf("terrain"), checkRun: true, wanted: () => splitMap && worldReady }),
@@ -143,19 +145,19 @@ const feeds = {
     interval: rateOf("models"), checkRun: true,
     wanted: () => splitMap && worldReady && elements.airships.checked && hasAirshipMarkers() }),
   telemetry: createFeed(session, { name: "telemetry", cycle: pollTelemetry, interval: rateOf("telemetry"),
-    timeout: 2000, wanted: wantsTelemetry }),
+    timeout: 2000, priority: "high", wanted: wantsTelemetry }),
   diagnostics: createFeed(session, { name: "diagnostics", cycle: pollDiagnostics, interval: diagnosticsInterval,
     timeout: 5000, backoff: 4, wanted: () => !!diagnostics.scope, failed: () => { diagnostics.delayed = true; } }),
   materials: createFeed(session, { name: "materials", cycle: pollMaterials, interval: materialInterval,
-    timeout: 5000, checkRun: true, backoff: 4, wanted: wantsMaterials }),
-  atlas: createFeed(session, { name: "atlas", cycle: pollAtlas, interval: atlasInterval,
+    timeout: 5000, priority: "low", checkRun: true, backoff: 4, wanted: wantsMaterials }),
+  atlas: createFeed(session, { name: "atlas", cycle: pollAtlas, interval: atlasInterval, priority: "low",
     checkRun: true, backoff: 4, wanted: wantsAtlas }),
   atlasPages: createFeed(session, { name: "atlasPages", cycle: pollAtlasPage, interval: pollInterval,
-    timeout: 5000, checkRun: true, backoff: 8, wanted: () => wantsAtlas() && atlasFeed.paged }),
+    timeout: 5000, priority: "low", checkRun: true, backoff: 8, wanted: () => wantsAtlas() && atlasFeed.paged }),
   detailIndex: createFeed(session, { name: "detailIndex", cycle: pollDetailIndex, interval: detailIndexInterval,
-    timeout: 5000, checkRun: true, backoff: 4,
+    timeout: 5000, priority: "low", checkRun: true, backoff: 4,
     wanted: () => !!detailIndex.dimension && detailIndex.available }),
-  details: createFeed(session, { name: "details", cycle: pollDetails, interval: pollInterval,
+  details: createFeed(session, { name: "details", cycle: pollDetails, interval: pollInterval, priority: "low",
     checkRun: true, backoff: 8, wanted: () => detailFeed.available })
 };
 
