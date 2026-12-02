@@ -1,0 +1,147 @@
+package dev.observatory.client;
+
+import static dev.observatory.client.PanelText.duration;
+import static dev.observatory.client.PanelText.titleCase;
+
+import dev.observatory.api.ClientDisplay.RouteDisplay;
+import dev.observatory.client.gui.DetailPane;
+import dev.observatory.model.InspectionData.MobView;
+import dev.observatory.model.InspectionData.Snapshot;
+import dev.observatory.model.RouteHistory;
+import net.minecraft.client.gui.components.AbstractSliderButton;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.CycleButton;
+import net.minecraft.client.gui.components.Tooltip;
+import net.minecraft.network.chat.Component;
+import org.lwjgl.glfw.GLFW;
+
+/** Routes: record one mob's observed movement and scrub through the samples. */
+final class RoutesSection extends AbstractSection {
+    private RouteSlider routeSlider;
+    private CycleButton<RouteDisplay> routeDisplayButton;
+    private DetailPane routeDetails;
+    private Button routeStartButton, routeStopButton, routeClearButton;
+    private RouteHistory.Status displayedRouteStatus;
+    private boolean displayedRouteFresh;
+    private int shownRoutePlayback;
+
+    RoutesSection(PanelHost host, PanelLayout layout) { super(host, layout); }
+
+    @Override public void init() {
+        shownRoutePlayback = ClientState.routePlaybackIndex;
+        int modeWidth = 84;
+        routeSlider = host.place(new RouteSlider(innerLeft(), contentTop(), innerWidth() - modeWidth - GAP));
+        routeDisplayButton = host.place(CycleButton.builder((RouteDisplay value) -> Component.literal(titleCase(value.name())))
+                .withValues(RouteDisplay.values()).withInitialValue(routeDisplay()).displayOnlyValue()
+                .create(innerRight() - modeWidth, contentTop(), modeWidth, BUTTON_HEIGHT, Component.literal("Recorded route display"),
+                        (button, value) -> {
+                            ClientState.setRouteDisplay(value);
+                            updateRoutes();
+                        }));
+        routeDisplayButton.setTooltip(Tooltip.create(Component.literal("Choose a trail, a visit heatmap, or no recorded route overlay.")));
+
+        int detailTop = contentTop() + 24;
+        routeDetails = host.place(new DetailPane(font, innerLeft(), detailTop, innerWidth() - 8,
+                Component.literal("Route recording details")));
+        routeDetails.setHeight(Math.max(1, footer() - detailTop - GAP));
+
+        int actionWidth = (innerWidth() - 3 * GAP - 72) / 3;
+        routeStartButton = host.place(button("Record", innerLeft(), footer(), actionWidth, () -> {
+            ClientState.startRouteRecording();
+            routeDetails.scrollToTop();
+            updateRoutes();
+        }));
+        routeStopButton = host.place(button("Stop", innerLeft() + actionWidth + GAP, footer(), actionWidth, () -> {
+            ClientState.stopRouteRecording();
+            updateRoutes();
+        }));
+        routeClearButton = host.place(button("Clear", innerLeft() + 2 * (actionWidth + GAP), footer(), actionWidth, () -> {
+            ClientState.clearRouteRecording();
+            updateRoutes();
+        }));
+        routeStartButton.setTooltip(Tooltip.create(Component.literal("Capture positions from the selected mob.")));
+        routeStopButton.setTooltip(Tooltip.create(Component.literal("Finish recording and keep the captured route.")));
+        routeClearButton.setTooltip(Tooltip.create(Component.literal("Discard the current recording.")));
+    }
+
+    @Override public void tick(Snapshot snapshot, boolean changed) {
+        if (changed || displayedRouteStatus != ClientState.routeHistory().status()
+                || displayedRouteFresh != ClientState.isFresh() || shownRoutePlayback != ClientState.routePlaybackIndex
+                || routeDisplayButton.getValue() != routeDisplay()) {
+            updateRoutes();
+        }
+    }
+
+    private static RouteDisplay routeDisplay() {
+        return !ClientState.routeTrace ? RouteDisplay.OFF
+                : ClientState.routeHeatmap ? RouteDisplay.HEATMAP : RouteDisplay.TRAIL;
+    }
+
+    private void updateRoutes() {
+        shownRoutePlayback = ClientState.routePlaybackIndex;
+        routeDisplayButton.setValue(routeDisplay());
+        RouteHistory route = ClientState.routeHistory();
+        MobView selected = ClientState.selectedView();
+        displayedRouteStatus = route.status();
+        displayedRouteFresh = ClientState.isFresh();
+        boolean recording = displayedRouteStatus == RouteHistory.Status.RECORDING;
+        boolean empty = displayedRouteStatus == RouteHistory.Status.EMPTY;
+        routeStartButton.active = !recording && selected != null && displayedRouteFresh;
+        routeStartButton.setMessage(Component.literal(empty || recording ? "Record" : "Replace"));
+        routeStartButton.setTooltip(Tooltip.create(Component.literal(empty ? "Capture positions from the selected mob."
+                : "Start a recording for the selected mob and replace this capture.")));
+        routeStopButton.active = recording;
+        routeClearButton.active = !empty;
+        routeSlider.sync(route);
+        Snapshot snapshot = ClientState.snapshot();
+        routeDetails.setLines(RouteText.details(new RouteText.Input(route, selected, displayedRouteFresh,
+                ClientState.routePlaybackIndex, ClientState.routeTrace, ClientState.routeHeatmap, snapshot.mobs(),
+                snapshot.message())));
+    }
+
+    private final class RouteSlider extends AbstractSliderButton {
+        RouteSlider(int x, int y, int width) {
+            super(x, y, width, BUTTON_HEIGHT, Component.literal("Recording timeline"), 1);
+            setTooltip(Tooltip.create(Component.literal("Drag to review a sampled position. The right edge follows the latest sample.")));
+        }
+
+        void sync(RouteHistory route) {
+            int count = route.samples().size();
+            active = count > 1;
+            int index = RouteText.sampleIndex(ClientState.routePlaybackIndex, count);
+            value = active ? (double) index / (count - 1) : 1;
+            if (count == 0) {
+                setMessage(Component.literal("Recording timeline"));
+            } else {
+                String label = ClientState.routePlaybackIndex < 0 ? "Latest" : "Sample " + (index + 1);
+                setMessage(Component.literal(label + " · " + duration(route.samples().get(index).tick())));
+            }
+        }
+
+        @Override public boolean keyPressed(int key, int scanCode, int modifiers) {
+            int count = ClientState.routeHistory().samples().size();
+            int current = RouteText.sampleIndex(ClientState.routePlaybackIndex, count);
+            boolean handled = super.keyPressed(key, scanCode, modifiers);
+            if (handled && active && (key == GLFW.GLFW_KEY_LEFT || key == GLFW.GLFW_KEY_RIGHT)) {
+                int step = key == GLFW.GLFW_KEY_LEFT ? -1 : 1;
+                selectSample(Math.clamp(current + step, 0, count - 1), count);
+                sync(ClientState.routeHistory());
+            }
+            return handled;
+        }
+
+        @Override protected void updateMessage() { sync(ClientState.routeHistory()); }
+
+        @Override protected void applyValue() {
+            int count = ClientState.routeHistory().samples().size();
+            if (count > 1) selectSample((int) Math.round(value * (count - 1)), count);
+        }
+
+        private void selectSample(int index, int count) {
+            int playback = index == count - 1 ? -1 : index;
+            if (ClientState.routePlaybackIndex == playback) return;
+            ClientState.setRoutePlayback(playback);
+            updateRoutes();
+        }
+    }
+}

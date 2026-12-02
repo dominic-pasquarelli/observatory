@@ -1,0 +1,166 @@
+package dev.observatory.client;
+
+import static dev.observatory.client.PanelText.categoryFromId;
+import static dev.observatory.client.PanelText.clock;
+import static dev.observatory.client.PanelText.coords;
+import static dev.observatory.client.PanelText.titleCase;
+import static dev.observatory.client.PanelText.typeName;
+
+import dev.observatory.client.gui.DetailPane;
+import dev.observatory.client.gui.PanelStyle;
+import dev.observatory.model.InspectionData.MobView;
+import dev.observatory.model.InspectionData.Snapshot;
+import java.util.List;
+import java.util.Objects;
+import java.util.UUID;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.AbstractSliderButton;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.Tooltip;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.Component;
+
+/** Inspector: details of the selected mob, its schedule preview and terrain scans. */
+final class InspectorSection extends AbstractSection {
+    private static final Tooltip TERRAIN_HELP = Tooltip.create(
+            Component.literal("Estimate connected walking surfaces around the selected mob."));
+    private static final Tooltip GATES_HELP = Tooltip.create(
+            Component.literal("Show the additional surfaces that opening nearby fence gates could connect."));
+    private DetailPane details;
+    private PreviewSlider preview;
+    private Button tradeButton, horseMateButton, terrainButton, gatesButton, pinButton;
+    private List<MobView> horseCandidates = List.of();
+    private Snapshot displayed;
+    private int shownPreviewTick;
+    private UUID shownHorseMate;
+    private UUID shownSelection;
+
+    InspectorSection(PanelHost host, PanelLayout layout) { super(host, layout); }
+
+    @Override public void init() {
+        shownPreviewTick = ClientPanel.previewTick();
+        shownHorseMate = ClientPanel.horseMate();
+        shownSelection = ClientState.selected();
+        int detailTop = contentTop() + 24;
+        details = host.place(new DetailPane(font, innerLeft(), detailTop, innerWidth() - 8, Component.literal("Mob details")));
+        tradeButton = host.place(button("Trades", innerRight() - 64, contentTop(), 64, ClientPanel::showTrades));
+        tradeButton.setTooltip(Tooltip.create(Component.literal("Jump to the villager's stored trade offers.")));
+        int mateWidth = Math.min(136, innerWidth() / 2);
+        horseMateButton = host.place(button("Choose mate", innerRight() - mateWidth, contentTop(),
+                mateWidth, this::cycleHorseMate));
+        preview = host.place(new PreviewSlider(innerLeft(), footer() - 46, innerWidth()));
+        int half = (innerWidth() - GAP) / 2;
+        terrainButton = host.place(button("Scan terrain", innerLeft(), footer() - 23, half,
+                () -> ClientState.scanTerrain(false)));
+        gatesButton = host.place(button("Compare open gates", innerLeft() + half + GAP, footer() - 23,
+                innerWidth() - half - GAP, () -> ClientState.scanTerrain(true)));
+        pinButton = host.place(button("Pin mob", innerLeft(), footer(), 88, ClientState::togglePin));
+        pinButton.setTooltip(Tooltip.create(Component.literal("Keep this mob's overlays visible in selected and pinned scope.")));
+    }
+
+    @Override public void tick(Snapshot snapshot, boolean changed) {
+        boolean serverTools = ClientState.serverToolsAvailable();
+        Tooltip restriction = serverTools ? null : Tooltip.create(Component.literal(ClientState.serverToolsRestriction()));
+        if (changed) {
+            displayed = snapshot;
+            updateDetails();
+        }
+        if (shownPreviewTick != ClientPanel.previewTick() || !Objects.equals(shownHorseMate, ClientPanel.horseMate())
+                || !Objects.equals(shownSelection, ClientState.selected())) {
+            updateDetails();
+        }
+        if (ClientPanel.takeInspectorAnchor()) details.scrollToAnchor();
+        MobView mob = ClientState.selectedView();
+        UUID selection = ClientState.selected();
+        pinButton.active = selection != null;
+        boolean pinned = selection != null && ClientState.pinned().contains(selection);
+        pinButton.setMessage(Component.literal(pinned ? "Unpin mob" : "Pin mob"));
+        boolean canScan = mob != null && "ground".equals(mob.navigation()) && serverTools && ClientState.isFresh();
+        terrainButton.active = canScan;
+        gatesButton.active = canScan;
+        terrainButton.setTooltip(serverTools ? TERRAIN_HELP : restriction);
+        gatesButton.setTooltip(serverTools ? GATES_HELP : restriction);
+        horseMateButton.active = horseMateButton.visible && !horseCandidates.isEmpty() && ClientState.isFresh();
+    }
+
+    private void updateDetails() {
+        shownHorseMate = ClientPanel.horseMate();
+        shownSelection = ClientState.selected();
+        shownPreviewTick = ClientPanel.previewTick();
+        preview.syncTick();
+        MobView mob = ClientState.selectedView();
+        updateHorseMateButton(mob);
+        preview.visible = mob != null && !mob.schedule().isEmpty();
+        details.setHeight(Math.max(17, (preview.visible ? footer() - 50 : footer() - 27) - details.getY()));
+        var detail = InspectorText.details(new InspectorText.Input(displayed, mob, ClientState.selected() != null,
+                ClientState.serverToolsAvailable(), ClientPanel.schedulePreview(mob), currentHorseMate(),
+                ClientPanel.horseMate() != null, InspectorText::registryItemName));
+        tradeButton.visible = mob != null && mob.trades() != null;
+        details.setLines(detail.lines(), detail.anchor());
+    }
+
+    private void updateHorseMateButton(MobView selected) {
+        horseMateButton.visible = selected != null && selected.horse() != null;
+        horseCandidates = ClientPanel.horseMateCandidates(selected, displayed.mobs());
+        MobView mate = currentHorseMate();
+        String text = mate != null ? "Mate " + (horseCandidates.indexOf(mate) + 1) + "/" + horseCandidates.size() + " · " + mate.name()
+                : horseCandidates.isEmpty() ? "No mate reported" : "Choose mate";
+        horseMateButton.setMessage(Component.literal(fit(text, horseMateButton.getWidth() - 10)));
+        String tip = mate == null ? "Click to cycle nearby adult horses. Shift-click goes back."
+                : mate.name() + " at " + coords(mate.position()) + ". Click to cycle, or Shift-click to go back.";
+        horseMateButton.setTooltip(Tooltip.create(Component.literal(tip)));
+    }
+
+    private MobView currentHorseMate() {
+        UUID mate = ClientPanel.horseMate();
+        return horseCandidates.stream().filter(mob -> mob.id().equals(mate)).findFirst().orElse(null);
+    }
+
+    private void cycleHorseMate() {
+        if (horseCandidates.isEmpty()) return;
+        MobView mate = currentHorseMate();
+        int current = mate == null ? 0 : horseCandidates.indexOf(mate) + 1;
+        int next = Math.floorMod(current + (Screen.hasShiftDown() ? -1 : 1), horseCandidates.size() + 1);
+        if (!ClientPanel.setHorseMate(next == 0 ? null : horseCandidates.get(next - 1).id())) return;
+        updateDetails();
+        details.scrollToAnchor();
+    }
+
+    @Override public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY) {
+        MobView mob = ClientState.selectedView();
+        if (mob == null) return;
+        graphics.renderItem(PanelIcons.mob(mob.type(), categoryFromId(mob.category())), innerLeft(), contentTop() + 2);
+        int actionRoom = tradeButton.visible ? tradeButton.getWidth() + GAP
+                : horseMateButton.visible ? horseMateButton.getWidth() + GAP : 0;
+        int available = innerWidth() - 23 - actionRoom;
+        graphics.drawString(font, fit(mob.name(), available), innerLeft() + 22, contentTop(), PanelStyle.WHITE);
+        String subtitle = typeName(mob.type()) + (mob.profession().isBlank() ? "" : " · " + titleCase(mob.profession()));
+        graphics.drawString(font, fit(subtitle, available), innerLeft() + 22, contentTop() + 11, PanelStyle.MUTED);
+        if (ClientState.scanPending()) {
+            String queued = "open_gates".equals(ClientState.scanMode()) ? "Sending comparison…" : "Sending scan…";
+            graphics.drawString(font, fit(queued, innerWidth() - 164), innerLeft() + 94, footer() + 6, PanelStyle.WARNING);
+        }
+    }
+
+    private final class PreviewSlider extends AbstractSliderButton {
+        PreviewSlider(int x, int y, int width) {
+            super(x, y, width, BUTTON_HEIGHT, Component.empty(), ClientPanel.previewTick() / 23999.0);
+            updateMessage();
+            setTooltip(Tooltip.create(Component.literal("Preview scheduled activity without advancing world time.")));
+        }
+
+        void syncTick() {
+            value = ClientPanel.previewTick() / 23999.0;
+            updateMessage();
+        }
+
+        @Override protected void updateMessage() {
+            setMessage(Component.literal("Schedule preview  " + clock(ClientPanel.previewTick())));
+        }
+
+        @Override protected void applyValue() {
+            ClientPanel.setSchedulePreviewTick((int) Math.round(value * 23999));
+            updateDetails();
+        }
+    }
+}

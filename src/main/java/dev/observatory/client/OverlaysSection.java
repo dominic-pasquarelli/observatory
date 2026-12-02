@@ -1,0 +1,129 @@
+package dev.observatory.client;
+
+import dev.observatory.api.ClientDisplay.Overlay;
+import dev.observatory.api.ClientDisplay.Scope;
+import dev.observatory.client.gui.PanelStyle;
+import dev.observatory.client.gui.WidgetRowList;
+import dev.observatory.model.InspectionData.Snapshot;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.AbstractSliderButton;
+import net.minecraft.client.gui.components.AbstractWidget;
+import net.minecraft.client.gui.components.CycleButton;
+import net.minecraft.client.gui.components.Tooltip;
+import net.minecraft.network.chat.Component;
+
+/** Overlays: inspection switches, overlay scope, radius, annotations and opacity. */
+final class OverlaysSection extends AbstractSection {
+    private final List<ToggleBinding> toggles = new ArrayList<>();
+    private final Map<AbstractWidget, Tooltip> serverOverlays = new LinkedHashMap<>();
+    private WidgetRowList overlays;
+    private CycleButton<Boolean> scopeButton;
+    private CycleButton<Integer> radiusButton;
+    private OpacitySlider opacitySlider;
+
+    OverlaysSection(PanelHost host, PanelLayout layout) { super(host, layout); }
+
+    @Override public void init() {
+        overlays = host.place(new WidgetRowList(minecraft(), innerLeft(), contentTop(), innerWidth(), footer() - contentTop() - 4));
+        int half = (overlays.getRowWidth() - GAP) / 2;
+        overlays.add(toggle("Inspection", () -> ClientState.enabled, ClientState::setEnabled, half),
+                toggle("Inspect click", () -> ClientState.inspect, ClientState::setInspect, half));
+        scopeButton = CycleButton.booleanBuilder(Component.literal("All nearby"),
+                Component.literal("Selected + pinned")).displayOnlyValue().withInitialValue(ClientState.showAll)
+                .create(0, 0, half, BUTTON_HEIGHT, Component.literal("Overlay scope"),
+                        (widget, value) -> ClientState.setOverlayScope(value ? Scope.ALL_NEARBY : Scope.SELECTED_AND_PINNED));
+        radiusButton = CycleButton.builder((Integer value) -> Component.literal(value + " blocks"))
+                .withValues(16, 32, 48, 64).withInitialValue(ClientState.radius)
+                .create(0, 0, half, BUTTON_HEIGHT, Component.literal("Radius"), (widget, value) -> ClientState.setRadius(value));
+        overlays.add(scopeButton, radiusButton);
+        var movement = toggle("Move targets", () -> ClientState.intents, value -> ClientState.setOverlay(Overlay.MOVE_TARGETS, value), half);
+        movement.setTooltip(Tooltip.create(Component.literal("Magenta dashes lead to the intended movement block.")));
+        var attacks = toggle("Attack targets", () -> ClientState.attackTargets, value -> ClientState.setOverlay(Overlay.ATTACK_TARGETS, value), half);
+        attacks.setTooltip(Tooltip.create(Component.literal("Orange-red lines lead to the mob's active attack target.")));
+        addServerOverlays(movement, attacks);
+        addServerOverlays(toggle("Live paths", () -> ClientState.paths, value -> ClientState.setOverlay(Overlay.PATHS, value), half),
+                toggle("Assignments", () -> ClientState.destinations, value -> ClientState.setOverlay(Overlay.ASSIGNMENTS, value), half));
+        var terrain = toggle("Terrain", () -> ClientState.terrain, value -> ClientState.setOverlay(Overlay.TERRAIN, value), half);
+        terrain.setTooltip(Tooltip.create(Component.literal("Green shows connected surfaces. Cyan shows added surfaces with gates open. Red marks blocked terrain. Amber marks unknown terrain.")));
+        var extent = toggle("Scan extent", () -> ClientState.curtains, value -> ClientState.setOverlay(Overlay.SCAN_EXTENT, value), half);
+        extent.setTooltip(Tooltip.create(Component.literal("Blue vertical lines mark the scan limit.")));
+        addServerOverlays(terrain, extent);
+        var bell = toggle("Bell range", () -> ClientState.bellRange, value -> ClientState.setOverlay(Overlay.BELL_RANGE, value), half);
+        bell.setTooltip(Tooltip.create(Component.literal("Outline the nominal hearing range of the selected villager's confirmed meeting bell.")));
+        addServerOverlays(toggle("POI markers", () -> ClientState.pois, value -> ClientState.setOverlay(Overlay.POIS, value), half), bell);
+        opacitySlider = new OpacitySlider(overlays.getRowWidth());
+        overlays.add(opacitySlider);
+    }
+
+    private void addServerOverlays(AbstractWidget... widgets) {
+        for (AbstractWidget widget : widgets) serverOverlays.put(widget, widget.getTooltip());
+        overlays.add(widgets);
+    }
+
+    private CycleButton<Boolean> toggle(String name, BooleanSupplier getter, Consumer<Boolean> setter, int width) {
+        CycleButton<Boolean> button = CycleButton.onOffBuilder(getter.getAsBoolean())
+                .create(0, 0, width, BUTTON_HEIGHT, Component.literal(name), (widget, value) -> setter.accept(value));
+        toggles.add(new ToggleBinding(button, getter));
+        return button;
+    }
+
+    @Override public void tick(Snapshot snapshot, boolean changed) {
+        boolean serverTools = ClientState.serverToolsAvailable();
+        Tooltip restriction = serverTools ? null : Tooltip.create(Component.literal(ClientState.serverToolsRestriction()));
+        scopeButton.setValue(ClientState.showAll);
+        radiusButton.setValue(ClientState.radius);
+        opacitySlider.syncValue();
+        serverOverlays.forEach((widget, tooltip) -> {
+            widget.active = serverTools;
+            widget.setTooltip(serverTools ? tooltip : restriction);
+        });
+        for (ToggleBinding toggle : toggles) {
+            boolean value = toggle.getter().getAsBoolean();
+            if (toggle.button().getValue() != value) toggle.button().setValue(value);
+        }
+    }
+
+    @Override public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY) {
+        int room = innerWidth() - 80;
+        int y = footer() + 6;
+        int x = legend(graphics, innerLeft(), y, "Connected", 0x5BDE91, room);
+        x = legend(graphics, x, y, "Gates open", 0x68E5F8, innerLeft() + room - x);
+        x = legend(graphics, x, y, "Blocked", 0xF48173, innerLeft() + room - x);
+        legend(graphics, x, y, "Unknown", PanelStyle.WARNING, innerLeft() + room - x);
+    }
+
+    private int legend(GuiGraphics graphics, int x, int y, String name, int color, int room) {
+        int width = font.width(name) + 14;
+        if (width <= room) {
+            graphics.fill(x, y + 1, x + 6, y + 7, color | 0xFF000000);
+            graphics.drawString(font, name, x + 9, y, PanelStyle.MUTED);
+        }
+        return x + width;
+    }
+
+    private record ToggleBinding(CycleButton<Boolean> button, BooleanSupplier getter) {}
+
+    private static final class OpacitySlider extends AbstractSliderButton {
+        OpacitySlider(int width) {
+            super(0, 0, width, BUTTON_HEIGHT, Component.empty(), (ClientState.opacity - 0.1) / 0.9);
+            updateMessage();
+        }
+
+        @Override protected void updateMessage() {
+            setMessage(Component.literal("Overlay opacity  " + Math.round(ClientState.opacity * 100) + "%"));
+        }
+
+        void syncValue() {
+            value = (ClientState.opacity - 0.1) / 0.9;
+            updateMessage();
+        }
+
+        @Override protected void applyValue() { ClientState.setOpacity((float) (0.1 + 0.9 * value)); }
+    }
+}
