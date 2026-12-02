@@ -17,6 +17,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
@@ -56,7 +57,7 @@ class MapHttpTest {
             var response = get(client, map, API, key);
             assertEquals(200, response.statusCode());
             assertEquals(FRAME, response.body());
-            assertEquals("no-store", response.headers().firstValue("Cache-Control").orElseThrow());
+            assertEquals("private, no-cache", response.headers().firstValue("Cache-Control").orElseThrow());
             assertTrue(response.headers().firstValue("Content-Type").orElseThrow().startsWith("application/json"));
             assertFalse(response.headers().firstValue("Access-Control-Allow-Origin").isPresent());
             assertFalse(response.headers().firstValue("Set-Cookie").isPresent());
@@ -140,6 +141,122 @@ class MapHttpTest {
     }
 
     @Test
+    void staticAssetsRevalidateWithContentTagsAndArriveCompressed() throws Exception {
+        try (var map = MapHttp.start(0, () -> null); var client = HttpClient.newHttpClient()) {
+            var request = HttpRequest.newBuilder(uri(map, "/app.js")).timeout(Duration.ofSeconds(3));
+            var plain = client.send(request.copy().build(), HttpResponse.BodyHandlers.ofByteArray());
+            assertEquals(200, plain.statusCode());
+            assertEquals("no-cache", plain.headers().firstValue("Cache-Control").orElseThrow());
+            assertTrue(plain.headers().firstValue("Content-Type").orElseThrow().startsWith("text/javascript"));
+            assertFalse(plain.headers().firstValue("Content-Encoding").isPresent());
+            String tag = plain.headers().firstValue("ETag").orElseThrow();
+            assertTrue(tag.matches("\"[0-9a-f]{64}\""), tag);
+
+            var gzip = client.send(request.copy().header("Accept-Encoding", "gzip").build(),
+                    HttpResponse.BodyHandlers.ofByteArray());
+            assertEquals("gzip", gzip.headers().firstValue("Content-Encoding").orElseThrow());
+            assertEquals("Accept-Encoding", gzip.headers().firstValue("Vary").orElseThrow());
+            assertEquals("W/" + tag, gzip.headers().firstValue("ETag").orElseThrow());
+            assertTrue(gzip.body().length < plain.body().length / 2);
+            try (var decoded = new GZIPInputStream(new ByteArrayInputStream(gzip.body()))) {
+                assertArrayEquals(plain.body(), decoded.readAllBytes());
+            }
+
+            var unchanged = client.send(request.copy().header("Accept-Encoding", "gzip")
+                    .header("If-None-Match", "W/" + tag).build(), HttpResponse.BodyHandlers.ofByteArray());
+            assertEquals(304, unchanged.statusCode());
+            assertEquals(0, unchanged.body().length);
+            assertEquals("no-cache", unchanged.headers().firstValue("Cache-Control").orElseThrow());
+            assertEquals(200, client.send(request.copy().header("If-None-Match", "\"stale\"").build(),
+                    HttpResponse.BodyHandlers.discarding()).statusCode());
+        }
+    }
+
+    @Test
+    void keyedReadsArePrivateAndRevalidatedWhileErrorsAreNeverStored() throws Exception {
+        String key = MapHttp.newKey();
+        try (var map = MapHttp.builder(() -> payload(FRAME)).key(key).start(0); var client = HttpClient.newHttpClient()) {
+            var denied = get(client, map, API, null);
+            assertEquals(401, denied.statusCode());
+            assertEquals("no-store", denied.headers().firstValue("Cache-Control").orElseThrow());
+            assertFalse(denied.body().contains(key));
+            assertEquals("no-store", get(client, map, "/missing", key).headers().firstValue("Cache-Control").orElseThrow());
+
+            var frame = get(client, map, API, key);
+            assertEquals("private, no-cache", frame.headers().firstValue("Cache-Control").orElseThrow());
+            String tag = frame.headers().firstValue("ETag").orElseThrow();
+            assertEquals(HttpPayload.of(utf8(FRAME)).etag(), tag);
+            assertFalse(tag.contains(key));
+
+            var request = HttpRequest.newBuilder(uri(map, API)).timeout(Duration.ofSeconds(3)).header("If-None-Match", tag);
+            assertEquals(401, client.send(request.copy().header("Authorization", "Bearer " + key + "x").build(),
+                    HttpResponse.BodyHandlers.discarding()).statusCode());
+            var unchanged = client.send(request.header("Authorization", "Bearer " + key).build(),
+                    HttpResponse.BodyHandlers.discarding());
+            assertEquals(304, unchanged.statusCode());
+            assertEquals("private, no-cache", unchanged.headers().firstValue("Cache-Control").orElseThrow());
+        }
+    }
+
+    @Test
+    void keepsReadConnectionsOpenWithoutHoldingWorkerThreads() throws Exception {
+        String key = MapHttp.newKey();
+        try (var map = MapHttp.builder(() -> payload(FRAME)).key(key).start(0)) {
+            String host = "Host: 127.0.0.1:" + map.port() + "\r\n";
+            var idle = new ArrayList<RawConnection>();
+            try {
+                // Hold more idle connections than the listener has worker threads.
+                for (int i = 0; i < 8; i++) {
+                    var connection = new RawConnection(map.port());
+                    idle.add(connection);
+                    var page = connection.exchange("GET /app.css HTTP/1.1\r\n" + host + "\r\n");
+                    assertEquals(200, page.status());
+                    assertEquals(null, page.header("Connection"));
+                    var frame = connection.exchange("GET /api/v1/map HTTP/1.1\r\n" + host
+                            + "Authorization: Bearer " + key + "\r\n\r\n");
+                    assertEquals(200, frame.status());
+                    assertEquals(FRAME, frame.text());
+                    var unchanged = connection.exchange("GET /api/v1/map HTTP/1.1\r\n" + host
+                            + "Authorization: Bearer " + key + "\r\nIf-None-Match: " + frame.header("ETag") + "\r\n\r\n");
+                    assertEquals(304, unchanged.status());
+                }
+                try (var client = HttpClient.newHttpClient()) {
+                    assertEquals(200, get(client, map, API, key).statusCode());
+                }
+                for (var connection : idle) {
+                    assertEquals(200, connection.exchange("GET / HTTP/1.1\r\n" + host + "\r\n").status());
+                }
+            } finally {
+                for (var connection : idle) connection.close();
+            }
+        }
+    }
+
+    @Test
+    void requestsWithABodyNeverShareTheirConnection() throws Exception {
+        String manage = MapHttp.newKey();
+        var editing = new MapHttp.AirshipEditing(manage, (id, name) -> utf8("{\"id\":\"" + id + "\"}"));
+        try (var map = MapHttp.builder(() -> payload(FRAME)).telemetry(new Fixture(), null).editing(editing).start(0)) {
+            String host = "Host: 127.0.0.1:" + map.port() + "\r\n";
+            String body = "{\"name\":\"Cloud Skipper\"}";
+            try (var connection = new RawConnection(map.port())) {
+                var renamed = connection.exchange("POST " + NAME + " HTTP/1.1\r\n" + host + "Authorization: Bearer " + manage
+                        + "\r\nContent-Type: application/json\r\nContent-Length: " + body.length() + "\r\n\r\n" + body);
+                assertEquals(200, renamed.status());
+                assertEquals("close", renamed.header("Connection"));
+                assertEquals("no-store", renamed.header("Cache-Control"));
+                assertTrue(connection.closedByServer());
+            }
+            try (var connection = new RawConnection(map.port())) {
+                var denied = connection.exchange("POST " + NAME + " HTTP/1.1\r\n" + host
+                        + "Origin: http://untrusted.example\r\nContent-Length: " + body.length() + "\r\n\r\n" + body);
+                assertEquals(403, denied.status());
+                assertTrue(connection.closedByServer());
+            }
+        }
+    }
+
+    @Test
     void closingTheMapReleasesItsListenerAndSessionsUseDifferentKeys() throws Exception {
         int port;
         String previousKey;
@@ -203,7 +320,7 @@ class MapHttpTest {
             var materialResponse = get(client, map, MATERIALS, key(map));
             assertEquals(200, materialResponse.statusCode());
             assertEquals(atlas, materialResponse.body());
-            assertEquals("no-store", materialResponse.headers().firstValue("Cache-Control").orElseThrow());
+            assertEquals("private, no-cache", materialResponse.headers().firstValue("Cache-Control").orElseThrow());
             assertFalse(map.url().contains(stableToken));
             assertFalse(get(client, map, "/", null).body().contains(stableToken));
 
@@ -320,7 +437,7 @@ class MapHttpTest {
             assertEquals(200, first.statusCode());
             assertEquals(FRAME, first.body());
             assertEquals(tag, first.headers().firstValue("ETag").orElseThrow());
-            assertEquals("no-store", first.headers().firstValue("Cache-Control").orElseThrow());
+            assertEquals("private, no-cache", first.headers().firstValue("Cache-Control").orElseThrow());
 
             var request = HttpRequest.newBuilder(uri(map, ATLAS)).timeout(Duration.ofSeconds(3))
                     .header("If-None-Match", tag);
@@ -413,7 +530,7 @@ class MapHttpTest {
             var response = get(client, map, scope + "structures", key);
             assertEquals(200, response.statusCode());
             assertEquals(frame, response.body());
-            assertEquals("no-store", response.headers().firstValue("Cache-Control").orElseThrow());
+            assertEquals("private, no-cache", response.headers().firstValue("Cache-Control").orElseThrow());
             assertFalse(latest.get().mobs());
             assertTrue(latest.get().structures());
             assertEquals(404, get(client, map, scope.replace("diagnostics", "%64iagnostics") + "mobs", key).statusCode());
@@ -533,6 +650,49 @@ class MapHttpTest {
         @Override public HttpPayload trajectory(UUID id) {
             return SHIP.equals(id) ? payload("{\"samples\":[]}") : null;
         }
+    }
+
+    /** One HTTP/1.1 connection that sends requests in turn and reads fixed-length responses. */
+    private static final class RawConnection implements AutoCloseable {
+        private final Socket socket = new Socket();
+        private final java.io.InputStream input;
+
+        RawConnection(int port) throws IOException {
+            socket.connect(new InetSocketAddress("127.0.0.1", port), 3000);
+            socket.setSoTimeout(3000);
+            input = new java.io.BufferedInputStream(socket.getInputStream());
+        }
+
+        RawResponse exchange(String request) throws IOException {
+            socket.getOutputStream().write(request.getBytes(StandardCharsets.UTF_8));
+            socket.getOutputStream().flush();
+            var head = new StringBuilder();
+            while (!head.toString().endsWith("\r\n\r\n")) {
+                int next = input.read();
+                if (next < 0) throw new IOException("Connection closed after: " + head);
+                head.append((char) next);
+            }
+            var lines = head.toString().split("\r\n");
+            int status = Integer.parseInt(lines[0].split(" ")[1]);
+            var headers = new java.util.TreeMap<String, String>(String.CASE_INSENSITIVE_ORDER);
+            for (int i = 1; i < lines.length; i++) {
+                int colon = lines[i].indexOf(':');
+                if (colon > 0) headers.put(lines[i].substring(0, colon).strip(), lines[i].substring(colon + 1).strip());
+            }
+            int length = Integer.parseInt(headers.getOrDefault("Content-Length", "0"));
+            byte[] body = input.readNBytes(length);
+            if (body.length != length) throw new IOException("Truncated response body");
+            return new RawResponse(status, headers, body);
+        }
+
+        boolean closedByServer() throws IOException { return input.read() < 0; }
+
+        @Override public void close() throws IOException { socket.close(); }
+    }
+
+    private record RawResponse(int status, java.util.Map<String, String> headers, byte[] body) {
+        String header(String name) { return headers.get(name); }
+        String text() { return new String(body, StandardCharsets.UTF_8); }
     }
 
     private static String rawGet(int port, String host, String extraHeaders) throws IOException {

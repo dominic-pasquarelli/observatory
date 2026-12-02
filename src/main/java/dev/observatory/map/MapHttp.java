@@ -57,6 +57,10 @@ public final class MapHttp implements AutoCloseable {
     private static final String JSON = "application/json; charset=utf-8";
     private static final String POLICY = "default-src 'none'; script-src 'self'; style-src 'self'; "
             + "img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
+    // Keyed responses may be kept only by the requesting browser and must be revalidated with the key on each use.
+    private static final String PRIVATE_REVALIDATE = "private, no-cache";
+    // The frontend carries no world data or credentials. Revalidation keeps an updated mod's modules consistent.
+    private static final String PUBLIC_REVALIDATE = "no-cache";
     private static final int BACKLOG = 16;
     private static final int WORKERS = 2;
     private static final int QUEUE_CAPACITY = 32;
@@ -195,7 +199,7 @@ public final class MapHttp implements AutoCloseable {
             table.post(AIRSHIP_NAME_PATH, Scope.MANAGE, Lane.HEAVY, HttpRoutes.NO_QUERY, this::serveRename);
         }
         assets.forEach((path, asset) -> table.get(path, Scope.PUBLIC, Lane.INLINE, HttpRoutes.NO_QUERY,
-                (exchange, request) -> send(exchange, 200, asset.contentType(), asset.body())));
+                (exchange, request) -> sendRepresentation(exchange, asset.body(), asset.contentType(), PUBLIC_REVALIDATE)));
         return table.build();
     }
 
@@ -218,8 +222,8 @@ public final class MapHttp implements AutoCloseable {
     private void handle(HttpExchange exchange) throws IOException {
         try (exchange) {
             var response = exchange.getResponseHeaders();
+            // Errors and writes are never stored. Successful reads replace this with a revalidation policy.
             response.set("Cache-Control", "no-store");
-            response.set("Connection", "close");
             response.set("Content-Security-Policy", POLICY);
             response.set("Cross-Origin-Resource-Policy", "same-origin");
             response.set("Referrer-Policy", "no-referrer");
@@ -234,6 +238,9 @@ public final class MapHttp implements AutoCloseable {
             boolean post = "POST".equals(method);
             // Closing before a response prevents the JDK server from draining an unneeded body.
             if ((!writable || !post) && hasRequestBody(headers)) return;
+            // Reads keep the connection for the next poll. The JDK server parks idle connections on its
+            // selector rather than a worker thread. A request with a body never shares its connection.
+            if (hasRequestBody(headers)) response.set("Connection", "close");
             if (target.isAbsolute() || target.getRawAuthority() != null || !isLocalRequest(headers)) {
                 if (hasRequestBody(headers)) exchange.sendResponseHeaders(403, -1);
                 else sendText(exchange, 403, "Forbidden");
@@ -339,7 +346,7 @@ public final class MapHttp implements AutoCloseable {
         if (request.query() == null) {
             var frame = sources.frames.get();
             if (frame == null) unavailable(exchange, "Waiting for the first map snapshot");
-            else sendJson(exchange, frame);
+            else sendPayload(exchange, frame);
             return;
         }
         var part = switch (request.query()) {
@@ -441,7 +448,7 @@ public final class MapHttp implements AutoCloseable {
             sendText(exchange, 503, "Waiting for diagnostics");
             return;
         }
-        sendJson(exchange, frame);
+        sendPayload(exchange, frame);
     }
 
     private void serveCapabilities(HttpExchange exchange, Request request) throws IOException {
@@ -476,9 +483,26 @@ public final class MapHttp implements AutoCloseable {
         sendText(exchange, 503, waiting);
     }
 
-    /** Answers a matching validator with 304, or sends the payload in the negotiated encoding. */
+    /** Sends keyed JSON that only the requesting browser may keep, and only after revalidating it. */
     private static void sendPayload(HttpExchange exchange, HttpPayload payload) throws IOException {
-        if (!notModified(exchange, payload.etag())) sendJson(exchange, payload);
+        sendRepresentation(exchange, payload, JSON, PRIVATE_REVALIDATE);
+    }
+
+    /** Answers a matching validator with 304, or sends the payload in the negotiated encoding. */
+    private static void sendRepresentation(HttpExchange exchange, HttpPayload payload, String contentType,
+            String cacheControl) throws IOException {
+        var headers = exchange.getResponseHeaders();
+        headers.set("Cache-Control", cacheControl);
+        if (notModified(exchange, payload.etag())) return;
+        byte[] body = payload.bytes();
+        if (body.length >= HttpPayload.MIN_GZIP_BYTES && acceptsGzip(exchange)) {
+            byte[] compressed = payload.gzip();
+            if (compressed != body) {
+                body = compressed;
+                headers.set("Content-Encoding", "gzip");
+            }
+        }
+        send(exchange, 200, contentType, body);
     }
 
     private static boolean notModified(HttpExchange exchange, String etag) throws IOException {
@@ -500,20 +524,6 @@ public final class MapHttp implements AutoCloseable {
 
     private static String weakTag(String etag) {
         return etag.startsWith("W/") ? etag.substring(2) : etag;
-    }
-
-    private static void sendJson(HttpExchange exchange, HttpPayload payload) throws IOException {
-        var headers = exchange.getResponseHeaders();
-        headers.set("Vary", "Accept-Encoding");
-        byte[] body = payload.bytes();
-        if (body.length >= HttpPayload.MIN_GZIP_BYTES && acceptsGzip(exchange)) {
-            byte[] compressed = payload.gzip();
-            if (compressed != body) {
-                body = compressed;
-                headers.set("Content-Encoding", "gzip");
-            }
-        }
-        send(exchange, 200, JSON, body);
     }
 
     private static boolean acceptsGzip(HttpExchange exchange) {
@@ -545,7 +555,11 @@ public final class MapHttp implements AutoCloseable {
     private static Resource readAsset(String name, String contentType) throws IOException {
         try (var resource = MapHttp.class.getResourceAsStream("/observatory-map/" + name)) {
             if (resource == null) throw new IOException("Missing map asset: " + name);
-            return new Resource(contentType, resource.readAllBytes());
+            var body = HttpPayload.of(resource.readAllBytes());
+            // Hash and compress once at startup, so serving an asset is a header check and a copy.
+            body.etag();
+            body.gzip();
+            return new Resource(contentType, body);
         }
     }
 
@@ -636,5 +650,5 @@ public final class MapHttp implements AutoCloseable {
         HttpPayload trajectory(UUID id);
     }
 
-    private record Resource(String contentType, byte[] body) {}
+    private record Resource(String contentType, HttpPayload body) {}
 }

@@ -1,7 +1,7 @@
 ---
 title: Browser world map
 status: living
-updated: 2026-11-30
+updated: 2026-12-02
 ---
 
 # Browser world map
@@ -137,7 +137,9 @@ Use the complete `GET /api/v1/map` frame or request the data you need at its own
 | `?part=terrain` | Live terrain tiles and relief |
 | `?part=models` | Captured airship geometry |
 
-Part responses support `If-None-Match` with their `ETag`, including when the latest sample has the same data. Use the `X-Observatory-Sampled-At` header to read the latest sample time in Unix milliseconds on either a new response or `304 Not Modified`. The map also supports `ETag` on materials, explored overview and saved detail. Large JSON responses can use `Content-Encoding: gzip` when the client advertises gzip through `Accept-Encoding`.
+Every successful map response has an `ETag` derived from its content and supports `If-None-Match`. An unchanged part keeps its `ETag` when the latest sample has the same data. Use the `X-Observatory-Sampled-At` header to read the latest sample time in Unix milliseconds on either a new response or `304 Not Modified`. Large JSON responses can use `Content-Encoding: gzip` when the client advertises gzip through `Accept-Encoding`.
+
+Successful keyed responses use `Cache-Control: private, no-cache`. A browser can keep them only for the requesting user and must revalidate them with the key before reuse. Errors use `no-store`. The frontend's static files are compressed once at startup and revalidated by `ETag`. The listener keeps HTTP/1.1 connections open between reads, which reduces connection setup over an SSH tunnel. A request with a body closes its connection after the response.
 
 The version-one frame contains `schemaVersion`, `sampledAt` in Unix milliseconds, `dimensions`, and `integrations`. A dimension contains its registry `id`, a world-space `center`, `tiles`, and `markers`. Each tile contains integer chunk `x` and `z`, plus `rgb` with 768 Base64-encoded RGB bytes for a 16 × 16 grid. Rows increase along Z and columns increase along X. Markers include `id`, `kind`, `label`, and world-space `x`, `y`, and `z`, with `yaw` in Minecraft degrees when available. The Aeronautics integration reports `available`, `missing`, or `unavailable`.
 
