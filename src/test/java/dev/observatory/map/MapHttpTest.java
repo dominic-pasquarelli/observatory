@@ -131,6 +131,7 @@ class MapHttpTest {
             assertEquals(200, get(client, map, "/feed.js", null).statusCode());
             assertEquals(200, get(client, map, "/camera.js", null).statusCode());
             assertEquals(200, get(client, map, "/overlay.js", null).statusCode());
+            assertEquals(200, get(client, map, "/panels.js", null).statusCode());
             assertEquals(200, get(client, map, "/relief.js", null).statusCode());
             assertEquals(200, get(client, map, "/overhead.js", null).statusCode());
             assertEquals(200, get(client, map, "/airship-top.js", null).statusCode());
