@@ -106,12 +106,17 @@ public final class WorldMapService {
             var snapshots = new MapSnapshots(atlas, detailStore);
             var diagnostics = new MapDiagnostics();
             var telemetry = new AirshipHttpApi(server);
-            http = MapHttp.start(port, snapshots::frame, snapshots::materials, atlas::snapshot, diagnostics::payload,
-                    telemetry, System.getenv("OBSERVATORY_TELEMETRY_TOKEN"), key,
-                    new MapHttp.SavedDetail(snapshots::savedDetail, snapshots::materials, snapshots::savedDetailIndex),
-                    new MapHttp.AirshipEditing(manageKey, telemetry::rename),
-                    new MapHttp.SavedAtlas(atlas::index, scope -> atlas.region(scope.dimension(), scope.x(), scope.z())),
-                    snapshots::part);
+            http = MapHttp.builder(snapshots::frame)
+                    .parts(snapshots::part)
+                    .materials(snapshots::materials)
+                    .atlas(atlas::snapshot)
+                    .archive(new MapHttp.SavedAtlas(atlas::index, scope -> atlas.region(scope.dimension(), scope.x(), scope.z())))
+                    .detail(new MapHttp.SavedDetail(snapshots::savedDetail, snapshots::materials, snapshots::savedDetailIndex))
+                    .diagnostics(diagnostics::payload)
+                    .telemetry(telemetry, System.getenv("OBSERVATORY_TELEMETRY_TOKEN"))
+                    .key(key)
+                    .editing(new MapHttp.AirshipEditing(manageKey, telemetry::rename))
+                    .start(port);
             if (!resume || http.port() != stored.port() || stored.manageKey() == null) {
                 access.enable(http.port(), key, manageKey);
             }
