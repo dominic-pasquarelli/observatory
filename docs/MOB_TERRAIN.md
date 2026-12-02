@@ -24,7 +24,8 @@ The suggested pair comes from reported vanilla adult horses that are tamed, heal
 
 ## Track movement and attack targets
 
-Open **Overlays** and choose **All nearby** to show targets for mobs within the configured inspection radius. Lower **Radius** or choose **Selected + pinned** to focus on a few mobs. **Move targets** draws magenta markers. **Attack targets** draws orange links to entities a mob has chosen to attack. Each overlay can be switched independently.
+Open **Overlays** and choose **All nearby** to show targets for mobs within the configured inspection radius. Lower **Radius** or choose **Selected + pinned** to focus on a few mobs. **Move targets** draws magenta markers. **Attack targets** draws orange links to entities a mob has chosen to attack. Each overlay can be switched independently. Hover a toggle to see the colours it draws. Lines start at the mob as the game draws it, so they follow a walking mob between observations; their far ends update with each observation. While a mob is selected, other mobs' live paths draw fainter.
+
 
 **Inspector → Movement** shows the exact block of the mob's remembered walk goal or current navigation request when available. The live path can stop short of that block. The combat target can be present at the same time and appears in a separate row.
 
