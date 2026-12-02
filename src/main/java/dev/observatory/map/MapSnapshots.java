@@ -29,7 +29,7 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 
 /** Collects live data on one server's tick thread and publishes immutable browser frames. */
-final class MapSnapshots {
+final class MapSnapshots implements AutoCloseable {
     private static final int FRAME_TICKS = 20;
     private static final int MAX_SAMPLE_RADIUS = 8;
     private static final int MAX_TILES = 384;
@@ -110,6 +110,10 @@ final class MapSnapshots {
         var publication = published;
         return publication == null ? null : materials.json(publication.materialKeys());
     }
+
+    /** Releases resources held for material banks after the listener stops. */
+    @Override
+    public void close() { materials.close(); }
 
     MapDetail.View savedDetail(MapDetail.Query scope) { return details.view(scope); }
     MapAtlas.Snapshot savedDetailIndex(String dimension) { return details.indexSnapshot(dimension); }

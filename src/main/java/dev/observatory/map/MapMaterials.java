@@ -31,7 +31,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /** Builds a bounded map texture and model bank from installed resources. */
-public final class MapMaterials {
+public final class MapMaterials implements AutoCloseable {
     private static final Logger LOGGER = LoggerFactory.getLogger(MapMaterials.class);
     private static final Gson JSON = new Gson();
     private static final int SIDE = 16;
@@ -62,7 +62,10 @@ public final class MapMaterials {
     private final LinkedHashMap<BankKey, HttpPayload> banks = new LinkedHashMap<>(8, 0.75f, true);
     private final InFlight<BankKey, HttpPayload> building = new InFlight<>();
     private Map<String, List<Path>> installedRoots;
+    // A supplied archive opens on the first bank and stays open until the map session closes.
     private ZipFile packArchive;
+    private boolean packOpened;
+    private boolean closed;
 
     private ClientResources generation;
     private BlockTextureResolver resolver;
@@ -112,15 +115,11 @@ public final class MapMaterials {
                     cachedBankBytes = 0;
                 }
             }
-            // A supplied client JAR is opened once for the whole bank and immediately released.
-            try (var archive = openPackArchive()) {
-                packArchive = archive;
-                encoded = HttpPayload.of(JSON.toJson(bank(key.states())).getBytes(StandardCharsets.UTF_8));
-            } catch (IOException unreadable) {
-                LOGGER.debug("The map could not close its texture pack", unreadable);
-            } finally {
-                packArchive = null;
+            if (!packOpened && !closed) {
+                packOpened = true;
+                packArchive = openPackArchive();
             }
+            encoded = HttpPayload.of(JSON.toJson(bank(key.states())).getBytes(StandardCharsets.UTF_8));
         }
         if (encoded != null) {
             synchronized (banks) {
@@ -132,6 +131,21 @@ public final class MapMaterials {
             }
         }
         return encoded;
+    }
+
+    /** Releases the supplied texture archive. Called once the listener has stopped. */
+    @Override
+    public void close() {
+        synchronized (resolving) {
+            closed = true;
+            if (packArchive == null) return;
+            try {
+                packArchive.close();
+            } catch (IOException unreadable) {
+                LOGGER.debug("The map could not close its texture pack", unreadable);
+            }
+            packArchive = null;
+        }
     }
 
     private TextureBank bank(List<String> keys) {

@@ -102,8 +102,9 @@ public final class WorldMapService {
         var detailStore = new MapDetailStore(world, ObservatoryConfig.detailCacheChunks.get(),
                 ObservatoryConfig.detailCacheMiB.get() * 1024L * 1024L);
         MapHttp http = null;
+        MapSnapshots snapshots = null;
         try {
-            var snapshots = new MapSnapshots(atlas, detailStore);
+            snapshots = new MapSnapshots(atlas, detailStore);
             var diagnostics = new MapDiagnostics();
             var telemetry = new AirshipHttpApi(server);
             http = MapHttp.builder(snapshots::frame)
@@ -125,6 +126,7 @@ public final class WorldMapService {
             return session;
         } catch (IOException | RuntimeException | Error failure) {
             if (http != null) http.close();
+            if (snapshots != null) snapshots.close();
             detailStore.close();
             atlas.close();
             if (failure instanceof BindException) {
@@ -196,9 +198,13 @@ public final class WorldMapService {
             session.http().close();
         } finally {
             try {
-                session.detailStore().close();
+                session.snapshots().close();
             } finally {
-                session.atlas().close();
+                try {
+                    session.detailStore().close();
+                } finally {
+                    session.atlas().close();
+                }
             }
         }
     }
