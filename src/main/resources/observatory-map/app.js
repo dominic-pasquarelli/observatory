@@ -93,6 +93,7 @@ const detailFeed = { scopes: [], pages: new Map(), recent: new Map(), visible: n
 const diagnostics = { scope: null, sample: null, visible: null, unavailable: false, delayed: false };
 let relief = null;
 let reliefUnavailable = false;
+let reliefLost = false;
 let tileView = null;
 let overheadTextureActive = false;
 let terrainPlan = null;
@@ -1258,6 +1259,7 @@ function selectedTrail() {
   return trail.samples;
 }
 
+/** Falls back to the overhead map after a WebGL failure or a lost context, until it is restored. */
 function disableRelief() {
   reliefUnavailable = true;
   relief?.dispose();
@@ -1299,11 +1301,11 @@ function updateViewMode(dimension, duringZoom = false) {
     if (followPoint) restoreFollowPoint(state, followPoint);
     else if (mode === "3d" && !explore && !duringZoom && dimension) state.camera.y = referenceHeight(dimension);
   }
-  const presentation = [state.preferredMode, mode, hasRelief, reliefUnavailable].join("/");
+  const presentation = [state.preferredMode, mode, hasRelief, reliefUnavailable, reliefLost].join("/");
   if (viewPresentation !== presentation) {
     viewPresentation = presentation;
     showViewMode(elements, { preferred: state.preferredMode, mode, hasRelief, unavailable: reliefUnavailable,
-      tilt: state.camera.tilt });
+      restoring: reliefLost, tilt: state.camera.tilt });
     syncMapLayers();
   }
   if (changed) invalidateMap();
@@ -1836,7 +1838,16 @@ bindCameraInput(canvas, {
   hover: hoverAt,
   tap: selectAt
 });
-elements.relief.addEventListener("webglcontextlost", disableRelief);
+elements.relief.addEventListener("webglcontextlost", event => {
+  // Let the browser restore the context after a GPU reset; the overhead map stands in meanwhile.
+  event.preventDefault();
+  reliefLost = true;
+  disableRelief();
+});
+elements.relief.addEventListener("webglcontextrestored", () => {
+  reliefLost = reliefUnavailable = false;
+  updatePanels();
+});
 
 elements.dimension.addEventListener("change", () => selectDimension(elements.dimension.value));
 elements["view-explore"].addEventListener("click", () => selectViewMode("explore"));

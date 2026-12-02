@@ -321,9 +321,10 @@ export function showCameraAngle(elements, tilt) {
 
 /**
  * Updates the view buttons, camera controls and help for the chosen and displayed views.
- * @param {{preferred: string, mode: string, hasRelief: boolean, unavailable: boolean, tilt: number}} view
+ * @param {{preferred: string, mode: string, hasRelief: boolean, unavailable: boolean, restoring: boolean,
+ *   tilt: number}} view `restoring` marks a lost WebGL context that the browser may restore
  */
-export function showViewMode(elements, { preferred, mode, hasRelief, unavailable, tilt }) {
+export function showViewMode(elements, { preferred, mode, hasRelief, unavailable, restoring, tilt }) {
   const explore = preferred === "explore";
   const tilted = mode === "3d";
   elements.viewport.dataset.mode = mode;
@@ -331,7 +332,8 @@ export function showViewMode(elements, { preferred, mode, hasRelief, unavailable
   elements["view-2d"].setAttribute("aria-pressed", String(!explore && !tilted));
   elements["view-3d"].setAttribute("aria-pressed", String(!explore && tilted));
   elements["view-3d"].disabled = !hasRelief;
-  elements["view-3d"].title = unavailable ? "WebGL2 unavailable · overhead map active"
+  elements["view-3d"].title = restoring ? "Restoring 3D graphics · overhead map active"
+    : unavailable ? "WebGL2 unavailable · overhead map active"
     : hasRelief ? "Fixed tilted view" : "Waiting for elevation or craft data";
   elements.relief.hidden = elements.rotate.hidden = !tilted;
   elements["automatic-camera-angle"].hidden = !explore;
