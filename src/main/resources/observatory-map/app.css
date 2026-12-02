@@ -382,6 +382,9 @@ button:disabled, select:disabled { opacity: .55; }
 .rename-status[data-error="true"] { color: var(--gold); }
 #selected-position { color: var(--muted); font: .68rem var(--mono); }
 #selected-model, #selected-diagnostic { color: var(--quiet); font-size: .72rem; line-height: 1.4; }
+#selected-age { color: var(--gold); font-size: .72rem; line-height: 1.4; }
+.entity-row[data-stale="true"] .marker-key, .entity-row[data-stale="true"] .entity-name,
+.entity-row[data-stale="true"] .entity-location { opacity: .55; }
 .help { margin: 0; border-top: 1px solid var(--divider); padding: 9px 16px; color: var(--quiet); font-size: .73rem; line-height: 1.45; }
 
 .map-message {

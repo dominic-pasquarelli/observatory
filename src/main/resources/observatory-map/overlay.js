@@ -189,7 +189,7 @@ export class Overlay {
     context.restore();
   }
 
-  marker(id, marker, models, overheadHulls) {
+  marker(id, marker, models, overheadHulls, faded) {
     const { context, scene } = this;
     if (!this.visible(marker)) return;
     const { x, y } = screenPoint(scene, marker.x, marker.z, marker.y);
@@ -203,6 +203,8 @@ export class Overlay {
     if (showHull && !focus && scene.camera.scale >= 2.5) return;
     context.save();
     context.translate(x, y);
+    // A marker whose sample stopped advancing keeps its last position, dimmed like stale routes.
+    if (faded) context.globalAlpha = focus ? .7 : .45;
     if (focus) {
       context.beginPath();
       context.arc(0, 0, 11, 0, Math.PI * 2);
@@ -261,15 +263,16 @@ export class Overlay {
    * Draws `scene.drawnMarkers`, with the selected and hovered markers on top.
    * @param {Map} models captured craft models by marker id; a craft with a 3D hull skips its symbol up close
    * @param {Set} [overheadHulls] crafts whose overhead hull sprite was drawn
+   * @param {(marker: object) => boolean} [stale] whether a marker's position is no longer live
    */
-  markers(models, overheadHulls) {
+  markers(models, overheadHulls, stale = () => false) {
     const { scene } = this;
     for (const [id, marker] of scene.drawnMarkers) {
-      if (id !== scene.selected && id !== scene.hovered) this.marker(id, marker, models, overheadHulls);
+      if (id !== scene.selected && id !== scene.hovered) this.marker(id, marker, models, overheadHulls, stale(marker));
     }
     for (const id of new Set([scene.selected, scene.hovered])) {
       const marker = scene.drawnMarkers.get(id);
-      if (marker) this.marker(id, marker, models, overheadHulls);
+      if (marker) this.marker(id, marker, models, overheadHulls, stale(marker));
     }
   }
 

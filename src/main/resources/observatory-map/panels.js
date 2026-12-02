@@ -130,6 +130,14 @@ export function coordinates(x, z) {
 }
 
 /** "minecraft:village_plains" → "Village Plains". */
+/** "4 s", "3 min" or "2 h", for "last seen … ago". */
+export function formatAge(milliseconds) {
+  const seconds = Math.max(0, Math.round(milliseconds / 1000));
+  if (seconds < 60) return number.format(seconds) + " s";
+  if (seconds < 3600) return number.format(Math.floor(seconds / 60)) + " min";
+  return number.format(Math.floor(seconds / 3600)) + " h";
+}
+
 export function registryLabel(kind) {
   return kind.split(":").pop().split(/[_/]/)
     .map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
@@ -210,7 +218,8 @@ export class EntityList {
   }
 
   /**
-   * @param {Array<[string, object]>} entries visible markers in display order, already resolved for display
+   * @param {Array<[string, object, number|null]>} entries visible markers in display order, resolved for
+   *   display, each with the milliseconds since it was last observed, or null while it is live
    * @param {string|null} selected
    * @param {boolean} hasDimension
    */
@@ -224,7 +233,7 @@ export class EntityList {
         rows.delete(id);
       }
     }
-    entries.forEach(([id, marker], index) => {
+    entries.forEach(([id, marker, age], index) => {
       let row = rows.get(id);
       if (!row) {
         const item = document.createElement("li");
@@ -247,8 +256,9 @@ export class EntityList {
       const existing = elements.entities.children[index];
       if (row.item !== existing) elements.entities.insertBefore(row.item, existing ?? null);
       row.button.setAttribute("aria-pressed", String(selected === id));
+      row.button.dataset.stale = String(age !== null);
       setText(row.name, marker.label);
-      row.name.title = marker.label;
+      row.name.title = age === null ? marker.label : marker.label + " · last seen " + formatAge(age) + " ago";
       setText(row.location, number.format(Math.floor(marker.x)) + ", " + number.format(Math.floor(marker.z)));
     });
     if (focused !== document.activeElement && elements.entities.contains(focused)) {
@@ -269,8 +279,9 @@ export class EntityList {
  * @param marker the selected marker resolved for display, or null
  * @param structure the selected structure, or null
  * @param {string|null} model a description of the craft's captured geometry, or null to hide it
+ * @param {number|null} age milliseconds since the marker was last observed, or null while it is live
  */
-export function showSelection(elements, marker, structure, model) {
+export function showSelection(elements, marker, structure, model, age = null) {
   if (marker) {
     setText(elements["selected-name"], marker.label);
     elements["selected-name"].title = marker.kind === "mob" ? marker.type : marker.label;
@@ -298,6 +309,8 @@ export function showSelection(elements, marker, structure, model) {
     setText(elements["selected-diagnostic"], details.join(" · "));
   }
   elements["selected-diagnostic"].hidden = !mob && !structure;
+  elements["selected-age"].hidden = !marker || age === null;
+  if (marker && age !== null) setText(elements["selected-age"], "Last seen " + formatAge(age) + " ago");
   elements.follow.hidden = Boolean(structure);
   elements["selected-model"].hidden = model === null;
   if (model !== null) setText(elements["selected-model"], model);

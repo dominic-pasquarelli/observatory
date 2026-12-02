@@ -581,6 +581,16 @@ export function readTrajectory(data, id, dimension) {
   return { samples, sampledAt: previousTime };
 }
 
+/**
+ * The age, in milliseconds, of a sample taken at `sampledAt` when the server sent its HTTP `Date`
+ * header. Both times come from the server clock, so browser clock skew does not matter. Returns 0
+ * when the header is missing. The header has one-second resolution, so this can be up to a second low.
+ */
+export function serverAge(date, sampledAt) {
+  const sent = Date.parse(date ?? "");
+  return Number.isFinite(sent) && Number.isFinite(sampledAt) ? Math.max(0, sent - sampledAt) : 0;
+}
+
 /** Describes a saved-detail request: an aligned page with `size`, or a legacy centred query. */
 export function detailPage(dimension, x, z, size) {
   return { dimension, x, z, size, query: "?" + new URLSearchParams(size ? { dimension, x, z, size } : { dimension, x, z }) };

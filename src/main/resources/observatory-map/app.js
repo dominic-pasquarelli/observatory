@@ -16,7 +16,7 @@ import {
 import {
   archiveGrid, archivePageSize, detailPage, detailPageSide, detailRadius, indexedPages, maximumChunkCoordinate,
   maximumDetailTiles, missingHeight, readArchive, readAtlasIndex, readAtlasPage, readDiagnostics,
-  readDimension, readMaterialTable, readTelemetry, readTiles, readTrajectory, sameList, terrainMetadata, uuid,
+  readDimension, readMaterialTable, readTelemetry, readTiles, readTrajectory, sameList, serverAge, terrainMetadata, uuid,
   validDetailIndex, validDetailPage, validMapFrame
 } from "/protocol.js";
 
@@ -24,7 +24,7 @@ const elements = Object.fromEntries([
   "map", "viewport", "connection", "updated", "dimension", "fit", "zoom-out", "zoom-in",
   "empty", "empty-title", "empty-detail", "coords", "scale", "coverage", "players", "airships",
   "integration", "entities", "count", "entity-empty", "selection", "selected-name",
-  "selected-position", "selected-model", "follow", "relief", "view-explore", "view-2d", "view-3d", "rotate",
+  "selected-position", "selected-age", "selected-model", "follow", "relief", "view-explore", "view-2d", "view-3d", "rotate",
   "rotate-left", "rotate-right", "camera-angle", "automatic-camera-angle", "custom-camera-angle", "map-help", "trajectory-key", "material-key",
   "archive-key", "map-drawer", "mob-paths", "structures", "diagnostics-status", "selected-diagnostic",
   "rename-airship", "airship-rename", "airship-name", "save-airship-name", "reset-airship-name",
@@ -56,6 +56,7 @@ const maximumArchiveBytes = 2 * 1024 * 1024;
 const archivePagePixels = 96;
 const maximumArchivePages = 16;
 const maximumSnapshotGap = 12000;
+const maximumSampleAge = 12000;
 const maximumLiveDelay = 2250;
 const compassNeedle = document.querySelector(".compass i");
 const clock = new Intl.DateTimeFormat(undefined, { timeStyle: "medium" });
@@ -67,7 +68,7 @@ const state = {
   camera: { x: 0, y: 0, z: 0, scale: 4, azimuth: Math.PI * .25, tilt: defaultTilt },
   view: { width: 0, height: 0, pixelRatio: 1 },
   pointer: null, hovered: null, frame: 0, sceneDirty: true, overlayDirty: true, animating: null, firstFit: true,
-  mapSampledAt: null, mode: "2d", preferredMode: readViewMode(), overviewScale: 0, exploreMix: 0,
+  mapSampledAt: null, sampleAdvancedAt: 0, stale: false, mode: "2d", preferredMode: readViewMode(), overviewScale: 0, exploreMix: 0,
   zoomFocus: null, drawnMarkers: new Map(), drawnStructures: new Map()
 };
 const manualView = { azimuth: Math.PI / 4, tilt: defaultTilt };
@@ -235,20 +236,64 @@ function keepRecentTiles(dimensionId, previous, tiles) {
   while (detailFeed.recent.size > maximumRecentTiles) detailFeed.recent.delete(detailFeed.recent.keys().next().value);
 }
 
-function updateSampleTime(timestamp) {
+/**
+ * Records the latest marker sample time. `age` is how old the sample already was when the server
+ * answered. Staleness is then measured on the local clock from the moment the sample time last
+ * advanced, so a skewed browser clock cannot make the map look live or delayed.
+ */
+function updateSampleTime(timestamp, age = 0) {
   if (!Number.isFinite(timestamp)) return;
   const sampledAt = new Date(timestamp);
   if (!Number.isFinite(sampledAt.getTime())) return;
+  if (timestamp !== state.mapSampledAt) state.sampleAdvancedAt = performance.now() - age;
   state.mapSampledAt = timestamp;
   elements.updated.dateTime = sampledAt.toISOString();
   elements.updated.title = sampledAt.toLocaleString();
   elements.updated.hidden = false;
   setText(elements.updated, "Updated " + clock.format(sampledAt));
-  const stale = Date.now() - timestamp > 12000;
+  const stale = sampleAge() > maximumSampleAge;
   setStatus(elements, stale ? "offline" : "live", stale ? "Sample delayed" : "Live");
+  refreshStaleness();
 }
 
-function receiveSnapshot(data, run, part = "all", sampledAt = data?.sampledAt) {
+/** Milliseconds since the marker sample time last advanced. */
+function sampleAge() {
+  return state.mapSampledAt === null ? 0 : performance.now() - state.sampleAdvancedAt;
+}
+
+/** Whether the player and craft markers no longer show live positions. */
+function markersStale() {
+  return !worldReady || sampleAge() > maximumSampleAge;
+}
+
+function diagnosticsAge(sample) {
+  return performance.now() - sample.advancedAt;
+}
+
+function diagnosticsStale(sample) {
+  return !worldReady || diagnosticsAge(sample) > diagnosticsMaxAge;
+}
+
+/** How long ago a displayed marker was last observed, or null while it is live. */
+function markerAge(marker) {
+  if (marker.kind === "mob") {
+    const sample = currentDiagnostics();
+    return sample && diagnosticsStale(sample) ? diagnosticsAge(sample) : null;
+  }
+  if (marker.live) return null;
+  return markersStale() ? sampleAge() : null;
+}
+
+/** Dims markers and list rows when the sample stops advancing, and keeps "last seen" current. */
+function refreshStaleness() {
+  const stale = markersStale();
+  const changed = stale !== state.stale;
+  state.stale = stale;
+  if (changed || stale) updateEntities(currentDimension());
+  if (changed) invalidateOverlay();
+}
+
+function receiveSnapshot(data, run, part = "all", sampledAt = data?.sampledAt, age = 0) {
   if (!validMapFrame(data)) throw new Error("Unsupported map response");
   if (state.mapSampledAt !== null && (!worldReady || run && session.run && run !== session.run)) {
     resetWorldFeeds();
@@ -268,7 +313,7 @@ function receiveSnapshot(data, run, part = "all", sampledAt = data?.sampledAt) {
   }
   const shownMarkers = state.dimensions.get(state.dimension)?.markers;
   state.dimensions = next;
-  updateSampleTime(sampledAt);
+  updateSampleTime(sampledAt, age);
   const preferred = next.has("minecraft:overworld") ? "minecraft:overworld" : next.keys().next().value;
   if (!next.has(state.dimension)) {
     selectDimension(preferred ?? null);
@@ -389,6 +434,7 @@ function waitForWorld(starting) {
     invalidateMap();
   }
   setStatus(elements, starting ? "pending" : "offline", starting ? "World starting" : "Reconnecting");
+  refreshStaleness();
   if (!state.dimensions.size) {
     setMessage(elements, "Waiting for Observatory", "The map will reconnect automatically when the world is ready.");
   }
@@ -412,7 +458,7 @@ async function pollMarkers(request) {
       return 0;
     }
     const sampledAt = response.headers.get("X-Observatory-Sampled-At");
-    if (sampledAt) updateSampleTime(Number(sampledAt));
+    if (sampledAt) updateSampleTime(Number(sampledAt), serverAge(response.headers.get("Date"), Number(sampledAt)));
     return;
   }
   if (!response.ok) throw new Error("Map request failed");
@@ -422,8 +468,8 @@ async function pollMarkers(request) {
   if (combinedPayload) useCombinedMap();
   if (requestedSplit && !splitMap && !combinedPayload) return 0;
   const sampledAt = Number(response.headers.get("X-Observatory-Sampled-At"));
-  receiveSnapshot(data, run, splitMap ? "markers" : "all",
-    Number.isFinite(sampledAt) && sampledAt > 0 ? sampledAt : data.sampledAt);
+  const sampleTime = Number.isFinite(sampledAt) && sampledAt > 0 ? sampledAt : data.sampledAt;
+  receiveSnapshot(data, run, splitMap ? "markers" : "all", sampleTime, serverAge(response.headers.get("Date"), sampleTime));
   mapEtag = response.headers.get("ETag");
 }
 
@@ -450,7 +496,7 @@ function updateDiagnosticsStatus() {
     message = diagnosticsMessage({
       layers, sample, ready: worldReady, unavailable: diagnostics.unavailable, dimension: !!state.dimension,
       zoomedOut: state.camera.scale < diagnosticsMinScale,
-      stale: !!sample && Date.now() - sample.sampledAt > diagnosticsMaxAge,
+      stale: !!sample && diagnosticsAge(sample) > diagnosticsMaxAge,
       delayed: diagnostics.delayed, current: sample?.scope === diagnostics.scope?.key
     });
   }
@@ -484,7 +530,7 @@ function updateDiagnosticsScope() {
 /** What the diagnostics overlay and status show; a poll repaints only when this changes. */
 function diagnosticsView() {
   const sample = diagnostics.sample;
-  const stale = !!sample && Date.now() - sample.sampledAt > diagnosticsMaxAge;
+  const stale = !!sample && diagnosticsAge(sample) > diagnosticsMaxAge;
   return [sample?.scope, sample?.signature, stale, diagnostics.delayed, diagnostics.unavailable].join("|");
 }
 
@@ -509,9 +555,14 @@ async function pollDiagnostics(request) {
   sample.signature = JSON.stringify([[...sample.mobs.values()], [...sample.structures.values()],
     sample.mobsTruncated, sample.structuresComplete, sample.structureNote]);
   const previous = diagnostics.sample;
+  const advanced = previous?.scope !== sample.scope || sample.sampledAt !== previous.sampledAt;
+  sample.advancedAt = advanced ? performance.now() - serverAge(response.headers.get("Date"), sample.sampledAt)
+    : previous.advancedAt;
   // An unchanged sample keeps its identity so the entity list and overlay stay as they are.
-  if (previous?.scope === sample.scope && previous.signature === sample.signature) previous.sampledAt = sample.sampledAt;
-  else diagnostics.sample = sample;
+  if (previous?.scope === sample.scope && previous.signature === sample.signature) {
+    previous.sampledAt = sample.sampledAt;
+    previous.advancedAt = sample.advancedAt;
+  } else diagnostics.sample = sample;
   diagnostics.delayed = false;
   const marker = currentMarker();
   const { camera } = state;
@@ -1249,7 +1300,7 @@ function displayMarker(marker, now) {
   const angle = -yaw * Math.PI / 360;
   const flatOrientation = Number.isFinite(yaw) ? { x: 0, y: Math.sin(angle), z: 0, w: Math.cos(angle) } : null;
   return { ...marker, ...ship?.position, yaw, orientation: ship?.orientation ?? flatOrientation,
-    moving: ship?.moving === true };
+    moving: ship?.moving === true, live: !!ship };
 }
 
 function selectedTrail() {
@@ -1370,7 +1421,10 @@ function updateEntities(dimension) {
   const visible = [...(dimension?.markers ?? []), ...(sample?.mobs ?? [])].filter(([, marker]) => isVisible(marker));
   visible.sort(([, first], [, second]) =>
     Number(first.kind === "mob") - Number(second.kind === "mob") || airshipLabel(first).localeCompare(airshipLabel(second)));
-  entityList.show(visible.map(([id, marker]) => [id, displayMarker(marker)]), state.selected, !!dimension);
+  entityList.show(visible.map(([id, marker]) => {
+    const shown = displayMarker(marker);
+    return [id, shown, markerAge(shown)];
+  }), state.selected, !!dimension);
   const selected = currentMarker();
   const structure = elements.structures.checked ? sample?.structures.get(state.selectedStructure) : null;
   if (!selected) {
@@ -1378,7 +1432,8 @@ function updateEntities(dimension) {
     changeFollowing(false);
   }
   if (!structure) state.selectedStructure = null;
-  showSelection(elements, selected, structure ?? null, craftModelDescription(selected, dimension));
+  showSelection(elements, selected, structure ?? null, craftModelDescription(selected, dimension),
+    selected ? markerAge(selected) : null);
   rename.update(airshipId(selected));
 }
 
@@ -1719,8 +1774,8 @@ function drawMap(now) {
   if (dimension) {
     const sample = diagnostics.visible;
     overlay.diagnostics(sample, { structures: elements.structures.checked, mobs: elements["mob-paths"].checked,
-      faded: !!sample && (!worldReady || Date.now() - sample.sampledAt > diagnosticsMaxAge) });
-    overlay.markers(dimension.models, overheadHulls);
+      faded: !!sample && diagnosticsStale(sample) });
+    overlay.markers(dimension.models, overheadHulls, marker => markerAge(marker) !== null);
     updateCoordinates();
     const bar = scaleBar(state.camera.scale);
     setText(elements.scale, formatNumber(bar.blocks) + " blocks");
