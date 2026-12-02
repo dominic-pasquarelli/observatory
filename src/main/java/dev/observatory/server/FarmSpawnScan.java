@@ -52,7 +52,12 @@ final class FarmSpawnScan implements WorldScan {
     private static final int MAX_GUARDIAN_SKY_STEPS = 192;
 
     private record SpawnOverride(boolean namedSource, int listStatus, List<BoundingBox> bounds, boolean incomplete) {
-        boolean covers(BlockPos pos) { return bounds.stream().anyMatch(box -> box.isInside(pos)); }
+        boolean covers(BlockPos pos) {
+            for (BoundingBox box : bounds) {
+                if (box.isInside(pos)) return true;
+            }
+            return false;
+        }
     }
 
     private record SpawnSources(List<SpawnOverride> overrides, boolean truncated, boolean fortressReference) {}
@@ -66,6 +71,8 @@ final class FarmSpawnScan implements WorldScan {
     @Nullable private final Structure fortress;
     private final String restriction;
     private final List<WorldTile> tiles = new ArrayList<>();
+    /** Structure sources per chunk, kept across visits; one scan reads a fixed set of chunks. */
+    private final Map<Long, SpawnSources> sourceCache = new HashMap<>();
     private boolean unsupportedCells;
 
     FarmSpawnScan(ServerLevel level, BlockPos origin, int radius, WorldLayer layer) {
@@ -97,7 +104,6 @@ final class FarmSpawnScan implements WorldScan {
         var terrain = new LoadedTerrain(level, null, 0);
         // Use the engine's block-to-biome zoom, without its unloaded terrain fallback.
         var biomes = level.getBiomeManager().withDifferentSource((x, y, z) -> loadedBiome(terrain, x, y, z));
-        Map<Long, SpawnSources> sourceCache = new HashMap<>();
         for (int step = 0; step < maxSteps && !complete() && System.nanoTime() < deadline; step++) {
             int index = tiles.size();
             int x = origin.getX() - radius + index % width;

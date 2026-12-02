@@ -284,7 +284,12 @@ final class WorldAreaScan implements WorldScan {
         private final ServerLevel level;
         @Nullable private final BlockPos viewer;
         private final double viewerRadiusSquared;
-        private final Map<Long, LevelChunk> chunks = new HashMap<>();
+        // Scans read neighboring blocks in the same chunk, so remember the last lookup.
+        private final it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<LevelChunk> chunks =
+                new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<>();
+        private long lastKey;
+        private boolean hasLast;
+        @Nullable private LevelChunk lastChunk;
         private boolean missing;
 
         LoadedTerrain(ServerLevel level, @Nullable BlockPos viewer, double viewerRadiusSquared) {
@@ -296,8 +301,18 @@ final class WorldAreaScan implements WorldScan {
         @Nullable
         LevelChunk chunk(int x, int z) {
             long key = ChunkPos.asLong(x, z);
-            if (!chunks.containsKey(key)) chunks.put(key, level.getChunkSource().getChunkNow(x, z));
-            return chunks.get(key);
+            if (hasLast && key == lastKey) return lastChunk;
+            LevelChunk chunk;
+            if (chunks.containsKey(key)) {
+                chunk = chunks.get(key);
+            } else {
+                chunk = level.getChunkSource().getChunkNow(x, z);
+                chunks.put(key, chunk);
+            }
+            lastKey = key;
+            lastChunk = chunk;
+            hasLast = true;
+            return chunk;
         }
 
         void beginSample() { missing = false; }
