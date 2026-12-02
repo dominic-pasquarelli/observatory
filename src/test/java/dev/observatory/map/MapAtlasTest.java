@@ -269,6 +269,31 @@ class MapAtlasTest {
         }
     }
 
+    @Test
+    void savesRegionsWhileOpenAndTheLegacyArchiveOnlyOnClose() throws Exception {
+        Path world = saves.resolve("world");
+        Path legacy = world.resolve("observatory-map/atlas-v1.bin");
+        Path regions = world.resolve("observatory-map/atlas-regions-v1");
+        try (var atlas = new MapAtlas(world)) {
+            loaded(atlas);
+            atlas.observe("minecraft:overworld", sample(3, 4));
+            for (int attempt = 0; attempt < 500 && !hasRegionFile(regions); attempt++) Thread.sleep(10);
+            assertTrue(hasRegionFile(regions));
+            assertFalse(Files.exists(legacy));
+        }
+        assertTrue(Files.isRegularFile(legacy));
+        try (var reopened = new MapAtlas(world)) {
+            assertEquals(List.of(3), xCoordinates(loaded(reopened)));
+        }
+    }
+
+    private static boolean hasRegionFile(Path directory) throws java.io.IOException {
+        if (!Files.isDirectory(directory)) return false;
+        try (var files = Files.list(directory)) {
+            return files.anyMatch(file -> file.getFileName().toString().endsWith(".region"));
+        }
+    }
+
     private static int tiles(MapAtlas.Snapshot snapshot) {
         var dimensions = frame(snapshot).getAsJsonArray("dimensions");
         return dimensions.isEmpty() ? 0 : dimensions.get(0).getAsJsonObject().getAsJsonArray("tiles").size();

@@ -52,7 +52,6 @@ final class MapAtlas implements AutoCloseable {
     private static final int COLOR_BYTES = CELLS * 3;
     private static final int HEIGHT_BYTES = CELLS * 2;
     private static final int NO_SURFACE = Short.MIN_VALUE;
-    private static final long CHECKPOINT_NANOS = TimeUnit.SECONDS.toNanos(15);
     private static final long MAX_FILE_BYTES = 12L + MAX_CHUNKS * (2 + MAX_DIMENSION_LENGTH + 8 + COLOR_BYTES + HEIGHT_BYTES);
     private static final Pattern DIMENSION = Pattern.compile("[a-z0-9_.-]+:[a-z0-9/_.-]+");
     private static final ConcurrentHashMap<Path, FileGate> FILE_GATES = new ConcurrentHashMap<>();
@@ -76,7 +75,6 @@ final class MapAtlas implements AutoCloseable {
     private boolean dirty;
     private boolean unsavedRegions;
     private boolean markLegacyImported;
-    private long lastCheckpoint = System.nanoTime();
 
     MapAtlas(Path worldDirectory) { this(worldDirectory, MAX_CHUNKS); }
 
@@ -226,8 +224,9 @@ final class MapAtlas implements AutoCloseable {
             }
         }
         unsavedRegions = false;
-        if (dirty && (checkpoint || System.nanoTime() - lastCheckpoint >= CHECKPOINT_NANOS)) {
-            lastCheckpoint = System.nanoTime();
+        // The legacy archive is read only when a map session opens, and region files hold the durable overview.
+        // Rewriting the whole recent atlas every few seconds only added disk writes, so it is saved on close.
+        if (dirty && checkpoint) {
             try {
                 write();
                 dirty = false;
