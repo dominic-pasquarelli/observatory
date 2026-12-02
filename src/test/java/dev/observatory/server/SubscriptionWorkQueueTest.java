@@ -8,6 +8,8 @@ import java.util.UUID;
 import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 class SubscriptionWorkQueueTest {
     @Test
@@ -90,5 +92,23 @@ class SubscriptionWorkQueueTest {
         assertEquals(0, queue.drain(1, Long.MAX_VALUE, id -> {
             throw new AssertionError("Finished scan should have left the work queue");
         }));
+    }
+
+    @Test
+    void oneItemCannotTakeTheWholeBudget() {
+        var queue = new SubscriptionWorkQueue();
+        for (int index = 0; index < 4; index++) queue.add(java.util.UUID.randomUUID());
+        long start = System.nanoTime();
+        long deadline = start + 40_000_000L;
+        var slices = new java.util.ArrayList<Long>();
+        queue.drain(16, deadline, (id, slice) -> {
+            slices.add(slice);
+            return SubscriptionWorkQueue.Result.WORKED;
+        });
+        assertEquals(4, slices.size());
+        assertTrue(slices.getFirst() < start + 20_000_000L,
+                "The first of four items should get roughly a quarter of the time, not all of it");
+        assertTrue(slices.stream().allMatch(slice -> slice <= deadline), "No slice may pass the tick deadline");
+        assertEquals(deadline, slices.getLast(), "Time the earlier items leave unused passes to the last item");
     }
 }

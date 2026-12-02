@@ -66,8 +66,10 @@ final class ScanJobs {
         return entry;
     }
 
+    int pending() { return work.size(); }
+
     int drain(int capacity, long deadline, long tick) {
-        return work.drain(capacity, deadline, id -> advance(id, deadline, tick));
+        return work.drain(capacity, deadline, (id, slice) -> advance(id, slice, tick));
     }
 
     private SubscriptionWorkQueue.Result advance(UUID id, long deadline, long tick) {

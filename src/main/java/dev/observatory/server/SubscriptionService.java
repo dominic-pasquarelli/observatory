@@ -41,7 +41,11 @@ public final class SubscriptionService {
     private static final Map<UUID, Long> LAST_DENIAL = new HashMap<>();
     private static final SubscriptionWorkQueue WORK = new SubscriptionWorkQueue();
     private static final ScanJobs API_SCANS = new ScanJobs();
-    private static final int WORK_ITEMS_PER_TICK = 4;
+    /** Guards against a burst of viewers; time slices, not this count, normally bound the work. */
+    private static final int WORK_ITEMS_PER_TICK = 16;
+    private static final long INITIAL_SNAPSHOT_COST_NANOS = 300_000L;
+    /** A due snapshot may wait this many ticks for budget before it is sent regardless. */
+    private static final int MAX_SNAPSHOT_DEFERRAL_TICKS = 5;
     private static final int WORLD_SAMPLE_LIFETIME = 1200;
     private static final int ENCLOSURE_SAMPLE_LIFETIME = 2400;
     private static final long MAX_CACHED_AGE_NANOS = TimeUnit.SECONDS.toNanos(15);
@@ -192,15 +196,24 @@ public final class SubscriptionService {
 
     public static void tick(MinecraftServer server) {
         clock++;
-        long deadline = System.nanoTime() + 2_000_000L;
+        long start = System.nanoTime();
+        long budget = ObservatoryConfig.inspectionBudgetMicros.get() * 1_000L;
+        long deadline = start + budget;
         if (clock % 20 == 0) API_SCANS.maintain(clock);
-        // Alternate which queue uses the shared budget first.
-        if (clock % 2 == 0) {
-            int used = WORK.drain(WORK_ITEMS_PER_TICK, deadline, id -> process(server, id, deadline));
-            API_SCANS.drain(WORK_ITEMS_PER_TICK - used, deadline, clock);
+        // Share the budget in proportion to queued work, so one SDK job can't take half of
+        // every tick from all panel viewers. Alternate which queue goes first; the second
+        // also receives whatever time the first leaves unused.
+        int viewers = WORK.size();
+        int jobs = API_SCANS.pending();
+        boolean jobsFirst = clock % 2 != 0;
+        long firstDeadline = viewers + jobs == 0 ? deadline
+                : start + budget * (jobsFirst ? jobs : viewers) / (viewers + jobs);
+        if (jobsFirst) {
+            int used = API_SCANS.drain(WORK_ITEMS_PER_TICK, firstDeadline, clock);
+            WORK.drain(WORK_ITEMS_PER_TICK - used, deadline, (id, slice) -> process(server, id, slice));
         } else {
-            int used = API_SCANS.drain(WORK_ITEMS_PER_TICK, deadline, clock);
-            WORK.drain(WORK_ITEMS_PER_TICK - used, deadline, id -> process(server, id, deadline));
+            int used = WORK.drain(WORK_ITEMS_PER_TICK, firstDeadline, (id, slice) -> process(server, id, slice));
+            API_SCANS.drain(WORK_ITEMS_PER_TICK - used, deadline, clock);
         }
         LAST_DENIAL.entrySet().removeIf(entry -> SubscriptionPolicy.expired(clock, entry.getValue()));
         RATES.entrySet().removeIf(entry -> !SUBSCRIPTIONS.containsKey(entry.getKey())
@@ -305,8 +318,14 @@ public final class SubscriptionService {
                     notice(subscription, reason);
                 }
             }
-            advanceScans(subscription, player, deadline);
-            if (subscription.rates.snapshotDue(clock)) {
+            // Hold back the usual snapshot cost so building it stays inside the budget.
+            boolean snapshotDue = subscription.rates.snapshotDue(clock);
+            long reserve = snapshotDue ? Math.min(subscription.snapshotCostNanos,
+                    Math.max(0, (deadline - System.nanoTime()) / 2)) : 0;
+            advanceScans(subscription, player, deadline - reserve);
+            if (snapshotDue && (System.nanoTime() < deadline
+                    || subscription.rates.snapshotOverdue(clock, MAX_SNAPSHOT_DEFERRAL_TICKS))) {
+                long began = System.nanoTime();
                 Snapshot snapshot = MobInspector.snapshot(player, subscription.radius,
                         ObservatoryConfig.maxMobs.get(), subscription.selected, terrainSnapshot(subscription, selected))
                         .withWorld(subscription.world == null ? null : subscription.world.snapshot())
@@ -317,6 +336,7 @@ public final class SubscriptionService {
                 subscription.latest = new CachedObservation(player, subscription.selected, subscription.radius,
                         System.nanoTime(), snapshot);
                 subscription.rates.snapshotSent(clock, ObservatoryConfig.refreshTicks.get());
+                subscription.snapshotCostNanos = (subscription.snapshotCostNanos * 3 + System.nanoTime() - began) / 4;
             }
             return SubscriptionWorkQueue.Result.WORKED;
         } catch (RuntimeException exception) {
@@ -361,7 +381,7 @@ public final class SubscriptionService {
                     var scan = subscription.scan;
                     if (scan == null || scan.complete()) break;
                     try {
-                        scan.advance(level, deadline, 64);
+                        scan.advance(level, deadline, ScanFactory.TIME_SLICED);
                     } catch (RuntimeException failure) {
                         ScanFailures.report("terrain scan", "mob " + scan.origin().toShortString(), failure);
                         subscription.scan = null;
@@ -490,6 +510,8 @@ public final class SubscriptionService {
         private CachedObservation latest;
         /** Explanation carried by the next snapshot, then cleared. */
         private String notice;
+        /** Smoothed cost of building and sending one snapshot. */
+        private long snapshotCostNanos = INITIAL_SNAPSHOT_COST_NANOS;
 
         private Subscription(InspectionRateState rates) { this.rates = rates; }
     }

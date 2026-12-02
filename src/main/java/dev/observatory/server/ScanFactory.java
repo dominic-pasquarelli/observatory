@@ -32,6 +32,8 @@ final class ScanFactory {
     /** An unfinished terrain scan is abandoned after this long; a finished one stays visible longer. */
     static final long TERRAIN_RUNNING_TICKS = 600;
     static final long TERRAIN_RESULT_TICKS = 1200;
+    /** Scanners stop at their time slice's deadline rather than after a fixed step count. */
+    static final int TIME_SLICED = Integer.MAX_VALUE;
 
     private ScanFactory() {}
 
@@ -159,7 +161,7 @@ final class ScanFactory {
             }
 
             @Override boolean complete() { return scan.complete(); }
-            @Override void advance(ServerLevel level, long deadline) { scan.advance(level, deadline, 64); }
+            @Override void advance(ServerLevel level, long deadline) { scan.advance(level, deadline, TIME_SLICED); }
             @Override ScanResult result() { return new ScanResult.Terrain(scan.snapshot()); }
         };
     }
@@ -237,7 +239,7 @@ final class ScanFactory {
         boolean complete() { return scan == null || scan.complete(); }
 
         void advance(ServerLevel level, long deadline) {
-            if (!complete()) scan.advance(level, deadline, 96);
+            if (!complete()) scan.advance(level, deadline, TIME_SLICED);
         }
 
         WorldPlan withoutScan(String reason) {
@@ -258,7 +260,7 @@ final class ScanFactory {
         boolean complete() { return scan == null || scan.complete(); }
 
         void advance(ServerLevel level, long deadline) {
-            if (!complete()) scan.advance(level, deadline, 96);
+            if (!complete()) scan.advance(level, deadline, TIME_SLICED);
         }
 
         EnclosureView snapshot(int requestId) {

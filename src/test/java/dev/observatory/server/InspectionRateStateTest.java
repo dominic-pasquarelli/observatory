@@ -4,12 +4,12 @@ import org.junit.jupiter.api.Test;
 
 import static dev.observatory.model.InspectionData.ScanMode.*;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 import java.util.UUID;
 
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class InspectionRateStateTest {
     @Test
@@ -87,5 +87,14 @@ class InspectionRateStateTest {
         assertTrue(rates.apiSnapshotDue(49));
         assertTrue(rates.snapshotDue(49));
         assertTrue(rates.apiScanDue(50));
+    }
+
+    @Test
+    void deferredSnapshotIsForcedAfterBoundedWait() {
+        var rates = new InspectionRateState();
+        assertTrue(rates.snapshotOverdue(0, 5), "The first snapshot must never wait for budget");
+        rates.snapshotSent(0, 20);
+        assertFalse(rates.snapshotOverdue(24, 5));
+        assertTrue(rates.snapshotOverdue(25, 5));
     }
 }

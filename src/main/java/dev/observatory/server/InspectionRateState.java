@@ -34,6 +34,10 @@ final class InspectionRateState {
     boolean queryReady(long tick) { return requests.ready(tick); }
     InspectionRequestBuffer.Query poll(long tick) { return requests.poll(tick); }
     boolean snapshotDue(long tick) { return tick >= nextSnapshot; }
+    /** True once a due snapshot has waited at least {@code ticks} for budget. */
+    boolean snapshotOverdue(long tick, int ticks) {
+        return nextSnapshot == Long.MIN_VALUE || tick - nextSnapshot >= ticks;
+    }
     boolean apiSnapshotDue(long tick) { return tick >= nextApiSnapshot; }
     boolean apiScanDue(long tick) { return tick >= nextApiScan; }
 

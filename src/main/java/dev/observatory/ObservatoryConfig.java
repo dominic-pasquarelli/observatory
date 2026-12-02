@@ -9,6 +9,7 @@ public final class ObservatoryConfig {
     public static final ModConfigSpec.IntValue maxRadius;
     public static final ModConfigSpec.IntValue maxMobs;
     public static final ModConfigSpec.IntValue refreshTicks;
+    public static final ModConfigSpec.IntValue inspectionBudgetMicros;
     public static final ModConfigSpec.BooleanValue autoStartDedicatedMap;
     public static final ModConfigSpec.IntValue mapPort;
     public static final ModConfigSpec.IntValue mapOverviewDistance;
@@ -35,6 +36,9 @@ public final class ObservatoryConfig {
                 .defineInRange("maxVillagers", 32, 1, 48);
         refreshTicks = builder.comment("Minimum ticks between observation snapshots; 20 ticks is about one second.")
                 .defineInRange("refreshTicks", 20, 10, 200);
+        inspectionBudgetMicros = builder.comment("Target CPU time for inspection scans and snapshots each server tick, in microseconds.",
+                "Shared fairly between viewers and SDK scan jobs. 1,000 microseconds is 1 millisecond.")
+                .defineInRange("inspectionBudgetMicros", 2000, 500, 10000);
         builder.pop();
         builder.comment("The browser map listens on server loopback. Use observatory_map to manage access.")
                 .push("browserMap");
