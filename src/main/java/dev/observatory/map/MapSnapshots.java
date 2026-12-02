@@ -1,15 +1,15 @@
 package dev.observatory.map;
 
 import dev.observatory.ObservatoryConfig;
+import dev.observatory.api.AirshipTelemetry;
+import dev.observatory.api.AirshipTelemetry.State;
+import dev.observatory.api.ObservatoryAirships;
+import dev.observatory.integration.SableMapGeometry;
 import dev.observatory.map.MapPublication.Center;
 import dev.observatory.map.MapPublication.Dimension;
 import dev.observatory.map.MapPublication.Frame;
 import dev.observatory.map.MapPublication.Integration;
 import dev.observatory.map.MapPublication.Marker;
-import dev.observatory.api.AirshipTelemetry;
-import dev.observatory.api.AirshipTelemetry.State;
-import dev.observatory.api.ObservatoryAirships;
-import dev.observatory.integration.SableMapGeometry;
 import dev.observatory.model.InspectionLimits;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
