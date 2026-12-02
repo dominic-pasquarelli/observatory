@@ -122,6 +122,8 @@ public final class ServerApiSmoke {
                 stage = Stage.START_RUNNING_CANCELLATION;
             }
             case START_RUNNING_CANCELLATION -> {
+                // Time slicing can finish this small scan in one visit; cap visits so it is observably running.
+                ScanFactory.stepsPerVisit = 16;
                 var next = startWhenReady(viewer, BLOCK_LIGHT);
                 if (next.isEmpty()) return;
                 headlessJob = next.get();
@@ -130,8 +132,10 @@ public final class ServerApiSmoke {
             case CANCEL_RUNNING -> {
                 var job = ObservatoryServer.scanStatus(viewer, headlessJob).orElseThrow();
                 if (job.status() == ScanJob.Status.QUEUED) return;
+                ScanFactory.stepsPerVisit = Integer.MAX_VALUE;
                 require(job.status() == ScanJob.Status.RUNNING && job.workSlices() > 0 && job.result().isEmpty(),
-                        "The running cancellation fixture should advance at least one slice");
+                        "The running cancellation fixture should advance at least one slice; it was "
+                                + job.status() + " after " + job.workSlices() + " slices");
                 cancelledSlices = job.workSlices();
                 cancelledTick = event.getServer().getTickCount();
                 require(ObservatoryServer.cancelScan(viewer, headlessJob), "A running job should be cancellable");

@@ -32,8 +32,11 @@ final class ScanFactory {
     /** An unfinished terrain scan is abandoned after this long; a finished one stays visible longer. */
     static final long TERRAIN_RUNNING_TICKS = 600;
     static final long TERRAIN_RESULT_TICKS = 1200;
-    /** Scanners stop at their time slice's deadline rather than after a fixed step count. */
-    static final int TIME_SLICED = Integer.MAX_VALUE;
+    /**
+     * Scanners stop at their time slice's deadline rather than after a fixed step count. A fixture that must
+     * observe a job mid-scan can cap the steps per visit, since a small scan may otherwise finish in one slice.
+     */
+    static volatile int stepsPerVisit = Integer.MAX_VALUE;
 
     private ScanFactory() {}
 
@@ -161,7 +164,7 @@ final class ScanFactory {
             }
 
             @Override boolean complete() { return scan.complete(); }
-            @Override void advance(ServerLevel level, long deadline) { scan.advance(level, deadline, TIME_SLICED); }
+            @Override void advance(ServerLevel level, long deadline) { scan.advance(level, deadline, stepsPerVisit); }
             @Override ScanResult result() { return new ScanResult.Terrain(scan.snapshot()); }
         };
     }
@@ -239,7 +242,7 @@ final class ScanFactory {
         boolean complete() { return scan == null || scan.complete(); }
 
         void advance(ServerLevel level, long deadline) {
-            if (!complete()) scan.advance(level, deadline, TIME_SLICED);
+            if (!complete()) scan.advance(level, deadline, stepsPerVisit);
         }
 
         WorldPlan withoutScan(String reason) {
@@ -260,7 +263,7 @@ final class ScanFactory {
         boolean complete() { return scan == null || scan.complete(); }
 
         void advance(ServerLevel level, long deadline) {
-            if (!complete()) scan.advance(level, deadline, TIME_SLICED);
+            if (!complete()) scan.advance(level, deadline, stepsPerVisit);
         }
 
         EnclosureView snapshot(int requestId) {

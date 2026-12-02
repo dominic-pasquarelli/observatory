@@ -386,7 +386,7 @@ public final class SubscriptionService {
                     var scan = subscription.scan;
                     if (scan == null || scan.complete()) break;
                     try {
-                        scan.advance(level, deadline, ScanFactory.TIME_SLICED);
+                        scan.advance(level, deadline, ScanFactory.stepsPerVisit);
                     } catch (RuntimeException failure) {
                         ScanFailures.report("terrain scan", "mob " + scan.origin().toShortString(), failure);
                         subscription.scan = null;
