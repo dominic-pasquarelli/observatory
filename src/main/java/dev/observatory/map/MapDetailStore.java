@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.PriorityQueue;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -56,6 +57,7 @@ final class MapDetailStore implements AutoCloseable {
     private static final Comparator<Existing> SAVE_ORDER = Comparator.comparing(Existing::modified)
             .thenComparing(Existing::name);
     private static final ConcurrentHashMap<Path, FileGate> FILE_GATES = new ConcurrentHashMap<>();
+    private static final int MAX_PREFIXES = 64;
 
     private final Path directory;
     private final int maxTiles;
@@ -70,7 +72,10 @@ final class MapDetailStore implements AutoCloseable {
     private final Map<Region, IndexState> regions = new HashMap<>();
     private final Map<String, IndexState> dimensions = new HashMap<>();
     private final LinkedHashMap<Position, HotTile> hot = new LinkedHashMap<>(64, .75f, true);
-    private volatile Prefix priorPrefix;
+    // Mirrors the keys of stored, so the tick thread can check coverage without waiting for an index scan.
+    private final Set<Position> storedPositions = ConcurrentHashMap.newKeySet();
+    // Each valid dimension is matched and hashed once. Invalid names are never cached.
+    private final ConcurrentHashMap<String, String> prefixes = new ConcurrentHashMap<>();
     private volatile boolean ready;
     private volatile long revision;
     private boolean closed;
@@ -108,7 +113,7 @@ final class MapDetailStore implements AutoCloseable {
     /** Enqueues an immutable tile on the owning tick thread. */
     void observe(String dimension, MapTerrain.Tile tile) {
         var key = new Key(dimension, tile.x(), tile.z());
-        if (!key.valid()) return;
+        if (!valid(key)) return;
         synchronized (pending) {
             if (closed) return;
             pending.remove(key);
@@ -125,12 +130,11 @@ final class MapDetailStore implements AutoCloseable {
     /** Checks the capture queue and saved index without reading a tile from disk. */
     boolean hasObservation(String dimension, int x, int z) {
         var key = new Key(dimension, x, z);
-        if (!key.valid()) return false;
+        if (!valid(key)) return false;
         synchronized (pending) {
             if (pending.containsKey(key) || writing.containsKey(key)) return true;
         }
-        Position position = position(key);
-        synchronized (stored) { return stored.containsKey(position); }
+        return storedPositions.contains(position(key));
     }
 
     boolean ready() { return ready; }
@@ -138,13 +142,14 @@ final class MapDetailStore implements AutoCloseable {
     long revision() { return revision; }
 
     long indexRevision(String dimension) {
-        String prefix = dimensionPrefix(dimension);
+        String prefix = prefix(dimension);
+        if (prefix == null) return 0;
         synchronized (stored) { return stamp(dimensions.get(prefix)); }
     }
 
     /** A page only depends on its intersecting regions, even during captures elsewhere in the world. */
     long[] viewRevisions(MapDetail.Query query) {
-        String prefix = dimensionPrefix(query.dimension());
+        String prefix = prefix(query.dimension());
         int minX = query.x();
         int minZ = query.z();
         int maxX;
@@ -179,8 +184,9 @@ final class MapDetailStore implements AutoCloseable {
     }
 
     List<int[]> coordinates(String dimension) {
-        String prefix = dimensionPrefix(dimension);
+        String prefix = prefix(dimension);
         var coordinates = new ArrayList<int[]>();
+        if (prefix == null) return coordinates;
         synchronized (stored) {
             for (var position : stored.keySet()) {
                 if (position.prefix().equals(prefix)) coordinates.add(new int[]{position.x(), position.z()});
@@ -193,7 +199,7 @@ final class MapDetailStore implements AutoCloseable {
     Optional<MapTerrain.Tile> get(String dimension, int x, int z) {
         if (!ready) return Optional.empty();
         var key = new Key(dimension, x, z);
-        if (!key.valid()) return Optional.empty();
+        if (!valid(key)) return Optional.empty();
         var position = position(key);
         Entry entry;
         synchronized (stored) {
@@ -256,6 +262,7 @@ final class MapDetailStore implements AutoCloseable {
                     for (var info : newest.stream().sorted(SAVE_ORDER).toList()) {
                         var position = Position.parse(info.name());
                         stored.put(position, new Entry(info.size(), null));
+                        storedPositions.add(position);
                         track(regions, position.region(), 1, loadedRevision);
                         track(dimensions, position.prefix(), 1, loadedRevision);
                         storedBytes += info.size();
@@ -331,6 +338,7 @@ final class MapDetailStore implements AutoCloseable {
                     Entry replaced = stored.remove(position);
                     if (replaced != null) storedBytes -= replaced.size();
                     stored.put(position, new Entry(payload.length, digest));
+                    storedPositions.add(position);
                     storedBytes += payload.length;
                     long changed = ++revision;
                     int added = replaced == null ? 1 : 0;
@@ -359,6 +367,7 @@ final class MapDetailStore implements AutoCloseable {
             Files.deleteIfExists(file(discard));
             synchronized (stored) {
                 storedBytes -= stored.remove(discard).size();
+                storedPositions.remove(discard);
                 long changed = ++revision;
                 track(regions, discard.region(), -1, changed);
                 track(dimensions, discard.prefix(), -1, changed);
@@ -393,19 +402,27 @@ final class MapDetailStore implements AutoCloseable {
 
     private static int regionCoordinate(int coordinate) { return Math.floorDiv(coordinate, MapDetail.REGION_SIZE); }
 
-    private Position position(Key key) { return new Position(dimensionPrefix(key.dimension()), key.x(), key.z()); }
+    /** Only called for a key that passed {@link #valid(Key)}. */
+    private Position position(Key key) { return new Position(prefix(key.dimension()), key.x(), key.z()); }
+
+    private boolean valid(Key key) {
+        return prefix(key.dimension()) != null
+                && Math.abs((long) key.x()) <= MAX_CHUNK_COORDINATE && Math.abs((long) key.z()) <= MAX_CHUNK_COORDINATE;
+    }
 
     private Path file(Position position) {
         return directory.resolve(position.fileName());
     }
 
-    private String dimensionPrefix(String dimension) {
-        Prefix prefix = priorPrefix;
-        if (prefix == null || !prefix.dimension().equals(dimension)) {
-            prefix = new Prefix(dimension, HexFormat.of().formatHex(digest(dimension.getBytes(StandardCharsets.UTF_8))));
-            priorPrefix = prefix;
-        }
-        return prefix.hex();
+    /** The file name prefix of a valid dimension, or null for an invalid one. */
+    private String prefix(String dimension) {
+        if (dimension == null) return null;
+        String cached = prefixes.get(dimension);
+        if (cached != null) return cached;
+        if (dimension.length() > 256 || !DIMENSION.matcher(dimension).matches()) return null;
+        String hex = HexFormat.of().formatHex(digest(dimension.getBytes(StandardCharsets.UTF_8)));
+        if (prefixes.size() < MAX_PREFIXES) prefixes.putIfAbsent(dimension, hex);
+        return hex;
     }
 
     private static byte[] readFile(Path file) throws IOException {
@@ -501,16 +518,10 @@ final class MapDetailStore implements AutoCloseable {
         }
     }
 
-    private record Key(String dimension, int x, int z) {
-        boolean valid() {
-            return dimension != null && dimension.length() <= 256 && DIMENSION.matcher(dimension).matches()
-                    && Math.abs((long) x) <= MAX_CHUNK_COORDINATE && Math.abs((long) z) <= MAX_CHUNK_COORDINATE;
-        }
-    }
+    private record Key(String dimension, int x, int z) {}
 
     private record Existing(String name, long size, FileTime modified) {}
     private record Entry(long size, byte[] digest) {}
-    private record Prefix(String dimension, String hex) {}
     private record Region(String prefix, int x, int z) {}
     private record HotTile(MapTerrain.Tile tile, long bytes) {}
 

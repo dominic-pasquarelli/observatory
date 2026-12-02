@@ -27,10 +27,15 @@ final class BlockTextureResolver {
     private static final int MAX_MODELS_PER_STATE = 16;
     private static final int MAX_MODELS = 1024;
     private static final int MAX_MODEL_TRIANGLES = 2400;
+    private static final int MAX_CACHED_JSON = 2048;
+    private static final long MAX_CACHED_JSON_BYTES = 4L * 1024 * 1024;
     private static final ResourceLocation CUBE_ALL = ResourceLocation.withDefaultNamespace("block/cube_all");
 
     private final ResourceSource resources;
     private final LinkedHashMap<ResourceLocation, Model> models = new LinkedHashMap<>();
+    // One resolver serves one resource generation, so parsed files and misses stay valid until it is replaced.
+    private final LinkedHashMap<ResourceLocation, ParsedJson> parsed = new LinkedHashMap<>(256, .75f, true);
+    private long parsedBytes;
 
     BlockTextureResolver(ResourceSource resources) {
         this.resources = resources;
@@ -496,11 +501,30 @@ final class BlockTextureResolver {
         return null;
     }
 
+    /**
+     * Parses a resource once per resolver. A missing or unreadable file is remembered too, so a block state's
+     * absent definition is not searched for again across every installed mod. Callers must not change the result.
+     */
     JsonObject json(ResourceLocation resource) {
+        var cached = parsed.get(resource);
+        if (cached != null) return cached.json();
+        int[] size = {0};
+        var json = read(resource, size);
+        var entry = new ParsedJson(json, size[0]);
+        parsed.put(resource, entry);
+        parsedBytes += entry.bytes();
+        while (parsed.size() > MAX_CACHED_JSON || parsedBytes > MAX_CACHED_JSON_BYTES) {
+            parsedBytes -= parsed.pollFirstEntry().getValue().bytes();
+        }
+        return json;
+    }
+
+    private JsonObject read(ResourceLocation resource, int[] size) {
         try (var input = resources.open(resource)) {
             if (input == null) return null;
             byte[] json = input.readNBytes(MAX_JSON_BYTES + 1);
             if (json.length > MAX_JSON_BYTES) return null;
+            size[0] = json.length;
             return object(JsonParser.parseString(new String(json, StandardCharsets.UTF_8)));
         } catch (IOException | RuntimeException unreadable) {
             return null;
@@ -545,6 +569,7 @@ final class BlockTextureResolver {
         }
     }
     private record Model(Map<String, String> textures, Map<Face, ElementFace> faces) {}
+    private record ParsedJson(JsonObject json, int bytes) {}
     private record ElementFace(String texture, double area, boolean tinted) {}
 
     private record Bounds(double x0, double y0, double z0, double x1, double y1, double z1) {}

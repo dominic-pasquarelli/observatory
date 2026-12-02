@@ -5,10 +5,14 @@ import com.google.gson.stream.JsonToken;
 import com.sun.net.httpserver.Headers;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import dev.observatory.map.HttpRoutes.Lane;
+import dev.observatory.map.HttpRoutes.Request;
+import dev.observatory.map.HttpRoutes.Scope;
 import java.io.IOException;
 import java.io.StringReader;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.URLDecoder;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -20,14 +24,19 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /** A loopback-only HTTP endpoint for immutable snapshots published by the server thread. */
 public final class MapHttp implements AutoCloseable {
+    private static final Logger LOGGER = LoggerFactory.getLogger(MapHttp.class);
     private static final String MAP_PATH = "/api/v1/map";
     private static final String ATLAS_PATH = "/api/v1/atlas";
     private static final String ATLAS_INDEX_PATH = "/api/v1/atlas-index";
@@ -40,8 +49,11 @@ public final class MapHttp implements AutoCloseable {
     private static final String AIRSHIPS_PATH = "/api/v1/airships";
     private static final String AIRSHIP_ID_PATH = AIRSHIPS_PATH
             + "/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})";
-    private static final Pattern AIRSHIP_PATH = Pattern.compile(AIRSHIP_ID_PATH + "(/trajectory)?");
+    private static final Pattern AIRSHIP_PATH = Pattern.compile(AIRSHIP_ID_PATH);
+    private static final Pattern TRAJECTORY_PATH = Pattern.compile(AIRSHIP_ID_PATH + "/trajectory");
     private static final Pattern AIRSHIP_NAME_PATH = Pattern.compile(AIRSHIP_ID_PATH + "/name");
+    private static final Pattern SINCE_QUERY = Pattern.compile("since=([^&]*)");
+    private static final Pattern SEQUENCE = Pattern.compile("0|[1-9][0-9]{0,18}");
     private static final Pattern JSON_TYPE = Pattern.compile("application/json(?:;\\s*charset=utf-8)?", Pattern.CASE_INSENSITIVE);
     private static final Pattern RENAME_LENGTH = Pattern.compile("[1-9][0-9]*");
     private static final int MAX_RENAME_BYTES = 1024;
@@ -50,51 +62,42 @@ public final class MapHttp implements AutoCloseable {
     private static final String JSON = "application/json; charset=utf-8";
     private static final String POLICY = "default-src 'none'; script-src 'self'; style-src 'self'; "
             + "img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
+    // Keyed responses may be kept only by the requesting browser and must be revalidated with the key on each use.
+    private static final String PRIVATE_REVALIDATE = "private, no-cache";
+    // The frontend carries no world data or credentials. Revalidation keeps an updated mod's modules consistent.
+    private static final String PUBLIC_REVALIDATE = "no-cache";
     private static final int BACKLOG = 16;
-    private static final int WORKERS = 2;
-    private static final int QUEUE_CAPACITY = 32;
+    // The listener's own threads parse requests and serve inline and live routes.
+    private static final int LIVE_WORKERS = 2;
+    private static final int LIVE_QUEUE = 64;
+    // Builds that read disk or resources queue separately, so a cold page cannot delay a live poll.
+    private static final int BUILD_WORKERS = 2;
+    private static final int BUILD_QUEUE = 32;
 
     private final HttpServer server;
     private final ThreadPoolExecutor workers;
+    private final ThreadPoolExecutor builds;
     private final int port;
     private final String key;
     private final String run = UUID.randomUUID().toString();
     private final byte[] expectedAuthorization;
     private final byte[] telemetryAuthorization;
     private final byte[] managementAuthorization;
-    private final AirshipEditing editing;
-    private final Supplier<byte[]> frames;
-    private final Function<FramePart, PublishedPart> parts;
-    private final Supplier<byte[]> materials;
-    private final Supplier<MapAtlas.Snapshot> atlas;
-    private final SavedAtlas archive;
-    private final Function<MapDiagnostics.Query, byte[]> diagnostics;
-    private final SavedDetail detail;
-    private final Telemetry telemetry;
-    private final Map<String, Resource> assets;
-    private final MapEncoding encoding = new MapEncoding();
+    private final Builder sources;
+    private final HttpRoutes routes;
 
-    private MapHttp(HttpServer server, ThreadPoolExecutor workers, Supplier<byte[]> frames, Supplier<byte[]> materials,
-            Supplier<MapAtlas.Snapshot> atlas, Function<MapDiagnostics.Query, byte[]> diagnostics,
-            Map<String, Resource> assets, Telemetry telemetry, String telemetryToken, String key, SavedDetail detail,
-            AirshipEditing editing, SavedAtlas archive, Function<FramePart, PublishedPart> parts) {
+    private MapHttp(HttpServer server, ThreadPoolExecutor workers, ThreadPoolExecutor builds, Builder sources,
+            String key, Map<String, Resource> assets) {
         this.server = server;
         this.workers = workers;
+        this.builds = builds;
         this.port = server.getAddress().getPort();
-        this.frames = frames;
-        this.parts = parts;
-        this.materials = materials;
-        this.atlas = atlas;
-        this.archive = archive;
-        this.diagnostics = diagnostics;
-        this.detail = detail;
-        this.assets = assets;
-        this.telemetry = telemetry;
-        this.telemetryAuthorization = telemetryToken == null ? null : utf8("Bearer " + telemetryToken);
-        this.editing = editing;
-        this.managementAuthorization = editing == null ? null : utf8("Bearer " + editing.key());
+        this.sources = sources;
         this.key = key;
         this.expectedAuthorization = utf8("Bearer " + key);
+        this.telemetryAuthorization = sources.telemetryToken == null ? null : utf8("Bearer " + sources.telemetryToken);
+        this.managementAuthorization = sources.editing == null ? null : utf8("Bearer " + sources.editing.key());
+        this.routes = routes(assets);
     }
 
     static String newKey() {
@@ -104,73 +107,36 @@ public final class MapHttp implements AutoCloseable {
     }
 
     public static MapHttp start(int port, Supplier<byte[]> frames) throws IOException {
-        return start(port, frames, null, null, null, null);
+        return builder(payloads(frames)).start(port);
     }
 
     public static MapHttp start(int port, Supplier<byte[]> frames, Telemetry telemetry) throws IOException {
-        return start(port, frames, null, telemetry);
+        return builder(payloads(frames)).telemetry(Objects.requireNonNull(telemetry, "telemetry"),
+                System.getenv("OBSERVATORY_TELEMETRY_TOKEN")).start(port);
     }
 
-    static MapHttp start(int port, Supplier<byte[]> frames, Supplier<byte[]> materials, Telemetry telemetry) throws IOException {
-        return start(port, frames, materials, null, telemetry);
+    /** Collects the published sources to serve. Only sources that are supplied get routes. */
+    static Builder builder(Supplier<HttpPayload> frames) { return new Builder(frames); }
+
+    /** Adapts a byte source and keeps one payload, with its validator, while the source returns the same array. */
+    static Supplier<HttpPayload> payloads(Supplier<byte[]> source) {
+        Objects.requireNonNull(source, "source");
+        var last = new AtomicReference<HttpPayload>();
+        return () -> {
+            byte[] bytes = source.get();
+            if (bytes == null) return null;
+            var previous = last.get();
+            if (previous != null && previous.bytes() == bytes) return previous;
+            var current = HttpPayload.of(bytes);
+            last.set(current);
+            return current;
+        };
     }
 
-    static MapHttp start(int port, Supplier<byte[]> frames, Supplier<byte[]> materials,
-            Supplier<MapAtlas.Snapshot> atlas, Telemetry telemetry) throws IOException {
-        Objects.requireNonNull(telemetry, "telemetry");
-        return start(port, frames, materials, atlas, telemetry, System.getenv("OBSERVATORY_TELEMETRY_TOKEN"));
-    }
-
-    static MapHttp start(int port, Supplier<byte[]> frames, Telemetry telemetry, String telemetryToken) throws IOException {
-        return start(port, frames, null, telemetry, telemetryToken);
-    }
-
-    static MapHttp start(int port, Supplier<byte[]> frames, Supplier<byte[]> materials, Telemetry telemetry,
-            String telemetryToken) throws IOException {
-        return start(port, frames, materials, null, telemetry, telemetryToken);
-    }
-
-    static MapHttp start(int port, Supplier<byte[]> frames, Supplier<byte[]> materials,
-            Supplier<MapAtlas.Snapshot> atlas, Telemetry telemetry, String telemetryToken) throws IOException {
-        return start(port, frames, materials, atlas, null, telemetry, telemetryToken);
-    }
-
-    static MapHttp start(int port, Supplier<byte[]> frames, Supplier<byte[]> materials,
-            Supplier<MapAtlas.Snapshot> atlas, Function<MapDiagnostics.Query, byte[]> diagnostics,
-            Telemetry telemetry, String telemetryToken) throws IOException {
-        return start(port, frames, materials, atlas, diagnostics, telemetry, telemetryToken, newKey());
-    }
-
-    static MapHttp start(int port, Supplier<byte[]> frames, Supplier<byte[]> materials,
-            Supplier<MapAtlas.Snapshot> atlas, Function<MapDiagnostics.Query, byte[]> diagnostics,
-            Telemetry telemetry, String telemetryToken, String key) throws IOException {
-        return start(port, frames, materials, atlas, diagnostics, telemetry, telemetryToken, key, null);
-    }
-
-    static MapHttp start(int port, Supplier<byte[]> frames, Supplier<byte[]> materials,
-            Supplier<MapAtlas.Snapshot> atlas, Function<MapDiagnostics.Query, byte[]> diagnostics,
-            Telemetry telemetry, String telemetryToken, String key, SavedDetail detail) throws IOException {
-        return start(port, frames, materials, atlas, diagnostics, telemetry, telemetryToken, key, detail, null);
-    }
-
-    static MapHttp start(int port, Supplier<byte[]> frames, Supplier<byte[]> materials,
-            Supplier<MapAtlas.Snapshot> atlas, Function<MapDiagnostics.Query, byte[]> diagnostics,
-            Telemetry telemetry, String telemetryToken, String key, SavedDetail detail, AirshipEditing editing) throws IOException {
-        return start(port, frames, materials, atlas, diagnostics, telemetry, telemetryToken, key, detail, editing, null);
-    }
-
-    static MapHttp start(int port, Supplier<byte[]> frames, Supplier<byte[]> materials,
-            Supplier<MapAtlas.Snapshot> atlas, Function<MapDiagnostics.Query, byte[]> diagnostics,
-            Telemetry telemetry, String telemetryToken, String key, SavedDetail detail, AirshipEditing editing,
-            SavedAtlas archive) throws IOException {
-        return start(port, frames, materials, atlas, diagnostics, telemetry, telemetryToken, key, detail, editing, archive, null);
-    }
-
-    static MapHttp start(int port, Supplier<byte[]> frames, Supplier<byte[]> materials,
-            Supplier<MapAtlas.Snapshot> atlas, Function<MapDiagnostics.Query, byte[]> diagnostics,
-            Telemetry telemetry, String telemetryToken, String key, SavedDetail detail, AirshipEditing editing,
-            SavedAtlas archive, Function<FramePart, PublishedPart> parts) throws IOException {
-        Objects.requireNonNull(frames, "frames");
+    private static MapHttp start(int port, Builder sources) throws IOException {
+        String key = sources.key == null ? newKey() : sources.key;
+        String telemetryToken = sources.telemetryToken;
+        var editing = sources.editing;
         if (!MapAccess.validKey(key)) throw new IOException("Invalid Observatory map key.");
         if (telemetryToken != null && !TELEMETRY_TOKEN.matcher(telemetryToken).matches()) {
             throw new IOException("OBSERVATORY_TELEMETRY_TOKEN must contain 32 to 128 base64url characters.");
@@ -179,20 +145,13 @@ public final class MapHttp implements AutoCloseable {
                 || editing.key().equals(telemetryToken))) {
             throw new IOException("Invalid Observatory management key.");
         }
-        Map<String, Resource> assets = Map.of(
-                "/", readAsset("index.html", "text/html; charset=utf-8"),
-                "/app.css", readAsset("app.css", "text/css; charset=utf-8"),
-                "/app.js", readAsset("app.js", "text/javascript; charset=utf-8"),
-                "/relief.js", readAsset("relief.js", "text/javascript; charset=utf-8"),
-                "/overhead.js", readAsset("overhead.js", "text/javascript; charset=utf-8"),
-                "/airship-top.js", readAsset("airship-top.js", "text/javascript; charset=utf-8"));
+        var assets = staticAssets();
         var address = new InetSocketAddress(InetAddress.getByAddress(new byte[]{127, 0, 0, 1}), port);
         var server = HttpServer.create(address, BACKLOG);
-        var workers = new ThreadPoolExecutor(WORKERS, WORKERS, 0, TimeUnit.MILLISECONDS,
-                new ArrayBlockingQueue<>(QUEUE_CAPACITY), Thread.ofPlatform().daemon().name("Observatory map ", 1).factory());
+        var workers = pool(LIVE_WORKERS, LIVE_QUEUE, "Observatory map ");
+        var builds = pool(BUILD_WORKERS, BUILD_QUEUE, "Observatory map build ");
         try {
-            var http = new MapHttp(server, workers, frames, materials, atlas, diagnostics, assets, telemetry,
-                    telemetryToken, key, detail, editing, archive, parts);
+            var http = new MapHttp(server, workers, builds, sources, key, assets);
             server.setExecutor(workers);
             server.createContext("/", http::handle);
             server.start();
@@ -200,8 +159,66 @@ public final class MapHttp implements AutoCloseable {
         } catch (RuntimeException | Error failure) {
             server.stop(0);
             workers.shutdownNow();
+            builds.shutdownNow();
             throw failure;
         }
+    }
+
+    private static ThreadPoolExecutor pool(int threads, int queue, String name) {
+        return new ThreadPoolExecutor(threads, threads, 0, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(queue),
+                Thread.ofPlatform().daemon().name(name, 1).factory());
+    }
+
+    /** The frontend files served without a key. Register additional modules here. */
+    private static Map<String, Resource> staticAssets() throws IOException {
+        return Map.of(
+                "/", readAsset("index.html", "text/html; charset=utf-8"),
+                "/app.css", readAsset("app.css", "text/css; charset=utf-8"),
+                "/app.js", readAsset("app.js", "text/javascript; charset=utf-8"),
+                "/relief.js", readAsset("relief.js", "text/javascript; charset=utf-8"),
+                "/overhead.js", readAsset("overhead.js", "text/javascript; charset=utf-8"),
+                "/airship-top.js", readAsset("airship-top.js", "text/javascript; charset=utf-8"));
+    }
+
+    /** Declares every route this listener serves. A route exists only when its source was supplied. */
+    private HttpRoutes routes(Map<String, Resource> assets) {
+        var table = HttpRoutes.builder();
+        var parts = sources.parts;
+        table.get(MAP_PATH, Scope.MAP, Lane.LIVE,
+                query -> query == null || parts != null && PartQuery.parse(query) != null, this::serveMap);
+        if (sources.atlas != null) {
+            table.get(ATLAS_PATH, Scope.MAP, Lane.HEAVY, HttpRoutes.NO_QUERY, this::serveAtlas);
+        }
+        if (sources.archive != null) {
+            table.get(ATLAS_INDEX_PATH, Scope.MAP, Lane.HEAVY, HttpRoutes.ANY_QUERY, this::serveAtlasIndex);
+            table.get(ATLAS_REGION_PATH, Scope.MAP, Lane.HEAVY, HttpRoutes.ANY_QUERY, this::serveAtlasRegion);
+        }
+        var detail = sources.detail;
+        if (detail != null) {
+            table.get(DETAIL_PATH, Scope.MAP, Lane.HEAVY, HttpRoutes.ANY_QUERY, this::serveDetail);
+            table.get(DETAIL_INDEX_PATH, Scope.MAP, Lane.HEAVY, HttpRoutes.ANY_QUERY, this::serveDetailIndex);
+        }
+        var materials = sources.materials;
+        if (materials != null || detail != null) {
+            table.get(MATERIALS_PATH, Scope.MAP, Lane.HEAVY,
+                    query -> query == null ? materials != null : detail != null, this::serveMaterials);
+        }
+        if (sources.diagnostics != null) {
+            table.get(DIAGNOSTICS_PATH, Scope.MAP, Lane.LIVE, HttpRoutes.ANY_QUERY, this::serveDiagnostics);
+        }
+        if (sources.telemetry != null) {
+            table.get(CAPABILITIES_PATH, Scope.TELEMETRY, Lane.LIVE, HttpRoutes.NO_QUERY, this::serveCapabilities);
+            table.get(AIRSHIPS_PATH, Scope.TELEMETRY, Lane.LIVE, HttpRoutes.NO_QUERY, this::serveAirships);
+            table.get(AIRSHIP_PATH, Scope.TELEMETRY, Lane.LIVE, HttpRoutes.NO_QUERY, this::serveAirship);
+            table.get(TRAJECTORY_PATH, Scope.TELEMETRY, Lane.LIVE,
+                    query -> query == null || SINCE_QUERY.matcher(query).matches(), this::serveTrajectory);
+        }
+        if (sources.editing != null) {
+            table.post(AIRSHIP_NAME_PATH, Scope.MANAGE, Lane.HEAVY, HttpRoutes.NO_QUERY, this::serveRename);
+        }
+        assets.forEach((path, asset) -> table.get(path, Scope.PUBLIC, Lane.INLINE, HttpRoutes.NO_QUERY,
+                (exchange, request) -> sendRepresentation(exchange, asset.body(), asset.contentType(), PUBLIC_REVALIDATE)));
+        return table.build();
     }
 
     public int port() { return port; }
@@ -209,7 +226,7 @@ public final class MapHttp implements AutoCloseable {
     /** This URL grants live map access. Give it only to the authorized recipient. */
     public String url() { return "http://127.0.0.1:" + port + "/#key=" + key; }
 
-    String managementUrl() { return url() + "&manage=" + editing.key(); }
+    String managementUrl() { return url() + "&manage=" + sources.editing.key(); }
 
     @Override
     public void close() {
@@ -217,14 +234,16 @@ public final class MapHttp implements AutoCloseable {
             server.stop(0);
         } finally {
             workers.shutdownNow();
+            builds.shutdownNow();
         }
     }
 
     private void handle(HttpExchange exchange) throws IOException {
-        try (exchange) {
+        boolean deferred = false;
+        try {
             var response = exchange.getResponseHeaders();
+            // Errors and writes are never stored. Successful reads replace this with a revalidation policy.
             response.set("Cache-Control", "no-store");
-            response.set("Connection", "close");
             response.set("Content-Security-Policy", POLICY);
             response.set("Cross-Origin-Resource-Policy", "same-origin");
             response.set("Referrer-Policy", "no-referrer");
@@ -232,53 +251,80 @@ public final class MapHttp implements AutoCloseable {
 
             var target = exchange.getRequestURI();
             var headers = exchange.getRequestHeaders();
-            var nameRoute = AIRSHIP_NAME_PATH.matcher(Objects.toString(target.getRawPath(), ""));
-            boolean rename = editing != null && nameRoute.matches();
-            boolean post = "POST".equals(exchange.getRequestMethod());
+            String method = exchange.getRequestMethod();
+            var match = routes.match(Objects.toString(target.getRawPath(), ""), target.getRawQuery());
+            var route = match == null ? null : match.route();
+            boolean writable = route != null && "POST".equals(route.method());
+            boolean post = "POST".equals(method);
             // Closing before a response prevents the JDK server from draining an unneeded body.
-            if ((!rename || !post) && hasRequestBody(headers)) return;
+            if ((!writable || !post) && hasRequestBody(headers)) return;
+            // Reads keep the connection for the next poll. The JDK server parks idle connections on its
+            // selector rather than a worker thread. A request with a body never shares its connection.
+            if (hasRequestBody(headers)) response.set("Connection", "close");
             if (target.isAbsolute() || target.getRawAuthority() != null || !isLocalRequest(headers)) {
                 if (hasRequestBody(headers)) exchange.sendResponseHeaders(403, -1);
                 else sendText(exchange, 403, "Forbidden");
-            } else if (rename && target.getRawQuery() == null) {
+            } else if (writable && route.accepts(target.getRawQuery())) {
                 if (post) {
-                    serveRename(exchange, UUID.fromString(nameRoute.group(1)));
+                    deferred = dispatch(exchange, match);
                 } else {
                     response.set("Allow", "POST");
                     sendText(exchange, 405, "Method not allowed");
                 }
-            } else if (rename && post) {
+            } else if (writable && post) {
                 exchange.sendResponseHeaders(404, -1);
-            } else if (!"GET".equals(exchange.getRequestMethod())) {
+            } else if (!"GET".equals(method)) {
                 response.set("Allow", "GET");
                 sendText(exchange, 405, "Method not allowed");
-            } else if (diagnostics != null && DIAGNOSTICS_PATH.equals(target.getRawPath())) {
-                serveDiagnostics(exchange, target.getRawQuery());
-            } else if (archive != null && ATLAS_INDEX_PATH.equals(target.getRawPath())) {
-                serveAtlasIndex(exchange, target.getRawQuery());
-            } else if (archive != null && ATLAS_REGION_PATH.equals(target.getRawPath())) {
-                serveAtlasRegion(exchange, target.getRawQuery());
-            } else if (detail != null && DETAIL_PATH.equals(target.getRawPath())) {
-                serveDetail(exchange, target.getRawQuery());
-            } else if (detail != null && DETAIL_INDEX_PATH.equals(target.getRawPath())) {
-                serveDetailIndex(exchange, target.getRawQuery());
-            } else if (detail != null && MATERIALS_PATH.equals(target.getRawPath()) && target.getRawQuery() != null) {
-                serveScopedMaterials(exchange, target.getRawQuery());
-            } else if (parts != null && MAP_PATH.equals(target.getRawPath()) && target.getRawQuery() != null) {
-                servePart(exchange, target.getRawQuery());
-            } else if (target.getRawQuery() != null) {
+            } else if (route == null || writable || !route.accepts(target.getRawQuery())) {
                 sendText(exchange, 404, "Not found");
-            } else if (MAP_PATH.equals(target.getRawPath())) {
-                serveMapData(exchange, frames, "Waiting for the first map snapshot", false);
-            } else if (atlas != null && ATLAS_PATH.equals(target.getRawPath())) {
-                serveAtlas(exchange);
-            } else if (materials != null && MATERIALS_PATH.equals(target.getRawPath())) {
-                serveMapData(exchange, materials, "Waiting for the first material snapshot", true);
-            } else if (!serveTelemetry(exchange, target.getRawPath())) {
-                var asset = assets.get(target.getRawPath());
-                if (asset == null) sendText(exchange, 404, "Not found");
-                else send(exchange, 200, asset.contentType(), asset.body());
+            } else {
+                deferred = dispatch(exchange, match);
             }
+        } finally {
+            if (!deferred) exchange.close();
+        }
+    }
+
+    /**
+     * Enforces the route's credential scope, then runs its handler on the route's lane. Returns true when a build
+     * worker now owns the exchange and will close it.
+     */
+    private boolean dispatch(HttpExchange exchange, HttpRoutes.Match match) throws IOException {
+        var route = match.route();
+        if (!authorize(exchange, route.scope())) return false;
+        if (route.scope() != Scope.PUBLIC) exchange.getResponseHeaders().set("X-Observatory-Run", run);
+        if (route.lane() != Lane.HEAVY) {
+            route.handler().handle(exchange, match.request());
+            return false;
+        }
+        try {
+            builds.execute(() -> build(exchange, match));
+            return true;
+        } catch (RejectedExecutionException busy) {
+            exchange.getResponseHeaders().set("Retry-After", "1");
+            sendText(exchange, 503, "The map is busy preparing other data");
+            return false;
+        }
+    }
+
+    private static void build(HttpExchange exchange, HttpRoutes.Match match) {
+        try {
+            match.route().handler().handle(exchange, match.request());
+        } catch (IOException disconnected) {
+            // The client left. Closing the exchange releases its connection.
+        } catch (RuntimeException failure) {
+            LOGGER.debug("Observatory could not prepare map data for {}", match.request().path(), failure);
+            try {
+                if (exchange.getResponseCode() == -1) {
+                    exchange.getResponseHeaders().remove("Content-Encoding");
+                    sendText(exchange, 500, "The map could not prepare this data");
+                }
+            } catch (IOException ignored) {
+                // The connection closes with the exchange.
+            }
+        } finally {
+            exchange.close();
         }
     }
 
@@ -296,15 +342,9 @@ public final class MapHttp implements AutoCloseable {
         return headers.containsKey("Transfer-Encoding") || (lengths != null && !lengths.equals(List.of("0")));
     }
 
-    private void serveRename(HttpExchange exchange, UUID id) throws IOException {
+    private void serveRename(HttpExchange exchange, Request request) throws IOException {
+        var id = UUID.fromString(request.parameter(0));
         var headers = exchange.getRequestHeaders();
-        List<String> credentials = headers.get("Authorization");
-        if (credentials == null || credentials.size() != 1
-                || !MessageDigest.isEqual(managementAuthorization, utf8(credentials.getFirst()))) {
-            exchange.getResponseHeaders().set("WWW-Authenticate", "Bearer");
-            exchange.sendResponseHeaders(401, -1);
-            return;
-        }
         List<String> types = headers.get("Content-Type");
         if (types == null || types.size() != 1 || !JSON_TYPE.matcher(types.getFirst()).matches()) {
             exchange.sendResponseHeaders(415, -1);
@@ -330,7 +370,7 @@ public final class MapHttp implements AutoCloseable {
         }
         byte[] result;
         try {
-            result = editing.rename().rename(id, name);
+            result = sources.editing.rename().rename(id, name);
         } catch (IllegalArgumentException invalid) {
             sendText(exchange, 400, "Use up to 48 characters on a single line.");
             return;
@@ -358,118 +398,154 @@ public final class MapHttp implements AutoCloseable {
         }
     }
 
-    private void serveMapData(HttpExchange exchange, Supplier<byte[]> source, String waiting, boolean revalidate) throws IOException {
-        if (!authorize(exchange, false)) return;
-        exchange.getResponseHeaders().set("X-Observatory-Run", run);
-        byte[] frame = source.get();
-        if (frame == null) {
-            unavailable(exchange, waiting);
+    private void serveMap(HttpExchange exchange, Request request) throws IOException {
+        if (request.query() == null) {
+            var frame = sources.frames.get();
+            if (frame == null) unavailable(exchange, "Waiting for the first map snapshot");
+            else sendPayload(exchange, frame);
             return;
         }
-        if (!revalidate || !notModified(exchange, encoding.etag(frame))) sendJson(exchange, frame);
-    }
-
-    private void servePart(HttpExchange exchange, String rawQuery) throws IOException {
-        var part = switch (rawQuery) {
-            case "part=markers" -> FramePart.MARKERS;
-            case "part=terrain" -> FramePart.TERRAIN;
-            case "part=models" -> FramePart.MODELS;
-            default -> null;
-        };
-        if (part == null) {
-            sendText(exchange, 404, "Not found");
+        var part = PartQuery.parse(request.query());
+        if (part.dimension() != null && !MapDetail.validDimension(part.dimension())) {
+            sendText(exchange, 400, "Invalid map dimension");
             return;
         }
-        if (!authorize(exchange, false)) return;
-        exchange.getResponseHeaders().set("X-Observatory-Run", run);
-        var payload = parts.apply(part);
-        if (payload == null) {
+        var published = sources.parts.apply(part);
+        if (published == null) {
             unavailable(exchange, "Waiting for the first map snapshot");
             return;
         }
-        exchange.getResponseHeaders().set("X-Observatory-Sampled-At", Long.toString(payload.sampledAt()));
-        if (!notModified(exchange, payload.etag())) sendJson(exchange, payload.body().get());
+        exchange.getResponseHeaders().set("X-Observatory-Sampled-At", Long.toString(published.sampledAt()));
+        sendPayload(exchange, published.payload());
     }
 
-    private void serveAtlas(HttpExchange exchange) throws IOException {
-        if (!authorize(exchange, false)) return;
-        sendSnapshot(exchange, atlas.get(), "Waiting for the explored terrain cache");
-    }
-
-    private void serveAtlasIndex(HttpExchange exchange, String rawQuery) throws IOException {
-        if (!authorize(exchange, false)) return;
-        String dimension = MapDetail.indexDimension(rawQuery);
-        if (dimension == null) {
-            sendText(exchange, 400, "Invalid atlas dimension");
+    private void serveMaterials(HttpExchange exchange, Request request) throws IOException {
+        if (request.query() == null) {
+            var bank = sources.materials.get();
+            if (bank == null) unavailable(exchange, "Waiting for the first material snapshot");
+            else sendPayload(exchange, bank);
             return;
         }
-        exchange.getResponseHeaders().set("X-Observatory-Run", run);
-        sendSnapshot(exchange, archive.index().apply(dimension), "Waiting for the explored terrain cache");
-    }
-
-    private void serveAtlasRegion(HttpExchange exchange, String rawQuery) throws IOException {
-        if (!authorize(exchange, false)) return;
-        var query = MapDetail.atlasRegion(rawQuery);
-        if (query == null) {
-            sendText(exchange, 400, "Invalid atlas region");
-            return;
-        }
-        exchange.getResponseHeaders().set("X-Observatory-Run", run);
-        sendSnapshot(exchange, archive.regions().apply(query), "Waiting for the explored terrain cache");
-    }
-
-    private void sendSnapshot(HttpExchange exchange, MapAtlas.Snapshot snapshot, String waiting) throws IOException {
-        if (snapshot == null) {
-            unavailable(exchange, waiting);
-        } else if (!notModified(exchange, snapshot.etag())) sendJson(exchange, snapshot.responseBytes());
-    }
-
-    private void serveDetail(HttpExchange exchange, String queryString) throws IOException {
-        if (!authorize(exchange, false)) return;
-        var query = MapDetail.Query.parse(queryString);
-        if (query == null) {
-            sendText(exchange, 400, "Invalid saved detail scope");
-            return;
-        }
-        var view = detail.views().apply(query);
-        exchange.getResponseHeaders().set("X-Observatory-Run", run);
-        if (view == null) {
-            unavailable(exchange, "Waiting for saved terrain detail");
-        } else if (!notModified(exchange, view.etag())) sendJson(exchange, view.json());
-    }
-
-    private void serveDetailIndex(HttpExchange exchange, String queryString) throws IOException {
-        if (!authorize(exchange, false)) return;
-        String dimension = MapDetail.indexDimension(queryString);
-        if (dimension == null) {
-            sendText(exchange, 400, "Invalid saved detail dimension");
-            return;
-        }
-        exchange.getResponseHeaders().set("X-Observatory-Run", run);
-        sendSnapshot(exchange, detail.index().apply(dimension), "Waiting for saved terrain detail");
-    }
-
-    private void serveScopedMaterials(HttpExchange exchange, String queryString) throws IOException {
-        if (!authorize(exchange, false)) return;
-        var queries = MapDetail.Query.materials(queryString);
+        var queries = MapDetail.Query.materials(request.query());
         if (queries == null) {
             sendText(exchange, 400, "Invalid saved detail scope");
             return;
         }
-        exchange.getResponseHeaders().set("X-Observatory-Run", run);
         var views = new ArrayList<MapDetail.View>();
         for (var query : queries) {
-            var view = detail.views().apply(query);
+            var view = sources.detail.views().apply(query);
             if (view == null) {
                 unavailable(exchange, "Waiting for saved terrain detail");
                 return;
             }
             views.add(view);
         }
-        byte[] bytes = detail.materials().apply(views);
-        if (bytes == null) {
-            unavailable(exchange, "Waiting for saved terrain detail");
-        } else if (!notModified(exchange, encoding.etag(bytes))) sendJson(exchange, bytes);
+        var bank = sources.detail.materials().apply(views);
+        if (bank == null) unavailable(exchange, "Waiting for saved terrain detail");
+        else sendPayload(exchange, bank);
+    }
+
+    private void serveAtlas(HttpExchange exchange, Request request) throws IOException {
+        sendSnapshot(exchange, sources.atlas.get(), "Waiting for the explored terrain cache");
+    }
+
+    private void serveAtlasIndex(HttpExchange exchange, Request request) throws IOException {
+        String dimension = MapDetail.indexDimension(request.query());
+        if (dimension == null) {
+            sendText(exchange, 400, "Invalid atlas dimension");
+            return;
+        }
+        sendSnapshot(exchange, sources.archive.index().apply(dimension), "Waiting for the explored terrain cache");
+    }
+
+    private void serveAtlasRegion(HttpExchange exchange, Request request) throws IOException {
+        var query = MapDetail.atlasRegion(request.query());
+        if (query == null) {
+            sendText(exchange, 400, "Invalid atlas region");
+            return;
+        }
+        sendSnapshot(exchange, sources.archive.regions().apply(query), "Waiting for the explored terrain cache");
+    }
+
+    private void sendSnapshot(HttpExchange exchange, MapAtlas.Snapshot snapshot, String waiting) throws IOException {
+        if (snapshot == null) unavailable(exchange, waiting);
+        else sendPayload(exchange, snapshot.payload());
+    }
+
+    private void serveDetail(HttpExchange exchange, Request request) throws IOException {
+        var query = MapDetail.Query.parse(request.query());
+        if (query == null) {
+            sendText(exchange, 400, "Invalid saved detail scope");
+            return;
+        }
+        var view = sources.detail.views().apply(query);
+        if (view == null) unavailable(exchange, "Waiting for saved terrain detail");
+        else sendPayload(exchange, view.payload());
+    }
+
+    private void serveDetailIndex(HttpExchange exchange, Request request) throws IOException {
+        String dimension = MapDetail.indexDimension(request.query());
+        if (dimension == null) {
+            sendText(exchange, 400, "Invalid saved detail dimension");
+            return;
+        }
+        sendSnapshot(exchange, sources.detail.index().apply(dimension), "Waiting for saved terrain detail");
+    }
+
+    private void serveDiagnostics(HttpExchange exchange, Request request) throws IOException {
+        var query = MapDiagnostics.Query.parse(request.query());
+        if (query == null) {
+            sendText(exchange, 400, "Invalid diagnostics scope");
+            return;
+        }
+        var frame = sources.diagnostics.apply(query);
+        if (frame == null) {
+            exchange.getResponseHeaders().set("Retry-After", "1");
+            sendText(exchange, 503, "Waiting for diagnostics");
+            return;
+        }
+        sendPayload(exchange, frame);
+    }
+
+    private void serveCapabilities(HttpExchange exchange, Request request) throws IOException {
+        sendTelemetry(exchange, sources.telemetry.capabilities(), true);
+    }
+
+    private void serveAirships(HttpExchange exchange, Request request) throws IOException {
+        sendTelemetry(exchange, sources.telemetry.airships(), true);
+    }
+
+    private void serveAirship(HttpExchange exchange, Request request) throws IOException {
+        sendTelemetry(exchange, sources.telemetry.airship(UUID.fromString(request.parameter(0))), false);
+    }
+
+    private void serveTrajectory(HttpExchange exchange, Request request) throws IOException {
+        var id = UUID.fromString(request.parameter(0));
+        if (request.query() == null) {
+            sendTelemetry(exchange, sources.telemetry.trajectory(id), false);
+            return;
+        }
+        var since = SINCE_QUERY.matcher(request.query());
+        long sequence;
+        try {
+            if (!since.matches() || !SEQUENCE.matcher(since.group(1)).matches()) throw new NumberFormatException();
+            sequence = Long.parseLong(since.group(1));
+        } catch (NumberFormatException invalid) {
+            sendText(exchange, 400, "Use since= with a non-negative capture sequence.");
+            return;
+        }
+        sendTelemetry(exchange, sources.telemetry.trajectory(id, sequence), false);
+    }
+
+    private static void sendTelemetry(HttpExchange exchange, HttpPayload payload, boolean pending) throws IOException {
+        if (payload != null) {
+            sendPayload(exchange, payload);
+        } else if (pending) {
+            exchange.getResponseHeaders().set("Retry-After", "2");
+            sendText(exchange, 503, "Waiting for the first telemetry snapshot");
+        } else {
+            sendText(exchange, 404, "Not found");
+        }
     }
 
     private static void unavailable(HttpExchange exchange, String waiting) throws IOException {
@@ -477,10 +553,32 @@ public final class MapHttp implements AutoCloseable {
         sendText(exchange, 503, waiting);
     }
 
+    /** Sends keyed JSON that only the requesting browser may keep, and only after revalidating it. */
+    private static void sendPayload(HttpExchange exchange, HttpPayload payload) throws IOException {
+        sendRepresentation(exchange, payload, JSON, PRIVATE_REVALIDATE);
+    }
+
+    /** Answers a matching validator with 304, or sends the payload in the negotiated encoding. */
+    private static void sendRepresentation(HttpExchange exchange, HttpPayload payload, String contentType,
+            String cacheControl) throws IOException {
+        var headers = exchange.getResponseHeaders();
+        headers.set("Cache-Control", cacheControl);
+        if (notModified(exchange, payload.etag())) return;
+        byte[] body = payload.bytes();
+        if (body.length >= HttpPayload.MIN_GZIP_BYTES && acceptsGzip(exchange)) {
+            byte[] compressed = payload.gzip();
+            if (compressed != body) {
+                body = compressed;
+                headers.set("Content-Encoding", "gzip");
+            }
+        }
+        send(exchange, 200, contentType, body);
+    }
+
     private static boolean notModified(HttpExchange exchange, String etag) throws IOException {
         var headers = exchange.getResponseHeaders();
         headers.set("Vary", "Accept-Encoding");
-        String tag = MapEncoding.acceptsGzip(exchange.getRequestHeaders()) && !etag.startsWith("W/") ? "W/" + etag : etag;
+        String tag = acceptsGzip(exchange) && !etag.startsWith("W/") ? "W/" + etag : etag;
         headers.set("ETag", tag);
         var validators = exchange.getRequestHeaders().get("If-None-Match");
         if (validators == null) return false;
@@ -498,80 +596,40 @@ public final class MapHttp implements AutoCloseable {
         return etag.startsWith("W/") ? etag.substring(2) : etag;
     }
 
-    private void sendJson(HttpExchange exchange, byte[] body) throws IOException {
-        var headers = exchange.getResponseHeaders();
-        headers.set("Vary", "Accept-Encoding");
-        if (body.length >= MapEncoding.MIN_GZIP_BYTES && MapEncoding.acceptsGzip(exchange.getRequestHeaders())) {
-            byte[] compressed = encoding.gzip(body);
-            if (compressed != body) {
-                body = compressed;
-                headers.set("Content-Encoding", "gzip");
-            }
-        }
-        send(exchange, 200, JSON, body);
+    private static boolean acceptsGzip(HttpExchange exchange) {
+        return HttpPayload.acceptsGzip(exchange.getRequestHeaders().get("Accept-Encoding"));
     }
 
-    private void serveDiagnostics(HttpExchange exchange, String queryString) throws IOException {
-        if (!authorize(exchange, false)) return;
-        var query = MapDiagnostics.Query.parse(queryString);
-        if (query == null) {
-            sendText(exchange, 400, "Invalid diagnostics scope");
-            return;
-        }
-        byte[] frame = diagnostics.apply(query);
-        if (frame == null) {
-            exchange.getResponseHeaders().set("Retry-After", "1");
-            sendText(exchange, 503, "Waiting for diagnostics");
-            return;
-        }
-        sendJson(exchange, frame);
-    }
-
-    private boolean serveTelemetry(HttpExchange exchange, String path) throws IOException {
-        if (telemetry == null) return false;
-        boolean capabilities = CAPABILITIES_PATH.equals(path);
-        boolean list = AIRSHIPS_PATH.equals(path);
-        var ship = AIRSHIP_PATH.matcher(path);
-        if (!capabilities && !list && !ship.matches()) return false;
-        if (!authorize(exchange, true)) return true;
-
-        byte[] payload;
-        if (capabilities) {
-            payload = telemetry.capabilities();
-        } else if (list) {
-            payload = telemetry.airships();
-        } else {
-            UUID id = UUID.fromString(ship.group(1));
-            payload = ship.group(2) == null ? telemetry.airship(id) : telemetry.trajectory(id);
-        }
-        if (payload != null) {
-            send(exchange, 200, JSON, payload);
-        } else if (capabilities || list) {
-            exchange.getResponseHeaders().set("Retry-After", "2");
-            sendText(exchange, 503, "Waiting for the first telemetry snapshot");
-        } else {
-            sendText(exchange, 404, "Not found");
-        }
-        return true;
-    }
-
-    private boolean authorize(HttpExchange exchange, boolean allowTelemetryToken) throws IOException {
+    private boolean authorize(HttpExchange exchange, Scope scope) throws IOException {
+        if (scope == Scope.PUBLIC) return true;
         List<String> credentials = exchange.getRequestHeaders().get("Authorization");
         if (credentials != null && credentials.size() == 1) {
             byte[] actual = utf8(credentials.getFirst());
-            if (MessageDigest.isEqual(expectedAuthorization, actual)
-                    || allowTelemetryToken && telemetryAuthorization != null
-                            && MessageDigest.isEqual(telemetryAuthorization, actual)) return true;
+            boolean allowed = switch (scope) {
+                case MANAGE -> MessageDigest.isEqual(managementAuthorization, actual);
+                case TELEMETRY -> MessageDigest.isEqual(expectedAuthorization, actual)
+                        || telemetryAuthorization != null && MessageDigest.isEqual(telemetryAuthorization, actual);
+                default -> MessageDigest.isEqual(expectedAuthorization, actual);
+            };
+            if (allowed) return true;
         }
         exchange.getResponseHeaders().set("WWW-Authenticate", "Bearer");
-        sendText(exchange, 401, allowTelemetryToken ? "Telemetry access key required" : "Map access key required");
+        switch (scope) {
+            case MANAGE -> exchange.sendResponseHeaders(401, -1);
+            case TELEMETRY -> sendText(exchange, 401, "Telemetry access key required");
+            default -> sendText(exchange, 401, "Map access key required");
+        }
         return false;
     }
 
     private static Resource readAsset(String name, String contentType) throws IOException {
         try (var resource = MapHttp.class.getResourceAsStream("/observatory-map/" + name)) {
             if (resource == null) throw new IOException("Missing map asset: " + name);
-            return new Resource(contentType, resource.readAllBytes());
+            var body = HttpPayload.of(resource.readAllBytes());
+            // Hash and compress once at startup, so serving an asset is a header check and a copy.
+            body.etag();
+            body.gzip();
+            return new Resource(contentType, body);
         }
     }
 
@@ -593,12 +651,90 @@ public final class MapHttp implements AutoCloseable {
 
     private static byte[] utf8(String value) { return value.getBytes(StandardCharsets.UTF_8); }
 
-    record SavedDetail(Function<MapDetail.Query, MapDetail.View> views, Function<List<MapDetail.View>, byte[]> materials,
+    /** Published sources for one listener. Each optional source enables its routes. */
+    static final class Builder {
+        private final Supplier<HttpPayload> frames;
+        private Function<PartQuery, PublishedPart> parts;
+        private Supplier<HttpPayload> materials;
+        private Supplier<MapAtlas.Snapshot> atlas;
+        private SavedAtlas archive;
+        private Function<MapDiagnostics.Query, HttpPayload> diagnostics;
+        private SavedDetail detail;
+        private Telemetry telemetry;
+        private String telemetryToken;
+        private String key;
+        private AirshipEditing editing;
+
+        private Builder(Supplier<HttpPayload> frames) { this.frames = Objects.requireNonNull(frames, "frames"); }
+
+        Builder parts(Function<PartQuery, PublishedPart> parts) { this.parts = parts; return this; }
+        Builder materials(Supplier<HttpPayload> materials) { this.materials = materials; return this; }
+        Builder atlas(Supplier<MapAtlas.Snapshot> atlas) { this.atlas = atlas; return this; }
+        Builder archive(SavedAtlas archive) { this.archive = archive; return this; }
+        Builder diagnostics(Function<MapDiagnostics.Query, HttpPayload> diagnostics) {
+            this.diagnostics = diagnostics;
+            return this;
+        }
+        Builder detail(SavedDetail detail) { this.detail = detail; return this; }
+
+        /** The optional token is a narrower credential for telemetry routes only. */
+        Builder telemetry(Telemetry telemetry, String token) {
+            this.telemetry = telemetry;
+            this.telemetryToken = token;
+            return this;
+        }
+
+        /** Restores a saved map key. A new random key is issued when none is supplied. */
+        Builder key(String key) { this.key = key; return this; }
+        Builder editing(AirshipEditing editing) { this.editing = editing; return this; }
+
+        MapHttp start(int port) throws IOException { return MapHttp.start(port, this); }
+
+        @Override public String toString() { return "MapHttp.Builder[sources]"; }
+    }
+
+    record SavedDetail(Function<MapDetail.Query, MapDetail.View> views, Function<List<MapDetail.View>, HttpPayload> materials,
             Function<String, MapAtlas.Snapshot> index) {}
 
     enum FramePart { MARKERS, TERRAIN, MODELS }
 
-    record PublishedPart(long sampledAt, String etag, Supplier<byte[]> body) {}
+    /**
+     * A {@code part=} request with an optional {@code dimension=} filter, in either order. The part name is matched
+     * exactly. The dimension is decoded here and validated after authorization.
+     */
+    record PartQuery(FramePart part, String dimension) {
+        PartQuery(FramePart part) { this(part, null); }
+
+        static PartQuery parse(String raw) {
+            if (raw == null || raw.length() > 512) return null;
+            FramePart part = null;
+            String dimension = null;
+            var fields = raw.split("&", -1);
+            if (fields.length > 2) return null;
+            for (String field : fields) {
+                if (field.startsWith("part=") && part == null) {
+                    part = switch (field.substring("part=".length())) {
+                        case "markers" -> FramePart.MARKERS;
+                        case "terrain" -> FramePart.TERRAIN;
+                        case "models" -> FramePart.MODELS;
+                        default -> null;
+                    };
+                    if (part == null) return null;
+                } else if (field.startsWith("dimension=") && dimension == null) {
+                    try {
+                        dimension = URLDecoder.decode(field.substring("dimension=".length()), StandardCharsets.UTF_8);
+                    } catch (IllegalArgumentException malformed) {
+                        dimension = "";
+                    }
+                } else {
+                    return null;
+                }
+            }
+            return part == null ? null : new PartQuery(part, dimension);
+        }
+    }
+
+    record PublishedPart(long sampledAt, HttpPayload payload) {}
 
     record SavedAtlas(Function<String, MapAtlas.Snapshot> index,
             Function<MapDetail.Query, MapAtlas.Snapshot> regions) {}
@@ -614,11 +750,14 @@ public final class MapHttp implements AutoCloseable {
 
     /** Supplies immutable, ready-to-serve JSON snapshots to HTTP workers. */
     public interface Telemetry {
-        byte[] capabilities();
-        byte[] airships();
-        byte[] airship(UUID id);
-        byte[] trajectory(UUID id);
+        HttpPayload capabilities();
+        HttpPayload airships();
+        HttpPayload airship(UUID id);
+        HttpPayload trajectory(UUID id);
+
+        /** Samples newer than {@code since}, or the whole trail with {@code delta=false} when it cannot continue. */
+        HttpPayload trajectory(UUID id, long since);
     }
 
-    private record Resource(String contentType, byte[] body) {}
+    private record Resource(String contentType, HttpPayload body) {}
 }

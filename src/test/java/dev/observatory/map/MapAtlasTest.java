@@ -127,7 +127,7 @@ class MapAtlasTest {
         assertTrue(regions.checkpoint());
         var first = regions.region(dimension, 0, 0);
         assertSame(first, regions.region(dimension, 0, 0));
-        assertSame(first.responseBytes(), regions.region(dimension, 0, 0).responseBytes());
+        assertSame(first.payload(), regions.region(dimension, 0, 0).payload());
 
         regions.observe(dimension, 64, 64, overview(64, 64));
         assertTrue(regions.checkpoint());
@@ -246,6 +246,57 @@ class MapAtlasTest {
             assertTrue(frame(loaded(atlas)).getAsJsonArray("dimensions").isEmpty());
         }
         assertFalse(Files.exists(world));
+    }
+
+    @Test
+    void keepsUpWithTheDefaultSurveyRateAndTreatsQueuedDetailAsCovered() throws InterruptedException {
+        String dimension = "minecraft:overworld";
+        try (var atlas = new MapAtlas(saves.resolve("world"))) {
+            loaded(atlas);
+            atlas.observe(dimension, sample(-5, -5));
+            // Waiting detail counts as coverage, so the overview survey skips a chunk that detail just captured.
+            assertTrue(atlas.contains(dimension, -5, -5));
+
+            // The default live and survey limits can queue about 17 observations per tick at 20 ticks per second.
+            int observed = 1;
+            for (int tick = 0; tick < 60; tick++) {
+                for (int index = 0; index < 17; index++) atlas.observe(dimension, sample(observed++, 100));
+                Thread.sleep(50);
+            }
+            int expected = observed;
+            for (int attempt = 0; attempt < 500 && tiles(atlas.snapshot()) < expected; attempt++) Thread.sleep(10);
+            assertEquals(expected, tiles(atlas.snapshot()));
+        }
+    }
+
+    @Test
+    void savesRegionsWhileOpenAndTheLegacyArchiveOnlyOnClose() throws Exception {
+        Path world = saves.resolve("world");
+        Path legacy = world.resolve("observatory-map/atlas-v1.bin");
+        Path regions = world.resolve("observatory-map/atlas-regions-v1");
+        try (var atlas = new MapAtlas(world)) {
+            loaded(atlas);
+            atlas.observe("minecraft:overworld", sample(3, 4));
+            for (int attempt = 0; attempt < 500 && !hasRegionFile(regions); attempt++) Thread.sleep(10);
+            assertTrue(hasRegionFile(regions));
+            assertFalse(Files.exists(legacy));
+        }
+        assertTrue(Files.isRegularFile(legacy));
+        try (var reopened = new MapAtlas(world)) {
+            assertEquals(List.of(3), xCoordinates(loaded(reopened)));
+        }
+    }
+
+    private static boolean hasRegionFile(Path directory) throws java.io.IOException {
+        if (!Files.isDirectory(directory)) return false;
+        try (var files = Files.list(directory)) {
+            return files.anyMatch(file -> file.getFileName().toString().endsWith(".region"));
+        }
+    }
+
+    private static int tiles(MapAtlas.Snapshot snapshot) {
+        var dimensions = frame(snapshot).getAsJsonArray("dimensions");
+        return dimensions.isEmpty() ? 0 : dimensions.get(0).getAsJsonObject().getAsJsonArray("tiles").size();
     }
 
     private static MapAtlas.Snapshot loaded(MapAtlas atlas) throws InterruptedException {
