@@ -7,7 +7,9 @@ import static dev.observatory.client.PanelText.muted;
 import static dev.observatory.client.PanelText.titleCase;
 import static dev.observatory.client.PanelText.warning;
 
+import dev.observatory.client.gui.PanelStyle;
 import dev.observatory.model.InspectionData.MobView;
+
 import dev.observatory.model.RouteHistory;
 import java.util.ArrayList;
 import java.util.List;
@@ -21,10 +23,11 @@ final class RouteText {
      * What the Routes tab knows about the recording.
      *
      * @param selected the selected mob's latest view, or null
+     * @param hasSelection whether a mob is selected, observed or not
      * @param playbackIndex the chosen sample, or -1 to follow the latest
      * @param mobs the mobs in the latest snapshot
      */
-    record Input(RouteHistory route, MobView selected, boolean fresh, int playbackIndex, boolean trace,
+    record Input(RouteHistory route, MobView selected, boolean hasSelection, boolean fresh, int playbackIndex, boolean trace,
             boolean heatmap, List<MobView> mobs, String snapshotMessage) {}
 
     /** The sample shown for a playback index: the latest for -1, otherwise clamped to the recording. */
@@ -42,8 +45,13 @@ final class RouteText {
 
         List<Component> lines = new ArrayList<>();
         if (empty) {
-            lines.add(Component.literal(selected == null ? "Select a mob from Nearby or with Inspect click."
-                    : "Selected mob  " + selected.name()));
+            if (selected != null) {
+                lines.add(Component.literal("Selected mob  " + selected.name()));
+            } else if (input.hasSelection()) {
+                lines.add(Component.translatable("observatory_debug.reason.unobserved").withColor(PanelStyle.WARNING));
+            } else {
+                lines.add(Component.literal("Select a mob from Nearby or with Inspect click."));
+            }
             lines.add(muted("Record up to five minutes of observed movement for one mob."));
         } else {
             heading(lines, "Recording for " + route.name());

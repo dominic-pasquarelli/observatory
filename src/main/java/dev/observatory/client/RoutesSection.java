@@ -5,10 +5,14 @@ import static dev.observatory.client.PanelText.titleCase;
 
 import dev.observatory.api.ClientDisplay.RouteDisplay;
 import dev.observatory.client.gui.Availability;
+import dev.observatory.client.gui.ConfirmButton;
 import dev.observatory.client.gui.DetailPane;
+import dev.observatory.client.gui.Tooltips;
 import dev.observatory.model.InspectionData.MobView;
 import dev.observatory.model.InspectionData.Snapshot;
 import dev.observatory.model.RouteHistory;
+import java.util.Objects;
+import java.util.UUID;
 import net.minecraft.client.gui.components.AbstractSliderButton;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.CycleButton;
@@ -20,14 +24,19 @@ import org.lwjgl.glfw.GLFW;
 /** Routes: record one mob's observed movement and scrub through the samples. */
 final class RoutesSection extends AbstractSection {
     private static final Tooltip RECORD_HELP = Tooltip.create(Component.literal("Capture positions from the selected mob."));
-    private static final Tooltip REPLACE_HELP = Tooltip.create(
-            Component.literal("Start a recording for the selected mob and replace this capture."));
     private static final Tooltip STOP_HELP = Tooltip.create(Component.literal("Finish recording and keep the captured route."));
-    private static final Tooltip CLEAR_HELP = Tooltip.create(Component.literal("Discard the current recording."));
+    private static final Component RECORD = Component.literal("Record");
+    private static final Component REPLACE = Component.literal("Replace");
+    private static final Component CLEAR = Component.literal("Clear");
+    private static final Component CONFIRM_REPLACE = Component.translatable("observatory_debug.routes.replace.confirm");
+    private static final Component CONFIRM_CLEAR = Component.translatable("observatory_debug.routes.clear.confirm");
+    private static final long CONFIRM_SECONDS = ConfirmButton.WINDOW_MILLIS / 1000;
     private RouteSlider routeSlider;
     private CycleButton<RouteDisplay> routeDisplayButton;
     private DetailPane routeDetails;
-    private Button routeStartButton, routeStopButton, routeClearButton;
+    private ConfirmButton routeStartButton, routeClearButton;
+    private Button routeStopButton;
+    private UUID shownSelection;
     private RouteHistory.Status displayedRouteStatus;
     private boolean displayedRouteFresh;
     private int shownRoutePlayback;
@@ -53,7 +62,7 @@ final class RoutesSection extends AbstractSection {
         routeDetails.setHeight(Math.max(1, footer() - detailTop - GAP));
 
         int actionWidth = (innerWidth() - 3 * GAP - 72) / 3;
-        routeStartButton = host.place(button("Record", innerLeft(), footer(), actionWidth, () -> {
+        routeStartButton = host.place(new ConfirmButton(innerLeft(), footer(), actionWidth, RECORD, () -> {
             ClientState.startRouteRecording();
             routeDetails.scrollToTop();
             updateRoutes();
@@ -62,19 +71,18 @@ final class RoutesSection extends AbstractSection {
             ClientState.stopRouteRecording();
             updateRoutes();
         }));
-        routeClearButton = host.place(button("Clear", innerLeft() + 2 * (actionWidth + GAP), footer(), actionWidth, () -> {
-            ClientState.clearRouteRecording();
-            updateRoutes();
-        }));
-        routeStartButton.setTooltip(RECORD_HELP);
+        routeClearButton = host.place(new ConfirmButton(innerLeft() + 2 * (actionWidth + GAP), footer(), actionWidth, CLEAR,
+                () -> {
+                    ClientState.clearRouteRecording();
+                    updateRoutes();
+                }));
         routeStopButton.setTooltip(STOP_HELP);
-        routeClearButton.setTooltip(CLEAR_HELP);
     }
 
     @Override public void tick(Snapshot snapshot, boolean changed) {
         if (changed || displayedRouteStatus != ClientState.routeHistory().status()
                 || displayedRouteFresh != ClientState.isFresh() || shownRoutePlayback != ClientState.routePlaybackIndex
-                || routeDisplayButton.getValue() != routeDisplay()) {
+                || routeDisplayButton.getValue() != routeDisplay() || !Objects.equals(shownSelection, ClientState.selected())) {
             updateRoutes();
         }
     }
@@ -115,16 +123,26 @@ final class RoutesSection extends AbstractSection {
         displayedRouteFresh = ClientState.isFresh();
         boolean recording = displayedRouteStatus == RouteHistory.Status.RECORDING;
         boolean empty = displayedRouteStatus == RouteHistory.Status.EMPTY;
+        shownSelection = ClientState.selected();
+        // Replacing or clearing a capture throws away up to five minutes of samples, so both ask twice.
+        String selectedName = selected == null ? "" : selected.name();
+        boolean replaces = !empty && !recording;
+        routeStartButton.configure(replaces ? REPLACE : RECORD, replaces, CONFIRM_REPLACE,
+                Tooltips.of(Component.translatable("observatory_debug.routes.replace.armed", CONFIRM_SECONDS, route.name())));
         Component recordBlocked = recording ? Reasons.RECORDING : Reasons.selection();
         if (recordBlocked == null && !displayedRouteFresh) recordBlocked = Reasons.NOT_FRESH;
-        Availability.apply(routeStartButton, recordBlocked, empty ? RECORD_HELP : REPLACE_HELP);
-        routeStartButton.setMessage(Component.literal(empty || recording ? "Record" : "Replace"));
+        Availability.apply(routeStartButton, recordBlocked, !replaces ? RECORD_HELP : Tooltips.of(Component.translatable(
+                "observatory_debug.routes.replace.tooltip", selectedName, route.name(), duration(route.elapsedTicks()))));
         Availability.apply(routeStopButton, recording ? null : Reasons.NOT_RECORDING, STOP_HELP);
-        Availability.apply(routeClearButton, empty ? Reasons.NO_RECORDING : null, CLEAR_HELP);
+        routeClearButton.configure(CLEAR, !empty, CONFIRM_CLEAR,
+                Tooltips.of(Component.translatable("observatory_debug.routes.clear.armed", CONFIRM_SECONDS, route.name())));
+        Availability.apply(routeClearButton, empty ? Reasons.NO_RECORDING : null,
+                Tooltips.of(Component.translatable("observatory_debug.routes.clear.tooltip", route.name())));
 
         routeSlider.sync(route);
         Snapshot snapshot = ClientState.snapshot();
-        routeDetails.setLines(RouteText.details(new RouteText.Input(route, selected, displayedRouteFresh,
+        routeDetails.setLines(RouteText.details(new RouteText.Input(route, selected, shownSelection != null, displayedRouteFresh,
+
                 ClientState.routePlaybackIndex, ClientState.routeTrace, ClientState.routeHeatmap, snapshot.mobs(),
                 snapshot.message())));
     }

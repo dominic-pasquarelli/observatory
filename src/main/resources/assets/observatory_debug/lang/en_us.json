@@ -43,5 +43,11 @@
   "observatory_debug.inspector.preview.tooltip": "Preview scheduled activity without advancing world time. The preview follows the current time until you move it; the notches then mark the current time.",
   "observatory_debug.inspector.now": "Now",
   "observatory_debug.inspector.now.tooltip": "Return the schedule preview to the current time and keep following it.",
-  "observatory_debug.reason.following_now": "The preview already follows the current time."
+  "observatory_debug.reason.following_now": "The preview already follows the current time.",
+  "observatory_debug.routes.replace.confirm": "Confirm replace",
+  "observatory_debug.routes.clear.confirm": "Confirm clear",
+  "observatory_debug.routes.replace.tooltip": "Record %1$s and discard the %3$s capture of %2$s. Asks for a second press.",
+  "observatory_debug.routes.replace.armed": "Press again within %1$s seconds to discard the capture of %2$s and start a new recording.",
+  "observatory_debug.routes.clear.tooltip": "Discard the capture of %s. Asks for a second press.",
+  "observatory_debug.routes.clear.armed": "Press again within %1$s seconds to discard the capture of %2$s."
 }
