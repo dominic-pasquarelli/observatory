@@ -89,11 +89,20 @@ export function bindSettings(elements, current, onChange) {
   for (const [id, property] of [["terrain-quality", "terrain"], ["render-resolution", "resolution"], ["live-updates", "updates"]]) {
     elements[id].addEventListener("change", event => onChange({ ...current(), [property]: event.target.value }));
   }
-  elements["map-settings"].addEventListener("keydown", event => {
-    if (event.key !== "Escape") return;
-    elements["map-settings"].open = false;
-    elements["map-settings"].querySelector("summary").focus();
-  });
+}
+
+/**
+ * Closes the Settings or Layers drawer that holds focus, returning focus to its toggle.
+ * Otherwise closes an open drawer only when `orOpen` is set. Returns whether one closed.
+ */
+export function closeDrawer(elements, orOpen) {
+  const drawers = [elements["map-settings"], elements["map-drawer"]];
+  const focused = drawers.find(drawer => drawer.open && drawer.contains(document.activeElement));
+  const drawer = focused ?? (orOpen ? drawers.find(candidate => candidate.open) : null);
+  if (!drawer) return false;
+  drawer.open = false;
+  if (focused) drawer.querySelector("summary").focus();
+  return true;
 }
 
 export function setText(element, value) {
@@ -333,7 +342,7 @@ export function showViewMode(elements, { preferred, mode, hasRelief, unavailable
   setText(elements["map-help"], explore
     ? "Scroll or pinch over a place to zoom in and tilt. Drag to pan, or press F to fit the map."
     : tilted ? "Drag to pan. Right-drag or Shift-drag to tilt and turn, or twist two fingers to turn. Scroll or pinch to zoom. Q and E rotate, and F fits the map."
-      : "Drag to pan. Scroll or pinch to zoom. With the map focused, use arrow keys, + or −, and F to fit.");
+      : "Drag to pan. Scroll or pinch to zoom. Use the arrow keys, + or −, and F to fit.");
 }
 
 /**

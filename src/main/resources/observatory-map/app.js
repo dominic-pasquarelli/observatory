@@ -9,7 +9,7 @@ import {
 } from "/camera.js";
 import { Overlay } from "/overlay.js";
 import {
-  AirshipRenameEditor, EntityList, bindSettings, coordinates, diagnosticsMessage, formatNumber, readSettings,
+  AirshipRenameEditor, EntityList, bindSettings, closeDrawer, coordinates, diagnosticsMessage, formatNumber, readSettings,
   readViewMode, setMessage, setStatus, setText, showCameraAngle, showDimensions, showFollowing, showIntegration,
   showSelection, showSettings, showViewMode, terrainQuality, updateRates, writeSettings, writeViewMode
 } from "/panels.js";
@@ -1820,7 +1820,15 @@ bindCameraInput(canvas, {
   zoom: zoomAt,
   rotate: rotateCamera,
   fit: fitMap,
-  escape: () => changeFollowing(false),
+  // Escape leaves the drawer holding focus, then stops following, then closes an open drawer.
+  escape: () => {
+    if (closeDrawer(elements, false)) return true;
+    if (state.following) {
+      changeFollowing(false);
+      return true;
+    }
+    return closeDrawer(elements, true);
+  },
   pointer: point => {
     state.pointer = point;
     updateCoordinates();

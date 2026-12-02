@@ -257,13 +257,19 @@ const twistThreshold = 10 * radiansPerDegree;
 const wheelZoomRate = .002;
 const pinchWheelZoomRate = .01;
 
+/** Whether a key press belongs to a text field, list box or other control that uses the keys itself. */
+function editingTarget(target) {
+  return target instanceof Element
+    && (target.closest("input, select, textarea, [contenteditable]:not([contenteditable='false'])") !== null);
+}
+
 /**
  * Connects pointer, touch, trackpad and keyboard input to camera actions.
  *
  * One pointer drags to pan, or orbits with the right button or Shift. Two touch pointers pinch to
  * zoom about their midpoint and pan with it, and in 3D a deliberate twist turns the camera.
  * Ctrl+wheel (a trackpad pinch in Chrome, Edge and Firefox) and Safari gesture events zoom the
- * map instead of the page. Keys work while the map has focus.
+ * map instead of the page. Keys work anywhere on the page except in text fields and lists.
  *
  * @param {HTMLCanvasElement} canvas
  * @param {object} actions
@@ -274,7 +280,7 @@ const pinchWheelZoomRate = .01;
  * @param {(factor: number, x?: number, y?: number, immediate?: boolean) => void} actions.zoom
  * @param {(turn: number, tilt?: number) => void} actions.rotate
  * @param {() => void} actions.fit
- * @param {() => void} actions.escape
+ * @param {(event: KeyboardEvent) => boolean} actions.escape handles Escape; returns whether it did anything
  * @param {(point: {x: number, y: number}|null) => void} actions.pointer pointer position or null on leave
  * @param {(point: {x: number, y: number}|null) => void} actions.hover hover over a point, or null when dragging or leaving
  * @param {(point: {x: number, y: number}) => void} actions.tap a click without movement
@@ -406,8 +412,13 @@ export function bindCameraInput(canvas, actions) {
   });
   canvas.addEventListener("gestureend", event => event.preventDefault());
 
-  canvas.addEventListener("keydown", event => {
-    if (!actions.enabled() || event.ctrlKey || event.metaKey || event.altKey) return;
+  document.addEventListener("keydown", event => {
+    if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key === "Escape") {
+      if (actions.escape(event)) event.preventDefault();
+      return;
+    }
+    if (editingTarget(event.target) || !actions.enabled()) return;
     switch (event.key) {
       case "ArrowLeft": actions.pan(-45, 0); break;
       case "ArrowRight": actions.pan(45, 0); break;
@@ -418,7 +429,6 @@ export function bindCameraInput(canvas, actions) {
       case "q": case "Q": actions.rotate(-Math.PI / 4); break;
       case "e": case "E": actions.rotate(Math.PI / 4); break;
       case "f": case "F": actions.fit(); break;
-      case "Escape": actions.escape(); break;
       default: return;
     }
     event.preventDefault();
