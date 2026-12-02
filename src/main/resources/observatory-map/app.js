@@ -4,7 +4,7 @@ import { OverheadTerrainRenderer } from "/overhead.js";
 import { createFeed, createSession } from "/feed.js";
 import {
   ZoomMotion, bindCameraInput, defaultTilt, explorePose, fitCamera, followMarker, followedShipPoint, maximumTilt,
-  minimumTilt, northAngle, overheadTilt, pageProjection, radiansPerDegree, restoreFollowPoint, scaleBar,
+  minimumTilt, northAngle, overheadTilt, pageProjection, radiansPerDegree, restoreFollowPoint, scaleBar, screenPoint,
   tiltPresets, translateCamera, viewportPages, worldPoint
 } from "/camera.js";
 import { Overlay } from "/overlay.js";
@@ -66,7 +66,7 @@ const state = {
   dimensions: new Map(), dimension: null, selected: null, selectedStructure: null, following: false, followOffset: null,
   camera: { x: 0, y: 0, z: 0, scale: 4, azimuth: Math.PI * .25, tilt: defaultTilt },
   view: { width: 0, height: 0, pixelRatio: 1 },
-  pointer: null, hovered: null, frame: 0, sceneDirty: true, firstFit: true,
+  pointer: null, hovered: null, frame: 0, sceneDirty: true, overlayDirty: true, animating: null, firstFit: true,
   mapSampledAt: null, mode: "2d", preferredMode: readViewMode(), overviewScale: 0, exploreMix: 0,
   zoomFocus: null, drawnMarkers: new Map(), drawnStructures: new Map()
 };
@@ -108,7 +108,7 @@ const rename = new AirshipRenameEditor(elements, {
   key: access.manage, ready: () => worldReady, selectedShip, selectedCraft, onKeyLost: clearManageKey,
   onChange: () => {
     updateEntities(currentDimension());
-    invalidateMap();
+    invalidateOverlay();
   }
 });
 const rateOf = part => () => updateRates[settings.updates][part];
@@ -265,13 +265,15 @@ function receiveSnapshot(data, run, part = "all", sampledAt = data?.sampledAt) {
   if (next.size !== state.dimensions.size || [...next.keys()].some(id => !state.dimensions.has(id))) {
     terrainFeed.etag = modelFeed.etag = null;
   }
+  const shownMarkers = state.dimensions.get(state.dimension)?.markers;
   state.dimensions = next;
   updateSampleTime(sampledAt);
   const preferred = next.has("minecraft:overworld") ? "minecraft:overworld" : next.keys().next().value;
   if (!next.has(state.dimension)) {
     selectDimension(preferred ?? null);
   } else {
-    updatePanels();
+    // Player markers only need the overlay; craft markers place 3D hulls and shadows.
+    updatePanels(part !== "markers" || craftMarkersChanged(shownMarkers, currentDimension().markers));
     if (state.firstFit && (currentDimension().tiles.size || currentArchive())) fitMap();
     else if (state.following && !state.followOffset) {
       const marker = currentMarker();
@@ -478,11 +480,20 @@ function updateDiagnosticsScope() {
   updateDiagnosticsStatus();
 }
 
+/** What the diagnostics overlay and status show; a poll repaints only when this changes. */
+function diagnosticsView() {
+  const sample = diagnostics.sample;
+  const stale = !!sample && Date.now() - sample.sampledAt > diagnosticsMaxAge;
+  return [sample?.scope, sample?.signature, stale, diagnostics.delayed, diagnostics.unavailable].join("|");
+}
+
 async function pollDiagnostics(request) {
   const scope = diagnostics.scope;
+  const before = diagnosticsView();
   request.settle(delay => {
     if (delay !== null) feeds.diagnostics.schedule(delay);
-    invalidateMap();
+    updateDiagnosticsStatus();
+    if (diagnosticsView() !== before) invalidateOverlay();
   });
   const { dimension, x, z, layers } = scope;
   const response = await request.fetch("/api/v1/diagnostics?" + new URLSearchParams({ dimension, x, z, layers }));
@@ -493,10 +504,19 @@ async function pollDiagnostics(request) {
   }
   if (response.status === 202 || response.status === 503) return;
   if (!response.ok) throw new Error("Diagnostics request failed");
-  diagnostics.sample = readDiagnostics(await request.json(response), scope);
+  const sample = readDiagnostics(await request.json(response), scope);
+  sample.signature = JSON.stringify([[...sample.mobs.values()], [...sample.structures.values()],
+    sample.mobsTruncated, sample.structuresComplete, sample.structureNote]);
+  const previous = diagnostics.sample;
+  // An unchanged sample keeps its identity so the entity list and overlay stay as they are.
+  if (previous?.scope === sample.scope && previous.signature === sample.signature) previous.sampledAt = sample.sampledAt;
+  else diagnostics.sample = sample;
   diagnostics.delayed = false;
   const marker = currentMarker();
-  if (state.following && marker?.kind === "mob") centerOn(marker);
+  const { camera } = state;
+  if (state.following && marker?.kind === "mob" && (marker.x !== camera.x || marker.y !== camera.y || marker.z !== camera.z)) {
+    centerOn(marker);
+  }
 }
 
 function wantsAtlas() {
@@ -1116,17 +1136,41 @@ function receiveTelemetry(data) {
   const frame = readTelemetry(data);
   if (!frame || !coherentTime(frame.sampledAt)) return;
   if (live.current && frame.sampledAt <= live.current.sampledAt) return;
+  const changed = !sameShips(live.current?.ships, frame.ships);
   live.previous = live.current;
   live.current = { ships: frame.ships, sampledAt: frame.sampledAt, received: performance.now() };
+  if (!changed) return;
   updateEntities(currentDimension());
-  invalidateMap();
+  invalidateOverlay();
+}
+
+function samePose(a, b) {
+  const same = (first, second, axes) => first === second || !!first && !!second && axes.every(axis => first[axis] === second[axis]);
+  return a.dimension === b.dimension && a.yaw === b.yaw && same(a.position, b.position, ["x", "y", "z"])
+    && same(a.orientation, b.orientation, ["x", "y", "z", "w"]);
+}
+
+/** Whether two telemetry frames place every craft in the same pose. */
+function sameShips(previous, next) {
+  if (previous?.size !== next.size) return false;
+  for (const [id, ship] of next) {
+    const before = previous.get(id);
+    if (!before || !samePose(before, ship)) return false;
+  }
+  return true;
 }
 
 function receiveTrajectory(data, id, dimension) {
   const trail = readTrajectory(data, id, dimension);
   if (!trail || selectedShip() !== id || state.dimension !== dimension) return;
-  live.trail = { id, dimension, samples: trail.samples, sampledAt: trail.sampledAt, received: performance.now() };
-  invalidateMap();
+  const previous = live.trail;
+  const now = performance.now();
+  live.trail = { id, dimension, samples: trail.samples, sampledAt: trail.sampledAt, received: now };
+  if (previous?.id === id && previous.dimension === dimension && previous.sampledAt === trail.sampledAt
+      && previous.samples.length === trail.samples.length && now - previous.received <= maximumLiveDelay * 2) return;
+  // The 3D view draws the flight path with the terrain; the overhead view draws it on the overlay.
+  if (state.mode === "3d") invalidateMap();
+  else invalidateOverlay();
 }
 
 async function pollTelemetry(request) {
@@ -1192,8 +1236,7 @@ function airshipPose(marker, now) {
       orientation = { x: values[0] / length, y: values[1] / length, z: values[2] / length, w: values[3] / length };
     }
   }
-  if (distance > .00001 || turning) invalidateMap();
-  return { position, orientation, yaw: ship.yaw };
+  return { position, orientation, yaw: ship.yaw, moving: distance > .00001 || turning };
 }
 
 function displayMarker(marker, now) {
@@ -1204,7 +1247,8 @@ function displayMarker(marker, now) {
   const yaw = ship?.yaw ?? marker.yaw;
   const angle = -yaw * Math.PI / 360;
   const flatOrientation = Number.isFinite(yaw) ? { x: 0, y: Math.sin(angle), z: 0, w: Math.cos(angle) } : null;
-  return { ...marker, ...ship?.position, yaw, orientation: ship?.orientation ?? flatOrientation };
+  return { ...marker, ...ship?.position, yaw, orientation: ship?.orientation ?? flatOrientation,
+    moving: ship?.moving === true };
 }
 
 function selectedTrail() {
@@ -1262,6 +1306,7 @@ function updateViewMode(dimension, duringZoom = false) {
       tilt: state.camera.tilt });
     syncMapLayers();
   }
+  if (changed) invalidateMap();
   if (changed || !duringZoom) {
     syncTelemetry();
     syncMaterials();
@@ -1335,7 +1380,18 @@ function updateEntities(dimension) {
   rename.update(airshipId(selected));
 }
 
-function updatePanels() {
+function craftMarkersChanged(previous, next) {
+  const same = (a, b) => a.x === b.x && a.y === b.y && a.z === b.z && a.yaw === b.yaw && a.label === b.label;
+  for (const [id, marker] of next) {
+    const before = previous?.get(id);
+    if (marker.kind === "aeronautics" && (!before || !same(before, marker))) return true;
+  }
+  for (const [id, marker] of previous ?? []) if (marker.kind === "aeronautics" && !next.has(id)) return true;
+  return false;
+}
+
+/** Refreshes the controls, coverage summary and entity list. `scene` re-renders terrain too. */
+function updatePanels(scene = true) {
   const dimension = currentDimension();
   const archive = currentArchive();
   const detail = currentDetail();
@@ -1379,7 +1435,8 @@ function updatePanels() {
   }
   updateEntities(dimension);
   syncMapLayers();
-  invalidateMap();
+  if (scene) invalidateMap();
+  else invalidateOverlay();
 }
 
 function selectDimension(id) {
@@ -1411,7 +1468,9 @@ function selectMarker(id, center) {
   }
   updateEntities(currentDimension());
   if (marker.kind === "mob") revealSelection();
-  invalidateMap();
+  // The 3D view draws the selected craft's flight path with the terrain.
+  if (state.mode === "3d" && marker.kind === "aeronautics") invalidateMap();
+  else invalidateOverlay();
 }
 
 function revealSelection() {
@@ -1427,7 +1486,7 @@ function selectStructure(id) {
   changeFollowing(false);
   updateEntities(currentDimension());
   revealSelection();
-  invalidateMap();
+  invalidateOverlay();
 }
 
 function centerOn(position) {
@@ -1517,21 +1576,64 @@ function fitMap() {
   updateViewMode(dimension);
 }
 
+/**
+ * How a moving craft needs to be redrawn: "scene" when the camera follows it or the 3D view shows
+ * it, "overlay" when the overhead view shows it, or null when it is off screen.
+ */
+function craftAnimation(id, marker, dimension) {
+  const followed = state.following && id === state.selected;
+  if (followed) return "scene";
+  const point = screenPoint(state, marker.x, marker.z, marker.y);
+  const model = dimension?.models.get(marker.id);
+  const margin = 24 + (model ? craftRadius(model) : 8) * state.camera.scale;
+  const { width, height } = state.view;
+  if (point.x < -margin || point.y < -margin || point.x > width + margin || point.y > height + margin) return null;
+  return state.mode === "3d" ? "scene" : "overlay";
+}
+
+const craftRadii = new WeakMap();
+
+/** An upper bound, in blocks, on a captured craft's distance from its pivot. */
+function craftRadius(model) {
+  let radius = craftRadii.get(model);
+  if (radius !== undefined) return radius;
+  let extent = 1;
+  for (const [x, y, z, , u, v] of model.faces) extent = Math.max(extent, Math.abs(x) + u, Math.abs(y) + v, Math.abs(z) + Math.max(u, v));
+  for (const [x, y, z] of model.blocks) extent = Math.max(extent, Math.abs(x) + 1, Math.abs(y) + 1, Math.abs(z) + 1);
+  for (const [x, y, z] of model.details) extent = Math.max(extent, Math.abs(x) + 8, Math.abs(y) + 8, Math.abs(z) + 8);
+  radius = Math.sqrt(3) * extent;
+  craftRadii.set(model, radius);
+  return radius;
+}
+
+/**
+ * Requests a frame. With `scene`, terrain and 3D content re-render and markers are recomputed;
+ * without it the frame only repaints the 2D canvas from what was last computed.
+ */
 function invalidateMap(scene = true) {
   state.sceneDirty ||= scene;
   if (!state.frame) state.frame = requestAnimationFrame(drawMap);
+}
+
+/** Requests a frame that recomputes markers and diagnostics without re-rendering 3D terrain. */
+function invalidateOverlay() {
+  state.overlayDirty = true;
+  invalidateMap(false);
 }
 
 function drawMap(now) {
   state.frame = 0;
   const { width, height, pixelRatio } = state.view;
   if (!width || !height) return;
-  const sceneDirty = state.sceneDirty || zoom.active;
-  state.sceneDirty = false;
+  // Terrain and 3D content re-render only for a scene change. Markers, diagnostics and craft
+  // poses refresh the 2D overlay unless a followed or visible 3D craft moves.
+  let sceneDirty = state.sceneDirty || zoom.active;
+  const overlayDirty = sceneDirty || state.overlayDirty;
+  state.sceneDirty = state.overlayDirty = false;
   context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
   context.imageSmoothingEnabled = false;
   const dimension = currentDimension();
-  if (sceneDirty) {
+  if (overlayDirty) {
     updateDiagnosticsScope();
     const sample = currentDiagnostics();
     if (sample !== diagnostics.visible) {
@@ -1539,13 +1641,27 @@ function drawMap(now) {
       updateEntities(dimension);
     }
     state.drawnMarkers.clear();
+    let animating = null;
     for (const [id, marker] of [...(dimension?.markers ?? []), ...(sample?.mobs ?? [])]) {
-      if (isVisible(marker)) state.drawnMarkers.set(id, displayMarker(marker, now));
+      if (!isVisible(marker)) continue;
+      const shown = displayMarker(marker, now);
+      state.drawnMarkers.set(id, shown);
+      if (shown.moving && animating !== "scene") animating = craftAnimation(id, shown, dimension) ?? animating;
     }
+    // Render the settled pose once more after a 3D craft stops between telemetry samples.
+    if (animating === "scene" || state.animating === "scene") sceneDirty = true;
+    state.animating = animating;
+    if (animating) invalidateOverlay();
     if (worldReady && state.following && (state.mode === "3d" || state.followOffset)) {
       const marker = state.drawnMarkers.get(state.selected);
-      if (marker) followMarker(state, marker);
+      if (marker) {
+        const { x, y, z } = state.camera;
+        followMarker(state, marker);
+        if (x !== state.camera.x || y !== state.camera.y || z !== state.camera.z) sceneDirty = true;
+      }
     }
+  }
+  if (sceneDirty) {
     if (zoom.advance(now)) invalidateMap();
     updateTerrainView(dimension);
   }
@@ -1735,7 +1851,7 @@ for (const layer of [elements["mob-paths"], elements.structures]) {
   layer.addEventListener("change", () => {
     updateDiagnosticsScope();
     updateEntities(currentDimension());
-    invalidateMap();
+    invalidateOverlay();
   });
 }
 elements.follow.addEventListener("click", () => {
