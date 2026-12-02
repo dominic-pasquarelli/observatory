@@ -25,12 +25,46 @@ final class ScanFactory {
     private static final String GOLEM_TARGET = "Select a loaded nearby villager to sample its golem attempt area.";
     private static final String TERRAIN_TARGET = "Select a loaded nearby ground mob to estimate traversable terrain.";
     static final String SLIME_DENIED = "Slime chunk classification is restricted by server settings.";
+    static final String TERRAIN_LOST = "Terrain estimate cleared: the selected mob is unloaded, out of range, "
+            + "or no longer uses ground navigation.";
+    static final String TERRAIN_MOVED = "Terrain scan stopped because the mob moved away from where it started. "
+            + "Scan again from its new position.";
+    /** An unfinished terrain scan is abandoned after this long; a finished one stays visible longer. */
+    static final long TERRAIN_RUNNING_TICKS = 600;
+    static final long TERRAIN_RESULT_TICKS = 1200;
 
     private ScanFactory() {}
 
     static GeometryScan terrain(ServerPlayer player, int radius, Mob selected, boolean openGates) {
         return new GeometryScan(player.serverLevel(), selected, Math.min(radius, InspectionLimits.MAX_SCAN_RADIUS),
                 player.blockPosition(), radius, openGates);
+    }
+
+    /** Null when a terrain estimate can start for this mob; otherwise a readable reason. */
+    static String terrainTargetReason(ServerPlayer player, Mob mob) {
+        return mob != null && MobInspector.loaded(player.serverLevel(), mob.blockPosition())
+                && MobInspector.supportsGroundScan(mob) ? null : TERRAIN_TARGET;
+    }
+
+    /**
+     * Shared validity rule for panel and SDK terrain scans. Null while the estimate stays
+     * useful; otherwise why it should be dropped. A finished estimate survives the mob
+     * walking away, because it still describes the terrain around its origin.
+     */
+    static String terrainInvalidReason(ServerPlayer player, GeometryScan scan, Mob mob, long gameTime) {
+        if (terrainTargetReason(player, mob) != null) return TERRAIN_LOST;
+        long age = gameTime - scan.sampledAt();
+        if (!scan.complete()) {
+            if (movedFrom(scan, mob)) return TERRAIN_MOVED;
+            if (age > TERRAIN_RUNNING_TICKS) return "Terrain scan ran out of time. Scan again to retry.";
+        } else if (age > TERRAIN_RESULT_TICKS) {
+            return "Terrain estimate expired. Scan again to refresh it.";
+        }
+        return null;
+    }
+
+    static boolean movedFrom(GeometryScan scan, Mob mob) {
+        return mob != null && scan.origin().distSqr(mob.blockPosition()) > 16;
     }
 
     static WorldPlan world(ServerPlayer player, int radius, UUID selected, WorldLayer layer, int yOffset) {
@@ -120,10 +154,8 @@ final class ScanFactory {
         var scan = terrain(viewer, radius, mob, request.openGates());
         return new JobScan() {
             @Override String invalidReason(ServerPlayer player) {
-                var selected = loadedMob(player, request.mob(), radius);
-                if (selected == null || !MobInspector.supportsGroundScan(selected)) return TERRAIN_TARGET;
-                return scan.origin().distSqr(selected.blockPosition()) > 16
-                        ? "The selected mob moved away from the terrain scan origin." : null;
+                return terrainInvalidReason(player, scan, MobInspector.selected(player, request.mob(), radius),
+                        player.serverLevel().getGameTime());
             }
 
             @Override boolean complete() { return scan.complete(); }

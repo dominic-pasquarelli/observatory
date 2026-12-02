@@ -13,12 +13,9 @@ import java.util.UUID;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 /** Server-thread registry for API jobs. Scanning is driven by the shared tick budget. */
 final class ScanJobs {
-    private static final Logger LOGGER = LoggerFactory.getLogger(ScanJobs.class);
     private static final int MAX_ACTIVE = 24;
     private static final int MAX_RETAINED = 64;
     private static final long TIMEOUT_TICKS = 600;
@@ -110,7 +107,7 @@ final class ScanJobs {
             finish(entry, Status.FAILED, null, target.getMessage(), tick);
             return SubscriptionWorkQueue.Result.FINISHED;
         } catch (RuntimeException exception) {
-            LOGGER.warn("Observatory API scan {} failed", id, exception);
+            ScanFailures.report("SDK scan job", entry.request.getClass().getSimpleName(), exception);
             finish(entry, Status.FAILED, null, "The scan could not read the world. See the server log.", tick);
             return SubscriptionWorkQueue.Result.FINISHED;
         }

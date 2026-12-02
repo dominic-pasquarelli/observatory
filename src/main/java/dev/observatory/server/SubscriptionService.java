@@ -8,6 +8,7 @@ import dev.observatory.api.ObservatoryServer.InspectResult;
 import dev.observatory.api.ObservatoryServer.InspectStatus;
 import dev.observatory.api.ObservatoryServer.StartResult;
 import dev.observatory.api.ObservatoryServer.StartStatus;
+import dev.observatory.model.InspectionData.AreaScan;
 import dev.observatory.model.InspectionData.EnclosureRequest;
 import dev.observatory.model.InspectionData.EnclosureView;
 import dev.observatory.model.InspectionData.ScanMode;
@@ -25,8 +26,6 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.level.Level;
 import net.neoforged.neoforge.network.PacketDistributor;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -37,7 +36,6 @@ import java.util.concurrent.TimeUnit;
 
 /** Server-thread subscription leases, request limits and bounded work scheduling. */
 public final class SubscriptionService {
-    private static final Logger LOGGER = LoggerFactory.getLogger(SubscriptionService.class);
     private static final Map<UUID, Subscription> SUBSCRIPTIONS = new HashMap<>();
     private static final Map<UUID, InspectionRateState> RATES = new HashMap<>();
     private static final Map<UUID, Long> LAST_DENIAL = new HashMap<>();
@@ -104,7 +102,7 @@ public final class SubscriptionService {
             return new InspectResult(InspectStatus.OK, Optional.of(
                     new Observation(Observation.Source.AUTHORITATIVE, selectedMob, 0, snapshot)));
         } catch (RuntimeException exception) {
-            LOGGER.warn("Observatory API inspection failed for {}", viewer.getUUID(), exception);
+            ScanFailures.report("SDK inspection", "viewer " + viewer.getUUID(), exception);
             return new InspectResult(InspectStatus.UNAVAILABLE, Optional.empty());
         }
     }
@@ -232,18 +230,35 @@ public final class SubscriptionService {
                 ObservatoryConfig.maxRadius.get());
         if (currentLimit != subscription.radius) {
             subscription.radius = currentLimit;
+            if (subscription.scan != null) {
+                notice(subscription, "Terrain estimate cleared because the server lowered the inspection radius.");
+            }
             subscription.scan = null;
         }
         var enclosure = subscription.enclosure;
-        if (enclosure != null && (clock - enclosure.started() >= ENCLOSURE_SAMPLE_LIFETIME
-                || enclosure.inspectionRadius() > subscription.radius
-                || enclosure.plan().scan() != null && !ScanFactory.withinRadius(player, enclosure.anchor(), subscription.radius))) {
-            subscription.enclosure = null;
+        if (enclosure != null) {
+            String reason = null;
+            if (clock - enclosure.started() >= ENCLOSURE_SAMPLE_LIFETIME) {
+                reason = "Enclosure result expired. Use Rescan to refresh it.";
+            } else if (enclosure.inspectionRadius() > subscription.radius) {
+                reason = "Enclosure cleared because the inspection radius shrank.";
+            } else if (enclosure.plan().scan() != null
+                    && !ScanFactory.withinRadius(player, enclosure.anchor(), subscription.radius)) {
+                reason = "Enclosure cleared because its boundary is now outside the inspection radius.";
+            }
+            if (reason != null) {
+                subscription.enclosure = null;
+                notice(subscription, reason);
+            }
         }
         if (subscription.world != null) {
             var world = subscription.world;
-            if (clock - world.started >= WORLD_SAMPLE_LIFETIME || world.plan.radius() > ObservatoryConfig.maxRadius.get()) {
+            if (clock - world.started >= WORLD_SAMPLE_LIFETIME) {
                 subscription.world = null;
+                notice(subscription, "World layer expired. Use Refresh to sample it again.");
+            } else if (world.plan.radius() > ObservatoryConfig.maxRadius.get()) {
+                subscription.world = null;
+                notice(subscription, "World layer cleared because the server lowered the inspection radius.");
             } else if (world.request.layer() == WorldLayer.SLIME_CHUNKS && !mayInspectWorld(player, world.request.layer())) {
                 // Drop the buffered result before a new snapshot if access was revoked mid-scan.
                 subscription.world = new WorldInspection(world.request, world.plan.withoutScan(ScanFactory.SLIME_DENIED),
@@ -273,25 +288,31 @@ public final class SubscriptionService {
             }
             if (!subscription.initialized) return SubscriptionWorkQueue.Result.IDLE;
             Mob selected = MobInspector.selected(player, subscription.selected, subscription.radius);
-            if (selected == null) subscription.scan = null;
-            if (query != null && query.scan() != ScanMode.NONE && selected != null
-                    && MobInspector.supportsGroundScan(selected)) {
-                subscription.scan = ScanFactory.terrain(player, subscription.radius, selected,
-                        query.scan() == ScanMode.OPEN_GATES);
+            long gameTime = player.serverLevel().getGameTime();
+            if (query != null && query.scan() != ScanMode.NONE) {
+                String unavailable = ScanFactory.terrainTargetReason(player, selected);
+                if (unavailable == null) {
+                    subscription.scan = ScanFactory.terrain(player, subscription.radius, selected,
+                            query.scan() == ScanMode.OPEN_GATES);
+                } else {
+                    notice(subscription, unavailable);
+                }
             }
             if (subscription.scan != null) {
-                if (subscription.scan.origin().distSqr(selected.blockPosition()) > 16
-                        || player.serverLevel().getGameTime() - subscription.scan.sampledAt() > 600) {
+                String reason = ScanFactory.terrainInvalidReason(player, subscription.scan, selected, gameTime);
+                if (reason != null) {
                     subscription.scan = null;
+                    notice(subscription, reason);
                 }
             }
             advanceScans(subscription, player, deadline);
             if (subscription.rates.snapshotDue(clock)) {
                 Snapshot snapshot = MobInspector.snapshot(player, subscription.radius,
-                        ObservatoryConfig.maxMobs.get(), subscription.selected,
-                        subscription.scan == null ? null : subscription.scan.snapshot())
+                        ObservatoryConfig.maxMobs.get(), subscription.selected, terrainSnapshot(subscription, selected))
                         .withWorld(subscription.world == null ? null : subscription.world.snapshot())
                         .withEnclosure(subscription.enclosure == null ? null : subscription.enclosure.snapshot());
+                snapshot = InspectionNotices.withNotice(snapshot, subscription.notice);
+                subscription.notice = null;
                 send(player, snapshot);
                 subscription.latest = new CachedObservation(player, subscription.selected, subscription.radius,
                         System.nanoTime(), snapshot);
@@ -299,8 +320,9 @@ public final class SubscriptionService {
             }
             return SubscriptionWorkQueue.Result.WORKED;
         } catch (RuntimeException exception) {
-            // Custom entity/block implementations must not bring down the tick loop.
-            LOGGER.warn("Observatory inspection failed for {}", id, exception);
+            // Custom entity/block implementations must not bring down the tick loop. Scanners
+            // and mobs are isolated individually, so this is a failure outside both.
+            ScanFailures.report("inspection snapshot", "viewer " + id, exception);
             removeSubscription(id);
             send(player, Snapshot.message("error", "Inspection stopped after an unsupported world query; see server log."));
             return SubscriptionWorkQueue.Result.REMOVE;
@@ -319,24 +341,64 @@ public final class SubscriptionService {
     }
 
     private static void advanceScans(Subscription subscription, ServerPlayer player, long deadline) {
-        // Give each scanner a turn at the front of the shared tick budget.
+        // Give each scanner a turn at the front of the shared tick budget. A failure ends
+        // only the scanner that raised it; the others and the live mob list continue.
         var level = player.serverLevel();
         for (int step = 0; step < 3 && System.nanoTime() < deadline; step++) {
             switch ((int) ((clock + step) % 3)) {
                 case 0 -> {
-                    if (subscription.world != null) subscription.world.plan.advance(level, deadline);
+                    var world = subscription.world;
+                    if (world == null) break;
+                    try {
+                        world.plan.advance(level, deadline);
+                    } catch (RuntimeException failure) {
+                        ScanFailures.report("World layer scan", world.request.layer().name(), failure);
+                        subscription.world = null;
+                        notice(subscription, "World layer stopped: a block couldn't be read safely. See the server log.");
+                    }
                 }
                 case 1 -> {
-                    if (subscription.scan != null && !subscription.scan.complete()) {
-                        subscription.scan.advance(level, deadline, 64);
+                    var scan = subscription.scan;
+                    if (scan == null || scan.complete()) break;
+                    try {
+                        scan.advance(level, deadline, 64);
+                    } catch (RuntimeException failure) {
+                        ScanFailures.report("terrain scan", "mob " + scan.origin().toShortString(), failure);
+                        subscription.scan = null;
+                        notice(subscription, "Terrain scan stopped: the world couldn't be read safely. See the server log.");
                     }
                 }
                 case 2 -> {
-                    if (subscription.enclosure != null) subscription.enclosure.plan().advance(level, deadline);
+                    var enclosure = subscription.enclosure;
+                    if (enclosure == null) break;
+                    try {
+                        enclosure.plan().advance(level, deadline);
+                    } catch (RuntimeException failure) {
+                        ScanFailures.report("enclosure scan", enclosure.anchor().toShortString(), failure);
+                        subscription.enclosure = null;
+                        notice(subscription, "Enclosure scan stopped: a block or animal couldn't be read safely. "
+                                + "See the server log.");
+                    }
                 }
                 default -> { }
             }
         }
+    }
+
+    private static AreaScan terrainSnapshot(Subscription subscription, Mob selected) {
+        var scan = subscription.scan;
+        if (scan == null) return null;
+        var result = scan.snapshot();
+        if (scan.complete() && ScanFactory.movedFrom(scan, selected)) {
+            var origin = scan.origin();
+            result = InspectionNotices.withNotePrefix(result, "From the mob's earlier position at "
+                    + origin.getX() + " " + origin.getY() + " " + origin.getZ() + ".");
+        }
+        return result;
+    }
+
+    private static void notice(Subscription subscription, String notice) {
+        subscription.notice = InspectionNotices.join(subscription.notice, notice);
     }
 
     private static void applyWorldRequest(Subscription subscription, ServerPlayer player, WorldRequest request) {
@@ -385,6 +447,7 @@ public final class SubscriptionService {
         subscription.latest = null;
         subscription.selected = null;
         subscription.initialized = false;
+        subscription.notice = null;
     }
 
     private static boolean allowed(ServerPlayer player) {
@@ -425,6 +488,8 @@ public final class SubscriptionService {
         private WorldInspection world;
         private EnclosureInspection enclosure;
         private CachedObservation latest;
+        /** Explanation carried by the next snapshot, then cleared. */
+        private String notice;
 
         private Subscription(InspectionRateState rates) { this.rates = rates; }
     }

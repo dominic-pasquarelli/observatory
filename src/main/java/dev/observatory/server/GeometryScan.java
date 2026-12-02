@@ -16,6 +16,7 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.shapes.VoxelShape;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -37,6 +38,8 @@ final class GeometryScan {
     private static final Direction[] HORIZONTAL = {
             Direction.NORTH, Direction.SOUTH, Direction.WEST, Direction.EAST};
     private static final int[] ELEVATIONS = {0, 1, -1};
+    /** Collision lookup used by the scan; tests substitute a failing reader for one block. */
+    static final ShapeReader WORLD_SHAPES = BlockState::getCollisionShape;
 
     private final UUID mob;
     private final BlockPos origin;
@@ -47,6 +50,8 @@ final class GeometryScan {
     private final double halfWidth;
     private final double height;
     private final boolean compareGates;
+    private final ShapeReader shapes;
+    private String unsupportedBlock;
     private final Map<BlockPos, BlockState> sampled = new HashMap<>();
     private final LinkedHashMap<BlockPos, Tile> tiles = new LinkedHashMap<>();
     private final Set<BlockPos> currentAccess = new HashSet<>();
@@ -64,6 +69,12 @@ final class GeometryScan {
 
     GeometryScan(ServerLevel level, Mob entity, int radius, BlockPos viewer, int viewRadius,
             boolean openGates) {
+        this(level, entity, radius, viewer, viewRadius, openGates, WORLD_SHAPES);
+    }
+
+    GeometryScan(ServerLevel level, Mob entity, int radius, BlockPos viewer, int viewRadius,
+            boolean openGates, ShapeReader shapes) {
+        this.shapes = shapes;
         this.mob = entity.getUUID();
         this.origin = entity.blockPosition().immutable();
         this.viewer = viewer.immutable();
@@ -178,15 +189,19 @@ final class GeometryScan {
         view.missing = false;
         BlockState state = view.getBlockState(support);
         double floor = -1;
-        if (state.getFluidState().isEmpty()) {
-            for (AABB box : state.getCollisionShape(view, support).toAabbs()) {
-                // The support must have a flat top across the whole block, at
-                // block height or the shallow height of paths and farmland.
-                if (box.minX <= EPSILON && box.minZ <= EPSILON && box.maxX >= 1 - EPSILON
-                        && box.maxZ >= 1 - EPSILON && box.maxY >= 0.9375 && box.maxY <= 1) {
-                    floor = Math.max(floor, box.maxY);
+        try {
+            if (state.getFluidState().isEmpty()) {
+                for (AABB box : shapes.read(state, view, support).toAabbs()) {
+                    // The support must have a flat top across the whole block, at
+                    // block height or the shallow height of paths and farmland.
+                    if (box.minX <= EPSILON && box.minZ <= EPSILON && box.maxX >= 1 - EPSILON
+                            && box.maxZ >= 1 - EPSILON && box.maxY >= 0.9375 && box.maxY <= 1) {
+                        floor = Math.max(floor, box.maxY);
+                    }
                 }
             }
+        } catch (RuntimeException failure) {
+            unsupported(view, state, failure);
         }
         return view.missing ? Double.NaN : floor;
     }
@@ -229,16 +244,28 @@ final class GeometryScan {
                 for (int y = minY - 1; y <= maxY; y++) {
                     BlockPos pos = new BlockPos(x, y, z);
                     BlockState state = view.getBlockState(pos);
-                    if (y >= minY && !state.getFluidState().isEmpty()) blocked = true;
-                    if (state.isAir()) continue;
-                    for (AABB collision : state.getCollisionShape(view, pos).toAabbs()) {
-                        if (body.intersects(collision.move(x, y, z))) blocked = true;
+                    try {
+                        if (y >= minY && !state.getFluidState().isEmpty()) blocked = true;
+                        if (state.isAir()) continue;
+                        for (AABB collision : shapes.read(state, view, pos).toAabbs()) {
+                            if (body.intersects(collision.move(x, y, z))) blocked = true;
+                        }
+                    } catch (RuntimeException failure) {
+                        // Leave this space unknown instead of guessing open or blocked.
+                        unsupported(view, state, failure);
                     }
                 }
             }
         }
         if (blocked) return BLOCKED;
         return view.missing ? UNKNOWN : CONNECTED;
+    }
+
+    private void unsupported(TerrainView view, BlockState state, RuntimeException failure) {
+        view.missing = true;
+        String block = ScanFailures.describe(state);
+        if (unsupportedBlock == null) unsupportedBlock = block;
+        ScanFailures.report("terrain collision check", block, failure);
     }
 
     private void reach(Placement placement) {
@@ -279,6 +306,9 @@ final class GeometryScan {
                     + (compareGates ? "Preview opens all reachable fence gates. " : "")
                     + "Rescan after edits.";
         }
+        if (unsupportedBlock != null) {
+            note = "Unreadable block shown as unknown: " + unsupportedBlock + ". " + note;
+        }
         return new AreaScan(mob, new Point(origin.getX(), origin.getY(), origin.getZ()),
                 radius, new ArrayList<>(tiles.values()), truncated, InspectionLimits.text(note),
                 compareGates ? "open_gates" : "current", complete,
@@ -295,6 +325,12 @@ final class GeometryScan {
     }
 
     private record Placement(BlockPos pos, double y, int status) {}
+
+    /** Reads a block's collision shape; a seam for isolating other mods' implementations. */
+    @FunctionalInterface
+    interface ShapeReader {
+        VoxelShape read(BlockState state, BlockGetter view, BlockPos pos);
+    }
 
     private static final class Pass {
         final boolean openGates;
