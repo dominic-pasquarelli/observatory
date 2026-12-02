@@ -35,6 +35,8 @@ const maximumModelDetails = 1024;
 const maximumModelMaterials = 1024;
 const maximumTextures = 256;
 const maximumMaterialStates = 4096;
+const maximumRetainedTextures = 1024;
+const maximumTelemetrySpeed = 2048;
 const maximumBlockModelTriangles = 2400;
 const maximumMaterialTriangles = 24000;
 const triangleBytes = triangleComponents * Float32Array.BYTES_PER_ELEMENT;
@@ -276,6 +278,11 @@ export function readAtlasPage(data, scope, previous, etag) {
     const saved = previous?.regions?.get(id);
     if (sameList(saved?.tiles, region.tiles)) archive.regions.set(id, saved);
   }
+  // An unchanged page keeps its identity, with the new validator, so renderer caches survive a refresh.
+  if (sameEntries(previous?.tiles, archive.tiles)) {
+    previous.etag = etag;
+    return previous;
+  }
   return { ...scope, ...archive, etag };
 }
 
@@ -510,53 +517,127 @@ export function readBlockModel(encoded, textures, triangleLimit) {
   return triangles;
 }
 
-/** Reads a `/api/v1/materials` body (text), reusing decoded textures and models from `previous`. */
-export function readMaterialTable(source, previous) {
+/**
+ * Merges a `/api/v1/materials` body (text) into the cumulative table `previous`.
+ *
+ * Layer numbers in a response are local to that bank: the server numbers textures per request.
+ * The table keeps one stable layer per distinct image for the life of the tab, so meshes, models
+ * and rasters built against earlier layers stay valid when another region's bank arrives. When
+ * the images would exceed `limit` layers, the table starts again from this response alone.
+ *
+ * Returns `{ table, eviction }`, or null for an unusable response. `table` is `previous` itself
+ * when nothing changed. `eviction` reports that earlier entries were dropped, so their keys
+ * need to be requested again.
+ */
+export function readMaterialTable(source, previous, limit = maximumRetainedTextures) {
   const data = JSON.parse(source);
   if (data?.schemaVersion !== 1 || !Array.isArray(data.textures) || data.textures.length > maximumTextures
       || !data.materials || typeof data.materials !== "object" || Array.isArray(data.materials)) return null;
-  const reusableTextures = new Map(previous?.textureSources?.map((texture, index) => [texture, previous.textures[index]]));
-  const textures = sameList(previous?.textureSources, data.textures) ? previous.textures
-    : data.textures.map(texture => reusableTextures.get(texture) ?? binary(texture, 16 * 16 * 4));
-  if (textures.some(texture => !texture)) return null;
   const entries = Object.entries(data.materials);
   if (entries.length > maximumMaterialStates) return null;
-  const materials = new Map();
-  for (const [key, faces] of entries) {
-    if (materialKey(key) && Array.isArray(faces) && faces.length === 6
-        && faces.every(face => Number.isInteger(face) && face >= -1 && face < textures.length)
-        && faces.some(face => face >= 0)) materials.set(key, faces);
+  limit = Math.min(maximumRetainedTextures, limit);
+  const reset = new Set([...(previous?.textureSources ?? []), ...data.textures]).size > limit;
+  const base = reset ? null : previous;
+  const textureSources = [...(base?.textureSources ?? [])];
+  const textures = [...(base?.textures ?? [])];
+  const indices = new Map(textureSources.map((image, index) => [image, index]));
+  const remap = [];
+  for (const image of data.textures) {
+    let layer = indices.get(image);
+    if (layer === undefined) {
+      const pixels = binary(image, 16 * 16 * 4);
+      if (!pixels || textures.length >= limit) return null;
+      layer = textures.length;
+      indices.set(image, layer);
+      textureSources.push(image);
+      textures.push(pixels);
+    }
+    remap.push(layer);
   }
-  const models = new Map();
+  const materials = new Map(base?.materials);
+  for (const [key, faces] of entries) {
+    if (!materialKey(key) || !Array.isArray(faces) || faces.length !== 6
+        || !faces.every(face => Number.isInteger(face) && face >= -1 && face < remap.length)
+        || !faces.some(face => face >= 0)) continue;
+    const mapped = faces.map(face => remap[face] ?? -1);
+    const saved = materials.get(key);
+    // Re-inserting keeps the most recently confirmed entries last, ahead of eviction.
+    materials.delete(key);
+    materials.set(key, sameList(saved, mapped) ? saved : mapped);
+  }
+  let eviction = false;
+  while (materials.size > maximumMaterialStates) {
+    materials.delete(materials.keys().next().value);
+    eviction = true;
+  }
+  const models = new Map(base?.models);
   if (data.models && typeof data.models === "object" && !Array.isArray(data.models)) {
-    const modelEntries = Object.entries(data.models);
     let remaining = maximumMaterialTriangles;
-    for (const [key, encoded] of modelEntries.slice(0, maximumMaterialStates)) {
+    for (const [key, encoded] of Object.entries(data.models).slice(0, maximumMaterialStates)) {
       if (!materialKey(key)) continue;
-      const triangles = readBlockModel(encoded, textures.length, Math.min(maximumBlockModelTriangles, remaining));
+      const triangles = readBlockModel(encoded, remap.length, Math.min(maximumBlockModelTriangles, remaining));
       if (!triangles) continue;
-      const saved = previous?.models?.get(key);
+      for (let index = 15; index < triangles.length; index += triangleComponents) {
+        triangles[index] = remap[triangles[index]] ?? -1;
+      }
+      const saved = models.get(key);
+      models.delete(key);
       models.set(key, sameList(saved, triangles) ? saved : triangles);
       remaining -= triangles.length / triangleComponents;
     }
   }
-  return { materials, textures, textureSources: data.textures, models };
+  let modelVertices = 0;
+  for (const model of models.values()) modelVertices += model.length;
+  for (const [key, model] of models) {
+    if (modelVertices <= maximumMaterialTriangles * triangleComponents * 4 && models.size <= maximumMaterialStates) break;
+    modelVertices -= model.length;
+    models.delete(key);
+    eviction = true;
+  }
+  const table = base && base.textures.length === textures.length
+      && sameEntries(base.materials, materials) && sameEntries(base.models, models)
+    ? base : { materials, textures, textureSources, models };
+  return { table, eviction: reset || eviction };
 }
 
-/** Reads `/api/v1/airships`. Returns `{ sampledAt, ships }` keyed by marker id, or null. */
-export function readTelemetry(data) {
+/**
+ * Reads `/api/v1/airships`. Returns `{ sampledAt, ships }` keyed by marker id, or null. Each ship
+ * carries a `velocity` in blocks per second: the reported `linearVelocity`, otherwise one derived
+ * from the same craft in the `previous` frame, otherwise null.
+ */
+export function readTelemetry(data, previous = null) {
   if (data?.schemaVersion !== 1 || !Number.isFinite(data.sampledAt)
       || !Array.isArray(data.airships) || data.availability !== "available") return null;
   const ships = new Map();
+  const elapsed = (data.sampledAt - previous?.sampledAt) / 1000;
   for (const ship of data.airships.slice(0, maximumShips)) {
     if (typeof ship?.id !== "string" || !uuid.test(ship.id) || typeof ship.dimension !== "string"
         || !finitePosition(ship.position)) continue;
-    ships.set("sable:" + ship.id, {
+    const id = "sable:" + ship.id;
+    const prior = previous?.ships.get(id);
+    ships.set(id, {
       dimension: ship.dimension, position: ship.position, orientation: orientationOf(ship.orientation),
-      yaw: Number.isFinite(ship.headingDegrees) ? ship.headingDegrees : null
+      yaw: Number.isFinite(ship.headingDegrees) ? ship.headingDegrees : null,
+      velocity: telemetryVelocity(ship.linearVelocity, ship.position,
+        prior?.dimension === ship.dimension ? prior.position : null, elapsed)
     });
   }
   return { sampledAt: data.sampledAt, ships };
+}
+
+/**
+ * A craft's velocity in blocks per second: `reported` when it is plausible, otherwise the change
+ * from `prior` over `elapsed` seconds between consecutive samples, otherwise null.
+ */
+export function telemetryVelocity(reported, position, prior, elapsed) {
+  if (reported && Number.isFinite(reported.x) && Number.isFinite(reported.y) && Number.isFinite(reported.z)
+      && Math.hypot(reported.x, reported.y, reported.z) <= maximumTelemetrySpeed) {
+    return { x: reported.x, y: reported.y, z: reported.z };
+  }
+  if (!prior || !(elapsed >= .05 && elapsed <= .6)) return null;
+  const delta = { x: position.x - prior.x, y: position.y - prior.y, z: position.z - prior.z };
+  if (Math.hypot(delta.x, delta.y, delta.z) > 32) return null;
+  return { x: delta.x / elapsed, y: delta.y / elapsed, z: delta.z / elapsed };
 }
 
 /**
@@ -596,7 +677,11 @@ export function detailPage(dimension, x, z, size) {
   return { dimension, x, z, size, query: "?" + new URLSearchParams(size ? { dimension, x, z, size } : { dimension, x, z }) };
 }
 
-/** Groups saved chunk coordinates from `/api/v1/detail-index` into aligned 8 × 8 pages. */
+/**
+ * Groups saved chunk coordinates from `/api/v1/detail-index` into aligned 8 × 8 pages. Each page
+ * also records the chunk bounds it actually holds (`minX` to `maxX`, `minZ` to `maxZ`), so a
+ * partly saved page is only planned where it has terrain.
+ */
 export function indexedPages(dimension, pairs) {
   const pages = new Map();
   for (const pair of pairs) {
@@ -606,8 +691,16 @@ export function indexedPages(dimension, pairs) {
     const originX = Math.floor(x / detailPageSide) * detailPageSide;
     const originZ = Math.floor(z / detailPageSide) * detailPageSide;
     const id = originX + "/" + originZ;
-    if (!pages.has(id)) pages.set(id, { ...detailPage(dimension, originX, originZ, detailPageSide), chunks: [] });
-    pages.get(id).chunks.push(x + "/" + z);
+    if (!pages.has(id)) {
+      pages.set(id, { ...detailPage(dimension, originX, originZ, detailPageSide),
+        minX: x, minZ: z, maxX: x, maxZ: z, chunks: [] });
+    }
+    const page = pages.get(id);
+    page.minX = Math.min(page.minX, x);
+    page.minZ = Math.min(page.minZ, z);
+    page.maxX = Math.max(page.maxX, x);
+    page.maxZ = Math.max(page.maxZ, z);
+    page.chunks.push(x + "/" + z);
   }
   return [...pages.values()];
 }

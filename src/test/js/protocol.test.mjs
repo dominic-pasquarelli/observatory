@@ -2,8 +2,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  binary, indexedPages, missingHeight, readAtlasIndex, readDiagnostics, readMaterialTable, readRelief, readTelemetry,
-  readTiles, readTrajectory, validDetailPage
+  binary, indexedPages, missingHeight, readAtlasIndex, readAtlasPage, readBlockModel, readDiagnostics, readMaterialTable,
+  readRelief, readTelemetry, readTiles, readTrajectory, telemetryVelocity, validDetailPage
 } from "../../main/resources/observatory-map/protocol.js";
 
 const base64 = bytes => Buffer.from(bytes).toString("base64");
@@ -119,16 +119,72 @@ test("readAtlasIndex validates bounds and preview alignment", () => {
 
 test("readMaterialTable drops faces that point past the texture list", () => {
   const texture = base64(Buffer.alloc(16 * 16 * 4, 255));
-  const table = readMaterialTable(JSON.stringify({ schemaVersion: 1, textures: [texture], materials: {
+  const { table } = readMaterialTable(JSON.stringify({ schemaVersion: 1, textures: [texture], materials: {
     "minecraft:stone": [0, 0, 0, 0, 0, 0], "minecraft:dirt": [0, 0, 0, 0, 0, 1], "minecraft:air": [-1, -1, -1, -1, -1, -1]
   } }), null);
   assert.deepEqual([...table.materials.keys()], ["minecraft:stone"]);
   assert.equal(readMaterialTable(JSON.stringify({ schemaVersion: 1, textures: ["short"], materials: {} }), null), null);
 });
 
+test("readMaterialTable keeps one stable layer per image across banks with their own numbering", () => {
+  const image = value => base64(Buffer.alloc(16 * 16 * 4, value));
+  const bank = (entries, models) => JSON.stringify({ schemaVersion: 1, textures: entries.map(([, value]) => image(value)),
+    materials: Object.fromEntries(entries.map(([key], layer) => [key, new Array(6).fill(layer)])), models });
+  const first = readMaterialTable(bank([["minecraft:stone", 1], ["minecraft:dirt", 2]]), null);
+  assert.equal(first.eviction, false);
+  // The next region's bank numbers its own images from zero, including one already known.
+  const triangle = new Float32Array(17);
+  triangle[15] = 0;
+  triangle[16] = 1;
+  const model = Buffer.from(triangle.buffer).toString("base64");
+  const second = readMaterialTable(bank([["minecraft:sand", 3], ["minecraft:dirt", 2]], { "minecraft:grass": model }),
+    first.table);
+  const { table } = second;
+  assert.equal(table.materials.get("minecraft:stone"), first.table.materials.get("minecraft:stone"),
+    "an unchanged entry keeps its identity");
+  assert.equal(table.textures[0], first.table.textures[0], "decoded images are reused");
+  assert.deepEqual(table.materials.get("minecraft:dirt"), new Array(6).fill(1));
+  assert.deepEqual(table.materials.get("minecraft:sand"), new Array(6).fill(2), "a new image takes the next layer");
+  assert.equal(table.models.get("minecraft:grass")[15], 2, "model layers are remapped to the cumulative table");
+  assert.equal(readMaterialTable(bank([["minecraft:dirt", 2]]), table).table, table, "a known bank leaves the table as it is");
+
+  const reset = readMaterialTable(bank([["minecraft:clay", 4]]), table, 3);
+  assert.equal(reset.eviction, true, "exceeding the layer limit starts again and reports it");
+  assert.deepEqual([...reset.table.materials.keys()], ["minecraft:clay"]);
+  assert.ok(readBlockModel(model, 1, 1), "the model fixture is a valid triangle");
+});
+
+test("readAtlasPage keeps an unchanged page's identity with its new validator", () => {
+  const scope = { dimension: "d", x: 0, z: 0, query: "?q" };
+  const item = { x: 1, z: 2, rgb: base64(Buffer.alloc(48, 1)), height: base64(int16(new Array(16).fill(70))) };
+  const data = { schemaVersion: 1, dimensions: [{ id: "d", tiles: [item, { ...item, x: 40 }] }] };
+  const first = readAtlasPage(data, scope, null, "a");
+  assert.deepEqual([...first.tiles.keys()], ["1/2"], "tiles outside the page are dropped");
+  const second = readAtlasPage(data, scope, first, "b");
+  assert.equal(second, first);
+  assert.equal(second.etag, "b");
+});
+
+test("readTelemetry reports velocity, or derives it from the previous frame", () => {
+  const ship = (position, extra = {}) => ({ id: shipId, dimension: "d", position, ...extra });
+  const frame = (sampledAt, airships) => ({ schemaVersion: 1, sampledAt, availability: "available", airships });
+  const first = readTelemetry(frame(1000, [ship({ x: 0, y: 64, z: 0 })]));
+  assert.equal(first.ships.get("sable:" + shipId).velocity, null, "no velocity without a report or a previous frame");
+  const second = readTelemetry(frame(1250, [ship({ x: 2, y: 64, z: -1 })]), first);
+  assert.deepEqual(second.ships.get("sable:" + shipId).velocity, { x: 8, y: 0, z: -4 });
+  const reported = readTelemetry(frame(1500, [ship({ x: 2, y: 64, z: -1 }, { linearVelocity: { x: 1, y: 2, z: 3 } })]), second);
+  assert.deepEqual(reported.ships.get("sable:" + shipId).velocity, { x: 1, y: 2, z: 3 });
+  assert.equal(telemetryVelocity({ x: 4096, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }, null, .25), null,
+    "an implausible report is ignored");
+  assert.equal(telemetryVelocity(null, { x: 64, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }, .25), null, "a jump is not a velocity");
+  assert.equal(telemetryVelocity(null, { x: 1, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }, 5), null, "a long gap is not a velocity");
+});
+
 test("indexedPages groups saved chunks into aligned pages, including negative coordinates", () => {
-  const pages = indexedPages("d", [[-1, -1], [-8, 0], [7, 7], [8, 0], [1.5, 0], "x"]);
-  assert.deepEqual(pages.map(page => [page.x, page.z, page.chunks.length]), [[-8, -8, 1], [-8, 0, 1], [0, 0, 1], [8, 0, 1]]);
+  const pages = indexedPages("d", [[-1, -1], [-8, 0], [7, 7], [8, 0], [1.5, 0], "x", [3, 5]]);
+  assert.deepEqual(pages.map(page => [page.x, page.z, page.chunks.length]), [[-8, -8, 1], [-8, 0, 1], [0, 0, 2], [8, 0, 1]]);
+  assert.deepEqual([pages[2].minX, pages[2].minZ, pages[2].maxX, pages[2].maxZ], [3, 5, 7, 7],
+    "a page records the chunk bounds it holds");
   assert.ok(validDetailPage({ schemaVersion: 1, dimension: "d", x: -8, z: 0, tiles: new Array(64) }, pages[1]));
   assert.ok(!validDetailPage({ schemaVersion: 1, dimension: "d", x: -8, z: 0, tiles: new Array(65) }, pages[1]));
 });

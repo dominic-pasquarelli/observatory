@@ -32,6 +32,8 @@ Airship IDs in paths use the canonical lowercase UUID. An unreported or unloaded
 
 The [Python example](../examples/telemetry/airships.py) reads the list, an individual airship, or its trajectory using only the standard library. Set its `OBSERVATORY_URL` and `OBSERVATORY_TELEMETRY_TOKEN` environment variables before running it.
 
+The same read credentials can request [waypoints, approaches and live gate guidance](NAVIGATION.md#http-api).
+
 ## Interpret a frame
 
 An airship state has `id`, `dimension`, `name`, `position`, `orientation`, `headingDegrees`, `linearVelocity`, and `angularVelocity`. Each position and velocity is an `{x, y, z}` vector in the parent Minecraft dimension. X points east, Y points up, and Z points south. Position is the physics pivot in blocks. `orientation` is a unit quaternion `{x, y, z, w}` that maps craft-local axes into parent-world axes. `headingDegrees` follows Minecraft yaw. Linear velocity is in blocks per second. Angular velocity is a world-axis vector in radians per second. The orientation, heading and velocity fields can be `null` when the runtime cannot supply a usable value.

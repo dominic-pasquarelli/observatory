@@ -24,7 +24,7 @@ All items are open unless marked otherwise.
 
 ### B1. The 3D scene re-renders while nothing visible changes
 
-**Status:** Resolved in alpha.34 (`9b83dba`). In a mocked Chromium session, WebGL draw calls per second fell from 38 to 0 when idle in 3D, 431 to 0 with a parked craft, and 96 to 0 with Mob paths on.
+**Status:** Resolved in alpha.37 (`9b83dba`). In a mocked Chromium session, WebGL draw calls per second fell from 38 to 0 when idle in 3D, 431 to 0 with a parked craft, and 96 to 0 with Mob paths on.
 
 **Confidence:** Checked.
 
@@ -51,7 +51,7 @@ All items are open unless marked otherwise.
 
 ### B2. Trackpad pinch zooms the page, not the map, and touch has no gestures
 
-**Status:** Resolved in alpha.34 (`d5061ae`). Covers ctrl+wheel pinch, Safari gestures, two-finger pinch and pan, and a twist to rotate. A tilt gesture and double-tap were not added; physical touchscreens and trackpads are untested.
+**Status:** Resolved in alpha.37 (`d5061ae`). Covers ctrl+wheel pinch, Safari gestures, two-finger pinch and pan, and a twist to rotate. A tilt gesture and double-tap were not added; physical touchscreens and trackpads are untested.
 
 **Confidence:** Checked.
 
@@ -70,7 +70,7 @@ All items are open unless marked otherwise.
 
 ### B3. Keyboard shortcuts only work while the canvas has focus
 
-**Status:** Resolved in alpha.34 (`c92da99`).
+**Status:** Resolved in alpha.37 (`c92da99`).
 
 **Confidence:** Checked.
 
@@ -84,7 +84,7 @@ After clicking any toolbar button, F, Q, E and the arrow keys do nothing. Esc cl
 
 ### B4. A lost WebGL context disables 3D until the page is reloaded
 
-**Status:** Resolved in alpha.34 (`59314f8`).
+**Status:** Resolved in alpha.37 (`59314f8`).
 
 **Confidence:** Checked.
 
@@ -98,7 +98,7 @@ There is no `preventDefault` and no `webglcontextrestored` handler, and `reliefU
 
 ### B5. Stale positions look live
 
-**Status:** Resolved in alpha.34 (`1065f53`). A first sample's age uses the server's `Date` header.
+**Status:** Resolved in alpha.37 (`1065f53`). A first sample's age uses the server's `Date` header.
 
 **Confidence:** Code path read.
 
@@ -118,7 +118,7 @@ Staleness compares the browser clock with server time (`app.js:721`, `991`). Clo
 
 ### B6. Mid-width windows (about 561-765 px) hide Fit behind the status pill
 
-**Status:** Resolved in alpha.34 (`c27da27`). Checked from 360 to 1,100 px wide.
+**Status:** Resolved in alpha.37 (`c27da27`). Checked from 360 to 1,100 px wide.
 
 **Confidence:** Measured by the reviewer in headless Chrome.
 
@@ -132,7 +132,7 @@ At 683 px (half of a 1366 px laptop screen) with "Reconnecting" showing, Fit and
 
 ### B7. The Nether permanently shows "Waiting for terrain" over the player
 
-**Status:** Resolved by heuristic in alpha.34 (`5709e32`). The server doesn't report which dimensions have a ceiling, so the Nether is named by ID and other dimensions use a 20-second terrain timeout.
+**Status:** Resolved by heuristic in alpha.37 (`5709e32`). The server doesn't report which dimensions have a ceiling, so the Nether is named by ID and other dimensions use a 20-second terrain timeout.
 
 **Confidence:** Code path read.
 
@@ -146,7 +146,7 @@ Ceiling dimensions never get terrain, so the message never clears. Fit also cent
 
 ### B8. Nothing shows that detail is still loading
 
-**Status:** Resolved in alpha.34 (`ad91818`).
+**Status:** Resolved in alpha.37 (`ad91818`).
 
 **Confidence:** Code path read.
 
@@ -158,7 +158,7 @@ Ceiling dimensions never get terrain, so the message never clears. Fit also cent
 
 ### B9. Reloading loses the view
 
-**Status:** Resolved in alpha.34 (`5965274`, `d3873c4`). The view is kept in the address fragment, because the server answers `/` with a query string with 404.
+**Status:** Resolved in alpha.37 (`5965274`, `d3873c4`). The view is kept in the address fragment, because the server answers `/` with a query string with 404.
 
 **Confidence:** Code path read.
 
@@ -197,7 +197,7 @@ Only presets and the view mode persist. Dimension, camera and layer toggles rese
 
 ### B11. Request contention: up to about 11 requests in flight against 2 server workers
 
-**Status:** Resolved in alpha.34 (`fb515f2`). The server's separate request lanes are M1.
+**Status:** Resolved in alpha.37 (`fb515f2`). The server's separate request lanes are M1.
 
 **Confidence:** Likely.
 
@@ -224,7 +224,7 @@ Vertices are built with `Array.push` and per-face allocations, then copied in fu
 
 ### B13. Overhead hull sprites bake synchronously
 
-**Status:** Resolved in alpha.34 (`796f321`). Each hull keeps 8 sprites; a mocked banking craft baked 24 instead of 56 times in 6 seconds.
+**Status:** Resolved in alpha.37 (`796f321`). Each hull keeps 8 sprites; a mocked banking craft baked 24 instead of 56 times in 6 seconds.
 
 **Confidence:** Likely.
 
@@ -242,7 +242,7 @@ There are only 3 cached sprites, and each bake samples up to 800k points. A bank
 
 ### C1. The Nearby list reorders itself about once a second
 
-**Status:** Resolved in alpha.34 (`0882e15`). Rows keep their place; a session-only sort toggle and per-row distance were added.
+**Status:** Resolved in alpha.37 (`0882e15`). Rows keep their place; a session-only sort toggle and per-row distance were added.
 
 **Confidence:** Checked.
 
@@ -260,7 +260,7 @@ The server sorts mobs by "selected first, then distance", and the panel shows th
 
 ### C2. Overlay lines trail up to a second behind the mob, then snap to it
 
-**Status:** Resolved in alpha.34 (`48baf23`).
+**Status:** Resolved in alpha.37 (`48baf23`).
 
 **Confidence:** Checked.
 
@@ -274,7 +274,7 @@ Target, attack, assignment and path lines start at the snapshot position, which 
 
 ### C3. The panel has no keyboard navigation
 
-**Status:** Resolved in alpha.34 (`4ef1f40`). On Nearby the search box has focus, so digits and the open key type into it there.
+**Status:** Resolved in alpha.37 (`4ef1f40`). On Nearby the search box has focus, so digits and the open key type into it there.
 
 **Confidence:** Code path read.
 
@@ -295,7 +295,7 @@ There is no `keyPressed` or `setInitialFocus` override.
 
 ### C4. The aimed-block HUD readout reaches only about 4.5 blocks and covers only farm layers
 
-**Status:** Resolved in alpha.34 (`1107397`). The readout updates once per tick and reaches up to 160 blocks.
+**Status:** Resolved in alpha.37 (`1107397`). The readout updates once per tick and reaches up to 160 blocks.
 
 **Confidence:** Code path read.
 
@@ -313,7 +313,7 @@ After a 24-block scan you have to walk up to a cell to read why it's red. The li
 
 ### C5. The schedule preview gets stuck at the time the panel was first opened
 
-**Status:** Resolved in alpha.34 (`4353da4`). The SDK's `schedulePreviewTick()` now follows the clock until a tick is set.
+**Status:** Resolved in alpha.37 (`4353da4`). The SDK's `schedulePreviewTick()` now follows the clock until a tick is set.
 
 **Confidence:** Checked.
 
@@ -325,7 +325,7 @@ After a 24-block scan you have to walk up to a cell to read why it's red. The li
 
 ### C6. Route Clear and Replace discard up to 5 minutes of recording in one click
 
-**Status:** Resolved in alpha.34 (`eb824ae`). SDK route calls still act at once.
+**Status:** Resolved in alpha.37 (`eb824ae`). SDK route calls still act at once.
 
 **Confidence:** Code path read.
 
@@ -343,7 +343,7 @@ If the selected mob is out of range, the panel says "Select a mob…" even thoug
 
 ### C7. There's no way to clear the selection, and pins are lost on dimension change
 
-**Status:** Resolved in alpha.34 (`dc2683a`). A 17th pin still evicts the oldest, as the API documents; the tooltip now warns first.
+**Status:** Resolved in alpha.37 (`dc2683a`). A 17th pin still evicts the oldest, as the API documents; the tooltip now warns first.
 
 **Confidence:** Code path read.
 
@@ -361,7 +361,7 @@ A Nether round trip wipes all 16 pins, and the 17th pin silently evicts the olde
 
 ### C8. Colour and legend issues
 
-**Status:** Resolved in alpha.34 (`89540c9`). The bell gold is close to the selected path's gold and needs an in-game look.
+**Status:** Resolved in alpha.37 (`89540c9`). The bell gold is close to the selected path's gold and needs an in-game look.
 
 **Confidence:** Code path read.
 
@@ -377,7 +377,7 @@ A Nether round trip wipes all 16 pins, and the 17th pin silently evicts the olde
 
 ### C9. Disabled buttons often don't say why
 
-**Status:** Resolved in alpha.34 (`f4f340f`).
+**Status:** Resolved in alpha.37 (`f4f340f`).
 
 **Confidence:** Code path read.
 
@@ -389,7 +389,7 @@ This affects Export, Inspect, Scan terrain, Compare open gates and Record.
 
 ### C10. The panel shows the requested radius, not the one the server applies
 
-**Status:** Resolved in alpha.34 (`8a81e00`, `5f322ba`). Protocol 9 reports the applied radius and the button reads, for example, 64 → 48.
+**Status:** Resolved in alpha.37 (`8a81e00`, `5f322ba`). Protocol 9 reports the applied radius and the button reads, for example, 64 → 48.
 
 **Confidence:** Code path read.
 
@@ -399,7 +399,7 @@ This affects Export, Inspect, Scan terrain, Compare open gates and Record.
 
 ### C11. Translations: one key is missing and most strings are hardcoded
 
-**Status:** Partly resolved in alpha.34 (`2272d43`). The missing key was added and a test guards used keys. Older hardcoded strings remain untranslated.
+**Status:** Partly resolved in alpha.37 (`2272d43`). The missing key was added and a test guards used keys. Older hardcoded strings remain untranslated.
 
 **Confidence:** Code path read.
 
@@ -428,7 +428,7 @@ Worst case, that is tens of thousands of vertices per frame: 4,096 terrain tiles
 
 ### C13. Small per-frame allocations in the screen
 
-**Status:** Resolved for the panel in alpha.34 (`a4160ff`). OverlayRenderer allocations remain with C12.
+**Status:** Resolved for the panel in alpha.37 (`a4160ff`). OverlayRenderer allocations remain with C12.
 
 **Confidence:** Code path read; low impact.
 
@@ -444,7 +444,7 @@ Worst case, that is tens of thousands of vertices per frame: 4,096 terrain tiles
 
 ### S-A. One misbehaving modded block makes inspection fail every 4 seconds
 
-**Status:** Resolved in alpha.34 (`ad5271c`).
+**Status:** Resolved in alpha.37 (`ad5271c`).
 
 **Confidence:** Checked.
 
@@ -465,7 +465,7 @@ The client renews its request every 80 ticks (`ClientState.java:534`), so the su
 
 ### S-B. Finished overlays are re-sent in full on every snapshot
 
-**Status:** Resolved in alpha.34 (`8a81e00`). Finished overlays are referenced by fingerprint instead of resent; scans in progress still resend in full.
+**Status:** Resolved in alpha.37 (`8a81e00`). Finished overlays are referenced by fingerprint instead of resent; scans in progress still resend in full.
 
 **Confidence:** Checked.
 
@@ -483,7 +483,7 @@ Up to 4,096 terrain tiles, 2,401 World tiles and 2,401 enclosure cells are re-en
 
 ### S-C. The wire format is 10-100× larger than needed
 
-**Status:** Resolved in alpha.34 (`8a81e00`). A measured busy-village snapshot fell from 398,597 to 74,149 bytes. Paths of unselected mobs are still sent whatever the display shows.
+**Status:** Resolved in alpha.37 (`8a81e00`). A measured busy-village snapshot fell from 398,597 to 74,149 bytes. Paths of unselected mobs are still sent whatever the display shows.
 
 **Confidence:** Checked.
 
@@ -503,7 +503,7 @@ Each tile costs three int32 coordinates plus a status byte, and each path node c
 
 ### S-D. Overlays disappear without giving a reason
 
-**Status:** Resolved in alpha.34 (`ad5271c`). Finished terrain estimates stay for 1,200 ticks with their origin labelled.
+**Status:** Resolved in alpha.37 (`ad5271c`). Finished terrain estimates stay for 1,200 ticks with their origin labelled.
 
 **Confidence:** Checked.
 
@@ -521,7 +521,7 @@ A terrain scan is discarded when its mob moves more than 4 blocks or after 600 t
 
 ### S-E. Slow feedback, and the budget is shared unevenly
 
-**Status:** Partly resolved in alpha.34 (`9458eb1`). Time slices and proportional sharing replace the count caps. Early snapshots were declined because `refreshTicks` is the documented minimum interval, and the documented 600-tick job timeout is unchanged.
+**Status:** Partly resolved in alpha.37 (`9458eb1`). Time slices and proportional sharing replace the count caps. Early snapshots were declined because `refreshTicks` is the documented minimum interval, and the documented 600-tick job timeout is unchanged.
 
 **Confidence:** Code path read; timings estimated.
 
@@ -540,7 +540,7 @@ A terrain scan is discarded when its mob moves more than 4 blocks or after 600 t
 
 ### S-F. Snapshot building runs outside the 2 ms budget
 
-**Status:** Resolved in alpha.34 (`9458eb1`). The budget is now `inspectionBudgetMicros`; it is separate from the map's budget.
+**Status:** Resolved in alpha.37 (`9458eb1`). The budget is now `inspectionBudgetMicros`; it is separate from the map's budget.
 
 **Confidence:** Code path read.
 
@@ -555,7 +555,7 @@ The 2 ms budget is hard-coded, while the map's budget (3 ms) is configurable, so
 
 ### S-G. GeometryScan holds its working memory, and its cap produces false UNKNOWNs
 
-**Status:** Resolved in alpha.34 (`0ffed55`).
+**Status:** Resolved in alpha.37 (`0ffed55`).
 
 **Confidence:** Code path read.
 
@@ -573,7 +573,7 @@ After a scan finishes it keeps about 2-4 MB per viewer for 30 s. After 32,768 po
 
 ### S-H. Hot-loop overheads
 
-**Status:** Resolved in alpha.34 (`8005c98`).
+**Status:** Resolved in alpha.37 (`8005c98`).
 
 **Confidence:** Code path read; impact modest.
 
@@ -589,7 +589,7 @@ After a scan finishes it keeps about 2-4 MB per viewer for 30 s. After 32,768 po
 
 ### M1. Heavy requests block the live marker and airship polls
 
-**Status:** Resolved in alpha.34 (`1f09787`). Live routes use the listener's threads and builds use a separate bounded pool. Different uncached material banks still build one at a time.
+**Status:** Resolved in alpha.37 (`1f09787`). Live routes use the listener's threads and builds use a separate bounded pool. Different uncached material banks still build one at a time.
 
 **Confidence:** Checked the pool size and locks.
 
@@ -608,7 +608,7 @@ When a cold materials bank and the detail pages are building, the 250 ms telemet
 
 ### M2. `Connection: close` and `Cache-Control: no-store` are set on every response
 
-**Status:** Resolved in alpha.34 (`4764db4`, `d898db6`, `81a3e73`). Keyed responses are now `private, no-cache` and errors `no-store`; see ADR 0010.
+**Status:** Resolved in alpha.37 (`4764db4`, `d898db6`, `81a3e73`). Keyed responses are now `private, no-cache` and errors `no-store`; see ADR 0010.
 
 **Confidence:** Checked.
 
@@ -627,7 +627,7 @@ Every request needs a new TCP connection, which is costly over the documented SS
 
 ### M3. Sable hull meshing is an unbudgeted tick spike
 
-**Status:** Partly resolved in alpha.34 (`335a895`). Oversized hulls back off and hulls are captured only while a client reads them. Dense arrays and meshing on a worker remain open.
+**Status:** Partly resolved in alpha.37 (`335a895`). Oversized hulls back off and hulls are captured only while a client reads them. Dense arrays and meshing on a worker remain open.
 
 **Confidence:** Checked that it runs on every refresh, without regard to viewers.
 
@@ -647,7 +647,7 @@ Every request needs a new TCP connection, which is costly over the documented SS
 
 ### M4. The live terrain part is resent whole when any tile changes
 
-**Status:** Partly resolved in alpha.34 (`94deaf4`, `127b593`). Tile JSON is cached per tile and parts accept `dimension=`. Terrain deltas (`since=`) remain open.
+**Status:** Partly resolved in alpha.37 (`94deaf4`, `127b593`). Tile JSON is cached per tile and parts accept `dimension=`. Terrain deltas (`since=`) remain open.
 
 **Confidence:** Code path read; sizes estimated.
 
@@ -665,7 +665,7 @@ A crop growing or a furnace lighting creates a new frame with a random ETag. The
 
 ### M5. Saved-detail ETags are random UUIDs, and the server cache is smaller than one tab's working set
 
-**Status:** Resolved in alpha.34 (`469119f`). Validators hash the page content, because tiles restored from disk have no stored digest.
+**Status:** Resolved in alpha.37 (`469119f`). Validators hash the page content, because tiles restored from disk have no stored digest.
 
 **Confidence:** Code path read.
 
@@ -682,7 +682,7 @@ When a view is evicted it is rebuilt with a new ETag, so the browser re-download
 
 ### M6. Block-state keys are rebuilt with a stream, sort and StringJoiner on the tick thread
 
-**Status:** Resolved in alpha.34 (`116fbdb`).
+**Status:** Resolved in alpha.37 (`116fbdb`).
 
 **Confidence:** Checked.
 
@@ -696,7 +696,7 @@ This runs once per distinct state per sampled tile, not once per block, but the 
 
 ### M7. The atlas observation queue overflows at default settings
 
-**Status:** Resolved in alpha.34 (`2c3ba70`).
+**Status:** Resolved in alpha.37 (`2c3ba70`).
 
 **Confidence:** Code path read.
 
@@ -713,7 +713,7 @@ This runs once per distinct state per sampled tile, not once per block, but the 
 
 ### M8. MapDetailStore tick-thread lookups
 
-**Status:** Resolved in alpha.34 (`dc5ab7d`).
+**Status:** Resolved in alpha.37 (`dc5ab7d`).
 
 **Confidence:** Code path read.
 
@@ -763,7 +763,7 @@ Eviction is by write age. With about 6 or more spread-out players at a 32-chunk 
 
 ### M11. Disk writes are amplified
 
-**Status:** Partly resolved in alpha.34 (`144b6aa`). The legacy archive is written only when the map closes. Batching region rewrites remains open.
+**Status:** Partly resolved in alpha.37 (`144b6aa`). The legacy archive is written only when the map closes. Batching region rewrites remains open.
 
 **Confidence:** Code path read.
 
@@ -777,7 +777,7 @@ The legacy `atlas-v1.bin` (about 0.9 MB) is rewritten every 15 s, although the b
 
 ### M12. Resource lookups are not cached
 
-**Status:** Resolved in alpha.34 (`86421e0`). The texture-pack archive path is compiled but not unit-tested.
+**Status:** Resolved in alpha.37 (`86421e0`). The texture-pack archive path is compiled but not unit-tested.
 
 **Confidence:** Code path read.
 
@@ -802,21 +802,21 @@ The legacy `atlas-v1.bin` (about 0.9 MB) is rewritten every 15 s, although the b
      - `camera.js`
      - `overlay.js`
      - `panels.js`
-   - **Status:** Done in alpha.34 (`c659a93` to `5eef720`). `app.js` fell from 3,330 to 2,120 lines; terrain-page planning and telemetry stay there. Node tests cover `protocol.js` and `feed.js`.
+   - **Status:** Done in alpha.37 (`c659a93` to `5eef720`). `app.js` fell from 3,330 to 2,120 lines; terrain-page planning and telemetry stay there. Node tests cover `protocol.js` and `feed.js`.
 2. **`ObservatoryScreen.java` (about 2,030 lines).** It holds about 40 nullable per-tab fields.
    - Use one `PanelSection` per tab.
    - Move the pure text builders (inspector, world legends, `farmTileLabel`) into testable, translatable helpers.
    - Move the widgets into `client.gui`.
    - This makes C3, C9 and C11 systematic instead of repeated.
-   - **Status:** Done in alpha.34 (`3fafec9`, `4921492`, `be8e59a`). `ObservatoryScreen` fell to 282 lines.
+   - **Status:** Done in alpha.37 (`3fafec9`, `4921492`, `be8e59a`). `ObservatoryScreen` fell to 282 lines.
 3. **Five different lazy-encoding and ETag schemes on the server.** These are random UUID, SHA-256, random UUID, none and none.
    - One shared immutable payload type (bytes, content ETag and cached gzip) fixes M2 and M5 everywhere at once.
    - A `MapHttp` route table (handler, auth scope, executor) replaces 14 `start()` overloads and enables M1.
-   - **Status:** Done in alpha.34 (`d3e492c`, `ecd183d`). `HttpPayload` and `HttpRoutes` replace the five schemes and the overloads.
+   - **Status:** Done in alpha.37 (`d3e492c`, `ecd183d`). `HttpPayload` and `HttpRoutes` replace the five schemes and the overloads.
 4. **Scanners.** Introduce one `BudgetedTask.step()`, driven by a single time-sliced scheduler, plus a shared raster-sampler base.
    - This removes the duplicated 64 and 96 step constants and gives one exception policy (S-A).
    - It also provides the compact byte raster for S-C.
-   - **Status:** Partly done in alpha.34 (`ad5271c`, `9458eb1`, `8a81e00`). A fair time-sliced queue and one failure policy (`ScanFailures`) are shared. The compact raster lives in the network codec instead of a shared sampler base, and the scanners keep their own step loops.
+   - **Status:** Partly done in alpha.37 (`ad5271c`, `9458eb1`, `8a81e00`). A fair time-sliced queue and one failure policy (`ScanFailures`) are shared. The compact raster lives in the network codec instead of a shared sampler base, and the scanners keep their own step loops.
 
 ---
 

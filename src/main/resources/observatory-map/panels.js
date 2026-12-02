@@ -3,11 +3,13 @@
  * the tracked-entity list, the selection details, the airship rename editor and the camera
  * controls. Functions here take plain data and update elements; app.js decides what to show.
  */
-import { maximumScale, maximumTilt, minimumScale, minimumTilt, radiansPerDegree, tiltPresets } from "/camera.js";
+import { maximumScale, maximumTilt, minimumScale, minimumTilt, radiansPerDegree, tiltPresets } from "./camera.js";
 
 const settingsStorage = "observatory.map.settings";
 const viewStorage = "observatory.map.view";
 const layerStorage = "observatory.map.layers";
+const updateViewStorage = "observatory.map.web-update-view";
+const updateViewMillis = 120000;
 const maximumAirshipNameLength = 48;
 const pendingNameMillis = 12000;
 const maximumPendingNames = 96;
@@ -18,10 +20,15 @@ const knownDimensions = new Map([
   ["minecraft:the_end", "The End"]
 ]);
 
+/**
+ * Terrain presets. `detailScale` and `reliefScale` are the device pixels per block at which saved
+ * detail, then full relief, replace the coarser terrain. `pages` bounds the saved-detail pages
+ * planned and drawn at once; `archivePages` the explored-overview pages.
+ */
 export const terrainQuality = {
-  economy: { detailScale: .8, reliefScale: 1.6, surfaceStep: 4, surfacePages: 8, reliefPages: 4, archivePages: 6 },
-  standard: { detailScale: .5, reliefScale: 1, surfaceStep: 2, surfacePages: 24, reliefPages: 8, archivePages: 12 },
-  full: { detailScale: .4, reliefScale: .75, surfaceStep: 2, surfacePages: 24, reliefPages: 12, archivePages: 12 }
+  economy: { detailScale: .8, reliefScale: 1.6, pages: 12, archivePages: 6 },
+  standard: { detailScale: .5, reliefScale: 1, pages: 44, archivePages: 12 },
+  full: { detailScale: .4, reliefScale: .75, pages: 52, archivePages: 12 }
 };
 export const updateRates = {
   standard: { markers: 2500, terrain: 3500, models: 7000, telemetry: 250, trajectory: 1000 },
@@ -89,6 +96,31 @@ export function saveLayers(inputs) {
   } catch {
     // The layers remain as chosen in this tab.
   }
+}
+
+/**
+ * Keeps the full view in this tab's session storage across the reload that opens an updated
+ * browser map, including selection, follow and the follow camera that the address fragment omits.
+ */
+export function saveUpdateView(view) {
+  try {
+    sessionStorage.setItem(updateViewStorage, JSON.stringify({ ...view, time: Date.now() }));
+  } catch {
+    // The map can still refresh if browser storage is disabled.
+  }
+}
+
+/** Returns and forgets a view saved by saveUpdateView in the last two minutes, or null. */
+export function takeUpdateView() {
+  try {
+    const view = JSON.parse(sessionStorage.getItem(updateViewStorage));
+    sessionStorage.removeItem(updateViewStorage);
+    const age = Date.now() - view?.time;
+    if (age >= 0 && age < updateViewMillis) return view;
+  } catch {
+    // Fall back to the address fragment or the first view.
+  }
+  return null;
 }
 
 const viewModes = ["explore", "2d", "3d"];
@@ -162,7 +194,7 @@ export function bindSettings(elements, current, onChange) {
  * Otherwise closes an open drawer only when `orOpen` is set. Returns whether one closed.
  */
 export function closeDrawer(elements, orOpen) {
-  const drawers = [elements["map-settings"], elements["map-drawer"]];
+  const drawers = [elements["map-settings"], elements["map-navigation"], elements["map-drawer"]].filter(Boolean);
   const focused = drawers.find(drawer => drawer.open && drawer.contains(document.activeElement));
   const drawer = focused ?? (orOpen ? drawers.find(candidate => candidate.open) : null);
   if (!drawer) return false;
@@ -387,6 +419,18 @@ export function showSelection(elements, marker, structure, model, age = null) {
 export function showFollowing(elements, following) {
   elements.follow.setAttribute("aria-pressed", String(following));
   setText(elements.follow, following ? "Stop follow" : "Follow");
+}
+
+/**
+ * Shows the follow camera controls while an airship is followed. Orbit and Chase need the 3D view,
+ * so they are disabled while it is unavailable.
+ */
+export function showFollowCamera(elements, { visible, mode, adaptive, tiltedAvailable }) {
+  elements["follow-controls"].hidden = !visible;
+  const camera = elements["follow-camera"];
+  for (const option of camera.options) option.disabled = option.value !== "fixed" && !tiltedAvailable;
+  camera.value = tiltedAvailable ? mode : "fixed";
+  elements["follow-adaptive"].checked = adaptive;
 }
 
 /** Shows the tilt in the camera-angle picker: a preset or "Custom · N°". */

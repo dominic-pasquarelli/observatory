@@ -10,7 +10,7 @@
  *   zoomFocus     { x, y, until }: the viewport point being zoomed, or null
  *   overviewScale the scale that fits the whole explored map
  */
-import { project3D, unproject3D } from "/relief.js";
+import { project3D, unproject3D } from "./relief.js";
 
 export const radiansPerDegree = Math.PI / 180;
 export const tiltPresets = [18, 35, 54, 72];
@@ -86,9 +86,10 @@ export function viewportPages(scene, side, lowest, highest, margin) {
 }
 
 /**
- * Returns `(x, z, side, lowest, highest, margin) => priority` for a square of `side` chunks at
- * chunk `x`, `z`. Squares outside the viewport plus `margin` pixels return Infinity. Lower
- * values are nearer the zoom `focus` (or the viewport centre); off-screen fringe sorts last.
+ * Returns `(x, z, side, lowest, highest, margin, depth = side) => priority` for a rectangle of
+ * `side` by `depth` chunks with its corner at chunk `x`, `z`. Rectangles outside the viewport plus
+ * `margin` pixels return Infinity. Lower values are nearer the zoom `focus` (or the viewport
+ * centre); any visible rectangle sorts ahead of every off-screen one, even with an off-centre focus.
  */
 export function pageProjection(scene, focus) {
   const { camera, view } = scene;
@@ -100,20 +101,23 @@ export function pageProjection(scene, focus) {
   const focusX = focus ? focus.x - view.width / 2 : 0;
   const focusY = focus ? focus.y - view.height / 2 : 0;
   const viewportPenalty = Math.hypot(view.width, view.height);
-  return (x, z, side, lowest, highest, margin) => {
-    const half = side * 8;
-    const dx = x * 16 + half - camera.x, dz = z * 16 + half - camera.z;
+  return (x, z, side, lowest, highest, margin, depth = side) => {
+    const halfX = side * 8, halfZ = depth * 8;
+    const dx = x * 16 + halfX - camera.x, dz = z * 16 + halfZ - camera.z;
     const dy = (highest + lowest) / 2 - camera.y;
     const sx = (cosine * dx + sine * dz) * camera.scale;
     const sy = (down * (cosine * dz - sine * dx) - vertical * dy) * camera.scale;
-    const extent = half * (Math.abs(cosine) + Math.abs(sine));
-    const xRadius = extent * camera.scale;
-    const yRadius = (extent * down + (highest - lowest) / 2 * vertical) * camera.scale;
+    const extentX = halfX * Math.abs(cosine) + halfZ * Math.abs(sine);
+    const extentY = halfX * Math.abs(sine) + halfZ * Math.abs(cosine);
+    const xRadius = extentX * camera.scale;
+    const yRadius = (extentY * down + (highest - lowest) / 2 * vertical) * camera.scale;
     const fringe = Math.max(Math.abs(sx) - view.width / 2 - xRadius, Math.abs(sy) - view.height / 2 - yRadius);
     if (fringe > margin) return Infinity;
     const dxToFocus = Math.abs(sx - focusX), dyToFocus = Math.abs(sy - focusY);
     const distanceToPage = Math.hypot(Math.max(0, dxToFocus - xRadius), Math.max(0, dyToFocus - yRadius));
-    return (fringe > 0 ? viewportPenalty : 0) + distanceToPage + Math.hypot(dxToFocus, dyToFocus) * .1;
+    const distance = distanceToPage + Math.hypot(dxToFocus, dyToFocus) * .1;
+    // No off-screen fringe can replace actual visible work, even with an off-centre zoom anchor.
+    return Math.min(distance, viewportPenalty) + (fringe > 0 ? viewportPenalty + fringe : 0);
   };
 }
 
@@ -187,10 +191,12 @@ export class ZoomMotion {
    * @param {(x: number, z: number) => number|null} hooks.heightAt terrain height for the Explore pivot
    * @param {() => void} hooks.relayout re-evaluates the projection after the scale changes
    * @param {() => boolean} hooks.reducedMotion whether to skip the easing
+   * @param {(startScale: number) => void} [hooks.settled] a motion ended or was cancelled; receives
+   *   the natural log of the scale it started from
    */
-  constructor(scene, { heightAt, relayout, reducedMotion }) {
+  constructor(scene, { heightAt, relayout, reducedMotion, settled = () => {} }) {
     this.scene = scene;
-    this.hooks = { heightAt, relayout, reducedMotion };
+    this.hooks = { heightAt, relayout, reducedMotion, settled };
     this.motion = null;
   }
 
@@ -199,8 +205,15 @@ export class ZoomMotion {
   }
 
   cancel() {
-    this.motion = null;
+    this.finish();
     this.scene.zoomFocus = null;
+  }
+
+  /** Ends the motion where it is, keeping the zoom focus for terrain planning. */
+  finish() {
+    const motion = this.motion;
+    this.motion = null;
+    if (motion) this.hooks.settled(motion.startScale);
   }
 
   pivotAt(x, y) {
@@ -226,9 +239,11 @@ export class ZoomMotion {
       (prior?.target ?? Math.log(scene.camera.scale)) + Math.log(factor)));
     const place = prior && Math.hypot(x - prior.x, y - prior.y) < 1
       ? { x: prior.x, y: prior.y, pivot: prior.pivot } : { x, y, pivot: this.pivotAt(x, y) };
-    this.motion = { ...place, target, at: now, lastFrame: prior?.lastFrame ?? now };
+    this.motion = { ...place, target, startScale: prior?.startScale ?? Math.log(scene.camera.scale),
+      at: now, lastFrame: prior?.lastFrame ?? now };
     scene.zoomFocus = { x: place.x, y: place.y, until: now + zoomFocusMillis };
-    if (immediate || this.hooks.reducedMotion()) this.advance(now + zoomSettleMillis);
+    // The extra millisecond keeps floating-point rounding from leaving the motion one frame short.
+    if (immediate || this.hooks.reducedMotion()) this.advance(now + zoomSettleMillis + 1);
   }
 
   /** Advances the easing to `now`. Returns true while more frames are needed. */
@@ -248,8 +263,152 @@ export class ZoomMotion {
     this.hooks.relayout();
     const adjusted = worldPoint(scene, motion.x, motion.y, point.y);
     translateCamera(scene, point.x - adjusted.x, point.z - adjusted.z);
-    if (done) this.motion = null;
+    if (done) this.finish();
     return !done;
+  }
+}
+
+export const followCameraModes = ["fixed", "chase", "orbit"];
+const orbitDegreesPerMillisecond = .0045;
+const chaseMillis = 420;
+const adaptiveZoomMillis = 520;
+
+/** `angle` wrapped into -π to π. */
+export function wrapAngle(angle) {
+  return Math.atan2(Math.sin(angle), Math.cos(angle));
+}
+
+/**
+ * The framing of a followed craft (docs/WORLD_MAP.md#follow-an-airship). In the 3D view, Orbit
+ * circles the craft and Chase turns the camera behind its course, or its nose when it hovers.
+ * Adaptive zoom widens the framing as the craft climbs above the ground or speeds up, and works
+ * in both views. Each starts from the framing in place when following begins; a manual zoom or
+ * turn adjusts that framing rather than fighting it.
+ */
+export class FollowCamera {
+  /**
+   * @param scene shared view state
+   * @param {object} hooks
+   * @param {(x: number, z: number) => number|null} hooks.heightAt terrain height under the craft
+   * @param {() => void} hooks.relayout re-evaluates the projection after the scale changes
+   * @param {() => boolean} hooks.reducedMotion whether to apply changes without easing
+   */
+  constructor(scene, { heightAt, relayout, reducedMotion }) {
+    this.scene = scene;
+    this.hooks = { heightAt, relayout, reducedMotion };
+    this.mode = "fixed";
+    this.adaptive = false;
+    this.session = null;
+  }
+
+  /** Whether the framing changes by itself while following. */
+  get animated() {
+    return !!this.session && (this.adaptive || this.mode !== "fixed");
+  }
+
+  /** Starts a follow session at the current framing, or ends it when `marker` is null. */
+  follow(marker) {
+    this.session = marker ? { framingScale: this.scene.camera.scale, startingHeight: marker.y, groundY: null,
+      headingOffset: 0, frameAt: null } : null;
+  }
+
+  select(mode) {
+    if (!followCameraModes.includes(mode)) return false;
+    this.mode = mode;
+    if (this.session) this.session.headingOffset = 0;
+    return true;
+  }
+
+  setAdaptive(adaptive) {
+    this.adaptive = adaptive;
+    if (this.session) this.session.framingScale = this.scene.camera.scale;
+  }
+
+  /** A manual zoom that started at log scale `startScale` ended: keep its change in the framing. */
+  zoomed(startScale) {
+    const session = this.session;
+    if (!session) return;
+    const adjustment = Math.exp(Math.log(this.scene.camera.scale) - startScale);
+    session.framingScale = Math.max(minimumScale, Math.min(maximumScale * 3, session.framingScale * adjustment));
+  }
+
+  /** A manual turn by `turn` radians: Chase keeps it as an offset from the course. */
+  turned(turn) {
+    if (this.session && this.mode === "chase") this.session.headingOffset = wrapAngle(this.session.headingOffset + turn);
+  }
+
+  /**
+   * Moves the camera one frame toward the framing for the followed `marker` (with `velocity` in
+   * blocks per second and `yaw` in degrees), keeping the craft at the same viewport point.
+   * `held` pauses the motion, for example while the user drags or zooms.
+   * Returns { moved, animating }: whether the camera changed, and whether another frame is needed.
+   */
+  advance(marker, now, held = false) {
+    const { scene, session } = this;
+    const idle = { moved: false, animating: false };
+    if (!session) return idle;
+    const elapsed = session.frameAt === null ? 16 : Math.max(0, Math.min(75, now - session.frameAt));
+    session.frameAt = now;
+    if (held) return idle;
+    const { camera } = scene;
+    const reduced = this.hooks.reducedMotion();
+    const velocity = marker.velocity;
+    const speed = velocity ? Math.hypot(velocity.x, velocity.y, velocity.z) : 0;
+    const orbiting = scene.mode === "3d" && this.mode === "orbit" && !reduced;
+    let turn = 0, remainingTurn = 0;
+    if (orbiting) turn = elapsed * orbitDegreesPerMillisecond * radiansPerDegree;
+    else if (scene.mode === "3d" && this.mode === "chase") {
+      const heading = velocity && Math.hypot(velocity.x, velocity.z) >= .5 ? Math.atan2(velocity.x, -velocity.z)
+        : Number.isFinite(marker.yaw) ? marker.yaw * radiansPerDegree + Math.PI : null;
+      if (heading !== null) {
+        remainingTurn = wrapAngle(heading + session.headingOffset - camera.azimuth);
+        turn = remainingTurn * (reduced ? 1 : 1 - Math.exp(-elapsed / chaseMillis));
+      }
+    }
+    let scale = camera.scale, remainingZoom = 0;
+    if (this.adaptive) {
+      const ground = this.hooks.heightAt(marker.x, marker.z);
+      if (ground !== null) session.groundY = ground;
+      const height = marker.y - (session.groundY ?? session.startingHeight);
+      const factor = Math.max(1 / 3, 1 / (1 + Math.max(0, height - 10) / 144 + Math.max(0, speed - .5) / 48));
+      const target = Math.max(minimumScale, Math.min(maximumScale, session.framingScale * factor));
+      remainingZoom = Math.log(target / scale);
+      const progress = reduced || Math.abs(remainingZoom) < .002 ? 1 : 1 - Math.exp(-elapsed / adaptiveZoomMillis);
+      scale *= Math.exp(remainingZoom * progress);
+    }
+    const moved = Math.abs(turn) > .00001 || Math.abs(Math.log(scale / camera.scale)) > .00001;
+    if (moved) {
+      const point = followedShipPoint(scene);
+      if (turn) camera.azimuth = wrapAngle(camera.azimuth + turn);
+      camera.scale = scale;
+      if (scene.preferredMode === "explore") this.hooks.relayout();
+      if (point) restoreFollowPoint(scene, point);
+    }
+    return { moved, animating: orbiting || Math.abs(remainingTurn - turn) > .001
+      || Math.abs(remainingZoom) > .002 && !reduced };
+  }
+
+  /** The follow framing, for restoring after a browser map update. */
+  save() {
+    const session = this.session;
+    return { mode: this.mode, adaptive: this.adaptive, framingScale: session?.framingScale, groundY: session?.groundY,
+      startingHeight: session?.startingHeight, headingOffset: session?.headingOffset };
+  }
+
+  restore(snapshot) {
+    if (!snapshot || !followCameraModes.includes(snapshot.mode)) return;
+    this.mode = snapshot.mode;
+    this.adaptive = snapshot.adaptive === true;
+    const session = this.session;
+    if (!session) return;
+    if (Number.isFinite(snapshot.framingScale)) {
+      session.framingScale = Math.max(minimumScale, Math.min(maximumScale * 3, snapshot.framingScale));
+    }
+    if (Number.isFinite(snapshot.groundY)) session.groundY = Math.max(-32767, Math.min(32767, snapshot.groundY));
+    if (Number.isFinite(snapshot.startingHeight)) {
+      session.startingHeight = Math.max(-32767, Math.min(32767, snapshot.startingHeight));
+    }
+    if (Number.isFinite(snapshot.headingOffset)) session.headingOffset = wrapAngle(snapshot.headingOffset);
   }
 }
 
@@ -284,6 +443,8 @@ function editingTarget(target) {
  * @param {(point: {x: number, y: number}|null) => void} actions.pointer pointer position or null on leave
  * @param {(point: {x: number, y: number}|null) => void} actions.hover hover over a point, or null when dragging or leaving
  * @param {(point: {x: number, y: number}) => void} actions.tap a click without movement
+ * @param {() => void} [actions.release] a drag, orbit or pinch ended
+ * @returns {{readonly dragging: boolean}} whether a drag, orbit or pinch is moving the camera
  */
 export function bindCameraInput(canvas, actions) {
   const pointers = new Map();
@@ -367,12 +528,16 @@ export function bindCameraInput(canvas, actions) {
       pinch = null;
       const [remaining] = pointers;
       if (remaining) drag = { id: remaining[0], start: remaining[1], last: remaining[1], moved: true, rotate: false };
-      else canvas.classList.remove("dragging");
+      else {
+        canvas.classList.remove("dragging");
+        actions.release?.();
+      }
       return;
     }
     const ended = drag;
     drag = null;
     canvas.classList.remove("dragging");
+    if (ended?.moved) actions.release?.();
     if (event.type === "pointerup" && ended && !ended.moved && !ended.rotate) actions.tap(position(event));
   };
   canvas.addEventListener("pointerup", endPointer);
@@ -433,4 +598,10 @@ export function bindCameraInput(canvas, actions) {
     }
     event.preventDefault();
   });
+
+  return {
+    get dragging() {
+      return !!pinch || !!drag?.moved;
+    }
+  };
 }

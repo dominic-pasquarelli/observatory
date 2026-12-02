@@ -1,10 +1,14 @@
 package dev.observatory.map;
 
 import com.mojang.brigadier.context.CommandContext;
+import dev.observatory.Observatory;
 import dev.observatory.ObservatoryConfig;
+import dev.observatory.api.ObservatoryNavigation;
 import java.io.IOException;
 import java.net.BindException;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.RejectedExecutionException;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -13,6 +17,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.storage.LevelResource;
+import net.neoforged.fml.ModList;
 import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import net.neoforged.neoforge.event.server.ServerStartedEvent;
@@ -24,6 +29,7 @@ import org.slf4j.LoggerFactory;
 public final class WorldMapService {
     private static final Logger LOGGER = LoggerFactory.getLogger(WorldMapService.class);
     private static final ConcurrentHashMap<MinecraftServer, Session> SESSIONS = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<MinecraftServer, SavedNavigation> NAVIGATION = new ConcurrentHashMap<>();
 
     private WorldMapService() {}
 
@@ -34,11 +40,18 @@ public final class WorldMapService {
                 .then(Commands.literal("start").executes(context -> openFromCommand(context, false)))
                 .then(Commands.literal("link").executes(WorldMapService::linkFromCommand))
                 .then(Commands.literal("manage").executes(context -> openFromCommand(context, true)))
+                .then(Commands.literal("reload").executes(context -> updateBrowser(context, false)))
+                .then(Commands.literal("rollback").executes(context -> updateBrowser(context, true)))
                 .then(Commands.literal("stop").executes(WorldMapService::stopFromCommand)));
     }
 
     public static void onStarted(ServerStartedEvent event) {
         MinecraftServer server = event.getServer();
+        try {
+            NAVIGATION.put(server, new SavedNavigation(server.getWorldPath(LevelResource.ROOT), server));
+        } catch (IOException | RuntimeException failure) {
+            LOGGER.warn("Observatory could not open the save's navigation data", failure);
+        }
         try {
             var access = access(server);
             var stored = access.load();
@@ -53,7 +66,19 @@ public final class WorldMapService {
         }
     }
 
-    public static void onStopping(ServerStoppingEvent event) { close(event.getServer()); }
+    public static void onStopping(ServerStoppingEvent event) {
+        MinecraftServer server = event.getServer();
+        try {
+            close(server);
+        } finally {
+            var navigation = NAVIGATION.remove(server);
+            if (navigation != null) navigation.close();
+        }
+    }
+
+    public static Optional<ObservatoryNavigation> navigation(MinecraftServer server) {
+        return Optional.ofNullable(NAVIGATION.get(server));
+    }
 
     public static void tick(MinecraftServer server) {
         Session session = SESSIONS.get(server);
@@ -106,7 +131,13 @@ public final class WorldMapService {
         try {
             snapshots = new MapSnapshots(atlas, detailStore);
             var diagnostics = new MapDiagnostics();
-            var telemetry = new AirshipHttpApi(server);
+            var savedNavigation = NAVIGATION.get(server);
+            var telemetry = new AirshipHttpApi(server, savedNavigation != null);
+            var navigation = savedNavigation == null ? null
+                    : new NavigationHttp(savedNavigation, System.getenv("OBSERVATORY_MARKER_PUBLISHERS"));
+            String hostVersion = ModList.get().getModContainerById(Observatory.MOD_ID)
+                    .map(mod -> mod.getModInfo().getVersion().toString()).orElse("development");
+            var browserAssets = new WebMapAssets(FMLPaths.CONFIGDIR.get().resolve("observatory-map"), hostVersion);
             http = MapHttp.builder(snapshots::frame)
                     .parts(snapshots::part)
                     .materials(snapshots::materials)
@@ -117,6 +148,8 @@ public final class WorldMapService {
                     .telemetry(telemetry, System.getenv("OBSERVATORY_TELEMETRY_TOKEN"))
                     .key(key)
                     .editing(new MapHttp.AirshipEditing(manageKey, telemetry::rename))
+                    .navigation(navigation)
+                    .browserAssets(browserAssets)
                     .start(port);
             if (!resume || http.port() != stored.port() || stored.manageKey() == null) {
                 access.enable(http.port(), key, manageKey);
@@ -154,13 +187,41 @@ public final class WorldMapService {
                 .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, Component.literal("Open browser map"))));
         source.sendSuccess(() -> Component.literal("Observatory World Map ").append(link), false);
         if (manage) {
-            source.sendSuccess(() -> Component.literal("This private management link grants permission to rename airships."), false);
+            source.sendSuccess(() -> Component.literal("This private link can edit airships, waypoints, and approaches, and activate browser updates."), false);
         } else {
-            source.sendSuccess(() -> Component.literal("To rename airships, use /observatory_map manage."), false);
+            source.sendSuccess(() -> Component.literal("For editing, open /observatory_map manage."), false);
         }
         if (source.getServer().isDedicatedServer()) {
             source.sendSuccess(() -> Component.literal("For access from another computer, forward server loopback port "
                     + session.http().port() + " to the same local port."), false);
+        }
+    }
+
+    private static int updateBrowser(CommandContext<CommandSourceStack> context, boolean rollback) {
+        CommandSourceStack source = context.getSource();
+        MinecraftServer server = source.getServer();
+        Session session = SESSIONS.get(server);
+        if (session == null) {
+            source.sendFailure(Component.literal("Start the browser map with /observatory_map start."));
+            return 0;
+        }
+        try {
+            session.http().updateBrowser(rollback).whenComplete((status, error) -> server.execute(() -> {
+                if (SESSIONS.get(server) != session) return;
+                if (error == null) {
+                    source.sendSuccess(() -> Component.literal("Observatory browser " + status.version()
+                            + " is active. Refresh the map tab to load it."), false);
+                } else if (error.getCause() instanceof WebMapAssets.UpdateFailure rejected) {
+                    source.sendFailure(Component.literal(rejected.getMessage()));
+                } else {
+                    LOGGER.warn("Observatory could not install its browser bundle", error);
+                    source.sendFailure(Component.literal("The browser bundle could not be installed. Check the server log."));
+                }
+            }));
+            return 1;
+        } catch (RejectedExecutionException busy) {
+            source.sendFailure(Component.literal("The browser map is busy. Try again shortly."));
+            return 0;
         }
     }
 

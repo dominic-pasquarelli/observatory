@@ -8,7 +8,7 @@ updated: 2026-12-02
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
 
-## 2026-12-02 — Alpha.34 UX and performance backlog
+## 2026-12-02 — Alpha.37 UX and performance backlog
 
 Scope: a source review of alpha.33 recorded in the [improvement backlog](IMPROVEMENT_BACKLOG.md), then four workstreams: server scans and protocol 9, the in-game panel, the map server, and the browser map. Environment: a Linux container with Java 21.0.13, Minecraft 1.21.1 and NeoForge 21.1.265, a software-rendered Xvfb client and headless Chromium. Create, Aeronautics and Sable were not installed.
 
@@ -42,7 +42,30 @@ Limitations:
 - Tick and frame time were not profiled.
 - The full All of Create pack and a Windows installation were not exercised.
 
-Next: run [validation gates 38–40](TESTING_AND_UPDATES.md#validation-gates) in a cloned profile.
+Next: run [validation gates 41–43](TESTING_AND_UPDATES.md#validation-gates) in a cloned profile.
+## 2026-12-01 — Alpha.36 live browser updates and follow cameras
+
+The exact target build passed 137 Java tests, 31 required NeoForge GameTests, and the standalone SDK check on Temurin Java 21.0.9. Nine Chromium tests and 29 Python and PowerShell distribution tests passed.
+
+Chromium exercised the map on a dedicated Minecraft 1.21.1 and NeoForge 21.1.265 fixture with Create 6.0.10, Create Aeronautics 1.3.2 and Sable 2.0.6. It drew and circled a real Sable craft, chased it through a turn and climb, and widened the framing in Adaptive zoom. While the dedicated process kept running, the management browser applied a staged update and returned to the same URL, zoom, center, and projection with the same listener run. Previous asset URLs and the saved dock kept working. The active update survived a server restart. Rollback switched the frontend while the server was running and persisted through another restart.
+
+Browser regressions covered following through the frontend refresh, a wider set of close-view relief pages, and unchanged terrain during a delayed adjacent page. The overhead texture fixture showed all 16 sampled pages on alpha.36, up from 12 on alpha.35. The running-game staging tests preserved all installed JAR and world bytes. The original All of Create save still needs a playtest. [Browser map](WORLD_MAP.md) · [Browser-only updates](TESTING_AND_UPDATES.md#update-only-the-browser-map)
+
+## 2026-12-01 — Alpha.35 camera terrain reuse
+
+Five Chromium tests passed. Repeating the same warmed pan, orbit, and zoom on alpha.34 fetched four redundant full material responses. Alpha.35 fetched zero in the same sequence. A delayed neighboring page kept the original 2D texture pixels unchanged during transfer, after the new texture arrived with the same response-local index, and after panning back. A SwiftShader fixture reduced GPU vertex-buffer uploads from two to zero when revisiting a full-detail chunk. With texture replacement deferred, it drew the same surface in its map colors until the new texture was ready.
+
+On Temurin Java 21.0.9, Minecraft 1.21.1 and NeoForge 21.1.265, `./gradlew --offline --max-workers=4 check build runGameTestServer -x downloadAssets` passed with the verified asset index. The run included 134 Java tests, 31 required GameTests and the SDK consumer. All 23 distribution tests passed under Linux with PowerShell and simulated Windows process discovery. The standalone dedicated world returned matching surfaces for 30 saved chunks through both detail profiles, with distinct conditional response validators. Chromium showed real terrain in 2D and in four 3D movement frames. It recorded ten scoped requests during warmup and one repeat request during movement, with zero page errors. The original All of Create save still needs a camera playtest. [Browser map](WORLD_MAP.md#saved-terrain-detail)
+
+## 2026-11-30 — Alpha.34 waypoints and approaches
+
+On Temurin Java 21.0.9, Minecraft 1.21.1 and NeoForge 21.1.265, `./gradlew --offline --max-workers=4 check build runGameTestServer -x downloadAssets` passed using the verified asset index. The run included 134 Java tests, 31 required GameTests and the standalone SDK consumer. All 23 distribution tests also passed under Linux with PowerShell and simulated Windows process discovery.
+
+On the dedicated server with Create 6.0.10, Create Aeronautics 1.3.2 and Sable 2.0.6, the packaged JAR verified marker and credential isolation, revision conflicts, signed lateral and vertical guidance, a craft-local reference point, gate acceptance, flight draft capture and attachment expiry. A server process restart preserved the save ID, permanent waypoint and edited revision. Chromium displayed the saved waypoint, selected route, altitude profile and guidance from a real Sable craft in 2D and 3D with zero page errors. Three separate Chromium tests covered read-only access, mobile editing, reconnecting to the same save and isolation when switching saves.
+
+The CC: Tweaked script passed five Lua 5.2 fixtures. An in-game CraftOS session, the original All of Create save and flight control under live gameplay remain unverified. [Navigation](NAVIGATION.md)
+
+The integrated Survival client displayed the API-seeded pin and approach. The command opened the chart, **Done** returned directly to the game, and the Radar showed the selected gate's altitude and nose heading. JourneyMap 6.0.10 loaded the optional plugin and displayed the navigation overlays in its minimap. The packaged JAR contains no JourneyMap classes.
 
 ## 2026-11-30 — Alpha.33 Explore zoom and terrain priority
 

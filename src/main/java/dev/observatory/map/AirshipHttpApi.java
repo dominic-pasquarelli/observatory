@@ -40,13 +40,28 @@ final class AirshipHttpApi implements MapHttp.Telemetry {
             new Endpoint("GET", "/api/v1/diagnostics", "map"),
             new Endpoint("GET", "/api/v1/airships/{id}/trajectory?since={sequence}", "telemetry"),
             new Endpoint("GET", "/api/v1/map?part={part}&dimension={id}", "map"));
+    private static final List<Endpoint> NAVIGATION_ENDPOINTS = List.of(
+            new Endpoint("GET", "/api/v1/markers", "telemetry"),
+            new Endpoint("PUT", "/api/v1/markers/{id}", "manage or marker publisher"),
+            new Endpoint("DELETE", "/api/v1/markers/{id}", "manage or marker publisher"),
+            new Endpoint("GET", "/api/v1/approaches", "telemetry"),
+            new Endpoint("GET", "/api/v1/approaches/{id}", "telemetry"),
+            new Endpoint("PUT", "/api/v1/approaches/{id}", "manage"),
+            new Endpoint("DELETE", "/api/v1/approaches/{id}", "manage"),
+            new Endpoint("GET", "/api/v1/approaches/{id}/guidance", "telemetry"),
+            new Endpoint("GET", "/api/v1/approaches/draft", "telemetry"));
 
     private final MinecraftServer server;
+    private final List<Endpoint> endpoints;
     private final Map<String, HttpPayload> capabilities = new ConcurrentHashMap<>();
     private final Map<UUID, EncodedTrajectory> trajectories = new ConcurrentHashMap<>();
     private volatile EncodedFrame frame;
 
-    AirshipHttpApi(MinecraftServer server) { this.server = server; }
+    AirshipHttpApi(MinecraftServer server, boolean navigationAvailable) {
+        this.server = server;
+        endpoints = navigationAvailable
+                ? java.util.stream.Stream.concat(ENDPOINTS.stream(), NAVIGATION_ENDPOINTS.stream()).toList() : ENDPOINTS;
+    }
 
     @Override
     public HttpPayload capabilities() {
@@ -54,7 +69,7 @@ final class AirshipHttpApi implements MapHttp.Telemetry {
         // Availability takes a handful of internal values, so the cache stays tiny.
         return capabilities.computeIfAbsent(availability, value -> encode(new Capabilities(AirshipTelemetry.SCHEMA_VERSION,
                 AirshipTelemetry.INTERVAL_TICKS, AirshipTelemetryService.MAX_AIRSHIPS,
-                AirshipTelemetry.MAX_TRAJECTORY_SAMPLES, List.of(new Integration("aeronautics", value)), ENDPOINTS)));
+                AirshipTelemetry.MAX_TRAJECTORY_SAMPLES, List.of(new Integration("aeronautics", value)), endpoints)));
     }
 
     @Override

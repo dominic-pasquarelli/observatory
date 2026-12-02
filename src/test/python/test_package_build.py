@@ -1,15 +1,20 @@
 """Distribution invariants tested without launching Minecraft."""
 import importlib.util
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 from zipfile import ZipFile
 
 SCRIPT = Path(__file__).resolve().parents[3] / "scripts" / "package_build.py"
 spec = importlib.util.spec_from_file_location("package_build", SCRIPT)
 package_build = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(package_build)
+with patch.object(sys, "path", [str(SCRIPT.parent), *sys.path]):
+    spec.loader.exec_module(package_build)
+
+import observatory_map_bundle
 
 TOML = '''modLoader="javafml"
 [[mods]]
@@ -83,6 +88,35 @@ class PackageTest(unittest.TestCase):
                 checksum, name = line.split("  ")
                 self.assertEqual(checksum, package_build.digest(output / name))
             self.assertIn(b'Install-Observatory-Bundle.ps1" -Confirm\r\n', installer.read("Install-Observatory.cmd"))
+
+    def test_browser_bundle_is_reproducible_and_contains_only_versioned_web_assets(self):
+        jar = self.fixture(manifest=MANIFEST + "Observatory-Web-API: 1\n")
+        assets = {name: name.encode("utf-8") for name in observatory_map_bundle.BROWSER_ASSETS}
+        with ZipFile(jar, "a") as archive:
+            for name, data in assets.items():
+                archive.writestr("observatory-map/" + name, data)
+        first = self.root / "first"
+        second = self.root / "second"
+        metadata = package_build.package(jar, first)
+        package_build.package(jar, second)
+        self.assertEqual(metadata["browserApiVersion"], 1)
+        filename = f"Observatory-{metadata['modVersion']}-Map-Update.zip"
+        self.assertEqual((first / filename).read_bytes(), (second / filename).read_bytes())
+        with ZipFile(first / filename) as update:
+            self.assertCountEqual(update.namelist(), (*package_build.MAP_UPDATE_FILES, "browser.zip", "SHA256SUMS"))
+            payload = update.read("browser.zip")
+            self.assertEqual(observatory_map_bundle.verify_browser_bundle(payload), metadata["modVersion"])
+            self.assertEqual(update.read("SHA256SUMS").decode("ascii"),
+                             f"{observatory_map_bundle.sha256(payload)}  browser.zip\n")
+        self.assertIn(f"{package_build.digest(first / filename)}  {filename}", (first / "SHA256SUMS").read_text())
+
+    def test_loader_build_requires_supported_browser_api_and_complete_assets(self):
+        output = self.root / "bundle"
+        with self.assertRaisesRegex(ValueError, "browser assets"):
+            package_build.package(self.fixture(manifest=MANIFEST + "Observatory-Web-API: 1\n"), output)
+        with self.assertRaisesRegex(ValueError, "Unsupported browser API"):
+            package_build.package(self.fixture(manifest=MANIFEST + "Observatory-Web-API: 2\n"), output)
+        self.assertFalse(output.exists())
 
     def test_rejects_additional_runtime_mod(self):
         jar = self.fixture(toml=TOML + '''\n[[dependencies.observatory_debug]]

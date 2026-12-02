@@ -11,6 +11,7 @@ import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 /** The common network boundary contains no client-only class references. */
 public final class ObservatoryNetwork {
     private static Consumer<Snapshot> receiver = ignored -> {};
+    private static Consumer<NavigationSnapshotPayload> navigationReceiver = ignored -> {};
     private static BooleanSupplier available = () -> false;
     private static Consumer<QueryPayload> transport = ignored -> {};
     private static final SnapshotAssembler ASSEMBLER = new SnapshotAssembler();
@@ -28,8 +29,12 @@ public final class ObservatoryNetwork {
             if (payload.effectiveRadius() > 0) effectiveRadius = payload.effectiveRadius();
             receiver.accept(ASSEMBLER.assemble(payload));
         });
+        registrar.playToServer(NavigationQueryPayload.TYPE, NavigationQueryPayload.CODEC, NavigationRequests::handle);
+        registrar.playToClient(NavigationSnapshotPayload.TYPE, NavigationSnapshotPayload.CODEC,
+                (payload, context) -> navigationReceiver.accept(payload));
     }
     public static void setSnapshotReceiver(Consumer<Snapshot> callback) { receiver = callback; }
+    public static void setNavigationReceiver(Consumer<NavigationSnapshotPayload> callback) { navigationReceiver = callback; }
     public static void configureClientTransport(BooleanSupplier canSend, Consumer<QueryPayload> send) {
         available = canSend;
         transport = send;

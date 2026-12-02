@@ -64,6 +64,7 @@ public final class ObservatoryScreen extends Screen implements PanelHost {
         exportButton = null;
 
         addExportButton();
+        addNavigationButton();
         addTabs();
         section = createSection();
         section.init();
@@ -90,6 +91,16 @@ public final class ObservatoryScreen extends Screen implements PanelHost {
         exportButton = addRenderableWidget(Button.builder(EXPORT_LABEL, button -> ClientSnapshotExport.request())
                 .bounds(x, layout.top() + 3, buttonWidth, 18).build());
         exportButton.setTooltip(EXPORT_HELP);
+    }
+
+    private void addNavigationButton() {
+        var title = Component.literal("Navigation");
+        int x = exportButton == null ? layout.innerLeft() + font.width(getTitle()) + 10 : exportButton.getRight() + GAP;
+        int buttonWidth = font.width(title) + 12;
+        if (x + buttonWidth + GAP > layout.innerRight() - font.width("Server data · Waiting")) return;
+        var navigation = addRenderableWidget(Button.builder(title, button -> NavigationClient.open())
+                .bounds(x, layout.top() + 3, buttonWidth, 18).build());
+        navigation.setTooltip(Tooltip.create(Component.literal("Show shared pins and saved approaches.")));
     }
 
     private void addTabs() {

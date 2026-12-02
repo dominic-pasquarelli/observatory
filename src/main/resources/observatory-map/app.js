@@ -2,48 +2,54 @@
  * The browser world map. This module composes the others: it owns the shared view state and the
  * world data received from the server, wires the polling feeds (feed.js) to the decoders
  * (protocol.js), plans which terrain pages to request, and draws each frame with the terrain
- * renderers, the camera (camera.js), the overlay (overlay.js) and the panels (panels.js).
+ * renderers, the camera (camera.js), the overlay (overlay.js), shared waypoints and approaches
+ * (navigation.js) and the panels (panels.js). Browser map updates are web-update.js.
+ *
+ * Imports are relative: the listener serves each browser bundle under its own immutable path.
  */
-import { ReliefRenderer } from "/relief.js";
-import { TopAirshipRenderer } from "/airship-top.js";
-import { OverheadTerrainRenderer } from "/overhead.js";
-import { createFeed, createSession } from "/feed.js";
+import { ReliefRenderer } from "./relief.js";
+import { TopAirshipRenderer } from "./airship-top.js";
+import { OverheadTerrainRenderer } from "./overhead.js";
+import { createFeed, createSession } from "./feed.js";
 import {
-  ZoomMotion, bindCameraInput, defaultTilt, explorePose, fitCamera, followMarker, followedShipPoint, maximumTilt,
-  minimumTilt, northAngle, overheadTilt, pageProjection, radiansPerDegree, restoreFollowPoint, scaleBar, screenPoint,
-  tiltPresets, translateCamera, viewportPages, worldPoint
-} from "/camera.js";
-import { Overlay } from "/overlay.js";
+  FollowCamera, ZoomMotion, bindCameraInput, defaultTilt, explorePose, fitCamera, followCameraModes, followMarker,
+  followedShipPoint, maximumScale, maximumTilt, minimumScale, minimumTilt, northAngle, overheadTilt, pageProjection,
+  radiansPerDegree, restoreFollowPoint, scaleBar, screenPoint, tiltPresets, translateCamera, viewportPages, worldPoint
+} from "./camera.js";
+import { Overlay } from "./overlay.js";
 import {
   AirshipRenameEditor, EntityList, bindSettings, closeDrawer, coordinates, diagnosticsMessage, formatNumber,
-  readSettings, readViewFragment, readViewMode, restoreLayers, saveLayers, setMessage, setStatus, setText,
-  showCameraAngle, showDimensions, showFollowing, showIntegration, showSelection, showSettings, showViewMode,
-  terrainQuality, updateRates, viewFragment, writeSettings, writeViewMode
-} from "/panels.js";
+  readSettings, readViewFragment, readViewMode, restoreLayers, saveLayers, saveUpdateView, setMessage, setStatus,
+  setText, showCameraAngle, showDimensions, showFollowCamera, showFollowing, showIntegration, showSelection,
+  showSettings, showViewMode, takeUpdateView, terrainQuality, updateRates, viewFragment, writeSettings, writeViewMode
+} from "./panels.js";
 import {
-  archiveGrid, archivePageSize, detailPage, detailPageSide, detailRadius, indexedPages, maximumChunkCoordinate,
+  archiveGrid, archivePageSize, detailPage, detailRadius, indexedPages, maximumChunkCoordinate,
   maximumDetailTiles, missingHeight, readArchive, readAtlasIndex, readAtlasPage, readDiagnostics,
-  readDimension, readMaterialTable, readTelemetry, readTiles, readTrajectory, sameList, serverAge, terrainMetadata, uuid,
-  validDetailIndex, validDetailPage, validMapFrame
-} from "/protocol.js";
+  readDimension, readMaterialTable, readTelemetry, readTiles, readTrajectory, sameEntries, sameList, serverAge,
+  terrainMetadata, uuid, validDetailIndex, validDetailPage, validMapFrame
+} from "./protocol.js";
+import { MapNavigation } from "./navigation.js";
+import { WebUpdate } from "./web-update.js";
 
 const elements = Object.fromEntries([
   "map", "viewport", "connection", "updated", "dimension", "fit", "zoom-out", "zoom-in",
   "empty", "empty-title", "empty-detail", "coords", "scale", "coverage", "players", "airships",
   "integration", "entities", "count", "entity-empty", "selection", "selected-name",
-  "selected-position", "selected-age", "selected-model", "follow", "relief", "view-explore", "view-2d", "view-3d",
-  "rotate",
+  "selected-position", "selected-age", "selected-model", "follow", "follow-controls", "follow-camera",
+  "follow-adaptive", "relief", "view-explore", "view-2d", "view-3d", "rotate",
   "rotate-left", "rotate-right", "camera-angle", "automatic-camera-angle", "custom-camera-angle", "map-help", "trajectory-key", "material-key",
   "archive-key", "loading", "map-drawer", "mob-paths", "structures", "diagnostics-status", "selected-diagnostic",
   "rename-airship", "airship-rename", "airship-name", "save-airship-name", "reset-airship-name",
-  "cancel-airship-rename", "rename-airship-status", "map-settings", "quality-preset", "terrain-quality",
-  "render-resolution", "live-updates"
+  "cancel-airship-rename", "rename-airship-status", "map-settings", "map-navigation", "map-waypoints",
+  "map-approaches", "quality-preset", "terrain-quality", "render-resolution", "live-updates"
 ].map(id => [id, document.getElementById(id)]));
 const canvas = elements.map;
 const context = canvas.getContext("2d");
 const overheadTerrain = new OverheadTerrainRenderer();
 const overheadShips = new TopAirshipRenderer();
-const overheadTextureScale = 3;
+// Overhead block textures appear from this many device pixels per block.
+const overheadTextureScale = 2;
 const keyStorage = "observatory.map.key";
 const manageKeyStorage = "observatory.map.manage";
 const pollInterval = 2500;
@@ -52,7 +58,14 @@ const atlasInterval = 12000;
 const detailInterval = 20000;
 const detailIndexInterval = 6000;
 const maximumMaterialPages = 8;
-const maximumDetailPages = 28;
+// Saved pages share a bounded server texture bank with live terrain and ship models.
+const materialScopeBudget = 192;
+const maximumMaterialBanks = 24;
+const maximumMaterialStates = 4096;
+// A material key the server did not resolve is asked for again after this long.
+const missingMaterialInterval = 30000;
+const maximumDetailPages = 108;
+const maximumDetailCacheBytes = 96 * 1024 * 1024;
 const maximumRecentTiles = 256;
 const maximumDetailIndexBytes = 1024 * 1024;
 const maximumDetailBytes = 8 * 1024 * 1024;
@@ -89,8 +102,10 @@ const manualView = { azimuth: Math.PI / 4, tilt: defaultTilt };
 // The camera last used in each dimension, so switching back returns to the same place.
 const cameras = new Map();
 const layerInputs = { players: elements.players, airships: elements.airships, mobs: elements["mob-paths"],
-  structures: elements.structures };
+  structures: elements.structures, waypoints: elements["map-waypoints"], approaches: elements["map-approaches"] };
 restoreLayers(layerInputs);
+// The exact view saved before this tab opened an updated browser map, restored on the same listener run.
+let pendingUpdateView = takeUpdateView();
 // A view in the address fragment (from a reload or a shared link) wins over the saved view mode.
 const linkedView = readViewFragment(location.hash);
 let startDimension = linkedView?.dimension ?? null;
@@ -100,28 +115,43 @@ if (linkedView) {
 }
 let viewUrlTimer = null;
 const overlay = new Overlay(context, state, { visible: isVisible, hulls: overheadShips });
-const zoom = new ZoomMotion(state, {
+const followCamera = new FollowCamera(state, {
   heightAt: (x, z) => terrainHeightAt(x, z),
   relayout: () => updateViewMode(currentDimension(), true),
   reducedMotion: () => reducedMotion.matches
+});
+const zoom = new ZoomMotion(state, {
+  heightAt: (x, z) => terrainHeightAt(x, z),
+  relayout: () => updateViewMode(currentDimension(), true),
+  reducedMotion: () => reducedMotion.matches,
+  // A zoom while following a craft sets the framing that Adaptive zoom and the follow cameras keep.
+  settled: startScale => {
+    followCamera.zoomed(startScale);
+    if (followCamera.animated) invalidateMap();
+  }
 });
 let viewPresentation = "";
 let appliedPreference = null;
 const live = { current: null, previous: null, trail: null, requestedTrail: null, available: true };
 const terrainFeed = { part: "terrain", etag: null };
 const modelFeed = { part: "models", etag: null };
-const materialFeed = { table: null, source: null, query: "", etag: null, etagQuery: null, available: true };
+// One cumulative material table for the tab. `banks` holds the validator of each scoped response,
+// `attempted` when each unresolved key may be requested again, and `liveAt` when the live bank is due.
+const materialFeed = { table: null, banks: new Map(), attempted: new Map(), liveAt: 0, scoped: true, available: true };
 const atlasFeed = { dimensions: new Map(), etag: null, source: null,
   available: true, paged: true, dimension: null, index: null, loaded: false, initialView: null };
 const atlasPages = { scopes: [], pages: new Map(), visible: null, revision: 0, loading: null };
-const detailIndex = { sample: null, dimension: null, available: true };
-const detailFeed = { scopes: [], pages: new Map(), recent: new Map(), visible: null,
+const detailIndex = { sample: null, dimension: null, retryAt: 0, available: true };
+// `pressured` holds wanted pages evicted under the cache budget, with when each may be fetched again.
+const detailFeed = { scopes: [], pages: new Map(), pressured: new Map(), recent: new Map(), visible: null,
   coverage: null, revision: 0, loading: null, handoff: null,
   available: true, surfaceAvailable: true, tier: "overview", tierDimension: null };
 const diagnostics = { scope: null, sample: null, visible: null, unavailable: false, delayed: false };
 let relief = null;
 let reliefUnavailable = false;
 let reliefLost = false;
+// A view restored after a browser map update keeps its height until the 3D view takes over.
+let restoringUpdateRelief = false;
 let tileView = null;
 let overheadTextureActive = false;
 let reliefBuilding = false;
@@ -141,6 +171,15 @@ const rename = new AirshipRenameEditor(elements, {
     updateEntities(currentDimension());
     invalidateOverlay();
   }
+});
+const navigation = new MapNavigation({
+  session, center: centerOnNavigation, placementPoint: navigationPlacementPoint, invalidated: () => invalidateMap(false),
+  onReadDenied: () => session.deny(), onWriteDenied: clearManageKey
+});
+const webUpdate = new WebUpdate({
+  session, managementKey: () => rename.key, saveView: saveViewForUpdate,
+  hasEdits: () => navigation.hasOpenEdit() || Boolean(rename.id || rename.request),
+  canPoll: () => worldReady && !session.paused()
 });
 const rateOf = part => () => updateRates[settings.updates][part];
 // Live positions go first; bulk terrain, overview and texture requests yield to them on the
@@ -180,6 +219,7 @@ function applySettings(next) {
     feeds.markers.sync();
     syncMapLayers();
     syncTelemetry();
+    syncNavigation();
   }
   invalidateMap();
 }
@@ -354,9 +394,13 @@ function receiveSnapshot(data, run, part = "all", sampledAt = data?.sampledAt, a
     else if (!occupiedSince.has(id)) occupiedSince.set(id, performance.now());
   }
   updateSampleTime(sampledAt, age);
+  webUpdate.sync();
+  const restored = restoreUpdateView(run);
   const preferred = [startDimension, "minecraft:overworld"].find(id => id && next.has(id)) ?? next.keys().next().value;
   startDimension = null;
-  if (!next.has(state.dimension)) {
+  if (restored) {
+    // restoreUpdateView placed the camera and refreshed the panels.
+  } else if (!next.has(state.dimension)) {
     selectDimension(preferred ?? null);
   } else {
     // Player markers only need the overlay; craft markers place 3D hulls and shadows.
@@ -369,7 +413,7 @@ function receiveSnapshot(data, run, part = "all", sampledAt = data?.sampledAt, a
   }
   updateDimensions();
   showIntegration(elements, data.integrations);
-  if (!atlasFeed.loaded && !atlasFeed.initialView && currentDimension() && !state.cameraRestored) {
+  if (state.firstFit && !atlasFeed.loaded && !atlasFeed.initialView && currentDimension() && !state.cameraRestored) {
     atlasFeed.initialView = { ...state.camera, dimension: state.dimension };
   }
   syncAtlas();
@@ -435,7 +479,11 @@ function resetWorldFeeds() {
   feeds.terrain.stop();
   feeds.models.stop();
   terrainFeed.etag = modelFeed.etag = null;
-  atlasFeed.etag = materialFeed.etag = materialFeed.etagQuery = null;
+  atlasFeed.etag = null;
+  materialFeed.banks.clear();
+  materialFeed.attempted.clear();
+  materialFeed.liveAt = 0;
+  materialFeed.scoped = true;
   if (atlasFeed.index) atlasFeed.index.etag = null;
   if (detailIndex.sample) detailIndex.sample.etag = null;
   for (const page of atlasPages.pages.values()) {
@@ -443,11 +491,13 @@ function resetWorldFeeds() {
     page.etag = null;
   }
   detailFeed.scopes = [];
+  detailFeed.pressured.clear();
   detailFeed.surfaceAvailable = true;
   detailFeed.tier = "overview";
   detailFeed.tierDimension = null;
   terrainPlan = null;
   detailIndex.dimension = null;
+  detailIndex.retryAt = 0;
   for (const page of detailFeed.pages.values()) {
     page.retryAt = 0;
     page.etag = null;
@@ -464,6 +514,7 @@ function waitForWorld(starting) {
   mapEtag = null;
   if (worldReady) {
     worldReady = false;
+    webUpdate.sync();
     syncMapLayers();
     rename.update(selectedShip());
     syncTelemetry();
@@ -472,6 +523,7 @@ function waitForWorld(starting) {
     stopTerrainPages(feeds.atlasPages, atlasPages);
     updateDetailScope();
     updateDiagnosticsScope();
+    syncNavigation();
     invalidateMap();
   }
   setStatus(elements, starting ? "pending" : "offline", starting ? "World starting" : "Reconnecting");
@@ -711,9 +763,12 @@ function updateAtlasScope(projection) {
   const index = atlasFeed.paged && atlasFeed.index?.dimension === state.dimension ? atlasFeed.index : null;
   const scopes = index?.count ? visibleAtlasScopes(index, projection) : [];
   atlasPages.scopes = scopes;
-  if (!scopes.length || !wantsAtlas()) stopTerrainPages(feeds.atlasPages, atlasPages);
-  else {
-    cancelDistantPage(feeds.atlasPages, atlasPages, projection, archivePageSize, index.lowest, index.highest);
+  // A page in flight finishes and stays cached while it leaves the plan, unless it is far off screen.
+  if (!wantsAtlas() || atlasPages.loading && atlasPages.loading.dimension !== state.dimension) {
+    stopTerrainPages(feeds.atlasPages, atlasPages);
+  }
+  if (scopes.length && wantsAtlas()) {
+    if (!zoom.active) cancelDistantPage(feeds.atlasPages, atlasPages, projection, archivePageSize, index.lowest, index.highest);
     scheduleAtlasPages();
   }
   const pages = index && state.camera.scale * archivePageSize * 16 >= archivePagePixels * .7
@@ -726,7 +781,10 @@ function updateAtlasScope(projection) {
   const previous = atlasPages.visible;
   // Use coordinate order so camera movement within the same set of pages preserves renderer caches.
   pages.sort((a, b) => a.z - b.z || a.x - b.x);
-  if (previous?.index === index && sameList(previous.pages, pages)) return;
+  if (sameList(previous?.pages, pages)) {
+    if (previous.index !== index) atlasPages.visible = { ...index, index, pages, tiles: previous.tiles, regions: previous.regions };
+    return;
+  }
   const tiles = new Map(), regions = new Map();
   for (const page of pages) {
     for (const [id, tile] of page.tiles) tiles.set(id, tile);
@@ -788,17 +846,39 @@ function nextTerrainPage(feed, retryAt, now) {
 
 function detailEnabled() {
   const retaining = detailFeed.tierDimension === state.dimension && detailFeed.tier !== "overview";
-  return state.camera.scale >= terrainQuality[settings.terrain].detailScale * (retaining ? .76 : .9);
+  return terrainPixelScale() >= terrainQuality[settings.terrain].detailScale * (retaining ? .76 : .9);
 }
 
 function surfaceDetail() {
   const retaining = detailFeed.tierDimension === state.dimension && detailFeed.tier === "relief";
-  return state.mode === "2d" || state.camera.scale < terrainQuality[settings.terrain].reliefScale * (retaining ? .82 : 1);
+  return state.mode === "2d" || terrainPixelScale() < terrainQuality[settings.terrain].reliefScale * (retaining ? .82 : 1);
+}
+
+/** Device pixels per block on the terrain canvas, including the 3D render resolution. */
+function terrainPixelScale() {
+  const resolution = state.mode === "3d" ? Number(settings.resolution) / 100 : 1;
+  return state.camera.scale * state.view.pixelRatio * resolution;
+}
+
+/** The surface mesh step, in blocks, for the current terrain pixel scale. */
+function terrainSurfaceStep() {
+  const pixels = terrainPixelScale();
+  return pixels >= .9 ? 1 : pixels >= .4 ? 2 : 4;
+}
+
+function overheadTextures() {
+  return state.camera.scale * state.view.pixelRatio >= overheadTextureScale;
 }
 
 function surfacePage(page) {
   if (!detailFeed.surfaceAvailable) return page;
+  // A full page already holds the surface: requesting the lighter profile again would replace it.
+  if (fullPageCovers(page, detailFeed.pages.get(page.query))) return page;
   return { ...page, surface: true, fullQuery: page.query, query: page.query + "&profile=surface" };
+}
+
+function fullPageCovers(page, full) {
+  return full?.tiles?.size && (!page.chunks || page.chunks.every(id => full.tiles.has(id)));
 }
 
 function terrainFocus() {
@@ -811,7 +891,8 @@ function updateTerrainView(dimension) {
   const enabled = detailEnabled();
   const surface = surfaceDetail();
   const focus = terrainFocus();
-  const inputs = [state.dimension, dimension?.tiles, mode, view.width, view.height, settings.terrain,
+  const inputs = [state.dimension, dimension?.tiles, mode, view.width, view.height, view.pixelRatio,
+    settings.terrain, settings.resolution,
     atlasFeed.index, atlasFeed.dimensions, atlasPages.revision, detailIndex.sample,
     detailIndex.available, detailFeed.revision, detailFeed.surfaceAvailable, detailFeed.available,
     worldReady, session.denied, document.hidden, surface, enabled, focus?.x, focus?.y];
@@ -853,12 +934,21 @@ function updateDetailIndex(dimension) {
     feeds.detailIndex.stop();
     detailIndex.dimension = dimension;
   }
-  if (dimension && detailIndex.available) feeds.detailIndex.schedule(0);
+  if (dimension && detailIndex.available) {
+    // Zooming out of detail and back in keeps the index's own refresh interval.
+    const wait = dimension === detailIndex.sample?.dimension ? detailIndex.retryAt - performance.now() : 0;
+    feeds.detailIndex.schedule(Math.max(0, wait));
+  }
 }
 
 async function pollDetailIndex(request) {
   const dimension = detailIndex.dimension;
   const previous = detailIndex.sample;
+  request.settle(delay => {
+    if (delay === null) return;
+    detailIndex.retryAt = performance.now() + delay;
+    feeds.detailIndex.sync(delay);
+  });
   const url = "/api/v1/detail-index?" + new URLSearchParams({ dimension });
   const response = await request.fetch(url, previous?.dimension === dimension ? previous.etag : null);
   if (response.status === 404) {
@@ -913,39 +1003,45 @@ function visibleDetailScopes(projection) {
     const focus = terrainFocus();
     const point = focus ? worldPoint(state, focus.x, focus.y) : state.camera;
     const page = detailPage(dimension, chunk(point.x), chunk(point.z), null);
-    if (!detailFeed.surfaceAvailable) return [page];
-    return surfaceDetail() ? [surfacePage(page)] : [surfacePage(page), page];
+    const preview = surfacePage(page);
+    return surfaceDetail() || preview === page ? [preview] : [preview, page];
   }
   if (!indexed?.length) return [];
   const coverage = detailCoverage(indexed, currentArchive()?.tiles, currentDimension()?.tiles);
   const candidates = [];
   for (const { page, low, high } of coverage) {
-    const lowest = Number.isFinite(low) ? low - 32 : Math.min(-64, state.camera.y - 96);
-    const highest = Number.isFinite(high) ? high + 24 : Math.max(320, state.camera.y + 64);
-    const distance = projection(page.x, page.z, page.size, lowest, highest, 96);
-    if (Number.isFinite(distance)) candidates.push({ page, distance });
+    const resident = detailFeed.pages.get(page.query) ?? detailFeed.pages.get(page.query + "&profile=surface");
+    const estimateLow = Number.isFinite(low) ? low : resident?.lowest;
+    const estimateHigh = Number.isFinite(high) ? high : resident?.highest;
+    const lowest = Number.isFinite(estimateLow) ? estimateLow - 32 : -64;
+    const highest = Number.isFinite(estimateHigh) ? estimateHigh + 24 : 320;
+    // Plan only the chunks a page actually holds, so a sparse page off screen is not requested.
+    const width = page.maxX - page.minX + 1, depth = page.maxZ - page.minZ + 1;
+    const visible = projection(page.minX, page.minZ, width, lowest, highest, 0, depth);
+    const distance = Number.isFinite(visible) ? visible : projection(page.minX, page.minZ, width, lowest, highest, 96, depth);
+    if (Number.isFinite(distance)) candidates.push({ page, distance, inView: Number.isFinite(visible) });
   }
   const quality = terrainQuality[settings.terrain];
-  const ordered = candidates.sort((a, b) => a.distance - b.distance);
-  if (surfaceDetail()) return ordered.slice(0, quality.surfacePages).map(({ page }) => surfacePage(page));
-  if (!detailFeed.surfaceAvailable) return ordered.slice(0, quality.reliefPages).map(({ page }) => page);
-  // Establish usable surfaces before spending time on relief. Keep the rest of the viewport
-  // populated at surface fidelity while the few pages around the zoom focus are refined.
-  const limit = Math.min(quality.surfacePages, maximumDetailPages - quality.reliefPages - 1);
-  const pages = ordered.slice(0, limit).map(({ page }) => page);
-  const first = pages[0];
-  return first ? [surfacePage(first), ...pages.slice(0, quality.reliefPages),
-    ...pages.slice(1).map(surfacePage)] : [];
+  const ordered = candidates.sort((a, b) => Number(b.inView) - Number(a.inView) || a.distance - b.distance);
+  const visible = ordered.filter(page => page.inView).slice(0, quality.pages).map(({ page }) => page);
+  const ahead = ordered.filter(page => !page.inView).slice(0, Math.min(3, quality.pages - visible.length))
+    .map(({ page }) => surfacePage(page));
+  if (surfaceDetail()) return [...visible.map(surfacePage), ...ahead];
+  // Fill the viewport quickly with surfaces, then refine every visible page inside the budget.
+  // Off-screen prefetch never takes a relief slot needed on screen.
+  return [...visible.map(surfacePage).filter(page => page.surface), ...visible, ...ahead];
 }
 
 function updateDetailScope(projection = detailProjection()) {
-  const dimension = worldReady && !session.paused() && detailEnabled() ? state.dimension : null;
-  updateDetailIndex(dimension && detailFeed.available ? dimension : null);
-  detailFeed.scopes = dimension && detailFeed.available ? visibleDetailScopes(projection) : [];
-  if (!dimension || !detailFeed.available || !detailFeed.scopes.length) stopTerrainPages(feeds.details, detailFeed);
-  else {
-    const page = detailFeed.loading;
-    if (page) cancelDistantPage(feeds.details, detailFeed, projection, page.size ?? detailRadius * 2 + 1,
+  const active = worldReady && !session.paused() && !!state.dimension && detailFeed.available;
+  const dimension = active && detailEnabled() ? state.dimension : null;
+  updateDetailIndex(dimension);
+  detailFeed.scopes = dimension ? visibleDetailScopes(projection) : [];
+  // A page in flight finishes and stays cached while it leaves the plan, unless it is far off screen.
+  const page = detailFeed.loading;
+  if (!active || page && page.dimension !== state.dimension) stopTerrainPages(feeds.details, detailFeed);
+  if (detailFeed.scopes.length) {
+    if (page && !zoom.active) cancelDistantPage(feeds.details, detailFeed, projection, page.size ?? detailRadius * 2 + 1,
       state.camera.y - 48, state.camera.y + 64, !page.size);
     scheduleDetails();
   }
@@ -958,26 +1054,48 @@ function scheduleDetails() {
 }
 
 function detailRetryAt(scope) {
-  const full = detailFeed.pages.get(scope.fullQuery);
-  if (full?.tiles?.size && !surfaceDetail()) return Infinity;
-  return Math.max(detailFeed.pages.get(scope.query)?.retryAt ?? 0, full?.retryAt ?? 0);
+  if (scope.surface && fullPageCovers(scope, detailFeed.pages.get(scope.fullQuery))) return Infinity;
+  return Math.max(detailFeed.pages.get(scope.query)?.retryAt ?? 0, detailFeed.pressured.get(scope.query) ?? 0);
 }
 
+/**
+ * Caches a received page within the page and byte budgets. Pages outside the plan and not drawn
+ * go first; if the plan alone exceeds the budget, distant refinements are dropped and not asked
+ * for again until a later refresh, so the cache does not churn every frame.
+ */
 function retainPage(page) {
   detailFeed.pages.delete(page.query);
+  detailFeed.pressured.delete(page.query);
   if (!page.surface && page.tiles?.size) {
     const preview = detailFeed.pages.get(page.query + "&profile=surface");
     if (preview?.tiles && [...preview.tiles.keys()].every(id => page.tiles.has(id))) detailFeed.pages.delete(preview.query);
   }
   detailFeed.pages.set(page.query, page);
-  if (detailFeed.pages.size > maximumDetailPages) {
-    const wanted = new Set(detailFeed.scopes.map(scope => scope.query));
-    const outside = [...detailFeed.pages.values()].filter(candidate => !wanted.has(candidate.query));
-    const display = detailFeed.visible;
-    const discarded = outside.find(candidate => candidate.dimension !== display?.dimension
-      || ![...(candidate.tiles?.keys() ?? [])].some(id => display.tiles.has(id))) ?? outside[0];
-    detailFeed.pages.delete(discarded?.query ?? detailFeed.pages.keys().next().value);
+  let bytes = 0;
+  for (const candidate of detailFeed.pages.values()) bytes += candidate.wireBytes ?? 0;
+  if (detailFeed.pages.size <= maximumDetailPages && bytes <= maximumDetailCacheBytes) return;
+  const wanted = new Set(detailFeed.scopes.map(scope => scope.query));
+  const outside = [...detailFeed.pages.values()].filter(candidate => !wanted.has(candidate.query));
+  const display = detailFeed.visible;
+  outside.sort((a, b) => Number(pageInDisplay(a, display)) - Number(pageInDisplay(b, display)));
+  const active = [...detailFeed.scopes].reverse();
+  const evict = [...outside, ...active.filter(scope => !scope.surface), ...active.filter(scope => scope.surface)];
+  for (const candidate of evict) {
+    if (detailFeed.pages.size <= maximumDetailPages && bytes <= maximumDetailCacheBytes) break;
+    const discarded = detailFeed.pages.get(candidate.query);
+    if (!discarded) continue;
+    bytes -= discarded.wireBytes ?? 0;
+    detailFeed.pages.delete(candidate.query);
+    if (wanted.has(candidate.query)) detailFeed.pressured.set(candidate.query, performance.now() + detailInterval * 3);
   }
+  while (detailFeed.pressured.size > maximumDetailPages) {
+    detailFeed.pressured.delete(detailFeed.pressured.keys().next().value);
+  }
+}
+
+function pageInDisplay(page, display) {
+  return page.dimension === display?.dimension && !!page.tiles
+    && [...page.tiles.keys()].some(id => display.tiles.has(id));
 }
 
 async function pollDetails(request) {
@@ -1030,12 +1148,10 @@ async function pollDetails(request) {
       handoff = true;
     }
   }
-  let lowest = Infinity, highest = -Infinity;
-  for (const tile of tiles.values()) {
-    lowest = Math.min(lowest, tile.lowest);
-    highest = Math.max(highest, tile.highest);
-  }
-  page = { ...scope, etag: response.headers.get("ETag"), tiles, lowest, highest };
+  // An unchanged page keeps its identity, so the terrain plan and renderer caches stay as they are.
+  page = previous?.tiles && sameEntries(previous.tiles, tiles) ? { ...previous, ...scope, etag: response.headers.get("ETag") }
+    : { ...scope, etag: response.headers.get("ETag"), tiles, ...terrainMetadata(tiles),
+      capturedAt: performance.now(), wireBytes: source.length };
   return detailInterval;
 }
 
@@ -1055,66 +1171,75 @@ function scheduleDetailHandoff() {
   }, Math.max(1, deadline - now));
 }
 
+/**
+ * The saved detail to draw: whole pages near the view, grouped by page origin, newest capture
+ * last so its tiles win. Pages are kept ready a little beyond the screen; the renderers clip their
+ * own draws. Returns the previous value when nothing changed, so renderer caches survive.
+ */
 function visibleDetail(projection, live, previous) {
-  const quality = terrainQuality[settings.terrain];
   if (!live || !detailEnabled()) return null;
-  const surface = surfaceDetail();
-  const candidates = new Map();
-  const include = (id, tile, page, recent = false) => {
-    if (live.tiles.has(id)) return;
-    const saved = candidates.get(id);
-    if (!recent && saved && !surface && saved.tile.reliefSource && !tile.reliefSource) return;
-    const low = Number.isFinite(tile.lowest) ? tile.lowest : state.camera.y;
-    const high = Number.isFinite(tile.highest) ? tile.highest : low;
-    const distance = projection(tile.x, tile.z, 1, low, high, 64);
-    if (Number.isFinite(distance)) candidates.set(id, { id, tile, page, distance });
-  };
+  const previousOrigins = previous?.dimension === state.dimension ? previous.origins : null;
+  const groups = new Map();
   for (const page of detailFeed.pages.values()) {
     if (page.dimension !== state.dimension || !page.tiles?.size) continue;
-    if (page.size && Number.isFinite(page.lowest) && !Number.isFinite(
-      projection(page.x, page.z, page.size, page.lowest - 32, page.highest + 32, 64))) continue;
-    for (const [id, tile] of page.tiles) include(id, tile, page);
+    const id = page.fullQuery ?? page.query;
+    const retained = previousOrigins?.has(id);
+    const side = page.size ?? detailRadius * 2 + 1;
+    const start = page.size ? 0 : detailRadius;
+    const lowest = Number.isFinite(page.lowest) ? page.lowest : state.camera.y;
+    const highest = Number.isFinite(page.highest) ? page.highest : lowest;
+    const inView = Number.isFinite(projection(page.x - start, page.z - start, side, lowest - 32, highest + 32, 0));
+    const distance = projection(page.x - start, page.z - start, side, lowest - 32, highest + 32, retained ? 224 : 128);
+    if (!Number.isFinite(distance)) continue;
+    const group = groups.get(id) ?? { id, pages: [], distance: Infinity, inView: false };
+    group.pages.push(page);
+    group.inView ||= inView;
+    group.distance = Math.min(group.distance, distance - (retained ? 64 : 0));
+    groups.set(id, group);
+  }
+
+  const selected = [...groups.values()].sort((a, b) => Number(b.inView) - Number(a.inView) || a.distance - b.distance)
+    .slice(0, terrainQuality[settings.terrain].pages);
+  const origins = new Map();
+  const tiles = new Map();
+  for (const group of selected.sort((a, b) => a.id.localeCompare(b.id))) {
+    group.pages.sort((a, b) => a.capturedAt - b.capturedAt);
+    const last = group.pages.at(-1);
+    const saved = new Map();
+    for (const page of group.pages) for (const [id, tile] of page.tiles) {
+      const prior = saved.get(id);
+      const unchangedTop = prior && prior.rgb === tile.rgb && prior.height === tile.height
+        && prior.materials === tile.materials && sameList(prior.palette, tile.palette);
+      // A surface capture of the same top does not replace a full relief profile.
+      if (prior?.reliefSource && !tile.reliefSource && unchangedTop) continue;
+      saved.set(id, tile);
+    }
+    origins.set(group.id, { page: last, keys: new Set(group.pages.flatMap(page => [...(page.materialKeys ?? [])])) });
+    for (const [id, tile] of saved) if (!live.tiles.has(id)) tiles.set(id, tile);
   }
   const now = performance.now();
   for (const [key, { dimension, id, tile, replaceAfter }] of detailFeed.recent) {
-    const saved = candidates.get(id);
-    if (replaceAfter <= now && saved && dimension === state.dimension
-        && (surface || saved.tile.reliefSource || !tile.reliefSource)) {
+    if (dimension !== state.dimension || live.tiles.has(id)) continue;
+    const saved = tiles.get(id);
+    if (replaceAfter <= now && saved && (surfaceDetail() || saved.reliefSource || !tile.reliefSource)) {
       detailFeed.recent.delete(key);
       continue;
     }
-    if (dimension === state.dimension) include(id, tile, saved?.page, true);
+    const low = Number.isFinite(tile.lowest) ? tile.lowest : state.camera.y;
+    const high = Number.isFinite(tile.highest) ? tile.highest : low;
+    if (Number.isFinite(projection(tile.x, tile.z, 1, low, high, 160))) tiles.set(id, tile);
   }
-  if (!candidates.size) return null;
-  const displayed = previous?.dimension === state.dimension ? previous.tiles : new Map();
-  const limit = quality.surfacePages * detailPageSide ** 2;
-  const retainedBias = 24;
-  const selected = [...candidates.values()].sort((a, b) => a.distance - b.distance
-    + (Number(displayed.has(b.id)) - Number(displayed.has(a.id))) * retainedBias).slice(0, limit);
-  const tiles = new Map(selected.map(({ id, tile }) => [id, tile]));
-  const origins = new Set();
-  let legacy;
-  for (const { page, tile } of selected) {
-    if (page && !page.size) legacy ??= page.query;
-    if (origins.size < maximumMaterialPages) {
-      const x = page?.size ? page.x : Math.floor(tile.x / detailPageSide) * detailPageSide;
-      const z = page?.size ? page.z : Math.floor(tile.z / detailPageSide) * detailPageSide;
-      origins.add(x + ":" + z);
-    }
-  }
-  let query = detailIndex.available
-    ? "?" + new URLSearchParams({ dimension: state.dimension, regions: [...origins].sort().join(",") }) : legacy ?? "";
-  if (query && detailIndex.available && surface && detailFeed.surfaceAvailable) query += "&profile=surface";
-  if (previous?.dimension === state.dimension && previous.query === query && previous.tiles.size === tiles.size
-    && [...tiles].every(([id, tile]) => previous.tiles.get(id) === tile)) return previous;
-  return { dimension: state.dimension, query, tiles, ...terrainMetadata(tiles) };
+  if (!tiles.size) return null;
+  if (previous?.dimension === state.dimension && sameEntries(previous.tiles, tiles)
+      && sameList([...previous.origins.keys()], [...origins.keys()])) return previous;
+  return { dimension: state.dimension, origins, tiles, ...terrainMetadata(tiles) };
 }
 
 function updateMaterialKey() {
   const liveKeys = currentDimension()?.materialKeys;
   const savedKeys = currentDetail()?.materialKeys;
   const legend = elements["material-key"];
-  legend.hidden = state.mode !== "3d" && state.camera.scale < overheadTextureScale || !(liveKeys?.size || savedKeys?.size);
+  legend.hidden = state.mode !== "3d" && !overheadTextures() || !(liveKeys?.size || savedKeys?.size);
   if (legend.hidden) return;
   const textures = materialFeed.table?.materials;
   const textured = !!textures && ([...(liveKeys ?? []), ...(savedKeys ?? [])].some(key => textures.has(key)));
@@ -1126,53 +1251,140 @@ function updateMaterialKey() {
 function wantsMaterials() {
   if (!materialFeed.available || !worldReady || session.paused()) return false;
   const dimension = currentDimension();
-  const terrain = (state.mode === "3d" || state.camera.scale >= overheadTextureScale)
+  const terrain = (state.mode === "3d" || overheadTextures())
     && (dimension?.materialKeys.size || currentDetail()?.materialKeys.size);
   return !!(terrain || dimension?.models.size && elements.airships.checked);
 }
 
-function syncMaterials(delay = 0) {
-  updateMaterialKey();
+/**
+ * The next material request: the scoped bank for the nearest saved pages with unresolved keys,
+ * or the live bank. `missing` lists the keys it asks for; `at` is when it is due, which is later
+ * than `now` when every unresolved key was asked for recently.
+ */
+function materialRequest(now) {
+  const table = materialFeed.table;
+  const attempts = materialFeed.attempted;
+  const unresolved = key => !table?.materials.has(key) && !table?.models.has(key);
+  const live = currentDimension()?.materialKeys ?? [];
+  const liveMissing = [];
+  for (const key of live) {
+    if (unresolved(key) && (attempts.get(key) ?? 0) <= now) liveMissing.push(key);
+    if (liveMissing.length >= maximumMaterialStates) break;
+  }
   const saved = currentDetail();
-  const query = saved?.materialKeys.size ? saved.query : "";
-  const changed = materialFeed.query !== query;
-  materialFeed.query = query;
-  if (!wantsMaterials()) feeds.materials.stop();
-  else if (changed || !feeds.materials.scheduled) feeds.materials.expedite(changed ? 140 : delay);
+  let retry = Infinity;
+  if (materialFeed.scoped && saved && (state.mode === "3d" || overheadTextures())) {
+    const pages = [], missing = new Set(liveMissing), bankKeys = new Set();
+    const projection = detailProjection();
+    const ranked = [...saved.origins.values()].map(origin => {
+      const { page } = origin;
+      return { ...origin, distance: projection(page.x, page.z, page.size ?? 1, page.lowest, page.highest, 96) };
+    }).sort((a, b) => a.distance - b.distance);
+    for (const { page, keys } of ranked) {
+      const needed = [];
+      for (const key of keys) {
+        if (!unresolved(key)) continue;
+        const at = attempts.get(key) ?? 0;
+        if (at > now) retry = Math.min(retry, at);
+        else needed.push(key);
+        if (needed.length >= maximumMaterialStates) break;
+      }
+      if (!needed.length) continue;
+      if (!page.size) return { query: page.query, missing: [...needed, ...liveMissing], at: now };
+      // If a page would oversubscribe the server's bounded bank, it goes into the following request.
+      if (pages.length && bankKeys.size + [...keys].filter(key => !bankKeys.has(key)).length > materialScopeBudget) break;
+      pages.push(page.x + ":" + page.z);
+      for (const key of keys) bankKeys.add(key);
+      for (const key of needed) missing.add(key);
+      if (pages.length === maximumMaterialPages || missing.size >= maximumMaterialStates) break;
+    }
+    if (pages.length) {
+      const query = new URLSearchParams({ dimension: saved.dimension, regions: pages.sort().join(",") });
+      if (surfaceDetail() && detailFeed.surfaceAvailable) query.set("profile", "surface");
+      return { query: "?" + query, missing, at: now };
+    }
+  }
+  const liveAt = live.size || !materialFeed.scoped ? materialFeed.liveAt : Infinity;
+  return { query: "", missing: liveMissing, at: liveMissing.length ? now : Math.min(liveAt, retry) };
+}
+
+/** Schedules the material feed for the next due request, or stops it when textures aren't shown. */
+function syncMaterials() {
+  updateMaterialKey();
+  if (!worldReady || session.paused()) feeds.materials.stop();
+  else if (wantsMaterials()) {
+    const now = performance.now();
+    const { at } = materialRequest(now);
+    if (Number.isFinite(at)) feeds.materials.expedite(Math.max(100, at - now));
+  } else feeds.materials.clearTimer();
 }
 
 async function pollMaterials(request) {
-  const requestedQuery = materialFeed.query;
-  request.settle(delay => syncMaterials(requestedQuery === materialFeed.query ? delay : 140));
-  let query = requestedQuery;
-  let response = await request.fetch("/api/v1/materials" + query,
-    query === materialFeed.etagQuery ? materialFeed.etag : null);
+  const now = performance.now();
+  const desired = materialRequest(now);
+  if (desired.at > now) {
+    request.settle(syncMaterials);
+    return null;
+  }
+  let succeeded = false;
+  request.settle(next => {
+    // Keys this request asked for and did not receive wait before they are asked for again.
+    const completeAt = performance.now();
+    const delay = succeeded ? materialInterval : next ?? pollInterval;
+    materialFeed.liveAt = completeAt + delay;
+    const retryAt = completeAt + (succeeded ? missingMaterialInterval : delay);
+    for (const key of desired.missing) {
+      materialFeed.attempted.delete(key);
+      materialFeed.attempted.set(key, retryAt);
+    }
+    while (materialFeed.attempted.size > maximumMaterialStates * 2) {
+      materialFeed.attempted.delete(materialFeed.attempted.keys().next().value);
+    }
+    syncMaterials();
+  });
+  let query = desired.query;
+  const fetchBank = scope => request.fetch("/api/v1/materials" + scope, materialFeed.banks.get(scope));
+  let response = await fetchBank(query);
   if (query && (response.status === 404 || response.status === 400)) {
+    materialFeed.scoped = false;
     query = "";
-    response = await request.fetch("/api/v1/materials", materialFeed.etagQuery === "" ? materialFeed.etag : null);
+    response = await fetchBank(query);
   }
   if (response.status === 404) materialFeed.available = false;
-  if (!response.ok) return;
-  const source = await request.text(response);
-  if (!wantsMaterials()) return;
-  const etag = response.headers.get("ETag");
-  if (source === materialFeed.source) {
-    materialFeed.etag = etag;
-    materialFeed.etagQuery = query;
-    return;
+  if (response.status !== 304) {
+    if (!response.ok) return pollInterval;
+    const source = await request.text(response, maximumDetailBytes);
+    if (source === null) return pollInterval;
+    const decoded = readMaterialTable(source, materialFeed.table, relief?.textureLimit);
+    if (!decoded) return pollInterval;
+    if (decoded.eviction) {
+      // Dropped entries are asked for again later, and no bank validator still matches the table.
+      materialFeed.banks.clear();
+      const retry = performance.now() + missingMaterialInterval;
+      const prior = materialFeed.table;
+      for (const keys of [prior?.materials.keys() ?? [], prior?.models.keys() ?? []]) {
+        for (const key of keys) {
+          if (!decoded.table.materials.has(key) && !decoded.table.models.has(key)) materialFeed.attempted.set(key, retry);
+        }
+      }
+    }
+    if (decoded.table !== materialFeed.table) {
+      materialFeed.table = decoded.table;
+      invalidateMap();
+    }
+    materialFeed.banks.delete(query);
+    const etag = response.headers.get("ETag");
+    if (etag) materialFeed.banks.set(query, etag);
+    if (materialFeed.banks.size > maximumMaterialBanks) materialFeed.banks.delete(materialFeed.banks.keys().next().value);
   }
-  const table = readMaterialTable(source, materialFeed.table);
-  if (!table) return;
-  materialFeed.source = source;
-  materialFeed.table = table;
-  materialFeed.etag = etag;
-  materialFeed.etagQuery = query;
-  invalidateMap();
+  succeeded = true;
+  return materialInterval;
 }
 
 function loseAccess() {
   cancelZoom();
   mapEtag = null;
+  webUpdate.sync();
   rename.reset();
   clearManageKey();
   try {
@@ -1191,13 +1403,16 @@ function loseAccess() {
   atlasPages.visible = null;
   detailFeed.scopes = [];
   detailFeed.pages.clear();
+  detailFeed.pressured.clear();
   detailFeed.recent.clear();
   scheduleDetailHandoff();
   detailFeed.visible = null;
   detailFeed.coverage = null;
   detailFeed.loading = null;
   detailIndex.sample = detailIndex.dimension = null;
-  materialFeed.table = materialFeed.source = null;
+  materialFeed.table = null;
+  materialFeed.banks.clear();
+  materialFeed.attempted.clear();
   elements.updated.hidden = true;
   selectDimension(null);
   updateDimensions();
@@ -1234,7 +1449,7 @@ function coherentTime(sampledAt) {
 }
 
 function receiveTelemetry(data) {
-  const frame = readTelemetry(data);
+  const frame = readTelemetry(data, live.current);
   if (!frame || !coherentTime(frame.sampledAt)) return;
   if (live.current && frame.sampledAt <= live.current.sampledAt) return;
   const changed = !sameShips(live.current?.ships, frame.ships);
@@ -1248,8 +1463,12 @@ function receiveTelemetry(data) {
 function samePose(a, b) {
   const same = (first, second, axes) => first === second
     || !!first && !!second && axes.every(axis => first[axis] === second[axis]);
+  // A follow camera reacts to speed and course, so a velocity change counts even for a craft at rest.
+  const velocity = ship => ship.velocity ?? { x: 0, y: 0, z: 0 };
+  const va = velocity(a), vb = velocity(b);
   return a.dimension === b.dimension && a.yaw === b.yaw && same(a.position, b.position, ["x", "y", "z"])
-    && same(a.orientation, b.orientation, ["x", "y", "z", "w"]);
+    && same(a.orientation, b.orientation, ["x", "y", "z", "w"])
+    && Math.hypot(va.x - vb.x, va.y - vb.y, va.z - vb.z) < .001;
 }
 
 /** Whether two telemetry frames place every craft in the same pose. */
@@ -1338,7 +1557,7 @@ function airshipPose(marker, now) {
       orientation = { x: values[0] / length, y: values[1] / length, z: values[2] / length, w: values[3] / length };
     }
   }
-  return { position, orientation, yaw: ship.yaw, moving: distance > .00001 || turning };
+  return { position, orientation, yaw: ship.yaw, velocity: ship.velocity, moving: distance > .00001 || turning };
 }
 
 function displayMarker(marker, now) {
@@ -1350,7 +1569,7 @@ function displayMarker(marker, now) {
   const angle = -yaw * Math.PI / 360;
   const flatOrientation = Number.isFinite(yaw) ? { x: 0, y: Math.sin(angle), z: 0, w: Math.cos(angle) } : null;
   return { ...marker, ...ship?.position, yaw, orientation: ship?.orientation ?? flatOrientation,
-    moving: ship?.moving === true, live: !!ship };
+    velocity: ship?.velocity ?? null, moving: ship?.moving === true, live: !!ship };
 }
 
 function selectedTrail() {
@@ -1372,7 +1591,8 @@ function updateViewMode(dimension, duringZoom = false) {
   let hasRelief = !reliefUnavailable && (Number.isFinite(dimension?.lowest)
     || Number.isFinite(currentDetail()?.lowest)
     || Number.isFinite(currentArchive()?.lowest)
-    || elements.airships.checked && !!dimension?.models.size);
+    || elements.airships.checked && (!!dimension?.models.size
+      || !!state.followOffset && followCamera.mode !== "fixed" && !!dimension?.markers.has(state.selected)));
   if (hasRelief && !relief && state.preferredMode !== "2d") {
     try {
       relief = new ReliefRenderer(elements.relief);
@@ -1400,11 +1620,12 @@ function updateViewMode(dimension, duringZoom = false) {
     state.hovered = null;
     canvas.classList.remove("over-marker");
     if (followPoint) restoreFollowPoint(state, followPoint);
-    // A remembered or linked camera keeps its own height when 3D becomes available after loading.
-    else if (mode === "3d" && !explore && !duringZoom && dimension && !state.cameraRestored) {
+    // A remembered, linked or updated-map camera keeps its own height when 3D becomes available after loading.
+    else if (mode === "3d" && !explore && !duringZoom && dimension && !state.cameraRestored && !restoringUpdateRelief) {
       state.camera.y = referenceHeight(dimension);
     }
   }
+  if (mode === "3d" || reliefUnavailable) restoringUpdateRelief = false;
   const presentation = [state.preferredMode, mode, hasRelief, reliefUnavailable, reliefLost].join("/");
   if (viewPresentation !== presentation) {
     viewPresentation = presentation;
@@ -1426,6 +1647,11 @@ function saveViewMode(mode) {
 
 function selectViewMode(mode) {
   cancelZoom();
+  // Orbit and Chase need the 3D view; another view returns the followed craft to a fixed camera.
+  if (mode !== "3d" && followCamera.mode !== "fixed") {
+    followCamera.select("fixed");
+    refreshFollowCamera();
+  }
   saveViewMode(mode);
   state.firstFit = false;
   atlasFeed.initialView = null;
@@ -1436,8 +1662,82 @@ function changeFollowing(follow, marker) {
   if (state.following !== follow) cancelZoom();
   state.following = follow;
   state.followOffset = follow && marker?.kind === "aeronautics" ? { x: 0, z: 0 } : null;
-  if (state.followOffset) state.firstFit = false;
+  followCamera.follow(state.followOffset ? marker : null);
+  if (state.followOffset) {
+    state.firstFit = false;
+    atlasFeed.initialView = null;
+  }
   showFollowing(elements, follow);
+  refreshFollowCamera();
+}
+
+function refreshFollowCamera() {
+  showFollowCamera(elements, { visible: !!state.followOffset, mode: followCamera.mode, adaptive: followCamera.adaptive,
+    tiltedAvailable: !reliefUnavailable });
+}
+
+function selectFollowCamera(mode) {
+  if (!state.followOffset || !followCameraModes.includes(mode) || mode !== "fixed" && reliefUnavailable) {
+    refreshFollowCamera();
+    return;
+  }
+  followCamera.select(mode);
+  if (mode !== "fixed" && state.preferredMode !== "3d") {
+    manualView.azimuth = state.camera.azimuth;
+    manualView.tilt = state.mode === "3d" && state.camera.tilt <= maximumTilt ? state.camera.tilt : defaultTilt;
+    selectViewMode("3d");
+  } else updateViewMode(currentDimension());
+  refreshFollowCamera();
+  invalidateMap();
+}
+
+/** Saves the exact view, selection and follow camera before the tab opens an updated browser map. */
+function saveViewForUpdate() {
+  saveUpdateView({
+    run: session.run, dimension: state.dimension, camera: { ...state.camera }, manualView: { ...manualView },
+    preferredMode: state.preferredMode, wasTilted: state.mode === "3d", overviewScale: state.overviewScale,
+    selected: state.selected, following: state.following, offset: state.followOffset,
+    layers: Object.fromEntries(Object.entries(layerInputs).map(([name, input]) => [name, input.checked])),
+    followCamera: followCamera.save()
+  });
+}
+
+/**
+ * Restores the view saved before a browser map update, once the first snapshot arrives from the
+ * same listener run. Returns whether it did; otherwise the address fragment or a fit applies.
+ */
+function restoreUpdateView(run) {
+  const view = pendingUpdateView;
+  if (!view || !state.dimensions.size) return false;
+  pendingUpdateView = null;
+  const camera = view.camera;
+  if (!run || view.run !== run || typeof view.dimension !== "string" || !state.dimensions.has(view.dimension) || !camera
+      || !["x", "y", "z", "scale", "azimuth", "tilt"].every(axis => Number.isFinite(camera[axis]))
+      || camera.scale < minimumScale || camera.scale > maximumScale) return false;
+  state.dimension = view.dimension;
+  state.firstFit = false;
+  state.cameraRestored = true;
+  atlasFeed.initialView = null;
+  if (["2d", "3d", "explore"].includes(view.preferredMode)) state.preferredMode = view.preferredMode;
+  if (Number.isFinite(view.overviewScale)) state.overviewScale = view.overviewScale;
+  for (const [name, input] of Object.entries(layerInputs)) {
+    if (typeof view.layers?.[name] === "boolean") input.checked = view.layers[name];
+  }
+  const marker = currentDimension().markers.get(view.selected);
+  state.selected = marker ? view.selected : null;
+  changeFollowing(Boolean(marker && view.following), marker);
+  if (state.followOffset && Number.isFinite(view.offset?.x) && Number.isFinite(view.offset?.z)) {
+    state.followOffset = { x: view.offset.x, z: view.offset.z };
+  }
+  Object.assign(state.camera, { x: camera.x, y: camera.y, z: camera.z, scale: camera.scale,
+    azimuth: camera.azimuth, tilt: camera.tilt });
+  if (Number.isFinite(view.manualView?.azimuth) && Number.isFinite(view.manualView?.tilt)) {
+    Object.assign(manualView, { azimuth: view.manualView.azimuth, tilt: view.manualView.tilt });
+  }
+  restoringUpdateRelief = view.wasTilted === true && !reliefUnavailable;
+  followCamera.restore(view.followCamera);
+  updatePanels();
+  return true;
 }
 
 function clearManageKey() {
@@ -1447,6 +1747,8 @@ function clearManageKey() {
   } catch {
     // The current tab no longer holds the key.
   }
+  syncNavigation();
+  webUpdate.render();
 }
 
 function airshipLabel(marker) {
@@ -1488,6 +1790,7 @@ function updateEntities(dimension) {
   showSelection(elements, selected, structure ?? null, craftModelDescription(selected, dimension),
     selected ? markerAge(selected) : null);
   rename.update(airshipId(selected));
+  refreshFollowCamera();
 }
 
 function craftMarkersChanged(previous, next) {
@@ -1510,8 +1813,21 @@ function updatePanels(scene = true) {
   updateCoverage(dimension);
   updateEntities(dimension);
   syncMapLayers();
+  syncNavigation();
   if (scene) invalidateMap();
   else invalidateOverlay();
+}
+
+/** Tells the navigation panel what the map shows: dimension, listener run, access and the dimension's airships. */
+function syncNavigation() {
+  const ships = [];
+  for (const marker of currentDimension()?.markers.values() ?? []) {
+    const id = airshipId(marker);
+    if (id) ships.push({ id, label: airshipLabel(marker) });
+  }
+  navigation.setScope({ dimension: state.dimension, run: session.run, key, manage: rename.key,
+    active: worldReady && !session.paused(), selectedShip: selectedShip() ?? "", ships,
+    reduced: settings.updates === "reduced" });
 }
 
 /**
@@ -1647,6 +1963,7 @@ function selectMarker(id, center) {
     centerOn(displayMarker(marker));
   }
   updateEntities(currentDimension());
+  syncNavigation();
   if (marker.kind === "mob") revealSelection();
   // The 3D view draws the selected craft's flight path with the terrain.
   if (state.mode === "3d" && marker.kind === "aeronautics") invalidateMap();
@@ -1665,6 +1982,7 @@ function selectStructure(id) {
   state.selectedStructure = id;
   changeFollowing(false);
   updateEntities(currentDimension());
+  syncNavigation();
   revealSelection();
   invalidateOverlay();
 }
@@ -1674,6 +1992,27 @@ function centerOn(position) {
   if (Number.isFinite(position.y)) state.camera.y = position.y;
   state.camera.z = position.z;
   invalidateMap();
+}
+
+function centerOnNavigation(position) {
+  changeFollowing(false);
+  state.firstFit = false;
+  atlasFeed.initialView = null;
+  centerOn(position);
+}
+
+/**
+ * The world point for placing a waypoint or gate at viewport `point`, or at the camera when null.
+ * In 3D it is reprojected onto sampled terrain; the altitude stays editable.
+ */
+function navigationPlacementPoint(point) {
+  let position = point ? worldPoint(state, point.x, point.y) : { x: state.camera.x, y: state.camera.y, z: state.camera.z };
+  for (let pass = 0; pass < 4; pass++) {
+    const y = terrainHeightAt(position.x, position.z);
+    if (y === null || y === position.y) break;
+    position = point ? worldPoint(state, point.x, point.y, y) : { ...position, y };
+  }
+  return Object.fromEntries(["x", "y", "z"].map(axis => [axis, Math.round(position[axis] * 10) / 10]));
 }
 
 function terrainHeightAt(x, z, dimension = currentDimension()) {
@@ -1844,9 +2183,13 @@ function drawMap(now) {
     if (worldReady && state.following && (state.mode === "3d" || state.followOffset)) {
       const marker = state.drawnMarkers.get(state.selected);
       if (marker) {
-        const { x, y, z } = state.camera;
+        const before = { ...state.camera };
         followMarker(state, marker);
-        if (x !== state.camera.x || y !== state.camera.y || z !== state.camera.z) sceneDirty = true;
+        // Orbit, Chase and Adaptive zoom pause while the user drags or zooms, then resume from there.
+        const framing = followCamera.advance(marker, now, cameraInput.dragging || zoom.active || document.hidden);
+        if (state.camera.azimuth !== before.azimuth) manualView.azimuth = state.camera.azimuth;
+        if (framing.animating) invalidateMap();
+        if (["x", "y", "z", "scale", "azimuth", "tilt"].some(axis => state.camera[axis] !== before[axis])) sceneDirty = true;
       }
     }
   }
@@ -1854,7 +2197,7 @@ function drawMap(now) {
     if (zoom.advance(now)) invalidateMap();
     updateTerrainView(dimension);
   }
-  const withOverheadTextures = state.mode === "2d" && state.camera.scale >= overheadTextureScale;
+  const withOverheadTextures = state.mode === "2d" && overheadTextures();
   if (overheadTextureActive !== withOverheadTextures) {
     overheadTextureActive = withOverheadTextures;
     syncMaterials();
@@ -1875,7 +2218,6 @@ function drawMap(now) {
   if (state.mode === "3d" && dimension) {
     try {
       if (sceneDirty) {
-        const quality = terrainQuality[settings.terrain];
         reliefBuilding = false;
         relief.render({
           tiles, ships, trail, materials: materialFeed.table, refine: () => {
@@ -1884,7 +2226,7 @@ function drawMap(now) {
           },
           archiveTiles: archive?.tiles, archivePreview: archive?.index?.previews ?? archive?.previews,
           archivePreviewSize: archive?.previewSize, focus: state.zoomFocus?.until >= now ? state.zoomFocus : null,
-          surfaceStep: surfaceDetail() ? quality.surfaceStep : 1,
+          surfaceStep: terrainSurfaceStep(), fullRelief: !surfaceDetail(),
           camera: state.camera, view: { width, height, pixelRatio: pixelRatio * Number(settings.resolution) / 100 }
         });
       }
@@ -1903,7 +2245,7 @@ function drawMap(now) {
     context.globalAlpha = tilted ? 1 - state.exploreMix : 1;
     overheadBuilding = false;
     overheadTerrain.draw(context, { camera: state.camera, view: state.view, tiles, archive,
-      materials: materialFeed.table, refine: () => {
+      materials: overheadTextures() ? materialFeed.table : null, refine: () => {
         overheadBuilding = true;
         invalidateMap(false);
       } });
@@ -1916,6 +2258,7 @@ function drawMap(now) {
     const sample = diagnostics.visible;
     overlay.diagnostics(sample, { structures: elements.structures.checked, mobs: elements["mob-paths"].checked,
       faded: !!sample && diagnosticsStale(sample) });
+    navigation.draw(context, position => screenPoint(state, position.x, position.z, position.y), state.view);
     overlay.markers(dimension.models, overheadHulls, marker => markerAge(marker) !== null);
     updateCoordinates();
     const bar = scaleBar(state.camera.scale);
@@ -1982,9 +2325,12 @@ function moveCamera(dx, dy) {
 
 function hoverAt(point) {
   const hovered = point ? nearestMarker(point) ?? nearestStructure(point) : null;
+  // Waypoints and gates sit under markers: a marker at the same point takes the hover.
+  const navigationHit = point && !hovered ? navigation.hit(point) : null;
+  navigation.hover(navigationHit);
+  canvas.classList.toggle("over-marker", !!hovered || !!navigationHit);
   if (hovered === state.hovered) return;
   state.hovered = hovered;
-  canvas.classList.toggle("over-marker", !!hovered);
   invalidateMap(false);
 }
 
@@ -1997,11 +2343,14 @@ function nearestStructure(point) {
 }
 
 function selectAt(point) {
+  // While a waypoint or gate is being placed, a click places it instead of selecting.
+  if (navigation.placeAt(point)) return;
   const marker = nearestMarker(point);
   if (marker) selectMarker(marker, false);
   else {
     const structure = nearestStructure(point);
     if (structure) selectStructure(structure);
+    else navigation.select(navigation.hit(point));
   }
 }
 
@@ -2014,6 +2363,7 @@ function rotateCamera(turn, tilt = 0) {
   const explore = state.preferredMode === "explore";
   manualView.azimuth = (state.camera.azimuth + turn) % (Math.PI * 2);
   manualView.tilt = Math.max(minimumTilt, Math.min(maximumTilt, state.camera.tilt + tilt));
+  followCamera.turned(turn);
   Object.assign(state.camera, manualView);
   if (explore) {
     saveViewMode("3d");
@@ -2034,7 +2384,7 @@ new ResizeObserver(() => {
   invalidateMap();
 }).observe(elements.viewport);
 
-bindCameraInput(canvas, {
+const cameraInput = bindCameraInput(canvas, {
   enabled: () => !!currentDimension(),
   tilted: () => state.mode === "3d",
   interrupt: cancelZoom,
@@ -2042,8 +2392,10 @@ bindCameraInput(canvas, {
   zoom: zoomAt,
   rotate: rotateCamera,
   fit: fitMap,
-  // Escape leaves the drawer holding focus, then stops following, then closes an open drawer.
+  // Escape cancels placing a waypoint or gate, leaves the drawer holding focus, then stops
+  // following, then closes an open drawer.
   escape: () => {
+    if (navigation.stopPlacement(true)) return true;
     if (closeDrawer(elements, false)) return true;
     if (state.following) {
       changeFollowing(false);
@@ -2056,7 +2408,11 @@ bindCameraInput(canvas, {
     updateCoordinates();
   },
   hover: hoverAt,
-  tap: selectAt
+  tap: selectAt,
+  // A follow camera held during the gesture resumes.
+  release: () => {
+    if (followCamera.animated) invalidateMap();
+  }
 });
 elements.relief.addEventListener("webglcontextlost", event => {
   // Let the browser restore the context after a GPU reset; the overhead map stands in meanwhile.
@@ -2098,7 +2454,16 @@ elements.follow.addEventListener("click", () => {
   const marker = currentMarker();
   if (!marker) return;
   changeFollowing(!state.following, marker);
-  if (state.following) centerOn(marker);
+  if (state.following) {
+    centerOn(marker);
+    updateViewMode(currentDimension());
+  }
+});
+elements["follow-camera"].addEventListener("change", event => selectFollowCamera(event.target.value));
+elements["follow-adaptive"].addEventListener("change", event => {
+  zoom.finish();
+  followCamera.setAdaptive(event.target.checked);
+  invalidateMap();
 });
 
 document.addEventListener("visibilitychange", () => {
@@ -2114,6 +2479,7 @@ document.addEventListener("visibilitychange", () => {
   updateDetailScope();
   scheduleDetailHandoff();
   updateDiagnosticsScope();
+  syncNavigation();
   invalidateMap();
 });
 

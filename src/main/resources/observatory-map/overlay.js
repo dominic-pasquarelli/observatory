@@ -6,8 +6,8 @@
  * projection, and `selected`, `hovered` and `selectedStructure`. It draws `scene.drawnMarkers`
  * and records structure outlines in `scene.drawnStructures` for hit testing.
  */
-import { screenPoint } from "/camera.js";
-import { archiveGrid, missingHeight } from "/protocol.js";
+import { screenPoint } from "./camera.js";
+import { archiveGrid, missingHeight } from "./protocol.js";
 
 export const mobColor = "#b9a4ff";
 const structureColor = "#85c9ff";
