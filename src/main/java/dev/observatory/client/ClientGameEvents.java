@@ -116,8 +116,8 @@ public final class ClientGameEvents {
         if (ClientState.inspect) {
             Component key = ClientModEvents.INSPECT.getTranslatedKeyMessage();
             Component hint = ClientState.serverToolsAvailable()
-                    ? Component.translatableWithFallback("observatory_debug.inspect_enclosure_hint",
-                            "Inspect mode • Left-click a mob or fence • %s to exit", key)
+                    ? Component.translatable("observatory_debug.inspect_enclosure_hint", key)
+
                     : Component.translatable("observatory_debug.inspect_hint", key);
             event.getGuiGraphics().drawString(game.font, hint, 8, 8, 0xFFFFFF, true);
         }
