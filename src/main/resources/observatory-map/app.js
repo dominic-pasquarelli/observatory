@@ -1,3 +1,9 @@
+/**
+ * The browser world map. This module composes the others: it owns the shared view state and the
+ * world data received from the server, wires the polling feeds (feed.js) to the decoders
+ * (protocol.js), plans which terrain pages to request, and draws each frame with the terrain
+ * renderers, the camera (camera.js), the overlay (overlay.js) and the panels (panels.js).
+ */
 import { ReliefRenderer } from "/relief.js";
 import { TopAirshipRenderer } from "/airship-top.js";
 import { OverheadTerrainRenderer } from "/overhead.js";
@@ -9,9 +15,10 @@ import {
 } from "/camera.js";
 import { Overlay } from "/overlay.js";
 import {
-  AirshipRenameEditor, EntityList, bindSettings, closeDrawer, coordinates, diagnosticsMessage, formatNumber, readSettings,
-  readViewFragment, readViewMode, restoreLayers, saveLayers, setMessage, setStatus, setText, showCameraAngle, showDimensions, showFollowing, showIntegration,
-  showSelection, showSettings, showViewMode, terrainQuality, updateRates, viewFragment, writeSettings, writeViewMode
+  AirshipRenameEditor, EntityList, bindSettings, closeDrawer, coordinates, diagnosticsMessage, formatNumber,
+  readSettings, readViewFragment, readViewMode, restoreLayers, saveLayers, setMessage, setStatus, setText,
+  showCameraAngle, showDimensions, showFollowing, showIntegration, showSelection, showSettings, showViewMode,
+  terrainQuality, updateRates, viewFragment, writeSettings, writeViewMode
 } from "/panels.js";
 import {
   archiveGrid, archivePageSize, detailPage, detailPageSide, detailRadius, indexedPages, maximumChunkCoordinate,
@@ -24,7 +31,8 @@ const elements = Object.fromEntries([
   "map", "viewport", "connection", "updated", "dimension", "fit", "zoom-out", "zoom-in",
   "empty", "empty-title", "empty-detail", "coords", "scale", "coverage", "players", "airships",
   "integration", "entities", "count", "entity-empty", "selection", "selected-name",
-  "selected-position", "selected-age", "selected-model", "follow", "relief", "view-explore", "view-2d", "view-3d", "rotate",
+  "selected-position", "selected-age", "selected-model", "follow", "relief", "view-explore", "view-2d", "view-3d",
+  "rotate",
   "rotate-left", "rotate-right", "camera-angle", "automatic-camera-angle", "custom-camera-angle", "map-help", "trajectory-key", "material-key",
   "archive-key", "loading", "map-drawer", "mob-paths", "structures", "diagnostics-status", "selected-diagnostic",
   "rename-airship", "airship-rename", "airship-name", "save-airship-name", "reset-airship-name",
@@ -73,7 +81,8 @@ const state = {
   view: { width: 0, height: 0, pixelRatio: 1 },
   pointer: null, hovered: null, frame: 0, sceneDirty: true, overlayDirty: true, animating: null, firstFit: true,
   cameraRestored: false,
-  mapSampledAt: null, sampleAdvancedAt: 0, stale: false, mode: "2d", preferredMode: readViewMode(), overviewScale: 0, exploreMix: 0,
+  mapSampledAt: null, sampleAdvancedAt: 0, stale: false, mode: "2d", preferredMode: readViewMode(),
+  overviewScale: 0, exploreMix: 0,
   zoomFocus: null, drawnMarkers: new Map(), drawnStructures: new Map()
 };
 const manualView = { azimuth: Math.PI / 4, tilt: defaultTilt };
@@ -1237,7 +1246,8 @@ function receiveTelemetry(data) {
 }
 
 function samePose(a, b) {
-  const same = (first, second, axes) => first === second || !!first && !!second && axes.every(axis => first[axis] === second[axis]);
+  const same = (first, second, axes) => first === second
+    || !!first && !!second && axes.every(axis => first[axis] === second[axis]);
   return a.dimension === b.dimension && a.yaw === b.yaw && same(a.position, b.position, ["x", "y", "z"])
     && same(a.orientation, b.orientation, ["x", "y", "z", "w"]);
 }
@@ -1547,11 +1557,13 @@ function updateCoverage(dimension) {
     setMessage(elements, "", "");
   } else {
     const noSurface = !!dimension && surfaceUnavailable(state.dimension, dimension);
-    setText(elements.coverage, !dimension ? "Waiting for terrain" : noSurface ? "No surface map for this dimension" : "No sampled chunks");
+    setText(elements.coverage, !dimension ? "Waiting for terrain"
+      : noSurface ? "No surface map for this dimension" : "No sampled chunks");
     // Leave visible markers uncovered; the footer explains the missing terrain.
     if (dimension && [...dimension.markers.values()].some(isVisible)) setMessage(elements, "", "");
     else if (noSurface) {
-      setMessage(elements, "No surface map for this dimension", "Ceiling dimensions such as the Nether show markers without terrain.");
+      setMessage(elements, "No surface map for this dimension",
+        "Ceiling dimensions such as the Nether show markers without terrain.");
     } else {
       setMessage(elements, dimension ? "Waiting for terrain" : "No dimension samples yet",
         "Terrain appears as Observatory samples loaded chunks.");
@@ -1770,7 +1782,9 @@ function craftRadius(model) {
   let radius = craftRadii.get(model);
   if (radius !== undefined) return radius;
   let extent = 1;
-  for (const [x, y, z, , u, v] of model.faces) extent = Math.max(extent, Math.abs(x) + u, Math.abs(y) + v, Math.abs(z) + Math.max(u, v));
+  for (const [x, y, z, , u, v] of model.faces) {
+    extent = Math.max(extent, Math.abs(x) + u, Math.abs(y) + v, Math.abs(z) + Math.max(u, v));
+  }
   for (const [x, y, z] of model.blocks) extent = Math.max(extent, Math.abs(x) + 1, Math.abs(y) + 1, Math.abs(z) + 1);
   for (const [x, y, z] of model.details) extent = Math.max(extent, Math.abs(x) + 8, Math.abs(y) + 8, Math.abs(z) + 8);
   radius = Math.sqrt(3) * extent;

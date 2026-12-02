@@ -21,7 +21,9 @@ const otherRun = Symbol("response from another listener run");
  * @param {() => boolean} [options.hidden] whether polling should pause
  * @param {typeof fetch} [options.fetch]
  */
-export function createSession({ key, onDenied = () => {}, hidden = () => document.hidden, fetch = (...args) => globalThis.fetch(...args) }) {
+export function createSession({
+  key, onDenied = () => {}, hidden = () => document.hidden, fetch = (...args) => globalThis.fetch(...args)
+}) {
   const feeds = new Set();
   const session = {
     key,
