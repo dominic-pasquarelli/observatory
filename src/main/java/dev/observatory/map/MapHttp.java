@@ -22,6 +22,7 @@ import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
@@ -63,19 +64,18 @@ public final class MapHttp implements AutoCloseable {
     private final byte[] telemetryAuthorization;
     private final byte[] managementAuthorization;
     private final AirshipEditing editing;
-    private final Supplier<byte[]> frames;
+    private final Supplier<HttpPayload> frames;
     private final Function<FramePart, PublishedPart> parts;
-    private final Supplier<byte[]> materials;
+    private final Supplier<HttpPayload> materials;
     private final Supplier<MapAtlas.Snapshot> atlas;
     private final SavedAtlas archive;
-    private final Function<MapDiagnostics.Query, byte[]> diagnostics;
+    private final Function<MapDiagnostics.Query, HttpPayload> diagnostics;
     private final SavedDetail detail;
     private final Telemetry telemetry;
     private final Map<String, Resource> assets;
-    private final MapEncoding encoding = new MapEncoding();
 
-    private MapHttp(HttpServer server, ThreadPoolExecutor workers, Supplier<byte[]> frames, Supplier<byte[]> materials,
-            Supplier<MapAtlas.Snapshot> atlas, Function<MapDiagnostics.Query, byte[]> diagnostics,
+    private MapHttp(HttpServer server, ThreadPoolExecutor workers, Supplier<HttpPayload> frames, Supplier<HttpPayload> materials,
+            Supplier<MapAtlas.Snapshot> atlas, Function<MapDiagnostics.Query, HttpPayload> diagnostics,
             Map<String, Resource> assets, Telemetry telemetry, String telemetryToken, String key, SavedDetail detail,
             AirshipEditing editing, SavedAtlas archive, Function<FramePart, PublishedPart> parts) {
         this.server = server;
@@ -104,70 +104,85 @@ public final class MapHttp implements AutoCloseable {
     }
 
     public static MapHttp start(int port, Supplier<byte[]> frames) throws IOException {
-        return start(port, frames, null, null, null, null);
+        return start(port, payloads(frames), null, null, null, null);
     }
 
     public static MapHttp start(int port, Supplier<byte[]> frames, Telemetry telemetry) throws IOException {
-        return start(port, frames, null, telemetry);
+        return start(port, payloads(frames), null, telemetry);
     }
 
-    static MapHttp start(int port, Supplier<byte[]> frames, Supplier<byte[]> materials, Telemetry telemetry) throws IOException {
+    /** Adapts a byte source and keeps one payload, with its validator, while the source returns the same array. */
+    static Supplier<HttpPayload> payloads(Supplier<byte[]> source) {
+        Objects.requireNonNull(source, "source");
+        var last = new AtomicReference<HttpPayload>();
+        return () -> {
+            byte[] bytes = source.get();
+            if (bytes == null) return null;
+            var previous = last.get();
+            if (previous != null && previous.bytes() == bytes) return previous;
+            var current = HttpPayload.of(bytes);
+            last.set(current);
+            return current;
+        };
+    }
+
+    static MapHttp start(int port, Supplier<HttpPayload> frames, Supplier<HttpPayload> materials, Telemetry telemetry) throws IOException {
         return start(port, frames, materials, null, telemetry);
     }
 
-    static MapHttp start(int port, Supplier<byte[]> frames, Supplier<byte[]> materials,
+    static MapHttp start(int port, Supplier<HttpPayload> frames, Supplier<HttpPayload> materials,
             Supplier<MapAtlas.Snapshot> atlas, Telemetry telemetry) throws IOException {
         Objects.requireNonNull(telemetry, "telemetry");
         return start(port, frames, materials, atlas, telemetry, System.getenv("OBSERVATORY_TELEMETRY_TOKEN"));
     }
 
-    static MapHttp start(int port, Supplier<byte[]> frames, Telemetry telemetry, String telemetryToken) throws IOException {
+    static MapHttp start(int port, Supplier<HttpPayload> frames, Telemetry telemetry, String telemetryToken) throws IOException {
         return start(port, frames, null, telemetry, telemetryToken);
     }
 
-    static MapHttp start(int port, Supplier<byte[]> frames, Supplier<byte[]> materials, Telemetry telemetry,
+    static MapHttp start(int port, Supplier<HttpPayload> frames, Supplier<HttpPayload> materials, Telemetry telemetry,
             String telemetryToken) throws IOException {
         return start(port, frames, materials, null, telemetry, telemetryToken);
     }
 
-    static MapHttp start(int port, Supplier<byte[]> frames, Supplier<byte[]> materials,
+    static MapHttp start(int port, Supplier<HttpPayload> frames, Supplier<HttpPayload> materials,
             Supplier<MapAtlas.Snapshot> atlas, Telemetry telemetry, String telemetryToken) throws IOException {
         return start(port, frames, materials, atlas, null, telemetry, telemetryToken);
     }
 
-    static MapHttp start(int port, Supplier<byte[]> frames, Supplier<byte[]> materials,
-            Supplier<MapAtlas.Snapshot> atlas, Function<MapDiagnostics.Query, byte[]> diagnostics,
+    static MapHttp start(int port, Supplier<HttpPayload> frames, Supplier<HttpPayload> materials,
+            Supplier<MapAtlas.Snapshot> atlas, Function<MapDiagnostics.Query, HttpPayload> diagnostics,
             Telemetry telemetry, String telemetryToken) throws IOException {
         return start(port, frames, materials, atlas, diagnostics, telemetry, telemetryToken, newKey());
     }
 
-    static MapHttp start(int port, Supplier<byte[]> frames, Supplier<byte[]> materials,
-            Supplier<MapAtlas.Snapshot> atlas, Function<MapDiagnostics.Query, byte[]> diagnostics,
+    static MapHttp start(int port, Supplier<HttpPayload> frames, Supplier<HttpPayload> materials,
+            Supplier<MapAtlas.Snapshot> atlas, Function<MapDiagnostics.Query, HttpPayload> diagnostics,
             Telemetry telemetry, String telemetryToken, String key) throws IOException {
         return start(port, frames, materials, atlas, diagnostics, telemetry, telemetryToken, key, null);
     }
 
-    static MapHttp start(int port, Supplier<byte[]> frames, Supplier<byte[]> materials,
-            Supplier<MapAtlas.Snapshot> atlas, Function<MapDiagnostics.Query, byte[]> diagnostics,
+    static MapHttp start(int port, Supplier<HttpPayload> frames, Supplier<HttpPayload> materials,
+            Supplier<MapAtlas.Snapshot> atlas, Function<MapDiagnostics.Query, HttpPayload> diagnostics,
             Telemetry telemetry, String telemetryToken, String key, SavedDetail detail) throws IOException {
         return start(port, frames, materials, atlas, diagnostics, telemetry, telemetryToken, key, detail, null);
     }
 
-    static MapHttp start(int port, Supplier<byte[]> frames, Supplier<byte[]> materials,
-            Supplier<MapAtlas.Snapshot> atlas, Function<MapDiagnostics.Query, byte[]> diagnostics,
+    static MapHttp start(int port, Supplier<HttpPayload> frames, Supplier<HttpPayload> materials,
+            Supplier<MapAtlas.Snapshot> atlas, Function<MapDiagnostics.Query, HttpPayload> diagnostics,
             Telemetry telemetry, String telemetryToken, String key, SavedDetail detail, AirshipEditing editing) throws IOException {
         return start(port, frames, materials, atlas, diagnostics, telemetry, telemetryToken, key, detail, editing, null);
     }
 
-    static MapHttp start(int port, Supplier<byte[]> frames, Supplier<byte[]> materials,
-            Supplier<MapAtlas.Snapshot> atlas, Function<MapDiagnostics.Query, byte[]> diagnostics,
+    static MapHttp start(int port, Supplier<HttpPayload> frames, Supplier<HttpPayload> materials,
+            Supplier<MapAtlas.Snapshot> atlas, Function<MapDiagnostics.Query, HttpPayload> diagnostics,
             Telemetry telemetry, String telemetryToken, String key, SavedDetail detail, AirshipEditing editing,
             SavedAtlas archive) throws IOException {
         return start(port, frames, materials, atlas, diagnostics, telemetry, telemetryToken, key, detail, editing, archive, null);
     }
 
-    static MapHttp start(int port, Supplier<byte[]> frames, Supplier<byte[]> materials,
-            Supplier<MapAtlas.Snapshot> atlas, Function<MapDiagnostics.Query, byte[]> diagnostics,
+    static MapHttp start(int port, Supplier<HttpPayload> frames, Supplier<HttpPayload> materials,
+            Supplier<MapAtlas.Snapshot> atlas, Function<MapDiagnostics.Query, HttpPayload> diagnostics,
             Telemetry telemetry, String telemetryToken, String key, SavedDetail detail, AirshipEditing editing,
             SavedAtlas archive, Function<FramePart, PublishedPart> parts) throws IOException {
         Objects.requireNonNull(frames, "frames");
@@ -358,15 +373,16 @@ public final class MapHttp implements AutoCloseable {
         }
     }
 
-    private void serveMapData(HttpExchange exchange, Supplier<byte[]> source, String waiting, boolean revalidate) throws IOException {
+    private void serveMapData(HttpExchange exchange, Supplier<HttpPayload> source, String waiting, boolean revalidate) throws IOException {
         if (!authorize(exchange, false)) return;
         exchange.getResponseHeaders().set("X-Observatory-Run", run);
-        byte[] frame = source.get();
+        var frame = source.get();
         if (frame == null) {
             unavailable(exchange, waiting);
             return;
         }
-        if (!revalidate || !notModified(exchange, encoding.etag(frame))) sendJson(exchange, frame);
+        if (revalidate) sendPayload(exchange, frame);
+        else sendJson(exchange, frame);
     }
 
     private void servePart(HttpExchange exchange, String rawQuery) throws IOException {
@@ -388,7 +404,7 @@ public final class MapHttp implements AutoCloseable {
             return;
         }
         exchange.getResponseHeaders().set("X-Observatory-Sampled-At", Long.toString(payload.sampledAt()));
-        if (!notModified(exchange, payload.etag())) sendJson(exchange, payload.body().get());
+        sendPayload(exchange, payload.payload());
     }
 
     private void serveAtlas(HttpExchange exchange) throws IOException {
@@ -421,7 +437,9 @@ public final class MapHttp implements AutoCloseable {
     private void sendSnapshot(HttpExchange exchange, MapAtlas.Snapshot snapshot, String waiting) throws IOException {
         if (snapshot == null) {
             unavailable(exchange, waiting);
-        } else if (!notModified(exchange, snapshot.etag())) sendJson(exchange, snapshot.responseBytes());
+        } else {
+            sendPayload(exchange, snapshot.payload());
+        }
     }
 
     private void serveDetail(HttpExchange exchange, String queryString) throws IOException {
@@ -435,7 +453,9 @@ public final class MapHttp implements AutoCloseable {
         exchange.getResponseHeaders().set("X-Observatory-Run", run);
         if (view == null) {
             unavailable(exchange, "Waiting for saved terrain detail");
-        } else if (!notModified(exchange, view.etag())) sendJson(exchange, view.json());
+        } else {
+            sendPayload(exchange, view.payload());
+        }
     }
 
     private void serveDetailIndex(HttpExchange exchange, String queryString) throws IOException {
@@ -466,10 +486,12 @@ public final class MapHttp implements AutoCloseable {
             }
             views.add(view);
         }
-        byte[] bytes = detail.materials().apply(views);
-        if (bytes == null) {
+        var bank = detail.materials().apply(views);
+        if (bank == null) {
             unavailable(exchange, "Waiting for saved terrain detail");
-        } else if (!notModified(exchange, encoding.etag(bytes))) sendJson(exchange, bytes);
+        } else {
+            sendPayload(exchange, bank);
+        }
     }
 
     private static void unavailable(HttpExchange exchange, String waiting) throws IOException {
@@ -477,10 +499,15 @@ public final class MapHttp implements AutoCloseable {
         sendText(exchange, 503, waiting);
     }
 
+    /** Answers a matching validator with 304, or sends the payload in the negotiated encoding. */
+    private static void sendPayload(HttpExchange exchange, HttpPayload payload) throws IOException {
+        if (!notModified(exchange, payload.etag())) sendJson(exchange, payload);
+    }
+
     private static boolean notModified(HttpExchange exchange, String etag) throws IOException {
         var headers = exchange.getResponseHeaders();
         headers.set("Vary", "Accept-Encoding");
-        String tag = MapEncoding.acceptsGzip(exchange.getRequestHeaders()) && !etag.startsWith("W/") ? "W/" + etag : etag;
+        String tag = acceptsGzip(exchange) && !etag.startsWith("W/") ? "W/" + etag : etag;
         headers.set("ETag", tag);
         var validators = exchange.getRequestHeaders().get("If-None-Match");
         if (validators == null) return false;
@@ -498,17 +525,22 @@ public final class MapHttp implements AutoCloseable {
         return etag.startsWith("W/") ? etag.substring(2) : etag;
     }
 
-    private void sendJson(HttpExchange exchange, byte[] body) throws IOException {
+    private static void sendJson(HttpExchange exchange, HttpPayload payload) throws IOException {
         var headers = exchange.getResponseHeaders();
         headers.set("Vary", "Accept-Encoding");
-        if (body.length >= MapEncoding.MIN_GZIP_BYTES && MapEncoding.acceptsGzip(exchange.getRequestHeaders())) {
-            byte[] compressed = encoding.gzip(body);
+        byte[] body = payload.bytes();
+        if (body.length >= HttpPayload.MIN_GZIP_BYTES && acceptsGzip(exchange)) {
+            byte[] compressed = payload.gzip();
             if (compressed != body) {
                 body = compressed;
                 headers.set("Content-Encoding", "gzip");
             }
         }
         send(exchange, 200, JSON, body);
+    }
+
+    private static boolean acceptsGzip(HttpExchange exchange) {
+        return HttpPayload.acceptsGzip(exchange.getRequestHeaders().get("Accept-Encoding"));
     }
 
     private void serveDiagnostics(HttpExchange exchange, String queryString) throws IOException {
@@ -518,7 +550,7 @@ public final class MapHttp implements AutoCloseable {
             sendText(exchange, 400, "Invalid diagnostics scope");
             return;
         }
-        byte[] frame = diagnostics.apply(query);
+        var frame = diagnostics.apply(query);
         if (frame == null) {
             exchange.getResponseHeaders().set("Retry-After", "1");
             sendText(exchange, 503, "Waiting for diagnostics");
@@ -535,7 +567,7 @@ public final class MapHttp implements AutoCloseable {
         if (!capabilities && !list && !ship.matches()) return false;
         if (!authorize(exchange, true)) return true;
 
-        byte[] payload;
+        HttpPayload payload;
         if (capabilities) {
             payload = telemetry.capabilities();
         } else if (list) {
@@ -545,7 +577,7 @@ public final class MapHttp implements AutoCloseable {
             payload = ship.group(2) == null ? telemetry.airship(id) : telemetry.trajectory(id);
         }
         if (payload != null) {
-            send(exchange, 200, JSON, payload);
+            send(exchange, 200, JSON, payload.bytes());
         } else if (capabilities || list) {
             exchange.getResponseHeaders().set("Retry-After", "2");
             sendText(exchange, 503, "Waiting for the first telemetry snapshot");
@@ -593,12 +625,12 @@ public final class MapHttp implements AutoCloseable {
 
     private static byte[] utf8(String value) { return value.getBytes(StandardCharsets.UTF_8); }
 
-    record SavedDetail(Function<MapDetail.Query, MapDetail.View> views, Function<List<MapDetail.View>, byte[]> materials,
+    record SavedDetail(Function<MapDetail.Query, MapDetail.View> views, Function<List<MapDetail.View>, HttpPayload> materials,
             Function<String, MapAtlas.Snapshot> index) {}
 
     enum FramePart { MARKERS, TERRAIN, MODELS }
 
-    record PublishedPart(long sampledAt, String etag, Supplier<byte[]> body) {}
+    record PublishedPart(long sampledAt, HttpPayload payload) {}
 
     record SavedAtlas(Function<String, MapAtlas.Snapshot> index,
             Function<MapDetail.Query, MapAtlas.Snapshot> regions) {}
@@ -614,10 +646,10 @@ public final class MapHttp implements AutoCloseable {
 
     /** Supplies immutable, ready-to-serve JSON snapshots to HTTP workers. */
     public interface Telemetry {
-        byte[] capabilities();
-        byte[] airships();
-        byte[] airship(UUID id);
-        byte[] trajectory(UUID id);
+        HttpPayload capabilities();
+        HttpPayload airships();
+        HttpPayload airship(UUID id);
+        HttpPayload trajectory(UUID id);
     }
 
     private record Resource(String contentType, byte[] body) {}

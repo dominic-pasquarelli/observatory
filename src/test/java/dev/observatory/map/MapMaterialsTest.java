@@ -49,7 +49,7 @@ class MapMaterialsTest {
 
         var map = fixture.materials();
         var keys = new LinkedHashSet<>(Arrays.asList("test:log[axis=x]", "test:log[axis=y]", "test:absent"));
-        byte[] encoded = map.json(keys);
+        var encoded = map.json(keys);
         var bank = bank(encoded);
         assertSame(encoded, map.json(keys));
         assertEquals(1, bank.get("schemaVersion").getAsInt());
@@ -173,8 +173,8 @@ class MapMaterialsTest {
         assertArrayEquals(new byte[]{0x77, (byte) 0xab, 0x2f, (byte) 0xff}, Arrays.copyOfRange(rgba, rgba.length - 4, rgba.length));
     }
 
-    private static JsonObject bank(byte[] json) {
-        return JsonParser.parseString(new String(json, StandardCharsets.UTF_8)).getAsJsonObject();
+    private static JsonObject bank(HttpPayload json) {
+        return JsonParser.parseString(new String(json.bytes(), StandardCharsets.UTF_8)).getAsJsonObject();
     }
 
     private static int[] sides(JsonObject bank, String key) {

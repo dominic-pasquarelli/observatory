@@ -25,6 +25,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
+import java.util.function.Supplier;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
@@ -127,7 +128,7 @@ final class MapSnapshots {
                 detailChunksPerTick);
         coverage.sample(tick, deadline, overviewChunksPerTick);
         if (publish) {
-            published = new Publication(frame(), published);
+            published = new Publication(buildFrame(), published);
         }
     }
 
@@ -135,19 +136,18 @@ final class MapSnapshots {
         return Math.min(deadline, System.nanoTime() + duration);
     }
 
-    byte[] json() {
+    HttpPayload frame() {
         Publication publication = published;
-        return publication == null ? null : publication.json();
+        return publication == null ? null : publication.payload.get();
     }
 
     MapHttp.PublishedPart part(MapHttp.FramePart part) {
         Publication publication = published;
         if (publication == null) return null;
-        var payload = publication.parts.get(part);
-        return new MapHttp.PublishedPart(publication.frame.sampledAt(), payload.etag, payload::json);
+        return new MapHttp.PublishedPart(publication.frame.sampledAt(), publication.parts.get(part).payload.get());
     }
 
-    byte[] materialsJson() {
+    HttpPayload materials() {
         Publication publication = published;
         return publication == null ? null : materials.json(publication.materialKeys());
     }
@@ -155,7 +155,7 @@ final class MapSnapshots {
     MapDetail.View savedDetail(MapDetail.Query scope) { return details.view(scope); }
     MapAtlas.Snapshot savedDetailIndex(String dimension) { return details.indexSnapshot(dimension); }
 
-    byte[] materialsJson(List<MapDetail.View> views) {
+    HttpPayload materials(List<MapDetail.View> views) {
         Publication publication = published;
         return publication == null ? null : materials.json(publication.materialKeys(views));
     }
@@ -332,7 +332,7 @@ final class MapSnapshots {
         }
     }
 
-    private Frame frame() {
+    private Frame buildFrame() {
         var byDimension = new LinkedHashMap<ResourceKey<Level>, List<MapTerrain.Tile>>();
         for (var entry : tiles.entrySet()) {
             byDimension.computeIfAbsent(entry.getKey().dimension(), key -> new ArrayList<>())
@@ -394,11 +394,12 @@ final class MapSnapshots {
     private static final class Publication {
         private final Frame frame;
         private final EnumMap<MapHttp.FramePart, EncodedFrame> parts = new EnumMap<>(MapHttp.FramePart.class);
-        private byte[] encoded;
+        private final Supplier<HttpPayload> payload;
         private Set<String> materialKeys;
 
         private Publication(Frame frame, Publication previous) {
             this.frame = frame;
+            this.payload = HttpPayload.lazy(() -> JSON.toJson(frame).getBytes(StandardCharsets.UTF_8));
             for (var part : MapHttp.FramePart.values()) {
                 var dimensions = frame.dimensions().stream().map(dimension -> switch (part) {
                     case MARKERS -> new Dimension(dimension.id(), dimension.center(), List.of(), dimension.markers(), List.of());
@@ -416,11 +417,6 @@ final class MapSnapshots {
                     parts.put(part, new EncodedFrame(current));
                 }
             }
-        }
-
-        synchronized byte[] json() {
-            if (encoded == null) encoded = JSON.toJson(frame).getBytes(StandardCharsets.UTF_8);
-            return encoded;
         }
 
         synchronized Set<String> materialKeys() {
@@ -498,16 +494,14 @@ final class MapSnapshots {
         }
     }
 
+    /** One part's frame, encoded on its first request and reused while the part is unchanged. */
     private static final class EncodedFrame {
         private final Frame frame;
-        private final String etag = '"' + UUID.randomUUID().toString() + '"';
-        private byte[] bytes;
+        private final Supplier<HttpPayload> payload;
 
-        private EncodedFrame(Frame frame) { this.frame = frame; }
-
-        private synchronized byte[] json() {
-            if (bytes == null) bytes = JSON.toJson(frame).getBytes(StandardCharsets.UTF_8);
-            return bytes;
+        private EncodedFrame(Frame frame) {
+            this.frame = frame;
+            this.payload = HttpPayload.lazy(() -> JSON.toJson(frame).getBytes(StandardCharsets.UTF_8));
         }
     }
 }

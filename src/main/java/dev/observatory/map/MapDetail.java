@@ -11,8 +11,8 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.ChunkPos;
 
@@ -231,14 +231,14 @@ final class MapDetail {
     static final class View {
         private final Frame frame;
         private final long wireBytes;
-        private final String etag = '"' + UUID.randomUUID().toString() + '"';
-        private byte[] encoded;
+        private final Supplier<HttpPayload> payload;
         private long[] scope;
         private long revision;
         private long readAt;
 
         View(Query query, List<MapTerrain.Tile> tiles, long revision, long readAt) {
             frame = new Frame(1, query.dimension(), query.x(), query.z(), tiles);
+            payload = HttpPayload.lazy(() -> JSON.toJson(frame).getBytes(StandardCharsets.UTF_8));
             wireBytes = 512 + tiles.stream().mapToLong(MapDetail::wireBytes).sum();
             this.revision = revision;
             this.readAt = readAt;
@@ -246,12 +246,12 @@ final class MapDetail {
 
         List<MapTerrain.Tile> tiles() { return frame.tiles(); }
         String dimension() { return frame.dimension(); }
-        String etag() { return etag; }
+        /** Derived from the encoded page, so a rebuilt view of the same tiles keeps its validator. */
+        String etag() { return payload().etag(); }
 
-        synchronized byte[] json() {
-            if (encoded == null) encoded = JSON.toJson(frame).getBytes(StandardCharsets.UTF_8);
-            return encoded;
-        }
+        byte[] json() { return payload().bytes().clone(); }
+
+        HttpPayload payload() { return payload.get(); }
     }
 
     private record Frame(int schemaVersion, String dimension, int x, int z, List<MapTerrain.Tile> tiles) {}

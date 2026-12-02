@@ -10,6 +10,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
@@ -31,7 +32,7 @@ final class MapDiagnostics {
     private final LinkedHashMap<Query, View> views = new LinkedHashMap<>(8, .75f, true);
     private long tick;
 
-    byte[] json(Query query) {
+    HttpPayload payload(Query query) {
         View view;
         synchronized (views) {
             view = views.computeIfAbsent(query, View::new);
@@ -39,7 +40,7 @@ final class MapDiagnostics {
             if (views.size() > MAX_VIEWS) views.pollFirstEntry();
         }
         Publication publication = view.published;
-        return publication == null ? null : publication.json();
+        return publication == null ? null : publication.payload.get();
     }
 
     void tick(MinecraftServer server) {
@@ -169,14 +170,10 @@ final class MapDiagnostics {
             String structureNote) {}
 
     private static final class Publication {
-        private final Frame frame;
-        private byte[] encoded;
+        private final Supplier<HttpPayload> payload;
 
-        Publication(Frame frame) { this.frame = frame; }
-
-        synchronized byte[] json() {
-            if (encoded == null) encoded = JSON.toJson(frame).getBytes(StandardCharsets.UTF_8);
-            return encoded;
+        Publication(Frame frame) {
+            payload = HttpPayload.lazy(() -> JSON.toJson(frame).getBytes(StandardCharsets.UTF_8));
         }
     }
 }

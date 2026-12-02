@@ -37,7 +37,7 @@ final class AirshipHttpApi implements MapHttp.Telemetry {
     AirshipHttpApi(MinecraftServer server) { this.server = server; }
 
     @Override
-    public byte[] capabilities() {
+    public HttpPayload capabilities() {
         String availability = ObservatoryAirships.latest(server).map(AirshipTelemetry.Snapshot::availability)
                 .orElse("starting");
         return encode(new Capabilities(AirshipTelemetry.SCHEMA_VERSION, AirshipTelemetry.INTERVAL_TICKS,
@@ -46,10 +46,10 @@ final class AirshipHttpApi implements MapHttp.Telemetry {
     }
 
     @Override
-    public byte[] airships() { return ObservatoryAirships.latest(server).map(AirshipHttpApi::encode).orElse(null); }
+    public HttpPayload airships() { return ObservatoryAirships.latest(server).map(AirshipHttpApi::encode).orElse(null); }
 
     @Override
-    public byte[] airship(UUID id) {
+    public HttpPayload airship(UUID id) {
         return ObservatoryAirships.latest(server).flatMap(frame -> frame.airships().stream()
                 .filter(airship -> airship.id().equals(id)).findFirst()
                 .map(airship -> new Detail(frame.schemaVersion(), frame.sampledAt(), frame.sequence(), airship)))
@@ -57,14 +57,14 @@ final class AirshipHttpApi implements MapHttp.Telemetry {
     }
 
     @Override
-    public byte[] trajectory(UUID id) { return ObservatoryAirships.trajectory(server, id).map(AirshipHttpApi::encode).orElse(null); }
+    public HttpPayload trajectory(UUID id) { return ObservatoryAirships.trajectory(server, id).map(AirshipHttpApi::encode).orElse(null); }
 
     byte[] rename(UUID id, String name) throws IOException {
         var change = AirshipTelemetryService.rename(server, id, name);
-        return change == null ? null : encode(change);
+        return change == null ? null : encode(change).bytes();
     }
 
-    private static byte[] encode(Object value) { return JSON.toJson(value).getBytes(StandardCharsets.UTF_8); }
+    private static HttpPayload encode(Object value) { return HttpPayload.of(JSON.toJson(value).getBytes(StandardCharsets.UTF_8)); }
 
     private record Capabilities(int schemaVersion, int intervalTicks, int maxAirships, int maxTrajectorySamples,
             List<Integration> integrations, List<Endpoint> endpoints) {}

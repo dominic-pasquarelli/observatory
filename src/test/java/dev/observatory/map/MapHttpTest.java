@@ -69,12 +69,14 @@ class MapHttpTest {
         String terrain = API + "?part=terrain";
         byte[] data = utf8("{\"terrain\":\"" + "large cached tile ".repeat(5000) + "\"}");
         var reads = new AtomicInteger();
-        var published = new AtomicReference<>(new MapHttp.PublishedPart(1234, "\"first\"", () -> {
+        var encoded = HttpPayload.lazy(() -> {
             reads.incrementAndGet();
             return data;
-        }));
-        try (var map = MapHttp.start(0, () -> utf8(FRAME), null, null, null, null, null, view, null, null, null,
-                part -> part == MapHttp.FramePart.TERRAIN ? published.get() : null);
+        });
+        var published = new AtomicReference<>(new MapHttp.PublishedPart(1234, null));
+        try (var map = MapHttp.start(0, () -> payload(FRAME), null, null, null, null, null, view, null, null, null,
+                part -> part == MapHttp.FramePart.TERRAIN ? new MapHttp.PublishedPart(published.get().sampledAt(),
+                        encoded.get()) : null);
                 var client = HttpClient.newHttpClient()) {
             var query = HttpRequest.newBuilder(uri(map, terrain)).timeout(Duration.ofSeconds(5));
             assertEquals(401, client.send(query.copy().header("If-None-Match", "*").build(),
@@ -94,7 +96,7 @@ class MapHttpTest {
             try (var decoded = new GZIPInputStream(new ByteArrayInputStream(gzip.body()))) {
                 assertArrayEquals(data, decoded.readAllBytes());
             }
-            published.set(new MapHttp.PublishedPart(2234, "\"first\"", published.get().body()));
+            published.set(new MapHttp.PublishedPart(2234, null));
             var unchanged = client.send(query.copy().header("If-None-Match", gzip.headers().firstValue("ETag").orElseThrow()).build(),
                     HttpResponse.BodyHandlers.ofByteArray());
             assertEquals(304, unchanged.statusCode());
@@ -168,7 +170,7 @@ class MapHttpTest {
                 run = waiting.headers().firstValue("X-Observatory-Run").orElseThrow();
                 UUID.fromString(run);
             }
-            try (var map = MapHttp.start(port, () -> utf8(FRAME), null, null, null, new Fixture(), null, key)) {
+            try (var map = MapHttp.start(port, () -> payload(FRAME), null, null, null, new Fixture(), null, key)) {
                 assertEquals(key, key(map));
                 assertEquals(port, map.port());
                 var fresh = get(client, map, API, key);
@@ -183,7 +185,7 @@ class MapHttpTest {
         String stableToken = "flow_key-" + "a".repeat(23);
         var data = new Fixture();
         var materials = new AtomicReference<byte[]>();
-        try (var map = MapHttp.start(0, () -> utf8(FRAME), materials::get, data, stableToken);
+        try (var map = MapHttp.start(0, () -> payload(FRAME), MapHttp.payloads(materials::get), data, stableToken);
                 var client = HttpClient.newHttpClient()) {
             var unauthorized = get(client, map, CAPABILITIES, null);
             assertEquals(401, unauthorized.statusCode());
@@ -262,7 +264,7 @@ class MapHttpTest {
             saved.set(name);
             return utf8(renamed);
         });
-        try (var map = MapHttp.start(0, () -> utf8(FRAME), null, null, null, new Fixture(), telemetry, view, null, editing);
+        try (var map = MapHttp.start(0, () -> payload(FRAME), null, null, null, new Fixture(), telemetry, view, null, editing);
                 var client = HttpClient.newHttpClient()) {
             assertEquals(map.url() + "&manage=" + manage, map.managementUrl());
             assertFalse(map.url().contains(manage));
@@ -302,7 +304,7 @@ class MapHttpTest {
         String telemetryToken = "a".repeat(32);
         String tag = "\"" + "f".repeat(64) + "\"";
         var atlas = new AtomicReference<MapAtlas.Snapshot>();
-        try (var map = MapHttp.start(0, () -> utf8(FRAME), null, atlas::get, new Fixture(), telemetryToken);
+        try (var map = MapHttp.start(0, () -> payload(FRAME), null, atlas::get, new Fixture(), telemetryToken);
                 var client = HttpClient.newHttpClient()) {
             String key = key(map);
             assertEquals(401, get(client, map, ATLAS, null).statusCode());
@@ -345,7 +347,7 @@ class MapHttpTest {
             loaded.set(query);
             return snapshot;
         });
-        try (var map = MapHttp.start(0, () -> utf8(FRAME), null, null, null, new Fixture(), telemetry, view, null, null, atlas);
+        try (var map = MapHttp.start(0, () -> payload(FRAME), null, null, null, new Fixture(), telemetry, view, null, null, atlas);
                 var client = HttpClient.newHttpClient()) {
             assertEquals(401, get(client, map, index, telemetry).statusCode());
             assertEquals(401, get(client, map, region, null).statusCode());
@@ -376,9 +378,10 @@ class MapHttpTest {
         String scope = DIAGNOSTICS + "?dimension=minecraft%3Aoverworld&x=-16&z=12&layers=";
         var latest = new AtomicReference<MapDiagnostics.Query>();
         var diagnostics = new AtomicReference<byte[]>();
-        try (var map = MapHttp.start(0, () -> utf8(FRAME), null, null, query -> {
+        try (var map = MapHttp.start(0, () -> payload(FRAME), null, null, query -> {
             latest.set(query);
-            return diagnostics.get();
+            var frame = diagnostics.get();
+            return frame == null ? null : HttpPayload.of(frame);
         }, new Fixture(), telemetryToken); var client = HttpClient.newHttpClient()) {
             String key = key(map);
             assertEquals(401, get(client, map, DIAGNOSTICS, null).statusCode());
@@ -427,10 +430,10 @@ class MapHttpTest {
             return published.get();
         }, views -> {
             materialViews.set(List.copyOf(views));
-            return utf8("scoped materials");
+            return payload("scoped materials");
         }, dimension -> new MapAtlas.Snapshot(
                 utf8("{\"schemaVersion\":1,\"dimension\":\"" + dimension + "\",\"tiles\":[[-8,20]]}"), "\"detail-index\""));
-        try (var map = MapHttp.start(0, () -> utf8(FRAME), () -> utf8("live materials"), null, null,
+        try (var map = MapHttp.start(0, () -> payload(FRAME), () -> payload("live materials"), null, null,
                 new Fixture(), telemetryToken, MapHttp.newKey(), detailSource); var client = HttpClient.newHttpClient()) {
             String key = key(map);
             assertEquals(401, get(client, map, detail + scoped, null).statusCode());
@@ -508,19 +511,21 @@ class MapHttpTest {
 
     private static byte[] utf8(String value) { return value.getBytes(StandardCharsets.UTF_8); }
 
+    private static HttpPayload payload(String value) { return HttpPayload.of(utf8(value)); }
+
     private static final class Fixture implements MapHttp.Telemetry {
-        final AtomicReference<byte[]> airshipList = new AtomicReference<>(utf8("{\"airships\":[]}"));
+        final AtomicReference<HttpPayload> airshipList = new AtomicReference<>(payload("{\"airships\":[]}"));
 
-        @Override public byte[] capabilities() { return utf8("{\"apiVersion\":1}"); }
+        @Override public HttpPayload capabilities() { return payload("{\"apiVersion\":1}"); }
 
-        @Override public byte[] airships() { return airshipList.get(); }
+        @Override public HttpPayload airships() { return airshipList.get(); }
 
-        @Override public byte[] airship(UUID id) {
-            return SHIP.equals(id) ? utf8("{\"airship\":\"" + id + "\"}") : null;
+        @Override public HttpPayload airship(UUID id) {
+            return SHIP.equals(id) ? payload("{\"airship\":\"" + id + "\"}") : null;
         }
 
-        @Override public byte[] trajectory(UUID id) {
-            return SHIP.equals(id) ? utf8("{\"samples\":[]}") : null;
+        @Override public HttpPayload trajectory(UUID id) {
+            return SHIP.equals(id) ? payload("{\"samples\":[]}") : null;
         }
     }
 

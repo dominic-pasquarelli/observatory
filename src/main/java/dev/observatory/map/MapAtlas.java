@@ -11,15 +11,12 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.Comparator;
 import java.util.HashSet;
-import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -410,43 +407,25 @@ final class MapAtlas implements AutoCloseable {
         return dimension != null && dimension.length() <= MAX_DIMENSION_LENGTH && DIMENSION.matcher(dimension).matches();
     }
 
-    private static String etag(byte[] json) {
-        try {
-            return '"' + HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(json)) + '"';
-        } catch (NoSuchAlgorithmException impossible) {
-            throw new IllegalStateException("Java runtime lacks SHA-256", impossible);
-        }
-    }
-
+    /** Encodes on the first request. Every overview route shares the same validator and compression rules. */
     static final class Snapshot {
-        private Supplier<?> frame;
-        private volatile Encoded encoded;
+        private final Supplier<HttpPayload> payload;
 
-        Snapshot(byte[] json, String etag) { encoded = new Encoded(json.clone(), etag); }
+        Snapshot(byte[] json, String etag) {
+            var fixed = HttpPayload.of(json.clone(), etag);
+            payload = () -> fixed;
+        }
 
-        Snapshot(Supplier<?> frame) { this.frame = frame; }
+        Snapshot(Supplier<?> frame) {
+            payload = HttpPayload.lazy(() -> JSON.toJson(frame.get()).getBytes(StandardCharsets.UTF_8));
+        }
 
-        byte[] json() { return responseBytes().clone(); }
-
-        // HTTP treats the response as read-only and can reuse its compressed representation.
-        byte[] responseBytes() { return payload().json(); }
+        byte[] json() { return payload().bytes().clone(); }
 
         String etag() { return payload().etag(); }
 
-        private Encoded payload() {
-            var result = encoded;
-            if (result != null) return result;
-            synchronized (this) {
-                if (encoded == null) {
-                    byte[] json = JSON.toJson(frame.get()).getBytes(StandardCharsets.UTF_8);
-                    encoded = new Encoded(json, MapAtlas.etag(json));
-                    frame = null;
-                }
-                return encoded;
-            }
-        }
-
-        private record Encoded(byte[] json, String etag) {}
+        // HTTP treats the payload as read-only and can reuse its compressed representation.
+        HttpPayload payload() { return payload.get(); }
     }
 
     private record Key(String dimension, int x, int z) {

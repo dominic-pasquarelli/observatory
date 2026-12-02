@@ -106,9 +106,9 @@ public final class WorldMapService {
             var snapshots = new MapSnapshots(atlas, detailStore);
             var diagnostics = new MapDiagnostics();
             var telemetry = new AirshipHttpApi(server);
-            http = MapHttp.start(port, snapshots::json, snapshots::materialsJson, atlas::snapshot, diagnostics::json,
+            http = MapHttp.start(port, snapshots::frame, snapshots::materials, atlas::snapshot, diagnostics::payload,
                     telemetry, System.getenv("OBSERVATORY_TELEMETRY_TOKEN"), key,
-                    new MapHttp.SavedDetail(snapshots::savedDetail, snapshots::materialsJson, snapshots::savedDetailIndex),
+                    new MapHttp.SavedDetail(snapshots::savedDetail, snapshots::materials, snapshots::savedDetailIndex),
                     new MapHttp.AirshipEditing(manageKey, telemetry::rename),
                     new MapHttp.SavedAtlas(atlas::index, scope -> atlas.region(scope.dimension(), scope.x(), scope.z())),
                     snapshots::part);

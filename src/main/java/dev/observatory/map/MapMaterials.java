@@ -56,7 +56,7 @@ public final class MapMaterials {
     private final LinkedHashMap<String, Sprite[]> states = new LinkedHashMap<>(64, 0.75f, true);
     private final LinkedHashMap<String, Optional<List<ModelTriangle>>> models = new LinkedHashMap<>(32, 0.75f, true);
     private final LinkedHashMap<Sprite, byte[]> images = new LinkedHashMap<>(64, 0.75f, true);
-    private final LinkedHashMap<List<String>, byte[]> banks = new LinkedHashMap<>(8, 0.75f, true);
+    private final LinkedHashMap<List<String>, HttpPayload> banks = new LinkedHashMap<>(8, 0.75f, true);
     private Map<String, List<Path>> installedRoots;
     private ZipFile packArchive;
 
@@ -80,7 +80,7 @@ public final class MapMaterials {
         clientResources = new ClientResources(resources);
     }
 
-    synchronized byte[] json(Set<String> observedStateKeys) {
+    synchronized HttpPayload json(Set<String> observedStateKeys) {
         var keys = observedStateKeys.stream().limit(MAX_STATES).toList();
         ClientResources active = clientResources;
         if (generation != active) {
@@ -93,14 +93,14 @@ public final class MapMaterials {
             banks.clear();
             cachedBankBytes = 0;
         }
-        byte[] existing = banks.get(keys);
+        var existing = banks.get(keys);
         if (existing != null) return existing;
 
         // A supplied client JAR is opened once for the whole bank and immediately released.
-        byte[] encoded = null;
+        HttpPayload encoded = null;
         try (var archive = openPackArchive()) {
             packArchive = archive;
-            encoded = JSON.toJson(bank(keys)).getBytes(StandardCharsets.UTF_8);
+            encoded = HttpPayload.of(JSON.toJson(bank(keys)).getBytes(StandardCharsets.UTF_8));
         } catch (IOException unreadable) {
             LOGGER.debug("The map could not close its texture pack", unreadable);
         } finally {
@@ -108,9 +108,9 @@ public final class MapMaterials {
         }
         if (encoded != null) {
             banks.put(keys, encoded);
-            cachedBankBytes += encoded.length;
+            cachedBankBytes += encoded.size();
             while (banks.size() > MAX_CACHED_BANKS || cachedBankBytes > MAX_BANK_BYTES) {
-                cachedBankBytes -= banks.pollFirstEntry().getValue().length;
+                cachedBankBytes -= banks.pollFirstEntry().getValue().size();
             }
         }
         return encoded;

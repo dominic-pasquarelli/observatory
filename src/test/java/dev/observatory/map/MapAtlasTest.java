@@ -127,7 +127,7 @@ class MapAtlasTest {
         assertTrue(regions.checkpoint());
         var first = regions.region(dimension, 0, 0);
         assertSame(first, regions.region(dimension, 0, 0));
-        assertSame(first.responseBytes(), regions.region(dimension, 0, 0).responseBytes());
+        assertSame(first.payload(), regions.region(dimension, 0, 0).payload());
 
         regions.observe(dimension, 64, 64, overview(64, 64));
         assertTrue(regions.checkpoint());
