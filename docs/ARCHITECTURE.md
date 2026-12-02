@@ -1,7 +1,7 @@
 ---
 title: Architecture and extension model
 status: living
-updated: 2026-11-29
+updated: 2026-12-02
 ---
 
 # Architecture and extension model
@@ -51,6 +51,10 @@ Every result includes the observation tick, dimension, coverage bounds, coordina
 | Truncated | A resource or coverage limit stopped this result |
 
 Missing data is never equivalent to an empty inventory, no bed, a blocked route, or zero nearby villagers. Entity UUIDs identify selections; transient entity IDs may assist rendering but are not persisted as identity. Disconnect, dimension changes, despawn, unload, permission revocation, and server restart invalidate subscriptions and caches appropriately.
+
+A failure inside another mod's block or mob degrades only that cell, mob or overlay to unknown, with a reason in the snapshot; it doesn't end the viewer's subscription. The first failure per source is logged in full and repeats at debug level. When the server clears an overlay, the next snapshot says why.
+
+Protocol 9 sends each overlay once. While it is unchanged, later snapshots reference the viewer's copy by fingerprint instead of re-encoding it. A viewer that can't confirm its copy hides that overlay and asks for a full resend. Geometry uses compact, lossless encodings with plain-coordinate fallbacks. The scheduler shares a configurable per-tick budget fairly between viewers and Java scan jobs, and reserves time for building each due snapshot.
 
 Authoritative snapshots use the typed Observatory channel. When server access is unavailable, **Client view** builds a snapshot from resident and already-tracked mob data. A source or dimension transition invalidates data from the prior source and stops an incompatible route recording. The client disables actions that need authoritative data. See [session capabilities](COMPATIBILITY.md#session-capabilities) and [ADR 0006](decisions/0006-client-view-fallback.md).
 

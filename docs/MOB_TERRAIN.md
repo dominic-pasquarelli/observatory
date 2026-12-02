@@ -1,7 +1,7 @@
 ---
 title: Mob inspection and enclosure playtest
 status: living
-updated: 2026-11-28
+updated: 2026-12-02
 ---
 
 # Mob inspection and enclosure playtest
@@ -53,6 +53,8 @@ Wardens report their anger score and stage in **Nearby** and **Inspector**. With
 The **Livestock** filter includes ground animals, including some pets. Swimming and flying mobs can also appear in **Nearby**. The terrain estimate uses the selected grounded mob's width and height. It checks horizontal steps and rises or drops of up to one block. It handles full supporting blocks and flat lowered surfaces such as dirt paths and farmland. Slabs, stairs, deeper drops, hazards and moving contraptions require an in-game check.
 
 The scan reads loaded terrain within a radius of up to 24 blocks and records up to 4,096 tiles. Both passes share sampled block states and use the same bounds. The comparison treats all encountered closed vanilla fence gates as open in its collision calculation. The gate count describes gate centers the scan found newly connected. Check the scan status before judging an enclosure. An incomplete pass can leave some routes unresolved or prevent a gate comparison.
+
+A finished estimate stays visible for about a minute (1,200 server ticks), including after the animal walks away. Once it has moved more than four blocks, the note starts with the position the estimate was taken from. An unfinished scan stops if the animal moves that far, and is abandoned after 30 seconds. When the server clears an estimate, the panel's status message gives the reason. If another mod's block can't report its collision safely, its space stays unknown and the note names the block.
 
 The scan shows where an animal may have room to walk. Its AI still chooses where to go. Watching several live routes after a terrain edit is the way to see whether an animal actually tends to use a path. A trench may limit walking access and still allow a mob to fall, jump, swim, get pushed, or follow a route handled by another mod. Test the actual mob and gate before applying the layout to the playthrough.
 

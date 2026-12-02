@@ -1,7 +1,7 @@
 ---
 title: Cold-start development and playthrough testing
 status: living
-updated: 2026-11-28
+updated: 2026-12-02
 ---
 
 # Cold-start development and playthrough testing
@@ -21,7 +21,7 @@ Use a 64-bit JDK 21 and the project's included Gradle wrapper. Get the source fr
 
 On Windows, use `.\gradlew.bat` instead. These are the configured development tasks; [NEXT](NEXT.md) records which have actually passed. `runServer` requires accepting Minecraft's EULA in its generated run directory before startup. Never turn a normal internet-facing server into an offline-mode test server to work around development authentication; use an isolated development instance.
 
-Find the current `observatory-1.21.1-neoforge-*.jar` under `build/libs`. Install the same alpha.12 build on the inspecting client and server when testing the API. Alpha.9 through alpha.12 use protocol 8. [Bundle packaging and installation](TESTING_AND_UPDATES.md#builds-and-installable-bundles)
+Find the current `observatory-1.21.1-neoforge-*.jar` under `build/libs`. Install the same build on the inspecting client and server. Alpha.9 through alpha.33 use protocol 8; alpha.34 uses protocol 9. [Bundle packaging and installation](TESTING_AND_UPDATES.md#builds-and-installable-bundles)
 
 ## Playthrough testing
 
@@ -58,6 +58,7 @@ The server's `[inspection]` configuration currently declares:
 | `maxRadius` | `48` | Server cap on the requested observation radius; configurable 8–64 |
 | `maxVillagers` | `32` | Maximum observed mobs per snapshot, configurable 1–48. The key keeps its alpha.1 name so existing settings carry forward. |
 | `refreshTicks` | `20` | Minimum snapshot interval; configurable 10–200 ticks |
+| `inspectionBudgetMicros` | `2000` | Target server-thread time per tick for scans and snapshots, shared fairly between viewers and Java scan jobs; configurable 500–10,000 microseconds |
 
 The client may request a larger radius than the server allows. The same permission check applies in Survival, Creative, Adventure and Spectator. A missing or mismatched channel or denied server permission switches the panel to **Client view**. [Session capabilities](COMPATIBILITY.md#session-capabilities)
 
