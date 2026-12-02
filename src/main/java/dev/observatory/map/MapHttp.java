@@ -184,6 +184,7 @@ public final class MapHttp implements AutoCloseable {
                 Map.entry("/app.css", readAsset("app.css", "text/css; charset=utf-8")),
                 Map.entry("/app.js", readAsset("app.js", "text/javascript; charset=utf-8")),
                 Map.entry("/protocol.js", readAsset("protocol.js", "text/javascript; charset=utf-8")),
+                Map.entry("/feed.js", readAsset("feed.js", "text/javascript; charset=utf-8")),
                 Map.entry("/relief.js", readAsset("relief.js", "text/javascript; charset=utf-8")),
                 Map.entry("/overhead.js", readAsset("overhead.js", "text/javascript; charset=utf-8")),
                 Map.entry("/airship-top.js", readAsset("airship-top.js", "text/javascript; charset=utf-8")));

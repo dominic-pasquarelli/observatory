@@ -1,6 +1,7 @@
 import { ReliefRenderer, project3D, unproject3D } from "/relief.js";
 import { TopAirshipRenderer } from "/airship-top.js";
 import { OverheadTerrainRenderer } from "/overhead.js";
+import { createFeed, createSession } from "/feed.js";
 import {
   archiveGrid, archivePageSize, detailPage, detailPageSide, detailRadius, indexedPages, maximumChunkCoordinate,
   maximumDetailTiles, maximumShips, missingHeight, readArchive, readAtlasIndex, readAtlasPage, readDiagnostics,
@@ -100,21 +101,18 @@ const manualView = { azimuth: Math.PI / 4, tilt: defaultTilt };
 let viewPresentation = "";
 let appliedPreference = null;
 let zoomMotion = null;
-const live = {
-  current: null, previous: null, trail: null, requestedTrail: null, timer: null, request: null, available: true
-};
-const terrainFeed = { part: "terrain", etag: null, timer: null, request: null };
-const modelFeed = { part: "models", etag: null, timer: null, request: null };
-const materialFeed = { table: null, source: null, query: "", etag: null, etagQuery: null,
-  timer: null, nextAt: 0, request: null, available: true };
-const atlasFeed = { dimensions: new Map(), etag: null, source: null, timer: null, request: null,
+const live = { current: null, previous: null, trail: null, requestedTrail: null, available: true };
+const terrainFeed = { part: "terrain", etag: null };
+const modelFeed = { part: "models", etag: null };
+const materialFeed = { table: null, source: null, query: "", etag: null, etagQuery: null, available: true };
+const atlasFeed = { dimensions: new Map(), etag: null, source: null,
   available: true, paged: true, dimension: null, index: null, loaded: false, initialView: null };
-const atlasPages = { scopes: [], pages: new Map(), visible: null, revision: 0, timer: null, nextAt: 0, request: null, loading: null };
-const detailIndex = { sample: null, dimension: null, timer: null, request: null, available: true };
+const atlasPages = { scopes: [], pages: new Map(), visible: null, revision: 0, loading: null };
+const detailIndex = { sample: null, dimension: null, available: true };
 const detailFeed = { scopes: [], pages: new Map(), recent: new Map(), visible: null,
-  coverage: null, revision: 0, timer: null, nextAt: 0, request: null, loading: null, handoff: null,
+  coverage: null, revision: 0, loading: null, handoff: null,
   available: true, surfaceAvailable: true, tier: "overview", tierDimension: null };
-const diagnostics = { scope: null, sample: null, visible: null, timer: null, request: null, unavailable: false, delayed: false };
+const diagnostics = { scope: null, sample: null, visible: null, unavailable: false, delayed: false };
 const renameEditor = { id: null, request: null, feedback: null, names: new Map() };
 let relief = null;
 let reliefUnavailable = false;
@@ -127,11 +125,33 @@ let mapEtag = null;
 const access = readAccessKeys();
 const key = access.key;
 let manageKey = access.manage;
-let pollTimer;
-let request;
-let denied = false;
 let worldReady = false;
-let worldRun = null;
+const session = createSession({ key, onDenied: loseAccess });
+const rateOf = part => () => updateRates[settings.updates][part];
+const feeds = {
+  markers: createFeed(session, { name: "markers", cycle: pollMarkers, interval: rateOf("markers"),
+    backoff: 2, wanted: () => !!key, failed: () => waitForWorld(false) }),
+  terrain: createFeed(session, { name: "terrain", cycle: request => pollMapLayer(request, terrainFeed),
+    interval: rateOf("terrain"), checkRun: true, wanted: () => splitMap && worldReady }),
+  models: createFeed(session, { name: "models", cycle: request => pollMapLayer(request, modelFeed),
+    interval: rateOf("models"), checkRun: true,
+    wanted: () => splitMap && worldReady && elements.airships.checked && hasAirshipMarkers() }),
+  telemetry: createFeed(session, { name: "telemetry", cycle: pollTelemetry, interval: rateOf("telemetry"),
+    timeout: 2000, wanted: wantsTelemetry }),
+  diagnostics: createFeed(session, { name: "diagnostics", cycle: pollDiagnostics, interval: diagnosticsInterval,
+    timeout: 5000, backoff: 4, wanted: () => !!diagnostics.scope, failed: () => { diagnostics.delayed = true; } }),
+  materials: createFeed(session, { name: "materials", cycle: pollMaterials, interval: materialInterval,
+    timeout: 5000, checkRun: true, backoff: 4, wanted: wantsMaterials }),
+  atlas: createFeed(session, { name: "atlas", cycle: pollAtlas, interval: atlasInterval,
+    checkRun: true, backoff: 4, wanted: wantsAtlas }),
+  atlasPages: createFeed(session, { name: "atlasPages", cycle: pollAtlasPage, interval: pollInterval,
+    timeout: 5000, checkRun: true, backoff: 8, wanted: () => wantsAtlas() && atlasFeed.paged }),
+  detailIndex: createFeed(session, { name: "detailIndex", cycle: pollDetailIndex, interval: detailIndexInterval,
+    timeout: 5000, checkRun: true, backoff: 4,
+    wanted: () => !!detailIndex.dimension && detailIndex.available }),
+  details: createFeed(session, { name: "details", cycle: pollDetails, interval: pollInterval,
+    checkRun: true, backoff: 8, wanted: () => detailFeed.available })
+};
 
 function readSettings() {
   try {
@@ -172,12 +192,8 @@ function applySettings(next) {
   }
   showSettings();
   if (changedRates) {
-    clearTimeout(pollTimer);
-    for (const feed of [terrainFeed, modelFeed, live]) {
-      clearTimeout(feed.timer);
-      feed.timer = null;
-    }
-    if (!request) poll();
+    for (const feed of [feeds.markers, feeds.terrain, feeds.models, feeds.telemetry]) feed.clearTimer();
+    feeds.markers.sync();
     syncMapLayers();
     syncTelemetry();
   }
@@ -321,11 +337,11 @@ function updateSampleTime(timestamp) {
 
 function receiveSnapshot(data, run, part = "all", sampledAt = data?.sampledAt) {
   if (!validMapFrame(data)) throw new Error("Unsupported map response");
-  if (state.mapSampledAt !== null && (!worldReady || run && worldRun && run !== worldRun)) {
+  if (state.mapSampledAt !== null && (!worldReady || run && session.run && run !== session.run)) {
     resetWorldFeeds();
   }
   worldReady = true;
-  worldRun = run;
+  session.run = run;
   const next = new Map();
   for (const entry of data.dimensions) {
     if (typeof entry?.id !== "string" || !Array.isArray(entry.tiles) || !Array.isArray(entry.markers)) continue;
@@ -381,18 +397,13 @@ function receiveMapLayer(data, part) {
   if (unchanged) atlasFeed.initialView = { ...state.camera, dimension: state.dimension };
 }
 
-function syncMapLayers() {
-  const active = splitMap && worldReady && !denied && !document.hidden;
-  const wantsModels = active && elements.airships.checked
-    && [...(currentDimension()?.markers.values() ?? [])].some(marker => marker.kind === "aeronautics");
-  if (!active) stopFeed(terrainFeed);
-  else scheduleMapLayer(terrainFeed, 0);
-  if (!wantsModels) stopFeed(modelFeed);
-  else scheduleMapLayer(modelFeed, 180);
+function hasAirshipMarkers() {
+  return [...(currentDimension()?.markers.values() ?? [])].some(marker => marker.kind === "aeronautics");
 }
 
-function scheduleMapLayer(feed, delay) {
-  if (!feed.request && feed.timer === null) feed.timer = setTimeout(() => pollMapLayer(feed), delay);
+function syncMapLayers() {
+  feeds.terrain.sync(0);
+  feeds.models.sync(180);
 }
 
 function useCombinedMap() {
@@ -401,51 +412,28 @@ function useCombinedMap() {
   syncMapLayers();
 }
 
-async function pollMapLayer(feed) {
-  feed.timer = null;
-  if (!splitMap || !worldReady || denied || document.hidden || feed.request) return;
-  const controller = new AbortController();
-  feed.request = controller;
-  const timeout = setTimeout(() => controller.abort(), 10000);
-  try {
-    const response = await fetchLocal("/api/v1/map?part=" + feed.part, controller.signal, feed.etag);
-    if (feed.request !== controller) return;
-    if (response.status === 401 || response.status === 403) return loseAccess();
-    if (response.status === 404) {
-      useCombinedMap();
-      clearTimeout(pollTimer);
-      if (!request) poll();
-      return;
-    }
-    if (!response.ok || response.headers.get("X-Observatory-Run") !== worldRun) return;
-    const data = await response.json();
-    if (feed.request !== controller) return;
-    receiveMapLayer(data, feed.part);
-    feed.etag = response.headers.get("ETag");
-  } catch {
-    // The marker feed owns reconnects and cached terrain stays available.
-  } finally {
-    clearTimeout(timeout);
-    if (feed.request === controller) {
-      feed.request = null;
-      scheduleMapLayer(feed, updateRates[settings.updates][feed.part]);
-    }
+async function pollMapLayer(request, layer) {
+  const response = await request.fetch("/api/v1/map?part=" + layer.part, layer.etag);
+  if (response.status === 404) {
+    useCombinedMap();
+    feeds.markers.expedite(0);
+    return null;
   }
+  if (!response.ok) return;
+  receiveMapLayer(await request.json(response), layer.part);
+  layer.etag = response.headers.get("ETag");
 }
 
 function resetWorldFeeds() {
   cancelZoom();
-  for (const feed of [live, materialFeed, atlasFeed, detailIndex]) {
-    stopFeed(feed);
-    feed.available = true;
-  }
-  stopTerrainPage(atlasPages);
-  stopTerrainPage(detailFeed);
+  for (const feed of [feeds.telemetry, feeds.materials, feeds.atlas, feeds.detailIndex]) feed.stop();
+  for (const source of [live, materialFeed, atlasFeed, detailIndex]) source.available = true;
+  stopTerrainPages(feeds.atlasPages, atlasPages);
+  stopTerrainPages(feeds.details, detailFeed);
   detailFeed.available = true;
-  for (const feed of [terrainFeed, modelFeed]) {
-    stopFeed(feed);
-    feed.etag = null;
-  }
+  feeds.terrain.stop();
+  feeds.models.stop();
+  terrainFeed.etag = modelFeed.etag = null;
   atlasFeed.etag = materialFeed.etag = materialFeed.etagQuery = null;
   if (atlasFeed.index) atlasFeed.index.etag = null;
   if (detailIndex.sample) detailIndex.sample.etag = null;
@@ -465,7 +453,7 @@ function resetWorldFeeds() {
   }
   live.current = live.previous = live.trail = live.requestedTrail = null;
   renameEditor.names.clear();
-  stopFeed(diagnostics);
+  feeds.diagnostics.stop();
   diagnostics.scope = diagnostics.sample = null;
   diagnostics.unavailable = diagnostics.delayed = false;
 }
@@ -480,7 +468,7 @@ function waitForWorld(starting) {
     syncTelemetry();
     syncMaterials();
     syncAtlas();
-    stopTerrainPage(atlasPages);
+    stopTerrainPages(feeds.atlasPages, atlasPages);
     updateDetailScope();
     updateDiagnosticsScope();
     invalidateMap();
@@ -491,74 +479,37 @@ function waitForWorld(starting) {
   }
 }
 
-async function poll() {
-  if (!key || denied || request || document.hidden) return;
-  const controller = new AbortController();
-  request = controller;
-  const timeout = setTimeout(() => controller.abort(), 10000);
-  let retryNow = false;
-  try {
-    const requestedSplit = splitMap;
-    const response = await fetchLocal(requestedSplit ? "/api/v1/map?part=markers" : "/api/v1/map",
-      controller.signal, mapEtag);
-    if (request !== controller || document.hidden) return;
-    if (response.status === 401 || response.status === 403) {
-      loseAccess();
-      return;
-    }
-    if (response.status === 503) {
-      waitForWorld(true);
-      return;
-    }
-    if (requestedSplit && response.status === 404) {
-      useCombinedMap();
-      retryNow = true;
-      return;
-    }
-    const run = response.headers.get("X-Observatory-Run");
-    if (response.status === 304) {
-      if (!worldReady || run !== worldRun) {
-        mapEtag = null;
-        retryNow = true;
-      } else {
-        const sampledAt = response.headers.get("X-Observatory-Sampled-At");
-        if (sampledAt) updateSampleTime(Number(sampledAt));
-      }
-      return;
-    }
-    if (!response.ok) throw new Error("Map request failed");
-    const data = await response.json();
-    if (request === controller && !denied && !document.hidden) {
-      const combinedPayload = requestedSplit && validMapFrame(data)
-        && data.dimensions.some(entry => entry?.tiles?.length || entry?.airshipModels?.length);
-      if (combinedPayload) useCombinedMap();
-      if (requestedSplit && !splitMap && !combinedPayload) {
-        retryNow = true;
-        return;
-      }
-      const sampledAt = Number(response.headers.get("X-Observatory-Sampled-At"));
-      receiveSnapshot(data, run, splitMap ? "markers" : "all",
-        Number.isFinite(sampledAt) && sampledAt > 0 ? sampledAt : data.sampledAt);
-      mapEtag = response.headers.get("ETag");
-    }
-  } catch {
-    if (request === controller && !denied && !document.hidden) waitForWorld(false);
-  } finally {
-    clearTimeout(timeout);
-    if (request === controller) {
-      request = null;
-      if (!denied && !document.hidden) pollTimer = setTimeout(poll, retryNow ? 0 : updateRates[settings.updates].markers);
-    }
+async function pollMarkers(request) {
+  const requestedSplit = splitMap;
+  const response = await request.fetch(requestedSplit ? "/api/v1/map?part=markers" : "/api/v1/map", mapEtag);
+  if (response.status === 503) {
+    waitForWorld(true);
+    return;
   }
-}
-
-function fetchLocal(path, signal, etag = null) {
-  const headers = { Authorization: "Bearer " + key, Accept: "application/json" };
-  if (etag) headers["If-None-Match"] = etag;
-  return fetch(path, {
-    headers,
-    redirect: "error", cache: "no-store", referrerPolicy: "no-referrer", credentials: "omit", signal
-  });
+  if (requestedSplit && response.status === 404) {
+    useCombinedMap();
+    return 0;
+  }
+  const run = response.headers.get("X-Observatory-Run");
+  if (response.status === 304) {
+    if (!worldReady || run !== session.run) {
+      mapEtag = null;
+      return 0;
+    }
+    const sampledAt = response.headers.get("X-Observatory-Sampled-At");
+    if (sampledAt) updateSampleTime(Number(sampledAt));
+    return;
+  }
+  if (!response.ok) throw new Error("Map request failed");
+  const data = await request.json(response);
+  const combinedPayload = requestedSplit && validMapFrame(data)
+    && data.dimensions.some(entry => entry?.tiles?.length || entry?.airshipModels?.length);
+  if (combinedPayload) useCombinedMap();
+  if (requestedSplit && !splitMap && !combinedPayload) return 0;
+  const sampledAt = Number(response.headers.get("X-Observatory-Sampled-At"));
+  receiveSnapshot(data, run, splitMap ? "markers" : "all",
+    Number.isFinite(sampledAt) && sampledAt > 0 ? sampledAt : data.sampledAt);
+  mapEtag = response.headers.get("ETag");
 }
 
 function diagnosticsLayers() {
@@ -579,7 +530,7 @@ function updateDiagnosticsStatus() {
   const status = elements["diagnostics-status"];
   const layers = diagnosticsLayers();
   let message = "";
-  if (layers && key && !denied) {
+  if (layers && key && !session.denied) {
     const sample = currentDiagnostics();
     if (!worldReady) message = sample ? "Reconnecting · showing last sample" : "Waiting for world data…";
     else if (diagnostics.unavailable) message = "Diagnostics unavailable on this server.";
@@ -612,16 +563,9 @@ function updateDiagnosticsStatus() {
   setText(status, message);
 }
 
-function stopFeed(feed) {
-  clearTimeout(feed.timer);
-  feed.timer = null;
-  feed.request?.abort();
-  feed.request = null;
-}
-
-function stopTerrainPage(feed) {
-  stopFeed(feed);
-  feed.loading = null;
+function stopTerrainPages(feed, pages) {
+  feed.stop();
+  pages.loading = null;
 }
 
 function updateDiagnosticsScope() {
@@ -629,130 +573,95 @@ function updateDiagnosticsScope() {
   const { x: cameraX, z: cameraZ, scale } = state.camera;
   const coordinate = value => Math.max(-29_999_936, Math.min(29_999_936, Math.round(value / diagnosticsCell) * diagnosticsCell));
   const x = coordinate(cameraX), z = coordinate(cameraZ);
-  const scope = layers && worldReady && !denied && !diagnostics.unavailable && !document.hidden && state.dimension
+  const scope = layers && worldReady && !session.paused() && !diagnostics.unavailable && state.dimension
       && scale >= diagnosticsMinScale ? { dimension: state.dimension, x, z, layers } : null;
   if (scope) scope.key = [scope.dimension, x, z, layers].join("/");
   if (scope?.key !== diagnostics.scope?.key) {
-    stopFeed(diagnostics);
+    feeds.diagnostics.stop();
     diagnostics.scope = scope;
     diagnostics.delayed = false;
-    if (scope) diagnostics.timer = setTimeout(pollDiagnostics, 180);
+    if (scope) feeds.diagnostics.schedule(180);
   }
-  if (!layers || denied) diagnostics.sample = null;
+  if (!layers || session.denied) diagnostics.sample = null;
   updateDiagnosticsStatus();
 }
 
-async function pollDiagnostics() {
-  diagnostics.timer = null;
+async function pollDiagnostics(request) {
   const scope = diagnostics.scope;
-  if (!scope || document.hidden || denied) return;
-  const controller = new AbortController();
-  diagnostics.request = controller;
-  const timeout = setTimeout(() => controller.abort(), 5000);
-  try {
-    const { dimension, x, z, layers } = scope;
-    const query = new URLSearchParams({ dimension, x, z, layers });
-    const response = await fetchLocal("/api/v1/diagnostics?" + query, controller.signal);
-    if (diagnostics.request !== controller) return;
-    if ([401, 403, 404, 405].includes(response.status)) {
-      diagnostics.unavailable = true;
-      diagnostics.sample = null;
-      return;
-    }
-    if (response.status === 202 || response.status === 503) return;
-    if (!response.ok) throw new Error("Diagnostics request failed");
-    const sample = readDiagnostics(await response.json(), scope);
-    if (diagnostics.request !== controller) return;
-    diagnostics.sample = sample;
-    diagnostics.delayed = false;
-    const marker = currentMarker();
-    if (state.following && marker?.kind === "mob") centerOn(marker);
-  } catch {
-    if (diagnostics.request === controller) diagnostics.delayed = true;
-  } finally {
-    clearTimeout(timeout);
-    if (diagnostics.request === controller) {
-      diagnostics.request = null;
-      if (!diagnostics.unavailable) diagnostics.timer = setTimeout(pollDiagnostics, diagnosticsInterval);
-      invalidateMap();
-    }
+  request.settle(delay => {
+    if (delay !== null) feeds.diagnostics.schedule(delay);
+    invalidateMap();
+  });
+  const { dimension, x, z, layers } = scope;
+  const response = await request.fetch("/api/v1/diagnostics?" + new URLSearchParams({ dimension, x, z, layers }));
+  if (response.status === 404 || response.status === 405) {
+    diagnostics.unavailable = true;
+    diagnostics.sample = null;
+    return null;
   }
+  if (response.status === 202 || response.status === 503) return;
+  if (!response.ok) throw new Error("Diagnostics request failed");
+  diagnostics.sample = readDiagnostics(await request.json(response), scope);
+  diagnostics.delayed = false;
+  const marker = currentMarker();
+  if (state.following && marker?.kind === "mob") centerOn(marker);
 }
 
 function wantsAtlas() {
-  return atlasFeed.available && worldReady && !denied && !document.hidden && !!state.dimension;
+  return atlasFeed.available && worldReady && !session.paused() && !!state.dimension;
 }
 
 function syncAtlas(delay = 0) {
   if (atlasFeed.paged && atlasFeed.dimension !== state.dimension) {
-    stopFeed(atlasFeed);
+    feeds.atlas.stop();
     atlasFeed.dimension = state.dimension;
   }
-  if (!wantsAtlas()) {
-    stopFeed(atlasFeed);
-  } else if (atlasFeed.timer === null && !atlasFeed.request) {
-    atlasFeed.timer = setTimeout(pollAtlas, delay);
-  }
+  feeds.atlas.sync(delay);
 }
 
-async function pollAtlas() {
-  atlasFeed.timer = null;
-  if (!wantsAtlas() || atlasFeed.request) return;
-  const controller = new AbortController();
-  atlasFeed.request = controller;
-  const timeout = setTimeout(() => controller.abort(), 10000);
+async function pollAtlas(request) {
   const dimension = atlasFeed.dimension;
   const index = atlasFeed.index?.dimension === dimension ? atlasFeed.index : null;
   const paged = atlasFeed.paged;
+  request.settle(syncAtlas);
+  const target = paged ? "/api/v1/atlas-index?" + new URLSearchParams({ dimension }) : "/api/v1/atlas";
+  const response = await request.fetch(target, paged ? index?.etag : atlasFeed.etag);
   let delay = atlasInterval;
-  try {
-    const target = paged ? "/api/v1/atlas-index?" + new URLSearchParams({ dimension }) : "/api/v1/atlas";
-    const response = await fetchLocal(target, controller.signal, paged ? index?.etag : atlasFeed.etag);
-    if (atlasFeed.request !== controller) return;
-    if (response.status === 401 || response.status === 403) return loseAccess();
-    if (response.status === 404) {
-      if (paged) {
-        atlasFeed.paged = false;
-        delay = 0;
-      } else atlasFeed.available = false;
-    }
-    if (response.status === 503) delay = pollInterval;
-    if (!response.ok) return; // Includes an unchanged 304 response and a temporary 503 while loading.
-    const source = await response.text();
-    if (atlasFeed.request !== controller || !wantsAtlas() || source.length > maximumArchiveBytes) return;
-    const etag = response.headers.get("ETag");
+  if (response.status === 404) {
     if (paged) {
-      const next = readAtlasIndex(JSON.parse(source), dimension, index, etag);
-      if (!next) return;
-      atlasFeed.index = next;
-    } else {
-      if (source === atlasFeed.source) {
-        atlasFeed.etag = etag;
-        return;
-      }
-      const dimensions = readArchive(JSON.parse(source), atlasFeed.dimensions);
-      if (!dimensions) return;
-      Object.assign(atlasFeed, { dimensions, source, etag });
-    }
-    const initialView = atlasFeed.initialView;
-    const fit = !state.following && (initialView ? initialView.dimension === state.dimension
-      && Object.entries(state.camera).every(([axis, value]) => value === initialView[axis]) : state.firstFit);
-    const hasCoverage = !!currentArchive();
-    // An empty startup snapshot should not consume the initial fit for an untouched camera.
-    Object.assign(atlasFeed, {
-      loaded: true, initialView: fit && !hasCoverage ? initialView : null
-    });
-    updatePanels();
-    if (fit && hasCoverage) fitMap();
-  } catch {
-    // Recent terrain stays usable when the optional archive is unavailable.
-  } finally {
-    clearTimeout(timeout);
-    if (atlasFeed.request === controller) {
-      atlasFeed.request = null;
-      syncAtlas(delay);
-    }
+      atlasFeed.paged = false;
+      delay = 0;
+    } else atlasFeed.available = false;
   }
+  if (response.status === 503) delay = pollInterval;
+  if (!response.ok) return delay; // Includes an unchanged 304 response and a temporary 503 while loading.
+  const source = await request.text(response, maximumArchiveBytes);
+  if (source === null || !wantsAtlas()) return delay;
+  const etag = response.headers.get("ETag");
+  if (paged) {
+    const next = readAtlasIndex(JSON.parse(source), dimension, index, etag);
+    if (!next) return delay;
+    atlasFeed.index = next;
+  } else {
+    if (source === atlasFeed.source) {
+      atlasFeed.etag = etag;
+      return delay;
+    }
+    const dimensions = readArchive(JSON.parse(source), atlasFeed.dimensions);
+    if (!dimensions) return delay;
+    Object.assign(atlasFeed, { dimensions, source, etag });
+  }
+  const initialView = atlasFeed.initialView;
+  const fit = !state.following && (initialView ? initialView.dimension === state.dimension
+    && Object.entries(state.camera).every(([axis, value]) => value === initialView[axis]) : state.firstFit);
+  const hasCoverage = !!currentArchive();
+  // An empty startup snapshot should not consume the initial fit for an untouched camera.
+  Object.assign(atlasFeed, {
+    loaded: true, initialView: fit && !hasCoverage ? initialView : null
+  });
+  updatePanels();
+  if (fit && hasCoverage) fitMap();
+  return delay;
 }
 
 function visibleAtlasScopes(index, projection) {
@@ -809,9 +718,9 @@ function updateAtlasScope(projection) {
   const index = atlasFeed.paged && atlasFeed.index?.dimension === state.dimension ? atlasFeed.index : null;
   const scopes = index?.count ? visibleAtlasScopes(index, projection) : [];
   atlasPages.scopes = scopes;
-  if (!scopes.length || !wantsAtlas()) stopTerrainPage(atlasPages);
+  if (!scopes.length || !wantsAtlas()) stopTerrainPages(feeds.atlasPages, atlasPages);
   else {
-    cancelDistantPage(atlasPages, projection, archivePageSize, index.lowest, index.highest);
+    cancelDistantPage(feeds.atlasPages, atlasPages, projection, archivePageSize, index.lowest, index.highest);
     scheduleAtlasPages();
   }
   const pages = index && state.camera.scale * archivePageSize * 16 >= archivePagePixels * .7
@@ -836,62 +745,41 @@ function updateAtlasScope(projection) {
 function scheduleAtlasPages() {
   if (!atlasPages.scopes.length || !wantsAtlas()) return;
   const next = Math.min(...atlasPages.scopes.map(scope => atlasPages.pages.get(scope.query)?.retryAt ?? 0));
-  queuePoll(atlasPages, pollAtlasPage, Math.max(20, next - performance.now()));
+  feeds.atlasPages.expedite(Math.max(20, next - performance.now()));
 }
 
-async function pollAtlasPage() {
-  atlasPages.timer = null;
-  if (!wantsAtlas() || !atlasFeed.paged) return;
-  const now = performance.now();
-  const scope = nextTerrainPage(atlasPages, candidate => atlasPages.pages.get(candidate.query)?.retryAt ?? 0, now);
-  if (!scope) return scheduleAtlasPages();
-  const previous = atlasPages.pages.get(scope.query);
-  const controller = new AbortController();
-  atlasPages.request = controller;
-  atlasPages.loading = scope;
-  const timeout = setTimeout(() => controller.abort(), 5000);
-  let page = previous ?? scope;
-  let delay = pollInterval;
-  try {
-    const response = await fetchLocal("/api/v1/atlas-region" + scope.query, controller.signal, previous?.etag);
-    if (atlasPages.request !== controller) return;
-    if (response.status === 401 || response.status === 403) return loseAccess();
-    if (response.status === 304 || response.status === 404) delay = atlasInterval;
-    if (!response.ok) return;
-    const source = await response.text();
-    if (atlasPages.request !== controller || source.length > maximumArchiveBytes) return;
-    page = readAtlasPage(JSON.parse(source), scope, previous, response.headers.get("ETag")) ?? page;
-    delay = atlasInterval;
-  } catch {
-    // Keep loaded regions and use the broader preview while new regions arrive.
-  } finally {
-    clearTimeout(timeout);
-    if (atlasPages.request === controller) {
-      atlasPages.request = null;
-      atlasPages.loading = null;
-      page.retryAt = performance.now() + delay;
-      atlasPages.pages.delete(scope.query);
-      atlasPages.pages.set(scope.query, page);
-      while (atlasPages.pages.size > maximumArchivePages) {
-        const active = new Set(atlasPages.scopes.map(candidate => candidate.query));
-        const discarded = [...atlasPages.pages.keys()].find(query => !active.has(query));
-        atlasPages.pages.delete(discarded);
-      }
-      scheduleAtlasPages();
-      if (page !== previous) {
-        atlasPages.revision++;
-        invalidateMap();
-      }
-    }
+async function pollAtlasPage(request) {
+  const scope = nextTerrainPage(atlasPages, candidate => atlasPages.pages.get(candidate.query)?.retryAt ?? 0, performance.now());
+  if (!scope) {
+    request.settle(scheduleAtlasPages);
+    return null;
   }
-}
-
-function queuePoll(feed, poller, delay) {
-  const at = performance.now() + delay;
-  if (feed.request || feed.timer !== null && feed.nextAt <= at) return;
-  clearTimeout(feed.timer);
-  feed.nextAt = at;
-  feed.timer = setTimeout(poller, delay);
+  const previous = atlasPages.pages.get(scope.query);
+  atlasPages.loading = scope;
+  let page = previous ?? scope;
+  request.settle(delay => {
+    atlasPages.loading = null;
+    page.retryAt = performance.now() + delay;
+    atlasPages.pages.delete(scope.query);
+    atlasPages.pages.set(scope.query, page);
+    while (atlasPages.pages.size > maximumArchivePages) {
+      const active = new Set(atlasPages.scopes.map(candidate => candidate.query));
+      const discarded = [...atlasPages.pages.keys()].find(query => !active.has(query));
+      atlasPages.pages.delete(discarded);
+    }
+    scheduleAtlasPages();
+    if (page !== previous) {
+      atlasPages.revision++;
+      invalidateMap();
+    }
+  });
+  const response = await request.fetch("/api/v1/atlas-region" + scope.query, previous?.etag);
+  if (response.status === 304 || response.status === 404) return atlasInterval;
+  if (!response.ok) return;
+  const source = await request.text(response, maximumArchiveBytes);
+  if (source === null) return;
+  page = readAtlasPage(JSON.parse(source), scope, previous, response.headers.get("ETag")) ?? page;
+  return atlasInterval;
 }
 
 function nextTerrainPage(feed, retryAt, now) {
@@ -932,7 +820,7 @@ function updateTerrainView(dimension) {
   const inputs = [state.dimension, dimension?.tiles, mode, view.width, view.height, settings.terrain,
     atlasFeed.index, atlasFeed.dimensions, atlasPages.revision, detailIndex.sample,
     detailIndex.available, detailFeed.revision, detailFeed.surfaceAvailable, detailFeed.available,
-    worldReady, denied, document.hidden, surface, enabled, focus?.x, focus?.y];
+    worldReady, session.denied, document.hidden, surface, enabled, focus?.x, focus?.y];
   if (terrainPlan && sameList(terrainPlan.inputs, inputs)) {
     const previous = terrainPlan.camera;
     const vertical = mode === "3d" ? camera.y - previous.y : 0;
@@ -980,66 +868,47 @@ function detailProjection(focus = terrainFocus()) {
   };
 }
 
-function cancelDistantPage(feed, projection, side, lowest, highest, centered = false) {
-  const page = feed.loading;
+function cancelDistantPage(feed, pages, projection, side, lowest, highest, centered = false) {
+  const page = pages.loading;
   const offset = centered ? side / 2 : 0;
-  if (feed.request && page && (page.dimension !== state.dimension
+  if (feed.busy && page && (page.dimension !== state.dimension
       || !Number.isFinite(projection(page.x - offset, page.z - offset, side, lowest, highest, 160)))) {
-    stopTerrainPage(feed);
+    stopTerrainPages(feed, pages);
   }
 }
 
 function updateDetailIndex(dimension) {
   if (dimension !== detailIndex.dimension) {
-    stopFeed(detailIndex);
+    feeds.detailIndex.stop();
     detailIndex.dimension = dimension;
   }
-  if (dimension && detailIndex.available && !detailIndex.request && detailIndex.timer === null) {
-    detailIndex.timer = setTimeout(pollDetailIndex, 0);
-  }
+  if (dimension && detailIndex.available) feeds.detailIndex.schedule(0);
 }
 
-async function pollDetailIndex() {
-  detailIndex.timer = null;
+async function pollDetailIndex(request) {
   const dimension = detailIndex.dimension;
-  if (!dimension || !detailIndex.available) return;
-  const controller = new AbortController();
-  detailIndex.request = controller;
-  const timeout = setTimeout(() => controller.abort(), 5000);
-  let delay = detailIndexInterval;
-  try {
-    const previous = detailIndex.sample;
-    const url = "/api/v1/detail-index?" + new URLSearchParams({ dimension });
-    const response = await fetchLocal(url, controller.signal, previous?.dimension === dimension ? previous.etag : null);
-    if (detailIndex.request !== controller) return;
-    if (response.status === 401 || response.status === 403) return loseAccess();
-    if (response.status === 404) {
-      detailIndex.available = false;
-      detailIndex.sample = null;
-      invalidateMap();
-    }
-    if (response.status === 503) delay = pollInterval;
-    if (!response.ok) return;
-    const source = await response.text();
-    if (detailIndex.request !== controller || source.length > maximumDetailIndexBytes) return;
-    const etag = response.headers.get("ETag");
-    if (previous?.dimension === dimension && previous.source === source) {
-      previous.etag = etag;
-      return;
-    }
-    const data = JSON.parse(source);
-    if (!validDetailIndex(data, dimension)) return;
-    detailIndex.sample = { dimension, pages: indexedPages(dimension, data.tiles), source, etag };
+  const previous = detailIndex.sample;
+  const url = "/api/v1/detail-index?" + new URLSearchParams({ dimension });
+  const response = await request.fetch(url, previous?.dimension === dimension ? previous.etag : null);
+  if (response.status === 404) {
+    detailIndex.available = false;
+    detailIndex.sample = null;
     invalidateMap();
-  } catch {
-    // Existing overview and detailed terrain remain useful while the index is unavailable.
-  } finally {
-    clearTimeout(timeout);
-    if (detailIndex.request === controller) {
-      detailIndex.request = null;
-      if (detailIndex.available) detailIndex.timer = setTimeout(pollDetailIndex, delay);
-    }
+    return null;
   }
+  if (response.status === 503) return pollInterval;
+  if (!response.ok) return;
+  const source = await request.text(response, maximumDetailIndexBytes);
+  if (source === null) return;
+  const etag = response.headers.get("ETag");
+  if (previous?.dimension === dimension && previous.source === source) {
+    previous.etag = etag;
+    return;
+  }
+  const data = JSON.parse(source);
+  if (!validDetailIndex(data, dimension)) return;
+  detailIndex.sample = { dimension, pages: indexedPages(dimension, data.tiles), source, etag };
+  invalidateMap();
 }
 
 function detailCoverage(indexed, archive, live) {
@@ -1099,14 +968,13 @@ function visibleDetailScopes(projection) {
 }
 
 function updateDetailScope(projection = detailProjection()) {
-  const dimension = worldReady && !denied && !document.hidden && detailEnabled()
-    ? state.dimension : null;
+  const dimension = worldReady && !session.paused() && detailEnabled() ? state.dimension : null;
   updateDetailIndex(dimension && detailFeed.available ? dimension : null);
   detailFeed.scopes = dimension && detailFeed.available ? visibleDetailScopes(projection) : [];
-  if (!dimension || !detailFeed.available || !detailFeed.scopes.length) stopTerrainPage(detailFeed);
+  if (!dimension || !detailFeed.available || !detailFeed.scopes.length) stopTerrainPages(feeds.details, detailFeed);
   else {
     const page = detailFeed.loading;
-    if (page) cancelDistantPage(detailFeed, projection, page.size ?? detailRadius * 2 + 1,
+    if (page) cancelDistantPage(feeds.details, detailFeed, projection, page.size ?? detailRadius * 2 + 1,
       state.camera.y - 48, state.camera.y + 64, !page.size);
     scheduleDetails();
   }
@@ -1115,7 +983,7 @@ function updateDetailScope(projection = detailProjection()) {
 function scheduleDetails() {
   if (!detailFeed.scopes.length) return;
   const next = Math.min(...detailFeed.scopes.map(detailRetryAt));
-  if (Number.isFinite(next)) queuePoll(detailFeed, pollDetails, Math.max(20, next - performance.now()));
+  if (Number.isFinite(next)) feeds.details.expedite(Math.max(20, next - performance.now()));
 }
 
 function detailRetryAt(scope) {
@@ -1141,81 +1009,68 @@ function retainPage(page) {
   }
 }
 
-async function pollDetails() {
-  detailFeed.timer = null;
-  const now = performance.now();
-  const scope = nextTerrainPage(detailFeed, detailRetryAt, now);
-  if (document.hidden || denied || !detailFeed.available) return;
-  if (!scope) return scheduleDetails();
+async function pollDetails(request) {
+  const scope = nextTerrainPage(detailFeed, detailRetryAt, performance.now());
+  if (!scope) {
+    request.settle(scheduleDetails);
+    return null;
+  }
   const previous = detailFeed.pages.get(scope.query);
-  const controller = new AbortController();
-  detailFeed.request = controller;
   detailFeed.loading = scope;
-  const timeout = setTimeout(() => controller.abort(), 10000);
   let page = { ...previous, ...scope };
-  let delay = pollInterval;
   let handoff = false;
-  try {
-    const response = await fetchLocal("/api/v1/detail" + scope.query, controller.signal, previous?.etag);
-    if (detailFeed.request !== controller) return;
-    if (response.status === 401 || response.status === 403) return loseAccess();
-    if (scope.surface && (response.status === 400 || response.status === 404)) {
-      detailFeed.surfaceAvailable = false;
-      detailFeed.scopes = [];
+  request.settle(delay => {
+    detailFeed.loading = null;
+    retainPage({ ...page, retryAt: performance.now() + delay });
+    if (detailFeed.available) scheduleDetails();
+    if (handoff) scheduleDetailHandoff();
+    if (handoff || page.tiles !== previous?.tiles) {
+      detailFeed.revision++;
       invalidateMap();
-      return;
     }
-    if (response.status === 404) detailFeed.available = false;
-    if (response.status === 304) delay = detailInterval;
-    if (!response.ok) return;
-    const source = await response.text();
-    if (detailFeed.request !== controller || source.length > maximumDetailBytes) return;
-    const data = JSON.parse(source);
-    if (!validDetailPage(data, scope)) return;
-    const counterpart = detailFeed.pages.get(scope.fullQuery ?? scope.query + "&profile=surface");
-    const remembered = new Map(previous?.tiles ?? counterpart?.tiles);
-    for (const { dimension, id, tile } of detailFeed.recent.values()) {
-      if (dimension === scope.dimension) remembered.set(id, tile);
-    }
-    const tiles = readTiles(data.tiles, maximumDetailTiles, remembered, scope);
-    for (const [id, tile] of tiles) {
-      const key = scope.dimension + "\0" + id;
-      const recent = detailFeed.recent.get(key);
-      if (tile === recent?.tile) detailFeed.recent.delete(key);
-      else if (recent && recent.replaceAfter === undefined && (!scope.surface || surfaceDetail())) {
-        recent.replaceAfter = performance.now() + 5000;
-        handoff = true;
-      }
-    }
-    let lowest = Infinity, highest = -Infinity;
-    for (const tile of tiles.values()) {
-      lowest = Math.min(lowest, tile.lowest);
-      highest = Math.max(highest, tile.highest);
-    }
-    page = { ...scope, etag: response.headers.get("ETag"), tiles, lowest, highest };
-    delay = detailInterval;
-  } catch {
-    // Keep saved detail visible while moving across pages and during listener changes.
-  } finally {
-    clearTimeout(timeout);
-    if (detailFeed.request === controller) {
-      detailFeed.request = null;
-      detailFeed.loading = null;
-      retainPage({ ...page, retryAt: performance.now() + delay });
-      if (detailFeed.available) scheduleDetails();
-      if (handoff) scheduleDetailHandoff();
-      if (handoff || page.tiles !== previous?.tiles) {
-        detailFeed.revision++;
-        invalidateMap();
-      }
+  });
+  const response = await request.fetch("/api/v1/detail" + scope.query, previous?.etag);
+  if (scope.surface && (response.status === 400 || response.status === 404)) {
+    detailFeed.surfaceAvailable = false;
+    detailFeed.scopes = [];
+    invalidateMap();
+    return;
+  }
+  if (response.status === 404) detailFeed.available = false;
+  if (response.status === 304) return detailInterval;
+  if (!response.ok) return;
+  const source = await request.text(response, maximumDetailBytes);
+  if (source === null) return;
+  const data = JSON.parse(source);
+  if (!validDetailPage(data, scope)) return;
+  const counterpart = detailFeed.pages.get(scope.fullQuery ?? scope.query + "&profile=surface");
+  const remembered = new Map(previous?.tiles ?? counterpart?.tiles);
+  for (const { dimension, id, tile } of detailFeed.recent.values()) {
+    if (dimension === scope.dimension) remembered.set(id, tile);
+  }
+  const tiles = readTiles(data.tiles, maximumDetailTiles, remembered, scope);
+  for (const [id, tile] of tiles) {
+    const key = scope.dimension + "\0" + id;
+    const recent = detailFeed.recent.get(key);
+    if (tile === recent?.tile) detailFeed.recent.delete(key);
+    else if (recent && recent.replaceAfter === undefined && (!scope.surface || surfaceDetail())) {
+      recent.replaceAfter = performance.now() + 5000;
+      handoff = true;
     }
   }
+  let lowest = Infinity, highest = -Infinity;
+  for (const tile of tiles.values()) {
+    lowest = Math.min(lowest, tile.lowest);
+    highest = Math.max(highest, tile.highest);
+  }
+  page = { ...scope, etag: response.headers.get("ETag"), tiles, lowest, highest };
+  return detailInterval;
 }
 
 function scheduleDetailHandoff() {
   clearTimeout(detailFeed.handoff);
   detailFeed.handoff = null;
-  if (denied || document.hidden) return;
+  if (session.paused()) return;
   const now = performance.now();
   let deadline = Infinity;
   for (const { replaceAfter } of detailFeed.recent.values()) {
@@ -1297,7 +1152,7 @@ function updateMaterialKey() {
 }
 
 function wantsMaterials() {
-  if (!materialFeed.available || !worldReady || denied || document.hidden) return false;
+  if (!materialFeed.available || !worldReady || session.paused()) return false;
   const dimension = currentDimension();
   const terrain = (state.mode === "3d" || state.camera.scale >= overheadTextureScale)
     && (dimension?.materialKeys.size || currentDetail()?.materialKeys.size);
@@ -1310,67 +1165,42 @@ function syncMaterials(delay = 0) {
   const query = saved?.materialKeys.size ? saved.query : "";
   const changed = materialFeed.query !== query;
   materialFeed.query = query;
-  if (!wantsMaterials()) {
-    stopFeed(materialFeed);
-  } else if (changed || materialFeed.timer === null) {
-    queuePoll(materialFeed, pollMaterials, changed ? 140 : delay);
-  }
+  if (!wantsMaterials()) feeds.materials.stop();
+  else if (changed || !feeds.materials.scheduled) feeds.materials.expedite(changed ? 140 : delay);
 }
 
-async function pollMaterials() {
-  materialFeed.timer = null;
-  if (!wantsMaterials() || materialFeed.request) return;
-  const controller = new AbortController();
-  materialFeed.request = controller;
-  const timeout = setTimeout(() => controller.abort(), 5000);
+async function pollMaterials(request) {
   const requestedQuery = materialFeed.query;
+  request.settle(delay => syncMaterials(requestedQuery === materialFeed.query ? delay : 140));
   let query = requestedQuery;
-  try {
-    let response = await fetchLocal("/api/v1/materials" + query, controller.signal,
-      query === materialFeed.etagQuery ? materialFeed.etag : null);
-    if (materialFeed.request !== controller) return;
-    if (query && (response.status === 404 || response.status === 400)) {
-      query = "";
-      response = await fetchLocal("/api/v1/materials", controller.signal, materialFeed.etagQuery === "" ? materialFeed.etag : null);
-    }
-    if (materialFeed.request !== controller) return;
-    if (response.status === 401 || response.status === 403) return loseAccess();
-    if (response.status === 404) materialFeed.available = false;
-    if (!response.ok) return;
-    const source = await response.text();
-    if (materialFeed.request !== controller || !wantsMaterials()) return;
-    const etag = response.headers.get("ETag");
-    if (source === materialFeed.source) {
-      materialFeed.etag = etag;
-      materialFeed.etagQuery = query;
-      return;
-    }
-    const table = readMaterialTable(source, materialFeed.table);
-    if (!table) return;
-    materialFeed.source = source;
-    materialFeed.table = table;
+  let response = await request.fetch("/api/v1/materials" + query,
+    query === materialFeed.etagQuery ? materialFeed.etag : null);
+  if (query && (response.status === 404 || response.status === 400)) {
+    query = "";
+    response = await request.fetch("/api/v1/materials", materialFeed.etagQuery === "" ? materialFeed.etag : null);
+  }
+  if (response.status === 404) materialFeed.available = false;
+  if (!response.ok) return;
+  const source = await request.text(response);
+  if (!wantsMaterials()) return;
+  const etag = response.headers.get("ETag");
+  if (source === materialFeed.source) {
     materialFeed.etag = etag;
     materialFeed.etagQuery = query;
-    invalidateMap();
-  } catch {
-    // Keep rendering with the last material table or the map palette when this optional feed is unavailable.
-  } finally {
-    clearTimeout(timeout);
-    if (materialFeed.request === controller) {
-      materialFeed.request = null;
-      syncMaterials(requestedQuery === materialFeed.query ? materialInterval : 140);
-    }
+    return;
   }
+  const table = readMaterialTable(source, materialFeed.table);
+  if (!table) return;
+  materialFeed.source = source;
+  materialFeed.table = table;
+  materialFeed.etag = etag;
+  materialFeed.etagQuery = query;
+  invalidateMap();
 }
 
 function loseAccess() {
   cancelZoom();
-  if (denied) return;
-  denied = true;
   mapEtag = null;
-  syncMapLayers();
-  clearTimeout(pollTimer);
-  request?.abort();
   renameEditor.request?.abort();
   renameEditor.names.clear();
   clearManageKey();
@@ -1383,8 +1213,7 @@ function loseAccess() {
   tileView = null;
   atlasFeed.dimensions.clear();
   atlasFeed.source = atlasFeed.etag = atlasFeed.initialView = atlasFeed.index = null;
-  syncAtlas();
-  stopTerrainPage(atlasPages);
+  atlasPages.loading = null;
   atlasPages.scopes = [];
   atlasPages.pages.clear();
   atlasPages.visible = null;
@@ -1394,9 +1223,8 @@ function loseAccess() {
   scheduleDetailHandoff();
   detailFeed.visible = null;
   detailFeed.coverage = null;
+  detailFeed.loading = null;
   detailIndex.sample = detailIndex.dimension = null;
-  stopFeed(detailIndex);
-  stopTerrainPage(detailFeed);
   materialFeed.table = materialFeed.source = null;
   elements.updated.hidden = true;
   selectDimension(null);
@@ -1407,18 +1235,15 @@ function loseAccess() {
 }
 
 function wantsTelemetry() {
-  return live.available && worldReady && !denied && !document.hidden && !!state.dimension
-    && elements.airships.checked
-    && [...(currentDimension()?.markers.values() ?? [])].some(marker => marker.kind === "aeronautics");
+  return live.available && worldReady && !session.paused() && !!state.dimension
+    && elements.airships.checked && hasAirshipMarkers();
 }
 
 function syncTelemetry(delay = 0) {
   if (!wantsTelemetry()) {
-    stopFeed(live);
+    feeds.telemetry.stop();
     live.current = live.previous = live.trail = live.requestedTrail = null;
-  } else if (live.timer === null && !live.request) {
-    live.timer = setTimeout(pollTelemetry, delay);
-  }
+  } else feeds.telemetry.schedule(delay);
 }
 
 function selectedShip() {
@@ -1453,13 +1278,8 @@ function receiveTrajectory(data, id, dimension) {
   invalidateMap();
 }
 
-async function pollTelemetry() {
-  live.timer = null;
-  if (!wantsTelemetry() || live.request) return;
-  const controller = new AbortController();
-  live.request = controller;
+async function pollTelemetry(request) {
   const started = performance.now();
-  const timeout = setTimeout(() => controller.abort(), 2000);
   const id = selectedShip();
   const dimension = state.dimension;
   const rate = updateRates[settings.updates];
@@ -1467,10 +1287,16 @@ async function pollTelemetry() {
   const needsTrail = id && (id !== requested?.id || dimension !== requested.dimension
     || started - requested.at >= rate.trajectory);
   if (needsTrail) live.requestedTrail = { id, dimension, at: started };
+  request.settle(() => {
+    if (live.current && performance.now() - live.current.received > maximumLiveDelay) {
+      live.current = live.previous = null;
+      updateEntities(currentDimension());
+      invalidateMap();
+    }
+    syncTelemetry(Math.max(0, updateRates[settings.updates].telemetry - (performance.now() - started)));
+  });
   async function read(path, receive, optionalFeed) {
-    const response = await fetchLocal(path, controller.signal);
-    if (live.request !== controller) return;
-    if (response.status === 401 || response.status === 403) return loseAccess();
+    const response = await request.fetch(path);
     if (response.status === 404 && optionalFeed) {
       live.available = false;
       syncTelemetry();
@@ -1478,27 +1304,14 @@ async function pollTelemetry() {
       return;
     }
     if (response.ok) {
-      const data = await response.json();
-      if (live.request === controller && wantsTelemetry()) receive(data);
+      const data = await request.json(response);
+      if (wantsTelemetry()) receive(data);
     }
   }
-  try {
-    await Promise.allSettled([
-      read("/api/v1/airships", receiveTelemetry, true),
-      needsTrail ? read("/api/v1/airships/" + id + "/trajectory", data => receiveTrajectory(data, id, dimension), false) : null
-    ]);
-  } finally {
-    clearTimeout(timeout);
-    if (live.request === controller) {
-      live.request = null;
-      if (live.current && performance.now() - live.current.received > maximumLiveDelay) {
-        live.current = live.previous = null;
-        updateEntities(currentDimension());
-        invalidateMap();
-      }
-      syncTelemetry(Math.max(0, updateRates[settings.updates].telemetry - (performance.now() - started)));
-    }
-  }
+  await Promise.allSettled([
+    read("/api/v1/airships", receiveTelemetry, true),
+    needsTrail ? read("/api/v1/airships/" + id + "/trajectory", data => receiveTrajectory(data, id, dimension), false) : null
+  ]);
 }
 
 function airshipPose(marker, now) {
@@ -2754,17 +2567,15 @@ elements.follow.addEventListener("click", () => {
 });
 
 document.addEventListener("visibilitychange", () => {
-  clearTimeout(pollTimer);
   if (document.hidden) {
     cancelZoom();
-    request?.abort();
-    request = null;
-  } else poll();
+    session.stop();
+    atlasPages.loading = null;
+  } else feeds.markers.schedule(0);
   syncMapLayers();
   syncTelemetry();
   syncMaterials();
   syncAtlas();
-  if (document.hidden) stopFeed(atlasPages);
   updateDetailScope();
   scheduleDetailHandoff();
   updateDiagnosticsScope();
@@ -2780,7 +2591,7 @@ elements["map-drawer"].open = matchMedia("(min-width: 760px) and (min-height: 50
 showSettings();
 updateViewMode(null);
 
-if (key) poll();
+if (key) feeds.markers.schedule(0);
 else {
   setStatus("denied", "Access link required");
   setMessage("Open an Observatory map link", "The map link from Minecraft grants access to this tab.");
