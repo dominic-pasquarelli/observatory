@@ -10,7 +10,7 @@ External dashboards and other mods need airship position, orientation, native mo
 
 ## Decision
 
-Capture a bounded set of optional sub-levels every four ticks on the logical server and publish immutable frames. The map, Java SDK and HTTP routes use those frames. Retain a bounded trail in memory for each reported craft. Segment the trail when samples are discontinuous, and record native velocity only when the runtime supplies it.
+Capture a bounded set of optional sub-levels every four ticks on the logical server and publish immutable frames. The map, Java SDK and HTTP routes use those frames. Retain a bounded trail in memory for each reported craft. Segment the trail when samples are discontinuous, and record native velocity only when the runtime supplies it. Encode each capture once for HTTP with the map's validators and compression. Let a client fetch only the trail samples after a sequence it holds, and tell it when it must replace its trail instead.
 
 Allow an optional environment-provided bearer scoped to telemetry and discovery routes. The game issues its existing broader map session bearer independently. Both use the loopback listener.
 

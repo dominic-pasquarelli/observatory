@@ -129,6 +129,8 @@ Vines follow their attached wall and ceiling faces. Short grass, tall grass, and
 
 Authenticated map responses carry `X-Observatory-Run`. This value identifies the current listener run so consumers can refresh live subscriptions and sequence counters after a reconnect.
 
+Live data and saved data are served by separate request queues, so markers, parts, diagnostics and telemetry stay responsive while saved detail, overview pages or materials are prepared. When the saved-data queue is full, those routes return `503` with `Retry-After: 1`.
+
 Use the complete `GET /api/v1/map` frame or request the data you need at its own cadence. Each part uses the version-one frame shape, with unused arrays empty.
 
 | Map query | Included data |
