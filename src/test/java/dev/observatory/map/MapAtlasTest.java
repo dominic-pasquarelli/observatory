@@ -248,6 +248,32 @@ class MapAtlasTest {
         assertFalse(Files.exists(world));
     }
 
+    @Test
+    void keepsUpWithTheDefaultSurveyRateAndTreatsQueuedDetailAsCovered() throws InterruptedException {
+        String dimension = "minecraft:overworld";
+        try (var atlas = new MapAtlas(saves.resolve("world"))) {
+            loaded(atlas);
+            atlas.observe(dimension, sample(-5, -5));
+            // Waiting detail counts as coverage, so the overview survey skips a chunk that detail just captured.
+            assertTrue(atlas.contains(dimension, -5, -5));
+
+            // The default live and survey limits can queue about 17 observations per tick at 20 ticks per second.
+            int observed = 1;
+            for (int tick = 0; tick < 60; tick++) {
+                for (int index = 0; index < 17; index++) atlas.observe(dimension, sample(observed++, 100));
+                Thread.sleep(50);
+            }
+            int expected = observed;
+            for (int attempt = 0; attempt < 500 && tiles(atlas.snapshot()) < expected; attempt++) Thread.sleep(10);
+            assertEquals(expected, tiles(atlas.snapshot()));
+        }
+    }
+
+    private static int tiles(MapAtlas.Snapshot snapshot) {
+        var dimensions = frame(snapshot).getAsJsonArray("dimensions");
+        return dimensions.isEmpty() ? 0 : dimensions.get(0).getAsJsonObject().getAsJsonArray("tiles").size();
+    }
+
     private static MapAtlas.Snapshot loaded(MapAtlas atlas) throws InterruptedException {
         for (int attempt = 0; attempt < 250 && atlas.snapshot() == null; attempt++) Thread.sleep(8);
         var snapshot = atlas.snapshot();

@@ -39,6 +39,9 @@ final class MapAtlas implements AutoCloseable {
     static final int REGION_SIZE = MapAtlasRegions.SIZE;
     private static final int MAX_CHUNKS = 8192;
     private static final int MAX_PENDING = 512;
+    // Drain early instead of waiting for the next scheduled refresh. Default survey limits can exceed the
+    // scheduled rate of 512 observations per 2 s.
+    private static final int WAKE_PENDING = MAX_PENDING / 2;
     private static final int MAX_DIMENSION_LENGTH = 256;
     private static final int MAX_CHUNK_COORDINATE = 1_875_000;
     private static final int SIDE = MapTerrain.OVERVIEW_SIDE;
@@ -62,13 +65,16 @@ final class MapAtlas implements AutoCloseable {
     private final ArrayDeque<Observation> pending = new ArrayDeque<>(MAX_PENDING);
     private final Set<Key> archived = ConcurrentHashMap.newKeySet();
     private final Set<Key> queuedOverview = ConcurrentHashMap.newKeySet();
+    private final Set<Key> queuedDetail = ConcurrentHashMap.newKeySet();
     private final ScheduledThreadPoolExecutor worker;
     // Access order drives eviction. Only the atlas worker reads or changes these entries.
     private final LinkedHashMap<Key, Tile> tiles = new LinkedHashMap<>(128, 0.75f, true);
     private final Set<Key> waitingForFirstObservation = new HashSet<>();
     private volatile Snapshot published;
     private boolean closed;
+    private boolean drainQueued;
     private boolean dirty;
+    private boolean unsavedRegions;
     private boolean markLegacyImported;
     private long lastCheckpoint = System.nanoTime();
 
@@ -100,9 +106,11 @@ final class MapAtlas implements AutoCloseable {
         enqueue(new DetailedObservation(new Key(dimension, raw.x(), raw.z()), raw.rgb(), raw.height()));
     }
 
+    /** True when the chunk is archived or already waiting for the worker, so a survey can skip it. */
     boolean contains(String dimension, int x, int z) {
         var key = new Key(dimension, x, z);
-        return archived.contains(key) || queuedOverview.contains(key) || regions.contains(dimension, x, z);
+        return archived.contains(key) || queuedDetail.contains(key) || queuedOverview.contains(key)
+                || regions.contains(dimension, x, z);
     }
 
     /** Coarse observations fill unexplored cells. Live detail alone can replace a cached tile. */
@@ -117,10 +125,17 @@ final class MapAtlas implements AutoCloseable {
             if (observation instanceof OverviewObservation
                     && (contains(observation.key().dimension(), observation.key().x(), observation.key().z())
                             || !queuedOverview.add(observation.key()))) return;
-            if (pending.size() == MAX_PENDING && pending.removeFirst() instanceof OverviewObservation discarded) {
-                queuedOverview.remove(discarded.key());
+            if (pending.size() == MAX_PENDING) {
+                var discarded = pending.removeFirst();
+                if (discarded instanceof OverviewObservation) queuedOverview.remove(discarded.key());
+                else queuedDetail.remove(discarded.key());
             }
+            if (observation instanceof DetailedObservation) queuedDetail.add(observation.key());
             pending.addLast(observation);
+            if (pending.size() > WAKE_PENDING && !drainQueued) {
+                drainQueued = true;
+                worker.execute(this::drain);
+            }
         }
     }
 
@@ -201,31 +216,16 @@ final class MapAtlas implements AutoCloseable {
         trim();
     }
 
+    /** The scheduled pass: accept queued observations, then save changed regions. */
     private void refresh(boolean checkpoint) {
-        List<Observation> batch;
-        synchronized (pending) {
-            batch = new ArrayList<>(pending);
-            pending.clear();
-        }
-        boolean changed = false;
-        for (var observation : batch) {
-            if (observation instanceof OverviewObservation overview) {
-                changed |= acceptOverview(overview);
-                queuedOverview.remove(overview.key());
-            } else if (observation instanceof DetailedObservation detailed) {
-                changed |= acceptDetail(detailed);
-            }
-        }
+        drain();
         synchronized (gate) {
             if (gate.owner == lease) {
-                if (changed && !Files.isRegularFile(file)) markLegacyImported = true;
+                if (unsavedRegions && !Files.isRegularFile(file)) markLegacyImported = true;
                 checkpointRegions();
             }
         }
-        if (changed) {
-            dirty = true;
-            publish();
-        }
+        unsavedRegions = false;
         if (dirty && (checkpoint || System.nanoTime() - lastCheckpoint >= CHECKPOINT_NANOS)) {
             lastCheckpoint = System.nanoTime();
             try {
@@ -234,6 +234,31 @@ final class MapAtlas implements AutoCloseable {
             } catch (IOException | RuntimeException failure) {
                 LOGGER.warn("Unable to save the Observatory atlas at {}: {}", file, failure.toString());
             }
+        }
+    }
+
+    /** Accepts queued observations in memory. Region files wait for the scheduled refresh. */
+    private void drain() {
+        List<Observation> batch;
+        synchronized (pending) {
+            batch = new ArrayList<>(pending);
+            pending.clear();
+            drainQueued = false;
+        }
+        boolean changed = false;
+        for (var observation : batch) {
+            if (observation instanceof OverviewObservation overview) {
+                changed |= acceptOverview(overview);
+                queuedOverview.remove(overview.key());
+            } else if (observation instanceof DetailedObservation detailed) {
+                changed |= acceptDetail(detailed);
+                queuedDetail.remove(detailed.key());
+            }
+        }
+        if (changed) {
+            dirty = true;
+            unsavedRegions = true;
+            publish();
         }
     }
 
