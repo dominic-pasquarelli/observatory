@@ -193,6 +193,28 @@ class MapDetailStoreTest {
         }
     }
 
+    @Test
+    void rebuiltDetailPagesKeepTheirValidatorUntilTheirTilesChange() throws Exception {
+        Path world = saves.resolve("world");
+        var page = new MapDetail.Query(OVERWORLD, 0, 0, 8);
+        try (var store = new MapDetailStore(world)) {
+            await(store::ready);
+            store.observe(OVERWORLD, tile(1, 2, 70, "minecraft:stone"));
+            store.observe(OVERWORLD, tile(3, 4, 71, "minecraft:dirt"));
+            await(() -> store.count() == 2);
+
+            // A view rebuilt after eviction or a restart has the same validator, so a browser revalidates with 304.
+            String tag = new MapDetail(store).view(page).etag();
+            assertEquals(tag, new MapDetail(store).view(page).etag());
+            var detail = new MapDetail(store);
+            for (int x = 0; x < 300; x += 8) detail.view(new MapDetail.Query(OVERWORLD, x + 64, 0, 8));
+            assertEquals(tag, detail.view(page).etag());
+
+            store.observe(OVERWORLD, tile(3, 4, 90, "minecraft:dirt"));
+            await(() -> !tag.equals(new MapDetail(store).view(page).etag()));
+        }
+    }
+
     private static void await(java.util.function.BooleanSupplier completed) throws InterruptedException {
         for (int attempt = 0; attempt < 400 && !completed.getAsBoolean(); attempt++) Thread.sleep(10);
         assertTrue(completed.getAsBoolean());

@@ -23,7 +23,8 @@ final class MapDetail {
     private static final int MAX_COORDINATE = 1_875_000;
     private static final int MAX_MATERIAL_REGIONS = 8;
     private static final int MAX_TILES = 128;
-    private static final int MAX_VIEWS = 32;
+    // The wire-byte cap below bounds memory. This count only stops many tiny pages from crowding the map.
+    private static final int MAX_VIEWS = 256;
     private static final int MAX_INDEXES = 8;
     private static final long MAX_BYTES = 4 * 1024 * 1024;
     private static final long MAX_CACHED_WIRE_BYTES = 32 * 1024 * 1024;
