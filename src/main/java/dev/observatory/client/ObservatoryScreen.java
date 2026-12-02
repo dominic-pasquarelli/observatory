@@ -5,6 +5,10 @@ import dev.observatory.api.ClientDisplay.RouteDisplay;
 import dev.observatory.api.ClientDisplay.Scope;
 import dev.observatory.api.ObservatoryPanel.NearbyCategory;
 import dev.observatory.api.ObservatoryPanel.Tab;
+import dev.observatory.client.gui.DetailPane;
+import dev.observatory.client.gui.IconButton;
+import dev.observatory.client.gui.RowList;
+import dev.observatory.client.gui.WidgetRowList;
 import dev.observatory.model.InspectionData.AreaScan;
 import dev.observatory.model.InspectionData.AllayView;
 import dev.observatory.model.InspectionData.BlockPoint;
@@ -31,7 +35,6 @@ import dev.observatory.model.HorsePairing;
 import dev.observatory.model.InspectionLimits;
 import dev.observatory.model.RouteHistory;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -42,21 +45,14 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import net.minecraft.ChatFormatting;
 import net.minecraft.Util;
-import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.gui.components.AbstractScrollWidget;
 import net.minecraft.client.gui.components.AbstractSliderButton;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
-import net.minecraft.client.gui.components.ContainerObjectSelectionList;
 import net.minecraft.client.gui.components.CycleButton;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.ObjectSelectionList;
 import net.minecraft.client.gui.components.Tooltip;
-import net.minecraft.client.gui.components.events.GuiEventListener;
-import net.minecraft.client.gui.narration.NarratableEntry;
-import net.minecraft.client.gui.narration.NarratedElementType;
-import net.minecraft.client.gui.narration.NarrationElementOutput;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
@@ -105,7 +101,7 @@ public final class ObservatoryScreen extends Screen {
     private DetailPane details;
     private DetailPane worldDetails;
     private DetailPane routeDetails;
-    private OverlayList overlays;
+    private WidgetRowList overlays;
     private PreviewSlider preview;
     private RouteSlider routeSlider;
     private Button exportButton;
@@ -270,7 +266,7 @@ public final class ObservatoryScreen extends Screen {
 
     private void initInspector() {
         int detailTop = contentTop + 24;
-        details = addRenderableWidget(new DetailPane(detailTop, "Mob details"));
+        details = addRenderableWidget(new DetailPane(font, innerLeft(), detailTop, innerWidth() - 8, Component.literal("Mob details")));
         tradeButton = addRenderableWidget(button("Trades", innerRight() - 64, contentTop, 64, ClientPanel::showTrades));
         tradeButton.setTooltip(Tooltip.create(Component.literal("Jump to the villager's stored trade offers.")));
         int mateWidth = Math.min(136, innerWidth() / 2);
@@ -287,7 +283,7 @@ public final class ObservatoryScreen extends Screen {
     }
 
     private void initOverlays() {
-        overlays = addRenderableWidget(new OverlayList(contentTop, footer - contentTop - 4));
+        overlays = addRenderableWidget(new WidgetRowList(minecraft, innerLeft(), contentTop, innerWidth(), footer - contentTop - 4));
         int half = (overlays.getRowWidth() - GAP) / 2;
         overlays.add(toggle("Inspection", () -> ClientState.enabled, ClientState::setEnabled, half),
                 toggle("Inspect click", () -> ClientState.inspect, ClientState::setInspect, half));
@@ -349,7 +345,7 @@ public final class ObservatoryScreen extends Screen {
         syncHeight.run();
 
         int detailTop = contentTop + 24;
-        worldDetails = addRenderableWidget(new DetailPane(detailTop, "Heatmap details"));
+        worldDetails = addRenderableWidget(new DetailPane(font, innerLeft(), detailTop, innerWidth() - 8, Component.literal("Heatmap details")));
         worldDetails.setHeight(Math.max(1, footer - detailTop - GAP));
 
         int actionWidth = (innerWidth() - 2 * GAP - 72) / 2;
@@ -471,7 +467,7 @@ public final class ObservatoryScreen extends Screen {
             Button button = pairingGoalButtons.get(goal.ordinal());
             button.visible = hasTwoHorses;
             button.active = fresh && goal != ClientPanel.pairingGoal();
-            if (button instanceof IconButton iconButton) iconButton.marked = goal == ClientPanel.pairingGoal();
+            if (button instanceof IconButton iconButton) iconButton.setMarked(goal == ClientPanel.pairingGoal());
         }
         highlightPairButton.visible = recommendedPair != null;
         highlightPairButton.active = fresh && available && recommendedPair != null;
@@ -490,7 +486,7 @@ public final class ObservatoryScreen extends Screen {
         String markerLabel = font.width("Hide marker") + IconButton.LABEL_PADDING <= enclosureLocateButton.getWidth()
                 ? "Hide marker" : "Hide";
         enclosureLocateButton.setMessage(Component.literal(located ? markerLabel : "Locate"));
-        enclosureLocateButton.marked = located;
+        enclosureLocateButton.setMarked(located);
     }
 
     private void initRoutes() {
@@ -506,7 +502,7 @@ public final class ObservatoryScreen extends Screen {
         routeDisplayButton.setTooltip(Tooltip.create(Component.literal("Choose a trail, a visit heatmap, or no recorded route overlay.")));
 
         int detailTop = contentTop + 24;
-        routeDetails = addRenderableWidget(new DetailPane(detailTop, "Route recording details"));
+        routeDetails = addRenderableWidget(new DetailPane(font, innerLeft(), detailTop, innerWidth() - 8, Component.literal("Route recording details")));
         routeDetails.setHeight(Math.max(1, footer - detailTop - GAP));
 
         int actionWidth = (innerWidth() - 3 * GAP - 72) / 3;
@@ -1585,80 +1581,20 @@ public final class ObservatoryScreen extends Screen {
 
     private record ToggleBinding(CycleButton<Boolean> button, BooleanSupplier getter) {}
 
-    /** Uses the native button texture, sound and narration while reserving space for an item icon. */
-    private static final class IconButton extends Button {
-        private static final int ICON_SIZE = 12;
-        private static final int ICON_GAP = 4;
-        private static final int ICON_SPACE = ICON_SIZE + ICON_GAP;
-        private static final int LABEL_PADDING = 4;
-        private final ItemStack icon;
-        private final boolean showIcon;
-        private boolean marked;
-
-        IconButton(String name, Item item, int x, int y, int width, Runnable action, boolean marked) {
-            this(name, item, x, y, width, action, marked, true);
-        }
-
-        IconButton(String name, Item item, int x, int y, int width, Runnable action, boolean marked, boolean showIcon) {
-            super(x, y, width, BUTTON_HEIGHT, Component.literal(name), button -> action.run(), DEFAULT_NARRATION);
-            icon = new ItemStack(item);
-            this.marked = marked;
-            this.showIcon = showIcon;
-        }
-
-        @Override public void renderString(GuiGraphics graphics, Font font, int color) {
-            int labelWidth = font.width(getMessage());
-            if (showIcon && ICON_SPACE + labelWidth + LABEL_PADDING <= getWidth()) {
-                int x = getX() + (getWidth() - ICON_SPACE - labelWidth) / 2;
-                int y = getY() + (getHeight() - ICON_SIZE) / 2;
-                graphics.pose().pushPose();
-                graphics.pose().translate(x, y, 0);
-                graphics.pose().scale(0.75F, 0.75F, 1.0F);
-                graphics.renderItem(icon, 0, 0);
-                graphics.pose().popPose();
-                graphics.drawString(font, getMessage(), x + ICON_SPACE, getY() + (getHeight() - 8) / 2, color);
-            } else {
-                super.renderString(graphics, font, color);
-            }
-            if (marked) graphics.fill(getX() + 2, getBottom() - 3, getRight() - 2, getBottom() - 2, 0xFF69DDC8);
-        }
-    }
-
-    private final class MobList extends ObjectSelectionList<MobRow> {
+    private final class MobList extends RowList<MobRow> {
         MobList(int y, int height) {
-            super(ObservatoryScreen.this.minecraft, innerWidth(), Math.max(16, height), y, 26);
-            setX(innerLeft());
-            centerListVertically = false;
+            super(ObservatoryScreen.this.minecraft, innerLeft(), y, innerWidth(), height);
         }
-        @Override public int getRowWidth() { return getWidth() - 24; }
-        @Override protected int getScrollbarPosition() { return getRight() - 7; }
+        @Override protected Object keyOf(MobRow row) { return row.mob.id(); }
+        @Override protected void onChosen(MobRow row) { ClientPanel.setNearbyRow(row == null ? null : row.mob.id()); }
         void update(List<MobView> mobs, boolean resetScroll) {
-            Map<UUID, MobRow> old = new HashMap<>();
-            for (MobRow entry : children()) old.put(entry.mob.id(), entry);
-            List<MobRow> next = new ArrayList<>(mobs.size());
-            for (MobView mob : mobs) {
-                MobRow entry = old.get(mob.id());
-                if (entry == null) entry = new MobRow(mob);
-                entry.mob = mob;
-                next.add(entry);
-            }
-            if (getFocused() != null && !next.contains(getFocused())) setFocused(null);
-            replaceEntries(next);
+            reconcile(mobs, MobView::id, MobRow::new, (row, mob) -> row.mob = mob);
             updateSelection();
             if (resetScroll) setScrollAmount(0);
             else clampScrollAmount();
         }
-        @Override public void setSelected(MobRow row) {
-            super.setSelected(row);
-            ClientPanel.setNearbyRow(row == null ? null : row.mob.id());
-        }
 
-        void updateSelection() {
-            UUID id = ClientPanel.highlightedNearby();
-            MobRow current = getSelected();
-            if (current != null && children().contains(current) && current.mob.id().equals(id)) return;
-            super.setSelected(id == null ? null : children().stream().filter(row -> row.mob.id().equals(id)).findFirst().orElse(null));
-        }
+        void updateSelection() { showSelected(ClientPanel.highlightedNearby()); }
 
         @Override
         protected void renderDecorations(GuiGraphics graphics, int mouseX, int mouseY) {
@@ -1733,42 +1669,20 @@ public final class ObservatoryScreen extends Screen {
         }
     }
 
-    private final class EnclosureList extends ObjectSelectionList<EnclosureRow> {
+    private final class EnclosureList extends RowList<EnclosureRow> {
         EnclosureList(int y, int height) {
-            super(ObservatoryScreen.this.minecraft, innerWidth(), Math.max(16, height), y, 26);
-            setX(innerLeft());
-            centerListVertically = false;
+            super(ObservatoryScreen.this.minecraft, innerLeft(), y, innerWidth(), height);
         }
-        @Override public int getRowWidth() { return getWidth() - 24; }
-        @Override protected int getScrollbarPosition() { return getRight() - 7; }
+        @Override protected Object keyOf(EnclosureRow row) { return row.animal.id(); }
+        @Override protected void onChosen(EnclosureRow row) { ClientPanel.setAnimalRow(row == null ? null : row.animal.id()); }
 
         void update(List<EnclosureAnimal> animals) {
-            Map<UUID, EnclosureRow> previous = new HashMap<>();
-            for (EnclosureRow row : children()) previous.put(row.animal.id(), row);
-            List<EnclosureRow> next = new ArrayList<>(animals.size());
-            for (EnclosureAnimal animal : animals) {
-                EnclosureRow row = previous.get(animal.id());
-                if (row == null) row = new EnclosureRow(animal);
-                else row.animal = animal;
-                next.add(row);
-            }
-            if (getFocused() != null && !next.contains(getFocused())) setFocused(null);
-            replaceEntries(next);
+            reconcile(animals, EnclosureAnimal::id, EnclosureRow::new, (row, animal) -> row.animal = animal);
             updateSelection();
             clampScrollAmount();
         }
 
-        @Override public void setSelected(EnclosureRow row) {
-            super.setSelected(row);
-            ClientPanel.setAnimalRow(row == null ? null : row.animal.id());
-        }
-
-        void updateSelection() {
-            UUID id = ClientPanel.highlightedAnimal();
-            EnclosureRow current = getSelected();
-            if (current != null && children().contains(current) && current.animal.id().equals(id)) return;
-            super.setSelected(id == null ? null : children().stream().filter(row -> row.animal.id().equals(id)).findFirst().orElse(null));
-        }
+        void updateSelection() { showSelected(ClientPanel.highlightedAnimal()); }
 
         @Override public boolean keyPressed(int key, int scanCode, int modifiers) {
             if (enclosureInspectButton.active && (key == GLFW.GLFW_KEY_ENTER || key == GLFW.GLFW_KEY_KP_ENTER)) {
@@ -1828,74 +1742,6 @@ public final class ObservatoryScreen extends Screen {
                         : horse.loveTicks() > 0 ? " · In love" : " · Eligible for breeding";
             }
             graphics.drawString(font, fit(state, width - 24), x + 22, y + 13, MUTED);
-        }
-    }
-
-    private final class OverlayList extends ContainerObjectSelectionList<OverlayRow> {
-        OverlayList(int y, int height) {
-            super(ObservatoryScreen.this.minecraft, innerWidth(), Math.max(16, height), y, 24);
-            setX(innerLeft());
-            centerListVertically = false;
-        }
-        @Override public int getRowWidth() { return getWidth() - 24; }
-        @Override protected int getScrollbarPosition() { return getRight() - 7; }
-        void add(AbstractWidget... widgets) { addEntry(new OverlayRow(List.of(widgets))); }
-    }
-
-    private static final class OverlayRow extends ContainerObjectSelectionList.Entry<OverlayRow> {
-        private final List<AbstractWidget> widgets;
-        OverlayRow(List<AbstractWidget> widgets) { this.widgets = widgets; }
-        @Override public List<? extends GuiEventListener> children() { return widgets; }
-        @Override public List<? extends NarratableEntry> narratables() { return widgets; }
-        @Override
-        public void render(GuiGraphics graphics, int index, int y, int x, int width, int height,
-                int mouseX, int mouseY, boolean hovered, float partialTick) {
-            int widgetX = x - 2;
-            for (AbstractWidget widget : widgets) {
-                widget.setPosition(widgetX, y);
-                widget.render(graphics, mouseX, mouseY, partialTick);
-                widgetX += widget.getWidth() + GAP;
-            }
-        }
-    }
-
-    private final class DetailPane extends AbstractScrollWidget {
-        private List<FormattedCharSequence> lines = List.of();
-        private Component narration = Component.empty();
-        private int anchor;
-        DetailPane(int y, String narration) { super(innerLeft(), y, innerWidth() - 8, 30, Component.literal(narration)); }
-        void scrollToTop() { setScrollAmount(0); }
-        void scrollToAnchor() { setScrollAmount(anchor); }
-        void setLines(List<Component> content) {
-            setLines(content, -1);
-        }
-        void setLines(List<Component> content, int anchorLine) {
-            List<FormattedCharSequence> formatted = new ArrayList<>();
-            anchor = 0;
-            for (int index = 0; index < content.size(); index++) {
-                if (index == anchorLine) anchor = formatted.size() * 12;
-                Component line = content.get(index);
-                if (line.getString().isEmpty()) formatted.add(FormattedCharSequence.EMPTY);
-                else formatted.addAll(font.split(line, getWidth() - totalInnerPadding()));
-            }
-            lines = List.copyOf(formatted);
-            narration = Component.literal(String.join(". ", content.stream().map(Component::getString)
-                    .filter(value -> !value.isBlank()).toList()));
-            setScrollAmount(scrollAmount());
-        }
-        @Override protected int getInnerHeight() { return lines.size() * 12; }
-        @Override protected double scrollRate() { return 24; }
-        @Override protected boolean scrollbarVisible() { return getHeight() > 32 && super.scrollbarVisible(); }
-        @Override protected void renderContents(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-            int y = getY() + innerPadding();
-            for (FormattedCharSequence line : lines) {
-                if (withinContentAreaTopBottom(y, y + 12)) graphics.drawString(font, line, getX() + innerPadding(), y, WHITE, false);
-                y += 12;
-            }
-        }
-        @Override protected void updateWidgetNarration(NarrationElementOutput output) {
-            defaultButtonNarrationText(output);
-            output.add(NarratedElementType.HINT, narration);
         }
     }
 
