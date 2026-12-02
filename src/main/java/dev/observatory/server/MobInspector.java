@@ -109,7 +109,14 @@ public final class MobInspector {
         List<MobView> views = new ArrayList<>();
         var pois = new LinkedHashMap<BlockPos, PoiView>();
         for (Mob mob : nearby.subList(0, Math.min(cap, nearby.size()))) {
-            views.add(view(mob, mob.getUUID().equals(selectedId), level, player.blockPosition(), radius, pois));
+            boolean detailed = mob.getUUID().equals(selectedId);
+            try {
+                views.add(view(mob, detailed, level, player.blockPosition(), radius, pois));
+            } catch (RuntimeException failure) {
+                // One mod's mob must not hide every other nearby mob.
+                ScanFailures.report("mob inspection", ScanFailures.describe(mob), failure);
+                views.add(unsupportedView(mob));
+            }
         }
         addAssignmentPois(level, player.blockPosition(), radius, views, pois);
 
@@ -121,6 +128,31 @@ public final class MobInspector {
         return new Snapshot(level.getGameTime(), level.getDayTime(),
                 level.dimension().location().toString(), "ok", InspectionLimits.text(message),
                 views, List.copyOf(pois.values()), scan);
+    }
+
+    /** Identity and position only, for a mob whose AI state couldn't be read safely. */
+    static MobView unsupportedView(Mob mob) {
+        String type = ScanFailures.describe(mob);
+        String name = type;
+        try {
+            name = mob.getName().getString();
+        } catch (RuntimeException unavailable) {
+            // Keep the registry identifier.
+        }
+        float health = 0F;
+        float maxHealth = 0F;
+        try {
+            health = mob.getHealth();
+            maxHealth = mob.getMaxHealth();
+        } catch (RuntimeException unavailable) {
+            // Leave both at zero; the note explains why details are missing.
+        }
+        boolean hostile = mob instanceof Enemy;
+        return new MobView(mob.getUUID(), mob.getId(), InspectionLimits.text(name), "", point(mob.position()),
+                "unknown", 0, 0, false, false, List.of(), List.of(), 0, List.of(),
+                List.of(InspectionLimits.text("This mob's AI state couldn't be read safely; only its position is shown.")),
+                InspectionLimits.text(type), hostile ? "hostile" : "other", "other", "Unknown", null,
+                health, maxHealth, null, null, null, null, null, null, null);
     }
 
     static boolean loaded(ServerLevel level, BlockPos pos) {

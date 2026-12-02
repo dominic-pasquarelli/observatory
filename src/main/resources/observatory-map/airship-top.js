@@ -3,6 +3,13 @@ const PIXELS_PER_BLOCK = 12;
 const SAMPLE_LIMIT = 800_000;
 const DETAIL_TRIANGLE_LIMIT = 12_288;
 const TILT_STEP = Math.PI / 36;
+// Sprites kept per hull, one per rounded pitch and roll. A banking craft cycles through several.
+const SPRITE_CACHE = 8;
+// A coarse sprite that bakes in a few milliseconds stands in until the full one is baked.
+const PREVIEW_SAMPLE_LIMIT = SAMPLE_LIMIT / 16;
+const whenIdle = globalThis.requestIdleCallback
+    ? callback => globalThis.requestIdleCallback(callback, { timeout: 250 })
+    : callback => setTimeout(callback, 50);
 const FACE_SHADE = [1.05, .46, .72, .56, .66, .82];
 const DETAIL_COLOR = [136, 136, 136];
 
@@ -143,12 +150,12 @@ function projectHull(ship, materials, pitch, roll) {
     return { triangles, bounds };
 }
 
-function bakeHull(ship, materials, pitch, roll) {
+function bakeHull(ship, materials, pitch, roll, sampleLimit = SAMPLE_LIMIT) {
     const { triangles, bounds } = projectHull(ship, materials, pitch, roll);
     if (!triangles.length) return null;
     const span = Math.max(bounds.right - bounds.left, bounds.bottom - bounds.top);
     const resolution = Math.min(PIXELS_PER_BLOCK, (SPRITE_SIDE - 2) / span,
-        Math.sqrt(SAMPLE_LIMIT / (2 * bounds.area)), SAMPLE_LIMIT / (4 * bounds.edges));
+        Math.sqrt(sampleLimit / (2 * bounds.area)), sampleLimit / (4 * bounds.edges));
     const width = Math.ceil((bounds.right - bounds.left) * resolution) + 2;
     const height = Math.ceil((bounds.bottom - bounds.top) * resolution) + 2;
     const left = bounds.left - .5 / resolution, top = bounds.top - .5 / resolution;
@@ -166,7 +173,7 @@ function bakeHull(ship, materials, pitch, roll) {
         const startRow = Math.max(0, Math.floor((face.top - top) * resolution));
         const endRow = Math.min(height, Math.ceil((face.bottom - top) * resolution));
         samples += (endColumn - startColumn) * (endRow - startRow);
-        if (samples > SAMPLE_LIMIT) return null;
+        if (samples > sampleLimit) return null;
         const { a, b, c, image, rgb, shade } = face;
         const ax = a[0], az = a[2], bx = b[0] - ax, bz = b[2] - az, cx = c[0] - ax, cz = c[2] - az;
         const inverse = 1 / face.area;
@@ -206,6 +213,26 @@ function bakeHull(ship, materials, pitch, roll) {
     return { canvas, left, top, width: width / resolution, height: height / resolution, resolution, occupied };
 }
 
+/** The cached sprite with the closest pitch and roll, or undefined when none is cached. */
+function nearestSprite(sprites, pitch, roll) {
+    let nearest, best = Infinity;
+    for (const entry of sprites.values()) {
+        const distance = Math.abs(entry.pitch - pitch) + Math.abs(entry.roll - roll);
+        if (entry.sprite && distance < best) {
+            nearest = entry.sprite;
+            best = distance;
+        }
+    }
+    return nearest;
+}
+
+function remember(hull, mode, entry) {
+    hull.sprites.delete(mode);
+    if (hull.sprites.size >= SPRITE_CACHE) hull.sprites.delete(hull.sprites.keys().next().value);
+    hull.sprites.set(mode, entry);
+    return entry;
+}
+
 /** Draws bounded overhead sprites from cached hull geometry instead of meshing 3D terrain. */
 export class TopAirshipRenderer {
     constructor() {
@@ -213,7 +240,12 @@ export class TopAirshipRenderer {
         this.visible = [];
     }
 
-    draw(context, ships, materials, camera, view) {
+    /**
+     * Draws visible hulls and returns the ids drawn. A pose that is not cached yet draws the nearest
+     * cached pose, or a quick coarse bake when there is none, while the full sprite bakes when the
+     * page is idle; `refine` then asks for a frame to show it.
+     */
+    draw(context, ships, materials, camera, view, refine = null) {
         const drawn = new Set();
         this.visible.length = 0;
         if (!view.width || !view.height || !(camera.scale > 0)) return drawn;
@@ -235,12 +267,19 @@ export class TopAirshipRenderer {
             hull.materials = materials;
             const { angle, pitch, roll } = orientationOf(ship.orientation, ship.position.yaw);
             const mode = pitch + "/" + roll;
-            if (!hull.sprites.has(mode)) {
-                const sprite = bakeHull(ship, materials, pitch, roll);
-                if (hull.sprites.size >= 3) hull.sprites.delete(hull.sprites.keys().next().value);
-                hull.sprites.set(mode, sprite);
+            let entry = hull.sprites.get(mode);
+            let sprite = entry?.sprite;
+            // Keep recently used poses; the oldest pose is evicted first.
+            if (entry) remember(hull, mode, entry);
+            else {
+                sprite = nearestSprite(hull.sprites, pitch, roll);
+                if (!sprite) {
+                    entry = remember(hull, mode, { pitch, roll, full: false,
+                        sprite: bakeHull(ship, materials, pitch, roll, PREVIEW_SAMPLE_LIMIT) });
+                    sprite = entry.sprite;
+                }
             }
-            const sprite = hull.sprites.get(mode);
+            if (!entry?.full) this.bakeLater({ hull, ship, materials, pitch, roll, mode }, refine);
             if (!sprite || Math.max(sprite.width, sprite.height) * camera.scale < 6) continue;
             context.save();
             context.translate(x, y);
@@ -252,6 +291,20 @@ export class TopAirshipRenderer {
             drawn.add(ship.id);
         }
         return drawn;
+    }
+
+    /** Bakes the full sprite for the most recently requested pose when the page is idle. */
+    bakeLater(job, refine) {
+        const waiting = this.job;
+        this.job = job;
+        if (waiting) return;
+        whenIdle(() => {
+            const { hull, ship, materials, pitch, roll, mode } = this.job;
+            this.job = null;
+            if (hull.materials !== materials || hull.sprites.get(mode)?.full) return;
+            remember(hull, mode, { pitch, roll, full: true, sprite: bakeHull(ship, materials, pitch, roll) });
+            refine?.();
+        });
     }
 
     /** Finds the uppermost visible hull pixel at a viewport point. */

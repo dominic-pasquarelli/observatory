@@ -36,24 +36,36 @@ public final class ClientGameEvents {
                 .then(Commands.literal("export").executes(context -> {
                     Minecraft.getInstance().execute(ClientSnapshotExport::request);
                     return 1;
+                }))
+                .then(Commands.literal("navigation").executes(context -> {
+                    Minecraft.getInstance().execute(NavigationClient::open);
+                    return 1;
                 })));
     }
 
     @SubscribeEvent
     public static void tick(ClientTickEvent.Post event) {
         while (ClientModEvents.OPEN.consumeClick()) ClientState.openScreen();
+        while (ClientModEvents.NAVIGATION.consumeClick()) NavigationClient.open();
+        while (ClientModEvents.NEXT_GATE.consumeClick()) {
+            if (Minecraft.getInstance().screen == null) NavigationClient.changeGate(1);
+        }
         while (ClientModEvents.INSPECT.consumeClick()) {
             if (Minecraft.getInstance().player != null && Minecraft.getInstance().screen == null) {
                 ClientState.toggleInspect();
             }
         }
         ClientState.tick();
+        AimedTileReadout.tick(Minecraft.getInstance());
+        NavigationClient.tick();
     }
 
     @SubscribeEvent
     public static void logout(ClientPlayerNetworkEvent.LoggingOut event) {
         ClientState.reset();
         OverlayRenderer.reset();
+        AimedTileReadout.reset();
+        NavigationClient.reset();
     }
 
     @SubscribeEvent
@@ -110,35 +122,22 @@ public final class ClientGameEvents {
     @SubscribeEvent
     public static void hud(RenderGuiEvent.Post event) {
         Minecraft game = Minecraft.getInstance();
+        NavigationHud.render(event.getGuiGraphics(), game);
         if (!ClientState.enabled || game.screen != null || game.options.hideGui) return;
         if (ClientState.inspect) {
             Component key = ClientModEvents.INSPECT.getTranslatedKeyMessage();
             Component hint = ClientState.serverToolsAvailable()
-                    ? Component.translatableWithFallback("observatory_debug.inspect_enclosure_hint",
-                            "Inspect mode • Left-click a mob or fence • %s to exit", key)
+                    ? Component.translatable("observatory_debug.inspect_enclosure_hint", key)
+
                     : Component.translatable("observatory_debug.inspect_hint", key);
             event.getGuiGraphics().drawString(game.font, hint, 8, 8, 0xFFFFFF, true);
         }
-        drawFarmSample(event, game);
-    }
-
-    private static void drawFarmSample(RenderGuiEvent.Post event, Minecraft game) {
-        var snapshot = ClientState.snapshot();
-        var world = snapshot.world();
-        if (game.level == null || ClientState.enclosureFocused()
-                || !snapshot.dimension().equals(game.level.dimension().location().toString())
-                || world == null || world.layer() != ClientState.worldLayer || !world.layer().farmTiles()
-                || !ClientState.isFresh() || ClientState.worldScanPending()
-                || !(game.hitResult instanceof BlockHitResult hit) || hit.getType() != HitResult.Type.BLOCK) return;
-
-        var column = hit.getBlockPos();
-        for (var tile : world.tiles()) {
-            if (tile.x() != column.getX() || tile.z() != column.getZ()) continue;
-            String label = "Sample Y " + tile.y() + " · " + ObservatoryScreen.farmTileLabel(world.layer(), tile.value());
+        String readout = AimedTileReadout.text();
+        if (readout != null) {
             int available = event.getGuiGraphics().guiWidth() - 16;
-            event.getGuiGraphics().drawString(game.font, game.font.plainSubstrByWidth(label, available),
-                    8, ClientState.inspect ? 20 : 8, 0xFFFFFF, true);
-            return;
+            String shown = game.font.width(readout) <= available ? readout : game.font.plainSubstrByWidth(readout, available);
+            event.getGuiGraphics().drawString(game.font, shown, 8, ClientState.inspect ? 20 : 8, 0xFFFFFF, true);
         }
     }
+
 }

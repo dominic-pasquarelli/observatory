@@ -208,6 +208,7 @@ wait_for_marker REMOTE_SCAN_BUTTON 45
 click_marker REMOTE_SCAN_BUTTON
 wait_for_marker REMOTE_SCAN_RENDERED 45
 import -window "$window" "$session_dir/world-scan.png"
+wait_for_marker REMOTE_SCAN_RETAINED 45
 wait_for_log "$server_log" 'Observatory smoke SERVER_API_CACHED_SCAN' 30 "$server_pid"
 printf '%s\n' "execute as $player run observatory_sdk_count" >&"$console_fd"
 wait_for_log "$server_log" 'Observatory observed [1-9][0-9]* nearby mobs?\.' 30 "$server_pid"

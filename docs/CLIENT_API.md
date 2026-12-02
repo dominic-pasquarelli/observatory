@@ -1,7 +1,7 @@
 ---
 title: Client inspection and panel API
 status: living
-updated: 2026-11-28
+updated: 2026-12-02
 ---
 
 # Client inspection and panel API
@@ -30,7 +30,7 @@ Methods that return an action boolean report whether the action was accepted. Fo
 | Choose a horse's mate and read the comparison | `ObservatoryPanel.horseMateCandidates()`, `setHorseMate(mob)`, and `horseComparison()` |
 | Export the current observation | `ObservatoryPanel.exportJson()` |
 
-`highlightNearby` changes the row highlight. `inspectHighlightedMob` commits the actual inspected entity. Pass `null` to clear a row override and return to the selection or located animal. For known UUIDs, use direct selection to skip row navigation. Schedule preview ticks are clamped to 0–23,999. The forecast samples the observed schedule and relevant assignment without advancing game time.
+`highlightNearby` changes the row highlight. `inspectHighlightedMob` commits the actual inspected entity. Pass `null` to clear a row override and return to the selection or located animal. For known UUIDs, use direct selection to skip row navigation. `nearbyMobs()` returns mobs in the order the observation reports them; the panel keeps its own row order for display. Schedule preview ticks are clamped to 0–23,999. Until a tick is set, `state().schedulePreviewTick()` follows the observed time of day; a set tick stays for the session or until the panel's **Now** button returns the preview to the current time. The forecast samples the observed schedule and relevant assignment without advancing game time.
 
 To open the Inspector for a known entity, call the following on the client thread. `open` starts inspection if needed. Read `latest()` on a later tick for fresh detail.
 
@@ -57,7 +57,7 @@ Use `ObservatoryClient.display()` to read a `ClientDisplay` and `setDisplay(disp
 | Route display | Trail, visit heatmap, or off. |
 | Opacity | Finite values from 0.1 to 1.0. |
 
-Pins are session-local and capped at 16. Older pins make room for new ones when the limit is reached. Invalid radius and opacity values throw `IllegalArgumentException`.
+Pins are session-local, kept separately for each dimension, and capped at 16 per dimension. `session().pinnedMobs()` lists the current dimension's pins, and returning to a dimension restores its pins. Older pins make room for new ones when the limit is reached. Invalid radius and opacity values throw `IllegalArgumentException`.
 
 ## Request scans and control the enclosure view
 
@@ -80,6 +80,7 @@ These calls drive scans associated with the client view. For independent backgro
 
 ## Control route capture and playback
 
-Use `ObservatoryClient.recordRoute()` to record the current selection or replace a stopped recording. Use `stopRoute()` to keep the recording and `clearRoute()` to discard it. `route()` exposes the recording and visit data. `setRoutePlayback(index)` selects a sample. Pass `-1` to follow the latest observation, matching the right end of the timeline. Set the trail or heatmap display with `setRouteDisplay(display)`.
+Use `ObservatoryClient.recordRoute()` to record the current selection or replace a stopped recording. Use `stopRoute()` to keep the recording and `clearRoute()` to discard it. Unlike the panel's **Replace** and **Clear** buttons, these calls do not ask for confirmation.
+ `route()` exposes the recording and visit data. `setRoutePlayback(index)` selects a sample. Pass `-1` to follow the latest observation, matching the right end of the timeline. Set the trail or heatmap display with `setRouteDisplay(display)`.
 
 The capture belongs to its observed dimension and mob. Samples contain activity, position, and whether each sample connects to the previous one. `heatmap()` describes visit counts through the selected playback index. Recording and playback use observed movement. [Route behavior](ONBOARDING.md#route-recording-controls)

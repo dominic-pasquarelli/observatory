@@ -77,6 +77,7 @@ public final class ClientSmoke {
     private static CompletableFuture<ObservatoryPanel.ExportResult> sdkExport;
     private static ClientDisplay sdkPreviousDisplay;
     private static int sdkSampleY;
+    private static UUID pinTarget;
 
     private ClientSmoke() {}
 
@@ -129,6 +130,10 @@ public final class ClientSmoke {
                 && hit.getEntity().getUUID().equals(combatFixture.join().warden())) {
             stage = Stage.WARDEN_INSPECT;
             LOGGER.info("Observatory smoke WARDEN_AIMED");
+        } else if (stage == Stage.KEYBOARD_CLOSE && game.screen == null) {
+            // The script pressed the Open Observatory key again; it closes the panel.
+            stage = Stage.SDK_CLIENT_ENABLE;
+            LOGGER.info("Observatory smoke KEYBOARD_CLOSED");
         } else if (stage == Stage.SDK_CLIENT_START && game.screen == null) {
             startSdkControl(game);
         } else if (stage == Stage.SDK_CLIENT_SCAN && sdkScanFinished()) {
@@ -272,8 +277,15 @@ public final class ClientSmoke {
                             || observation.snapshot() != ClientState.snapshot()) {
                         throw new AssertionError("Client API should return the same authoritative Warden observation");
                     }
-                    stage = Stage.SDK_CLIENT_ENABLE;
+                    stage = Stage.KEYBOARD_TAB;
                     LOGGER.info("Observatory smoke WARDEN_INSPECTOR_RENDERED");
+                }
+            }
+            case KEYBOARD_TAB -> {
+                // The script pressed 5: a digit opens that tab when no text box has focus.
+                if (ObservatoryPanel.state().tab() == ObservatoryPanel.Tab.ROUTES && hasWidget(event.getScreen(), "Record")) {
+                    stage = Stage.KEYBOARD_CLOSE;
+                    LOGGER.info("Observatory smoke KEYBOARD_TAB_SWITCHED");
                 }
             }
             case SDK_CLIENT_PANEL -> {
@@ -305,10 +317,23 @@ public final class ClientSmoke {
             }
             case CLIENT_VIEW_PANEL -> {
                 if (clientViewReady() && hasInactiveWidget(event.getScreen(), "Nearby")) {
-                    stage = Stage.CLIENT_VIEW_WORLD_OPEN;
+                    stage = Stage.CLIENT_VIEW_PIN;
                     LOGGER.info("Observatory smoke CLIENT_VIEW_RENDERED");
                 } else if (clientViewReady()) {
                     locate(event.getScreen(), "Nearby", "CLIENT_VIEW_NEARBY_TAB");
+                }
+            }
+            case CLIENT_VIEW_PIN -> {
+                // Pin the first Nearby row from its chip; the row must not be inspected.
+                if (pinTarget == null) {
+                    pinTarget = ClientPanel.nearbyOrder().getFirst();
+                    require(!ClientState.isPinned(pinTarget), "The first Nearby row should start unpinned");
+                    markPinChip(event.getScreen());
+                } else if (ClientState.isPinned(pinTarget)) {
+                    require(ObservatoryPanel.state().tab() == ObservatoryPanel.Tab.NEARBY,
+                            "Pinning from a row must not open the Inspector");
+                    stage = Stage.CLIENT_VIEW_WORLD_OPEN;
+                    LOGGER.info("Observatory smoke CLIENT_VIEW_PINNED");
                 }
             }
             case CLIENT_VIEW_WORLD_OPEN -> {
@@ -377,8 +402,23 @@ public final class ClientSmoke {
     public static void worldRendered(RenderGuiEvent.Post event) {
         if (!ENABLED || Minecraft.getInstance().screen != null) return;
         if (stage == Stage.OVERLAY && scanComplete()) {
+            // Look slightly down so the crosshair meets the scanned floor beyond vanilla's 4.5-block reach.
+            var player = Minecraft.getInstance().player;
+            if (Math.abs(player.getXRot() - 8F) > 0.01F) {
+                player.setXRot(8F);
+                player.xRotO = 8F;
+                return;
+            }
+            var tile = AimedTileReadout.tile();
+            String readout = AimedTileReadout.text();
+            if (tile == null || readout == null) return;
+            double distance = Math.hypot(tile.x() + 0.5 - player.getX(), tile.z() + 0.5 - player.getZ());
+            require(readout.startsWith("Hostile spawn: ") && distance > 6,
+                    "Expected a distant hostile spawn readout, saw " + readout + " at " + distance);
             stage = Stage.STRUCTURE_OPEN;
+            LOGGER.info("Observatory smoke AIMED_READOUT {} at {} blocks", readout, Math.round(distance));
             LOGGER.info("Observatory smoke OVERLAY_RENDERED");
+
         } else if (stage == Stage.STRUCTURE_OVERLAY && structureScanComplete()) {
             stage = Stage.SPAWNER_OPEN;
             LOGGER.info("Observatory smoke STRUCTURE_OVERLAY_RENDERED");
@@ -622,6 +662,21 @@ public final class ClientSmoke {
         return false;
     }
 
+    private static void markPinChip(Screen screen) {
+        var font = Minecraft.getInstance().font;
+        int chipWidth = Math.max(font.width(Component.translatable("observatory_debug.nearby.pin")),
+                font.width(Component.translatable("observatory_debug.nearby.pinned"))) + 8;
+        for (var child : screen.children()) {
+            if (child instanceof ObjectSelectionList<?> list && !list.children().isEmpty()) {
+                // Row content starts 4 pixels below the list top; the chip is centred in the 22-pixel row.
+                markScreenPoint("CLIENT_VIEW_PIN_CHIP", list.getRowLeft() + list.getRowWidth() - 6 - chipWidth / 2.0,
+                        list.getY() + 4 + 11);
+                return;
+            }
+        }
+        throw new AssertionError("No Nearby list to pin from");
+    }
+
     private static boolean locateCowRow(Screen screen) {
         for (var child : screen.children()) {
             if (child instanceof ObjectSelectionList<?> list && !list.children().isEmpty()
@@ -648,10 +703,12 @@ public final class ClientSmoke {
         SPAWNER_OPEN, SPAWNER_LAYER, SPAWNER_CHOICE, SPAWNER_TAB, SPAWNER_SCAN, SPAWNER_OVERLAY,
         ENCLOSURE_OPEN, ENCLOSURE_FIXTURE, ENCLOSURE_PAIR, ENCLOSURE_HIGHLIGHT, ENCLOSURE_OVERLAY,
         ENCLOSURE_LOCATE_ROW, ENCLOSURE_LOCATE_BUTTON, ENCLOSURE_LOCATE_OVERLAY, ENCLOSURE_HIDE_BUTTON,
-        ENCLOSURE_HIDE_COMPLETE, TARGETS_START, TARGETS_FIXTURE, WARDEN_PICK, WARDEN_INSPECT,
+        ENCLOSURE_HIDE_COMPLETE, TARGETS_START, TARGETS_FIXTURE, WARDEN_PICK, WARDEN_INSPECT, KEYBOARD_TAB, KEYBOARD_CLOSE,
         SDK_CLIENT_ENABLE, SDK_CLIENT_START, SDK_CLIENT_SCAN, SDK_CLIENT_PANEL, SDK_CLIENT_LIVE_CHANGE, SDK_CLIENT_VISIBLE,
         SDK_CLIENT_CLOSING,
         SDK_EXAMPLE_PANEL,
-        CLIENT_VIEW_ENABLE, CLIENT_VIEW_READY, CLIENT_VIEW_PANEL, CLIENT_VIEW_WORLD_OPEN, CLIENT_VIEW_WORLD, COMPLETE
+        CLIENT_VIEW_ENABLE, CLIENT_VIEW_READY, CLIENT_VIEW_PANEL, CLIENT_VIEW_PIN, CLIENT_VIEW_WORLD_OPEN, CLIENT_VIEW_WORLD,
+        COMPLETE
+
     }
 }

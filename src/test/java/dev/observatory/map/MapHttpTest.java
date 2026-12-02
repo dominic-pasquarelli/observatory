@@ -17,6 +17,8 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
@@ -56,7 +58,7 @@ class MapHttpTest {
             var response = get(client, map, API, key);
             assertEquals(200, response.statusCode());
             assertEquals(FRAME, response.body());
-            assertEquals("no-store", response.headers().firstValue("Cache-Control").orElseThrow());
+            assertEquals("private, no-cache", response.headers().firstValue("Cache-Control").orElseThrow());
             assertTrue(response.headers().firstValue("Content-Type").orElseThrow().startsWith("application/json"));
             assertFalse(response.headers().firstValue("Access-Control-Allow-Origin").isPresent());
             assertFalse(response.headers().firstValue("Set-Cookie").isPresent());
@@ -69,12 +71,14 @@ class MapHttpTest {
         String terrain = API + "?part=terrain";
         byte[] data = utf8("{\"terrain\":\"" + "large cached tile ".repeat(5000) + "\"}");
         var reads = new AtomicInteger();
-        var published = new AtomicReference<>(new MapHttp.PublishedPart(1234, "\"first\"", () -> {
+        var encoded = HttpPayload.lazy(() -> {
             reads.incrementAndGet();
             return data;
-        }));
-        try (var map = MapHttp.start(0, () -> utf8(FRAME), null, null, null, null, null, view, null, null, null,
-                part -> part == MapHttp.FramePart.TERRAIN ? published.get() : null);
+        });
+        var published = new AtomicReference<>(new MapHttp.PublishedPart(1234, null));
+        try (var map = MapHttp.builder(() -> payload(FRAME)).key(view)
+                .parts(part -> part.equals(new MapHttp.PartQuery(MapHttp.FramePart.TERRAIN))
+                        ? new MapHttp.PublishedPart(published.get().sampledAt(), encoded.get()) : null).start(0);
                 var client = HttpClient.newHttpClient()) {
             var query = HttpRequest.newBuilder(uri(map, terrain)).timeout(Duration.ofSeconds(5));
             assertEquals(401, client.send(query.copy().header("If-None-Match", "*").build(),
@@ -94,7 +98,7 @@ class MapHttpTest {
             try (var decoded = new GZIPInputStream(new ByteArrayInputStream(gzip.body()))) {
                 assertArrayEquals(data, decoded.readAllBytes());
             }
-            published.set(new MapHttp.PublishedPart(2234, "\"first\"", published.get().body()));
+            published.set(new MapHttp.PublishedPart(2234, null));
             var unchanged = client.send(query.copy().header("If-None-Match", gzip.headers().firstValue("ETag").orElseThrow()).build(),
                     HttpResponse.BodyHandlers.ofByteArray());
             assertEquals(304, unchanged.statusCode());
@@ -108,6 +112,38 @@ class MapHttpTest {
             assertFalse(plain.headers().firstValue("Content-Encoding").isPresent());
             assertArrayEquals(data, plain.body());
             assertEquals(FRAME, get(client, map, API, view).body());
+        }
+    }
+
+    @Test
+    void mapPartsAcceptAnOptionalDimensionFilter() throws Exception {
+        String view = MapHttp.newKey();
+        var requested = new AtomicReference<MapHttp.PartQuery>();
+        try (var map = MapHttp.builder(() -> payload(FRAME)).key(view).parts(part -> {
+            requested.set(part);
+            return new MapHttp.PublishedPart(1, payload("{\"dimension\":\"" + part.dimension() + "\"}"));
+        }).start(0); var client = HttpClient.newHttpClient()) {
+            String terrain = API + "?part=terrain&dimension=minecraft%3Athe_nether";
+            assertEquals(401, get(client, map, terrain, null).statusCode());
+            assertEquals(null, requested.get());
+
+            assertEquals("{\"dimension\":\"minecraft:the_nether\"}", get(client, map, terrain, view).body());
+            assertEquals(new MapHttp.PartQuery(MapHttp.FramePart.TERRAIN, "minecraft:the_nether"), requested.get());
+            assertEquals(200, get(client, map, API + "?dimension=minecraft%3Aoverworld&part=models", view).statusCode());
+            assertEquals(new MapHttp.PartQuery(MapHttp.FramePart.MODELS, "minecraft:overworld"), requested.get());
+            assertEquals(new MapHttp.PartQuery(MapHttp.FramePart.MARKERS),
+                    get(client, map, API + "?part=markers", view).statusCode() == 200 ? requested.get() : null);
+
+            // The query shape is checked before the key, and the dimension value after it.
+            for (String unknown : List.of("?dimension=minecraft%3Aoverworld", "?part=terrain&dimension=a&dimension=b",
+                    "?part=terrain&radius=4", "?part=%74errain&dimension=minecraft%3Aoverworld", "?part=terrain&")) {
+                assertEquals(404, get(client, map, API + unknown, null).statusCode(), unknown);
+            }
+            requested.set(null);
+            for (String invalid : List.of("Overworld", "", "minecraft%3Aover%20world", "%E2%82", "minecraft:" + "a".repeat(260))) {
+                assertEquals(400, get(client, map, API + "?part=terrain&dimension=" + invalid, view).statusCode(), invalid);
+            }
+            assertEquals(null, requested.get());
         }
     }
 
@@ -127,6 +163,11 @@ class MapHttpTest {
             assertTrue(page.headers().firstValue("Content-Security-Policy").orElseThrow().contains("frame-ancestors 'none'"));
             assertEquals(200, get(client, map, "/app.css", null).statusCode());
             assertEquals(200, get(client, map, "/app.js", null).statusCode());
+            assertEquals(200, get(client, map, "/protocol.js", null).statusCode());
+            assertEquals(200, get(client, map, "/feed.js", null).statusCode());
+            assertEquals(200, get(client, map, "/camera.js", null).statusCode());
+            assertEquals(200, get(client, map, "/overlay.js", null).statusCode());
+            assertEquals(200, get(client, map, "/panels.js", null).statusCode());
             assertEquals(200, get(client, map, "/relief.js", null).statusCode());
             assertEquals(200, get(client, map, "/overhead.js", null).statusCode());
             assertEquals(200, get(client, map, "/airship-top.js", null).statusCode());
@@ -134,6 +175,122 @@ class MapHttpTest {
 
             var post = HttpRequest.newBuilder(uri(map, API)).POST(HttpRequest.BodyPublishers.noBody()).build();
             assertEquals(405, client.send(post, HttpResponse.BodyHandlers.discarding()).statusCode());
+        }
+    }
+
+    @Test
+    void staticAssetsRevalidateWithContentTagsAndArriveCompressed() throws Exception {
+        try (var map = MapHttp.start(0, () -> null); var client = HttpClient.newHttpClient()) {
+            var request = HttpRequest.newBuilder(uri(map, "/app.js")).timeout(Duration.ofSeconds(3));
+            var plain = client.send(request.copy().build(), HttpResponse.BodyHandlers.ofByteArray());
+            assertEquals(200, plain.statusCode());
+            assertEquals("no-cache", plain.headers().firstValue("Cache-Control").orElseThrow());
+            assertTrue(plain.headers().firstValue("Content-Type").orElseThrow().startsWith("text/javascript"));
+            assertFalse(plain.headers().firstValue("Content-Encoding").isPresent());
+            String tag = plain.headers().firstValue("ETag").orElseThrow();
+            assertTrue(tag.matches("\"[0-9a-f]{64}\""), tag);
+
+            var gzip = client.send(request.copy().header("Accept-Encoding", "gzip").build(),
+                    HttpResponse.BodyHandlers.ofByteArray());
+            assertEquals("gzip", gzip.headers().firstValue("Content-Encoding").orElseThrow());
+            assertEquals("Accept-Encoding", gzip.headers().firstValue("Vary").orElseThrow());
+            assertEquals("W/" + tag, gzip.headers().firstValue("ETag").orElseThrow());
+            assertTrue(gzip.body().length < plain.body().length / 2);
+            try (var decoded = new GZIPInputStream(new ByteArrayInputStream(gzip.body()))) {
+                assertArrayEquals(plain.body(), decoded.readAllBytes());
+            }
+
+            var unchanged = client.send(request.copy().header("Accept-Encoding", "gzip")
+                    .header("If-None-Match", "W/" + tag).build(), HttpResponse.BodyHandlers.ofByteArray());
+            assertEquals(304, unchanged.statusCode());
+            assertEquals(0, unchanged.body().length);
+            assertEquals("no-cache", unchanged.headers().firstValue("Cache-Control").orElseThrow());
+            assertEquals(200, client.send(request.copy().header("If-None-Match", "\"stale\"").build(),
+                    HttpResponse.BodyHandlers.discarding()).statusCode());
+        }
+    }
+
+    @Test
+    void keyedReadsArePrivateAndRevalidatedWhileErrorsAreNeverStored() throws Exception {
+        String key = MapHttp.newKey();
+        try (var map = MapHttp.builder(() -> payload(FRAME)).key(key).start(0); var client = HttpClient.newHttpClient()) {
+            var denied = get(client, map, API, null);
+            assertEquals(401, denied.statusCode());
+            assertEquals("no-store", denied.headers().firstValue("Cache-Control").orElseThrow());
+            assertFalse(denied.body().contains(key));
+            assertEquals("no-store", get(client, map, "/missing", key).headers().firstValue("Cache-Control").orElseThrow());
+
+            var frame = get(client, map, API, key);
+            assertEquals("private, no-cache", frame.headers().firstValue("Cache-Control").orElseThrow());
+            String tag = frame.headers().firstValue("ETag").orElseThrow();
+            assertEquals(HttpPayload.of(utf8(FRAME)).etag(), tag);
+            assertFalse(tag.contains(key));
+
+            var request = HttpRequest.newBuilder(uri(map, API)).timeout(Duration.ofSeconds(3)).header("If-None-Match", tag);
+            assertEquals(401, client.send(request.copy().header("Authorization", "Bearer " + key + "x").build(),
+                    HttpResponse.BodyHandlers.discarding()).statusCode());
+            var unchanged = client.send(request.header("Authorization", "Bearer " + key).build(),
+                    HttpResponse.BodyHandlers.discarding());
+            assertEquals(304, unchanged.statusCode());
+            assertEquals("private, no-cache", unchanged.headers().firstValue("Cache-Control").orElseThrow());
+        }
+    }
+
+    @Test
+    void keepsReadConnectionsOpenWithoutHoldingWorkerThreads() throws Exception {
+        String key = MapHttp.newKey();
+        try (var map = MapHttp.builder(() -> payload(FRAME)).key(key).start(0)) {
+            String host = "Host: 127.0.0.1:" + map.port() + "\r\n";
+            var idle = new ArrayList<RawConnection>();
+            try {
+                // Hold more idle connections than the listener has worker threads.
+                for (int i = 0; i < 8; i++) {
+                    var connection = new RawConnection(map.port());
+                    idle.add(connection);
+                    var page = connection.exchange("GET /app.css HTTP/1.1\r\n" + host + "\r\n");
+                    assertEquals(200, page.status());
+                    assertEquals(null, page.header("Connection"));
+                    var frame = connection.exchange("GET /api/v1/map HTTP/1.1\r\n" + host
+                            + "Authorization: Bearer " + key + "\r\n\r\n");
+                    assertEquals(200, frame.status());
+                    assertEquals(FRAME, frame.text());
+                    var unchanged = connection.exchange("GET /api/v1/map HTTP/1.1\r\n" + host
+                            + "Authorization: Bearer " + key + "\r\nIf-None-Match: " + frame.header("ETag") + "\r\n\r\n");
+                    assertEquals(304, unchanged.status());
+                }
+                try (var client = HttpClient.newHttpClient()) {
+                    assertEquals(200, get(client, map, API, key).statusCode());
+                }
+                for (var connection : idle) {
+                    assertEquals(200, connection.exchange("GET / HTTP/1.1\r\n" + host + "\r\n").status());
+                }
+            } finally {
+                for (var connection : idle) connection.close();
+            }
+        }
+    }
+
+    @Test
+    void requestsWithABodyNeverShareTheirConnection() throws Exception {
+        String manage = MapHttp.newKey();
+        var editing = new MapHttp.AirshipEditing(manage, (id, name) -> utf8("{\"id\":\"" + id + "\"}"));
+        try (var map = MapHttp.builder(() -> payload(FRAME)).telemetry(new Fixture(), null).editing(editing).start(0)) {
+            String host = "Host: 127.0.0.1:" + map.port() + "\r\n";
+            String body = "{\"name\":\"Cloud Skipper\"}";
+            try (var connection = new RawConnection(map.port())) {
+                var renamed = connection.exchange("POST " + NAME + " HTTP/1.1\r\n" + host + "Authorization: Bearer " + manage
+                        + "\r\nContent-Type: application/json\r\nContent-Length: " + body.length() + "\r\n\r\n" + body);
+                assertEquals(200, renamed.status());
+                assertEquals("close", renamed.header("Connection"));
+                assertEquals("no-store", renamed.header("Cache-Control"));
+                assertTrue(connection.closedByServer());
+            }
+            try (var connection = new RawConnection(map.port())) {
+                var denied = connection.exchange("POST " + NAME + " HTTP/1.1\r\n" + host
+                        + "Origin: http://untrusted.example\r\nContent-Length: " + body.length() + "\r\n\r\n" + body);
+                assertEquals(403, denied.status());
+                assertTrue(connection.closedByServer());
+            }
         }
     }
 
@@ -157,7 +314,7 @@ class MapHttpTest {
         int port;
         String run;
         try (var client = HttpClient.newHttpClient()) {
-            try (var map = MapHttp.start(0, () -> null, null, null, null, new Fixture(), null, key)) {
+            try (var map = MapHttp.builder(() -> null).telemetry(new Fixture(), null).key(key).start(0)) {
                 port = map.port();
                 assertEquals(key, key(map));
                 var denied = get(client, map, API, null);
@@ -168,7 +325,7 @@ class MapHttpTest {
                 run = waiting.headers().firstValue("X-Observatory-Run").orElseThrow();
                 UUID.fromString(run);
             }
-            try (var map = MapHttp.start(port, () -> utf8(FRAME), null, null, null, new Fixture(), null, key)) {
+            try (var map = MapHttp.builder(() -> payload(FRAME)).telemetry(new Fixture(), null).key(key).start(port)) {
                 assertEquals(key, key(map));
                 assertEquals(port, map.port());
                 var fresh = get(client, map, API, key);
@@ -183,7 +340,8 @@ class MapHttpTest {
         String stableToken = "flow_key-" + "a".repeat(23);
         var data = new Fixture();
         var materials = new AtomicReference<byte[]>();
-        try (var map = MapHttp.start(0, () -> utf8(FRAME), materials::get, data, stableToken);
+        try (var map = MapHttp.builder(() -> payload(FRAME)).materials(MapHttp.payloads(materials::get))
+                .telemetry(data, stableToken).start(0);
                 var client = HttpClient.newHttpClient()) {
             var unauthorized = get(client, map, CAPABILITIES, null);
             assertEquals(401, unauthorized.statusCode());
@@ -200,7 +358,7 @@ class MapHttpTest {
             var materialResponse = get(client, map, MATERIALS, key(map));
             assertEquals(200, materialResponse.statusCode());
             assertEquals(atlas, materialResponse.body());
-            assertEquals("no-store", materialResponse.headers().firstValue("Cache-Control").orElseThrow());
+            assertEquals("private, no-cache", materialResponse.headers().firstValue("Cache-Control").orElseThrow());
             assertFalse(map.url().contains(stableToken));
             assertFalse(get(client, map, "/", null).body().contains(stableToken));
 
@@ -208,7 +366,7 @@ class MapHttpTest {
                 var capabilities = get(client, map, CAPABILITIES, key);
                 assertEquals(200, capabilities.statusCode());
                 assertEquals("{\"apiVersion\":1}", capabilities.body());
-                assertEquals("no-store", capabilities.headers().firstValue("Cache-Control").orElseThrow());
+                assertEquals("private, no-cache", capabilities.headers().firstValue("Cache-Control").orElseThrow());
                 assertFalse(capabilities.headers().firstValue("Access-Control-Allow-Origin").isPresent());
                 assertEquals(200, get(client, map, AIRSHIPS, key).statusCode());
                 assertEquals("{\"airship\":\"" + SHIP + "\"}", get(client, map, DETAIL, key).body());
@@ -218,10 +376,47 @@ class MapHttpTest {
     }
 
     @Test
+    void telemetryRevalidatesAndCompressesLikeMapData() throws Exception {
+        String token = "t".repeat(32);
+        var data = new Fixture();
+        var list = payload("{\"airships\":[" + "{\"name\":\"Cloud Skipper\"},".repeat(600) + "{}]}");
+        data.airshipList.set(list);
+        try (var map = MapHttp.builder(() -> null).telemetry(data, token).start(0); var client = HttpClient.newHttpClient()) {
+            var request = HttpRequest.newBuilder(uri(map, AIRSHIPS)).timeout(Duration.ofSeconds(3))
+                    .header("Authorization", "Bearer " + token);
+            var first = client.send(request.copy().header("Accept-Encoding", "gzip").build(),
+                    HttpResponse.BodyHandlers.ofByteArray());
+            assertEquals(200, first.statusCode());
+            assertEquals("gzip", first.headers().firstValue("Content-Encoding").orElseThrow());
+            assertEquals("W/" + list.etag(), first.headers().firstValue("ETag").orElseThrow());
+            assertTrue(first.headers().firstValue("X-Observatory-Run").isPresent());
+            try (var decoded = new GZIPInputStream(new ByteArrayInputStream(first.body()))) {
+                assertArrayEquals(list.bytes(), decoded.readAllBytes());
+            }
+
+            // A republished capture with the same content keeps its validator for every credential.
+            data.airshipList.set(HttpPayload.of(list.bytes().clone()));
+            for (String key : List.of(token, key(map))) {
+                var unchanged = client.send(HttpRequest.newBuilder(uri(map, AIRSHIPS)).timeout(Duration.ofSeconds(3))
+                        .header("Authorization", "Bearer " + key).header("If-None-Match", list.etag()).build(),
+                        HttpResponse.BodyHandlers.ofByteArray());
+                assertEquals(304, unchanged.statusCode());
+                assertEquals(0, unchanged.body().length);
+            }
+            data.airshipList.set(payload("{\"airships\":[]}"));
+            assertEquals(200, client.send(request.copy().header("If-None-Match", list.etag()).build(),
+                    HttpResponse.BodyHandlers.discarding()).statusCode());
+            var detail = get(client, map, DETAIL, token);
+            assertEquals("\"" + HexFormat.of().formatHex(HttpPayload.sha256(detail.body().getBytes(StandardCharsets.UTF_8)))
+                    + "\"", detail.headers().firstValue("ETag").orElseThrow());
+        }
+    }
+
+    @Test
     void telemetryRequiresAnExactLoopbackRouteAndReportsUnavailableData() throws Exception {
         var data = new Fixture();
         data.airshipList.set(null);
-        try (var map = MapHttp.start(0, () -> null, data, null); var client = HttpClient.newHttpClient()) {
+        try (var map = MapHttp.builder(() -> null).telemetry(data, null).start(0); var client = HttpClient.newHttpClient()) {
             String key = key(map);
             assertEquals(401, get(client, map, AIRSHIPS, "a".repeat(32)).statusCode());
             var waiting = get(client, map, AIRSHIPS, key);
@@ -235,6 +430,19 @@ class MapHttpTest {
             assertEquals(404, get(client, map, DETAIL + "/", key).statusCode());
             assertEquals(404, get(client, map, DETAIL + "/%74rajectory", key).statusCode());
             assertEquals(404, get(client, map, TRAJECTORY + "?key=" + key, null).statusCode());
+
+            // since= is the only accepted trajectory query. Its value is validated after authorization.
+            assertEquals(401, get(client, map, TRAJECTORY + "?since=12", null).statusCode());
+            assertEquals(404, get(client, map, TRAJECTORY + "?since=12&limit=4", key).statusCode());
+            assertEquals(404, get(client, map, DETAIL + "?since=12", key).statusCode());
+            assertEquals(404, get(client, map, missing + "/trajectory?since=12", key).statusCode());
+            for (String invalid : List.of("", "-1", "01", "1.5", "abc", "%31", "99999999999999999999", "9223372036854775808")) {
+                assertEquals(400, get(client, map, TRAJECTORY + "?since=" + invalid, key).statusCode(), invalid);
+            }
+            var delta = get(client, map, TRAJECTORY + "?since=9223372036854775807", key);
+            assertEquals(200, delta.statusCode());
+            assertEquals("{\"since\":9223372036854775807}", delta.body());
+            assertEquals("{\"since\":0}", get(client, map, TRAJECTORY + "?since=0", key).body());
 
             var wrongOrigin = HttpRequest.newBuilder(uri(map, CAPABILITIES)).header("Authorization", "Bearer " + key)
                     .header("Origin", "https://untrusted.example").build();
@@ -262,7 +470,8 @@ class MapHttpTest {
             saved.set(name);
             return utf8(renamed);
         });
-        try (var map = MapHttp.start(0, () -> utf8(FRAME), null, null, null, new Fixture(), telemetry, view, null, editing);
+        try (var map = MapHttp.builder(() -> payload(FRAME)).telemetry(new Fixture(), telemetry).key(view).editing(editing)
+                .start(0);
                 var client = HttpClient.newHttpClient()) {
             assertEquals(map.url() + "&manage=" + manage, map.managementUrl());
             assertFalse(map.url().contains(manage));
@@ -302,7 +511,8 @@ class MapHttpTest {
         String telemetryToken = "a".repeat(32);
         String tag = "\"" + "f".repeat(64) + "\"";
         var atlas = new AtomicReference<MapAtlas.Snapshot>();
-        try (var map = MapHttp.start(0, () -> utf8(FRAME), null, atlas::get, new Fixture(), telemetryToken);
+        try (var map = MapHttp.builder(() -> payload(FRAME)).atlas(atlas::get).telemetry(new Fixture(), telemetryToken)
+                .start(0);
                 var client = HttpClient.newHttpClient()) {
             String key = key(map);
             assertEquals(401, get(client, map, ATLAS, null).statusCode());
@@ -315,7 +525,7 @@ class MapHttpTest {
             assertEquals(200, first.statusCode());
             assertEquals(FRAME, first.body());
             assertEquals(tag, first.headers().firstValue("ETag").orElseThrow());
-            assertEquals("no-store", first.headers().firstValue("Cache-Control").orElseThrow());
+            assertEquals("private, no-cache", first.headers().firstValue("Cache-Control").orElseThrow());
 
             var request = HttpRequest.newBuilder(uri(map, ATLAS)).timeout(Duration.ofSeconds(3))
                     .header("If-None-Match", tag);
@@ -345,7 +555,8 @@ class MapHttpTest {
             loaded.set(query);
             return snapshot;
         });
-        try (var map = MapHttp.start(0, () -> utf8(FRAME), null, null, null, new Fixture(), telemetry, view, null, null, atlas);
+        try (var map = MapHttp.builder(() -> payload(FRAME)).telemetry(new Fixture(), telemetry).key(view).archive(atlas)
+                .start(0);
                 var client = HttpClient.newHttpClient()) {
             assertEquals(401, get(client, map, index, telemetry).statusCode());
             assertEquals(401, get(client, map, region, null).statusCode());
@@ -376,10 +587,11 @@ class MapHttpTest {
         String scope = DIAGNOSTICS + "?dimension=minecraft%3Aoverworld&x=-16&z=12&layers=";
         var latest = new AtomicReference<MapDiagnostics.Query>();
         var diagnostics = new AtomicReference<byte[]>();
-        try (var map = MapHttp.start(0, () -> utf8(FRAME), null, null, query -> {
+        try (var map = MapHttp.builder(() -> payload(FRAME)).diagnostics(query -> {
             latest.set(query);
-            return diagnostics.get();
-        }, new Fixture(), telemetryToken); var client = HttpClient.newHttpClient()) {
+            var frame = diagnostics.get();
+            return frame == null ? null : HttpPayload.of(frame);
+        }).telemetry(new Fixture(), telemetryToken).start(0); var client = HttpClient.newHttpClient()) {
             String key = key(map);
             assertEquals(401, get(client, map, DIAGNOSTICS, null).statusCode());
             assertEquals(401, get(client, map, scope + "mobs", telemetryToken).statusCode());
@@ -406,10 +618,64 @@ class MapHttpTest {
             var response = get(client, map, scope + "structures", key);
             assertEquals(200, response.statusCode());
             assertEquals(frame, response.body());
-            assertEquals("no-store", response.headers().firstValue("Cache-Control").orElseThrow());
+            assertEquals("private, no-cache", response.headers().firstValue("Cache-Control").orElseThrow());
             assertFalse(latest.get().mobs());
             assertTrue(latest.get().structures());
             assertEquals(404, get(client, map, scope.replace("diagnostics", "%64iagnostics") + "mobs", key).statusCode());
+        }
+    }
+
+    @Test
+    void liveRoutesAnswerWhileSavedDetailBuildsAreBlocked() throws Exception {
+        String key = MapHttp.newKey();
+        var release = new java.util.concurrent.CountDownLatch(1);
+        var entered = new java.util.concurrent.Semaphore(0);
+        var detailSource = new MapHttp.SavedDetail(scope -> {
+            entered.release();
+            try {
+                release.await();
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+            return new MapDetail.View(scope, List.of(), 0, 0);
+        }, views -> payload("{}"), dimension -> null);
+        var markers = new MapHttp.PublishedPart(1, payload("{\"markers\":[]}"));
+        try (var map = MapHttp.builder(() -> payload(FRAME)).key(key).detail(detailSource)
+                .materials(() -> {
+                    entered.release();
+                    try {
+                        release.await();
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                    }
+                    return payload("{}");
+                })
+                .parts(part -> markers).telemetry(new Fixture(), null)
+                .diagnostics(query -> payload("{\"mobs\":[]}")).start(0);
+                var client = HttpClient.newHttpClient()) {
+            var pending = new ArrayList<java.util.concurrent.CompletableFuture<HttpResponse<String>>>();
+            for (int i = 0; i < 3; i++) {
+                pending.add(client.sendAsync(HttpRequest.newBuilder(uri(map, "/api/v1/detail?dimension=minecraft%3Aoverworld&x="
+                        + i + "&z=0")).header("Authorization", "Bearer " + key).build(), HttpResponse.BodyHandlers.ofString()));
+            }
+            pending.add(client.sendAsync(HttpRequest.newBuilder(uri(map, MATERIALS)).header("Authorization", "Bearer " + key)
+                    .build(), HttpResponse.BodyHandlers.ofString()));
+            // Every build worker is now waiting on the blocked source.
+            assertTrue(entered.tryAcquire(2, 5, java.util.concurrent.TimeUnit.SECONDS));
+
+            long started = System.nanoTime();
+            assertEquals(200, get(client, map, API + "?part=markers", key).statusCode());
+            assertEquals(200, get(client, map, AIRSHIPS, key).statusCode());
+            assertEquals(200, get(client, map, TRAJECTORY, key).statusCode());
+            assertEquals(200, get(client, map, API, key).statusCode());
+            assertEquals(200, get(client, map, DIAGNOSTICS + "?dimension=minecraft%3Aoverworld&x=0&z=0&layers=mobs", key)
+                    .statusCode());
+            assertEquals(200, get(client, map, "/app.js", null).statusCode());
+            assertTrue(System.nanoTime() - started < java.util.concurrent.TimeUnit.SECONDS.toNanos(2));
+            assertTrue(pending.stream().noneMatch(java.util.concurrent.CompletableFuture::isDone));
+
+            release.countDown();
+            for (var response : pending) assertEquals(200, response.get(5, java.util.concurrent.TimeUnit.SECONDS).statusCode());
         }
     }
 
@@ -427,11 +693,12 @@ class MapHttpTest {
             return published.get();
         }, views -> {
             materialViews.set(List.copyOf(views));
-            return utf8("scoped materials");
+            return payload("scoped materials");
         }, dimension -> new MapAtlas.Snapshot(
                 utf8("{\"schemaVersion\":1,\"dimension\":\"" + dimension + "\",\"tiles\":[[-8,20]]}"), "\"detail-index\""));
-        try (var map = MapHttp.start(0, () -> utf8(FRAME), () -> utf8("live materials"), null, null,
-                new Fixture(), telemetryToken, MapHttp.newKey(), detailSource); var client = HttpClient.newHttpClient()) {
+        try (var map = MapHttp.builder(() -> payload(FRAME)).materials(() -> payload("live materials"))
+                .telemetry(new Fixture(), telemetryToken).key(MapHttp.newKey()).detail(detailSource).start(0);
+                var client = HttpClient.newHttpClient()) {
             String key = key(map);
             assertEquals(401, get(client, map, detail + scoped, null).statusCode());
             assertEquals(401, get(client, map, MATERIALS + scoped, telemetryToken).statusCode());
@@ -483,7 +750,8 @@ class MapHttpTest {
     @Test
     void startupRejectsMalformedTelemetryConfigurationWithoutEchoingIt() {
         for (String malformed : new String[]{"", "too-short", "a".repeat(129), "secret-" + ".".repeat(28)}) {
-            var failure = assertThrows(IOException.class, () -> MapHttp.start(0, () -> null, new Fixture(), malformed));
+            var failure = assertThrows(IOException.class,
+                    () -> MapHttp.builder(() -> null).telemetry(new Fixture(), malformed).start(0));
             assertEquals("OBSERVATORY_TELEMETRY_TOKEN must contain 32 to 128 base64url characters.", failure.getMessage());
         }
     }
@@ -508,20 +776,69 @@ class MapHttpTest {
 
     private static byte[] utf8(String value) { return value.getBytes(StandardCharsets.UTF_8); }
 
+    private static HttpPayload payload(String value) { return HttpPayload.of(utf8(value)); }
+
     private static final class Fixture implements MapHttp.Telemetry {
-        final AtomicReference<byte[]> airshipList = new AtomicReference<>(utf8("{\"airships\":[]}"));
+        final AtomicReference<HttpPayload> airshipList = new AtomicReference<>(payload("{\"airships\":[]}"));
 
-        @Override public byte[] capabilities() { return utf8("{\"apiVersion\":1}"); }
+        @Override public HttpPayload capabilities() { return payload("{\"apiVersion\":1}"); }
 
-        @Override public byte[] airships() { return airshipList.get(); }
+        @Override public HttpPayload airships() { return airshipList.get(); }
 
-        @Override public byte[] airship(UUID id) {
-            return SHIP.equals(id) ? utf8("{\"airship\":\"" + id + "\"}") : null;
+        @Override public HttpPayload airship(UUID id) {
+            return SHIP.equals(id) ? payload("{\"airship\":\"" + id + "\"}") : null;
         }
 
-        @Override public byte[] trajectory(UUID id) {
-            return SHIP.equals(id) ? utf8("{\"samples\":[]}") : null;
+        @Override public HttpPayload trajectory(UUID id, long since) {
+            return SHIP.equals(id) ? payload("{\"since\":" + since + "}") : null;
         }
+
+        @Override public HttpPayload trajectory(UUID id) {
+            return SHIP.equals(id) ? payload("{\"samples\":[]}") : null;
+        }
+    }
+
+    /** One HTTP/1.1 connection that sends requests in turn and reads fixed-length responses. */
+    private static final class RawConnection implements AutoCloseable {
+        private final Socket socket = new Socket();
+        private final java.io.InputStream input;
+
+        RawConnection(int port) throws IOException {
+            socket.connect(new InetSocketAddress("127.0.0.1", port), 3000);
+            socket.setSoTimeout(3000);
+            input = new java.io.BufferedInputStream(socket.getInputStream());
+        }
+
+        RawResponse exchange(String request) throws IOException {
+            socket.getOutputStream().write(request.getBytes(StandardCharsets.UTF_8));
+            socket.getOutputStream().flush();
+            var head = new StringBuilder();
+            while (!head.toString().endsWith("\r\n\r\n")) {
+                int next = input.read();
+                if (next < 0) throw new IOException("Connection closed after: " + head);
+                head.append((char) next);
+            }
+            var lines = head.toString().split("\r\n");
+            int status = Integer.parseInt(lines[0].split(" ")[1]);
+            var headers = new java.util.TreeMap<String, String>(String.CASE_INSENSITIVE_ORDER);
+            for (int i = 1; i < lines.length; i++) {
+                int colon = lines[i].indexOf(':');
+                if (colon > 0) headers.put(lines[i].substring(0, colon).strip(), lines[i].substring(colon + 1).strip());
+            }
+            int length = Integer.parseInt(headers.getOrDefault("Content-Length", "0"));
+            byte[] body = input.readNBytes(length);
+            if (body.length != length) throw new IOException("Truncated response body");
+            return new RawResponse(status, headers, body);
+        }
+
+        boolean closedByServer() throws IOException { return input.read() < 0; }
+
+        @Override public void close() throws IOException { socket.close(); }
+    }
+
+    private record RawResponse(int status, java.util.Map<String, String> headers, byte[] body) {
+        String header(String name) { return headers.get(name); }
+        String text() { return new String(body, StandardCharsets.UTF_8); }
     }
 
     private static String rawGet(int port, String host, String extraHeaders) throws IOException {

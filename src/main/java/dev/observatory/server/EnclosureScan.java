@@ -109,6 +109,8 @@ final class EnclosureScan {
                         case WALL -> { }
                     }
                 }
+                // A region reaching the scan edge can't be the pen; stop flooding the outside.
+                if (current.edge) current.frontier.clear();
             }
         }
     }

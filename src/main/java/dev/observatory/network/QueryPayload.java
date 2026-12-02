@@ -12,9 +12,20 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
 import java.util.UUID;
 
+/** A viewer's current request. {@code resync} asks the server to resend every overlay in full. */
 public record QueryPayload(boolean enabled, int radius, UUID selected, ScanMode scan, WorldRequest world,
-        EnclosureRequest enclosure) implements CustomPacketPayload {
-    public static final Type<QueryPayload> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(Observatory.MOD_ID, "query_v7"));
+        EnclosureRequest enclosure, boolean resync) implements CustomPacketPayload {
+    public static final Type<QueryPayload> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(Observatory.MOD_ID, "query_v8"));
+
+    public QueryPayload(boolean enabled, int radius, UUID selected, ScanMode scan, WorldRequest world,
+            EnclosureRequest enclosure) {
+        this(enabled, radius, selected, scan, world, enclosure, false);
+    }
+
+    QueryPayload withResync() {
+        return new QueryPayload(enabled, radius, selected, scan, world, enclosure, true);
+    }
+
     public static final StreamCodec<RegistryFriendlyByteBuf, QueryPayload> CODEC = StreamCodec.of(QueryPayload::write, QueryPayload::read);
     private static void write(RegistryFriendlyByteBuf buf, QueryPayload query) {
         buf.writeBoolean(query.enabled);
@@ -43,6 +54,7 @@ public record QueryPayload(boolean enabled, int radius, UUID selected, ScanMode 
                 buf.writeByte(query.enclosure.face());
             }
         }
+        buf.writeBoolean(query.resync);
     }
     private static QueryPayload read(RegistryFriendlyByteBuf buf) {
         boolean enabled = buf.readBoolean();
@@ -75,7 +87,7 @@ public record QueryPayload(boolean enabled, int radius, UUID selected, ScanMode 
                 enclosure = new EnclosureRequest(x, y, z, face, requestId, false);
             }
         }
-        return new QueryPayload(enabled, radius, selected, scan, world, enclosure);
+        return new QueryPayload(enabled, radius, selected, scan, world, enclosure, buf.readBoolean());
     }
     @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
 }

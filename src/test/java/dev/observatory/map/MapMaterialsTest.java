@@ -19,6 +19,7 @@ import java.util.Arrays;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import javax.imageio.ImageIO;
@@ -49,7 +50,7 @@ class MapMaterialsTest {
 
         var map = fixture.materials();
         var keys = new LinkedHashSet<>(Arrays.asList("test:log[axis=x]", "test:log[axis=y]", "test:absent"));
-        byte[] encoded = map.json(keys);
+        var encoded = map.json(keys);
         var bank = bank(encoded);
         assertSame(encoded, map.json(keys));
         assertEquals(1, bank.get("schemaVersion").getAsInt());
@@ -173,8 +174,31 @@ class MapMaterialsTest {
         assertArrayEquals(new byte[]{0x77, (byte) 0xab, 0x2f, (byte) 0xff}, Arrays.copyOfRange(rgba, rgba.length - 4, rgba.length));
     }
 
-    private static JsonObject bank(byte[] json) {
-        return JsonParser.parseString(new String(json, StandardCharsets.UTF_8)).getAsJsonObject();
+    @Test
+    void readsEachDefinitionOnceAndRemembersMissingFiles() throws IOException {
+        var fixture = new Assets();
+        fixture.json("test:blockstates/log.json", """
+                {"variants":{"axis=y":{"model":"test:block/log"},"axis=x":{"model":"test:block/log","x":90,"y":90}}}
+                """);
+        fixture.json("test:models/block/log.json", """
+                {"elements":[{"from":[0,0,0],"to":[16,16,16],"faces":{"up":{"texture":"#end"}}}],
+                 "textures":{"end":"test:block/cap"}}
+                """);
+        fixture.png("test:textures/block/cap.png", 1, 0xd0bf823e);
+        var map = fixture.materials();
+        var first = bank(map.json(new LinkedHashSet<>(List.of("test:log[axis=x]", "test:log[axis=y]", "test:absent"))));
+        var second = bank(map.json(new LinkedHashSet<>(List.of("test:log[axis=y]", "test:absent", "test:other"))));
+        assertArrayEquals(sides(first, "test:log[axis=y]"), sides(second, "test:log[axis=y]"));
+
+        // Every state of a block shares one definition, and a missing definition is not searched for again.
+        assertEquals(1, fixture.opened("test:blockstates/log.json"));
+        assertEquals(1, fixture.opened("test:models/block/log.json"));
+        assertEquals(1, fixture.opened("test:blockstates/absent.json"));
+        assertEquals(1, fixture.opened("test:textures/block/cap.png"));
+    }
+
+    private static JsonObject bank(HttpPayload json) {
+        return JsonParser.parseString(new String(json.bytes(), StandardCharsets.UTF_8)).getAsJsonObject();
     }
 
     private static int[] sides(JsonObject bank, String key) {
@@ -188,6 +212,9 @@ class MapMaterialsTest {
 
     private static final class Assets {
         private final Map<String, byte[]> files = new HashMap<>();
+        private final Map<String, Integer> opens = new java.util.concurrent.ConcurrentHashMap<>();
+
+        int opened(String id) { return opens.getOrDefault(id, 0); }
 
         void json(String id, String json) {
             files.put(id, json.getBytes(StandardCharsets.UTF_8));
@@ -203,6 +230,7 @@ class MapMaterialsTest {
 
         MapMaterials materials() {
             return new MapMaterials(id -> {
+                opens.merge(id.toString(), 1, Integer::sum);
                 byte[] data = files.get(id.toString());
                 return data == null ? null : new ByteArrayInputStream(data);
             });

@@ -1,7 +1,7 @@
 ---
 title: Compatibility targets and support policy
 status: living
-updated: 2026-11-28
+updated: 2026-12-02
 ---
 
 # Compatibility targets and support policy
@@ -61,11 +61,13 @@ The Create Aeronautics release bundles the `aeronautics` module alongside Simula
 
 Starting in alpha.13, `inspectBlock` reports `UNSUPPORTED_COORDINATE_FRAME` for a position in Sable's reserved plot grid or when Observatory cannot resolve its coordinate classifier. To inspect the parent world, pass a nearby parent-world block position. [Sable Companion coordinate guidance](https://github.com/ryanhcode/sable-companion#compatibility-advice)
 
+The client can mirror [navigation charts](NAVIGATION.md#read-the-chart-in-minecraft) through JourneyMap's optional 2.0.0 API for Minecraft 1.21.1. The built-in radar works independently. [JourneyMap API](https://github.com/TeamJM/journeymap-api/blob/1.21.1_2.0.0/docs/howto.md)
+
 ## Client and server roles
 
 The client provides selection, the command-opened GUI and world overlays. The logical server collects authoritative state and answers bounded diagnostic requests. The integrated server in singleplayer uses the same request/response protocol as a dedicated server.
 
-Full diagnostics require a compatible Observatory protocol on the inspecting client and server. Use the same build on both sides when testing. Alpha.9 through alpha.13 use protocol 8. The Java integration API starts with alpha.10 and requires the mod on the side calling it. Java scan jobs start with alpha.11 on the server. Client controls and optional block inspectors start with alpha.12. Alpha.7 and alpha.8 use protocol 7. Server permissions govern authoritative inspection in Survival, Creative, Adventure and Spectator. A dedicated server must start without loading client rendering classes. [Server settings](ONBOARDING.md#inspector-controls-and-server-settings)
+Full diagnostics require a compatible Observatory protocol on the inspecting client and server. Use the same build on both sides when testing. Alpha.9 through alpha.36 use protocol 8; alpha.37 uses protocol 9. The Java integration API starts with alpha.10 and requires the mod on the side calling it. Java scan jobs start with alpha.11 on the server. Client controls and optional block inspectors start with alpha.12. Alpha.7 and alpha.8 use protocol 7. Server permissions govern authoritative inspection in Survival, Creative, Adventure and Spectator. A dedicated server must start without loading client rendering classes. [Server settings](ONBOARDING.md#inspector-controls-and-server-settings)
 
 ### Session capabilities
 

@@ -25,6 +25,8 @@ public final class ClientModEvents {
     static final KeyMapping OPEN = shortcut("key.observatory_debug.open", GLFW.GLFW_KEY_O,
             FUEL_AND_WATER_LOADED || ModList.get().isLoaded("iris"));
     static final KeyMapping INSPECT = shortcut("key.observatory_debug.inspect", GLFW.GLFW_KEY_I, FUEL_AND_WATER_LOADED);
+    static final KeyMapping NAVIGATION = shortcut("key.observatory_debug.navigation", GLFW.GLFW_KEY_UNKNOWN, false);
+    static final KeyMapping NEXT_GATE = shortcut("key.observatory_debug.next_gate", GLFW.GLFW_KEY_UNKNOWN, false);
 
     private ClientModEvents() {}
 
@@ -37,6 +39,8 @@ public final class ClientModEvents {
     public static void keys(RegisterKeyMappingsEvent event) {
         event.register(OPEN);
         event.register(INSPECT);
+        event.register(NAVIGATION);
+        event.register(NEXT_GATE);
     }
 
     @SubscribeEvent
@@ -52,6 +56,7 @@ public final class ClientModEvents {
                             && Minecraft.getInstance().getConnection().hasChannel(QueryPayload.TYPE),
                     payload -> PacketDistributor.sendToServer(payload));
             ObservatoryNetwork.setSnapshotReceiver(ClientState::accept);
+            ObservatoryNetwork.setNavigationReceiver(NavigationClient::accept);
         });
     }
 }

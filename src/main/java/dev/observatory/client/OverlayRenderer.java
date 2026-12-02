@@ -53,6 +53,17 @@ public final class OverlayRenderer {
     static final int ENCLOSURE_LOCATE_COLOR = 0xFFE178;
     static final int MOVE_TARGET_COLOR = 0xFF66D9;
     static final int ATTACK_TARGET_COLOR = 0xFF7554;
+    static final int SELECTED_PATH_COLOR = 0xFFD940;
+    static final int HOME_COLOR_RGB = 0x4D99FF;
+    static final int WORK_COLOR_RGB = 0xFFA633;
+    static final int MEETING_COLOR_RGB = 0xE659FF;
+    static final int FREE_POI_COLOR_RGB = 0x40E6F2;
+    /** Slate rather than purple, so a claimed POI is not confused with a meeting assignment. */
+    static final int CLAIMED_POI_COLOR_RGB = 0xB7C3D0;
+    /** Bell gold, distinct from the violet meeting assignment that often marks the same block. */
+    static final int BELL_COLOR = 0xF5C542;
+    /** Unselected mobs' paths draw at this share of the opacity while a mob is selected. */
+    private static final float UNSELECTED_PATH_ALPHA = 0.45F;
     private static final float[] RECORDED_COLOR = {0.95F, 0.96F, 1.0F};
     private static final float[] GOLEM_BOUNDS_EDGE = rgb(GOLEM_BOUNDS_COLOR);
     private static final float[] STRUCTURE_EDGE = rgb(STRUCTURE_COLOR);
@@ -63,20 +74,20 @@ public final class OverlayRenderer {
     private static final float[] ENCLOSURE_BORDER = rgb(ENCLOSURE_BORDER_COLOR);
     private static final float[] PAIR_HIGHLIGHT = rgb(PAIR_HIGHLIGHT_COLOR);
     private static final float[] ENCLOSURE_LOCATE = rgb(ENCLOSURE_LOCATE_COLOR);
-    private static final float[] BELL_EDGE = rgb(0xDB97FB);
+    private static final float[] BELL_EDGE = rgb(BELL_COLOR);
     private static final double ROUTE_HEIGHT = 0.24;
-    private static final float[] SELECTED_COLOR = {1F, 0.85F, 0.25F};
+    private static final float[] SELECTED_COLOR = rgb(SELECTED_PATH_COLOR);
     private static final float[] REACHABLE_COLOR = {0.15F, 0.95F, 0.6F};
     private static final float[] GATE_ACCESS_COLOR = {0.1F, 0.85F, 1F};
     private static final float[] MOVE_TARGET = rgb(MOVE_TARGET_COLOR);
     private static final float[] ATTACK_TARGET = rgb(ATTACK_TARGET_COLOR);
     private static final float[] BLOCKED_COLOR = {1F, 0.3F, 0.25F};
     private static final float[] UNKNOWN_COLOR = {1F, 0.75F, 0.2F};
-    private static final float[] HOME_COLOR = {0.3F, 0.6F, 1F};
-    private static final float[] WORK_COLOR = {1F, 0.65F, 0.2F};
-    private static final float[] MEETING_COLOR = {0.9F, 0.35F, 1F};
-    private static final float[] FREE_POI_COLOR = {0.25F, 0.9F, 0.95F};
-    private static final float[] RESERVED_POI_COLOR = {0.85F, 0.45F, 0.95F};
+    private static final float[] HOME_COLOR = rgb(HOME_COLOR_RGB);
+    private static final float[] WORK_COLOR = rgb(WORK_COLOR_RGB);
+    private static final float[] MEETING_COLOR = rgb(MEETING_COLOR_RGB);
+    private static final float[] FREE_POI_COLOR = rgb(FREE_POI_COLOR_RGB);
+    private static final float[] RESERVED_POI_COLOR = rgb(CLAIMED_POI_COLOR_RGB);
     private static final float[] CURTAIN_COLOR = {0.35F, 0.65F, 1F};
     private static final int UNKNOWN_WORLD = 0xF4B14C;
     private static final int BLOCK_LIGHT_DARK = 0x6244AF;
@@ -128,24 +139,33 @@ public final class OverlayRenderer {
             if (recorded) drawRecordedRoute(pose, lines, camera, route.samples(), !showVisits, alpha);
             if (!live) return;
             if (world != null) drawWorldBounds(pose, lines, camera, world, alpha);
+            float partialTick = event.getPartialTick().getGameTimeDeltaPartialTick(false);
             EnclosureView enclosure = snapshot.enclosure();
             if (enclosure != null && enclosure.status() == EnclosureStatus.CLOSED && !ClientState.enclosurePending()) {
                 if (enclosureFocused) drawEnclosureBorder(pose, lines, camera, enclosure.cells(), alpha);
-                drawEnclosureHighlights(pose, lines, camera, minecraft.level, enclosure,
-                        event.getPartialTick().getGameTimeDeltaPartialTick(false), alpha);
+                drawEnclosureHighlights(pose, lines, camera, minecraft.level, enclosure, partialTick, alpha);
             }
             boolean serverTools = ClientState.serverToolsAvailable();
             for (MobView mob : snapshot.mobs()) {
                 if (!ClientState.visible(mob.id())) continue;
                 boolean selected = mob.id().equals(ClientState.selected());
                 float[] color = selected ? SELECTED_COLOR : entityColor(mob.id());
-                if (ClientState.paths) drawPath(pose, lines, camera, mob, color, alpha);
+                // Snapshots arrive about once a second. Start lines where the client draws the mob now,
+                // so they follow it instead of trailing behind and snapping on the next snapshot.
+                Entity entity = trackedEntity(minecraft.level, mob);
+                Vec3 rendered = entity == null ? null : entity.getPosition(partialTick);
+                Point anchor = rendered == null ? mob.position() : new Point(rendered.x, rendered.y, rendered.z);
+                if (ClientState.paths) {
+                    boolean dim = !selected && ClientState.selected() != null;
+                    drawPath(pose, lines, camera, mob, anchor, color, dim ? alpha * UNSELECTED_PATH_ALPHA : alpha);
+                }
+
                 float targetAlpha = selected ? alpha : alpha * 0.65F;
                 if (serverTools && ClientState.intents && mob.target() != null) {
-                    drawMoveTarget(pose, lines, camera, mob.position(), mob.target(), mob.targetBlock(), targetAlpha);
+                    drawMoveTarget(pose, lines, camera, anchor, mob.target(), mob.targetBlock(), targetAlpha);
                 }
                 if (serverTools && ClientState.attackTargets && mob.attackTarget() != null) {
-                    drawAttackTarget(pose, lines, camera, mob.position(), mob.attackTarget().position(), targetAlpha);
+                    drawAttackTarget(pose, lines, camera, anchor, mob.attackTarget().position(), targetAlpha);
                 }
                 if (ClientState.destinations) {
                     for (Destination destination : mob.destinations()) {
@@ -153,7 +173,7 @@ public final class OverlayRenderer {
                         float[] destinationColor = destinationColor(destination.kind());
                         Point end = new Point(destination.x() + 0.5, destination.y() + 0.6,
                                 destination.z() + 0.5);
-                        line(pose, lines, camera, above(mob.position(), 1), end,
+                        line(pose, lines, camera, above(anchor, 1), end,
                                 destinationColor, alpha * (selected ? 1F : 0.55F));
                         box(pose, lines, camera,
                                 new AABB(destination.x() + 0.08, destination.y() + 0.08,
@@ -166,9 +186,9 @@ public final class OverlayRenderer {
                     if (ClientState.bellRange && mob.bell() != null) {
                         drawBellRange(pose, lines, camera, mob.bell(), alpha);
                     }
-                    Entity entity = minecraft.level.getEntity(mob.entityId());
-                    if (entity != null && entity.getUUID().equals(mob.id())) {
-                        box(pose, lines, camera, entity.getBoundingBox().inflate(0.06), color, alpha);
+                    if (rendered != null) {
+                        var bounds = entity.getBoundingBox().move(rendered.subtract(entity.position()));
+                        box(pose, lines, camera, bounds.inflate(0.06), color, alpha);
                     }
                 }
             }
@@ -302,8 +322,14 @@ public final class OverlayRenderer {
         }
     }
 
+    /** The client's copy of an observed mob, only when the network ID still names the same entity. */
+    private static Entity trackedEntity(ClientLevel level, MobView mob) {
+        Entity entity = level.getEntity(mob.entityId());
+        return entity != null && !entity.isRemoved() && entity.getUUID().equals(mob.id()) ? entity : null;
+    }
+
     private static void drawPath(PoseStack pose, VertexConsumer lines, Vec3 camera,
-            MobView mob, float[] color, float alpha) {
+            MobView mob, Point anchor, float[] color, float alpha) {
         List<Point> path = mob.path();
         for (int i = 1; i < path.size(); i++) {
             float segmentAlpha = i < mob.pathIndex() ? alpha * 0.2F : alpha;
@@ -314,7 +340,7 @@ public final class OverlayRenderer {
         }
         if (!path.isEmpty()) {
             int next = Math.clamp(mob.pathIndex(), 0, path.size() - 1);
-            line(pose, lines, camera, above(mob.position(), 0.15), above(path.get(next), 0.12),
+            line(pose, lines, camera, above(anchor, 0.15), above(path.get(next), 0.12),
                     color, alpha);
             Point end = path.getLast();
             box(pose, lines, camera,

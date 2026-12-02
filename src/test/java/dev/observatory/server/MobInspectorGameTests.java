@@ -201,4 +201,21 @@ public final class MobInspectorGameTests {
         player.moveTo(pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5, 0, 0);
         return player;
     }
+
+    @GameTest(template = "empty")
+    public static void unsupportedMobPlaceholderEncodes(GameTestHelper helper) {
+        var cow = helper.spawn(net.minecraft.world.entity.EntityType.COW, new net.minecraft.core.BlockPos(2, 1, 2));
+        var view = MobInspector.unsupportedView(cow);
+        var snapshot = new dev.observatory.model.InspectionData.Snapshot(1, 1, "minecraft:overworld", "ok",
+                "Live", java.util.List.of(view), java.util.List.of(), null);
+        var buffer = new net.minecraft.network.FriendlyByteBuf(io.netty.buffer.Unpooled.buffer());
+        dev.observatory.network.SnapshotCodec.write(buffer, snapshot);
+        var decoded = dev.observatory.network.SnapshotCodec.read(buffer).mobs().getFirst();
+        helper.assertTrue(decoded.id().equals(cow.getUUID()) && decoded.entityId() == cow.getId(),
+                "The placeholder must keep the mob's identity for selection and highlighting");
+        helper.assertTrue("minecraft:cow".equals(decoded.type()) && !decoded.notes().isEmpty(),
+                "The placeholder must name the type and explain the missing details");
+        helper.assertTrue(decoded.maxHealth() > 0, "Readable health should still be reported");
+        helper.succeed();
+    }
 }

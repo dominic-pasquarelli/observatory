@@ -1,0 +1,55 @@
+package dev.observatory.network;
+
+import dev.observatory.model.InspectionData.AreaScan;
+import dev.observatory.model.InspectionData.EnclosureView;
+import dev.observatory.model.InspectionData.Snapshot;
+import dev.observatory.model.InspectionData.WorldOverlay;
+
+import java.util.function.ToIntFunction;
+
+/**
+ * Receiver-side counterpart of {@link OverlayDelta}: restores overlays the sender marked
+ * unchanged. Used only from the thread that handles incoming snapshots.
+ *
+ * <p>If a held copy is missing or its fingerprint differs, the overlay is left out rather
+ * than shown stale, and the next query asks the sender to resend everything.
+ */
+public final class SnapshotAssembler {
+    private AreaScan scan;
+    private WorldOverlay world;
+    private EnclosureView enclosure;
+    private boolean resync;
+
+    public Snapshot assemble(SnapshotPayload payload) {
+        Snapshot snapshot = payload.snapshot();
+        OverlayReuse reuse = payload.reuse();
+        // An in-memory connection can deliver the sender's objects without encoding them.
+        AreaScan nextScan = snapshot.scan() != null ? snapshot.scan()
+                : reuse.scan() ? held(scan, reuse.scanFingerprint(), OverlayDelta::fingerprint) : null;
+        WorldOverlay nextWorld = snapshot.world() != null ? snapshot.world()
+                : reuse.world() ? held(world, reuse.worldFingerprint(), OverlayDelta::fingerprint) : null;
+        EnclosureView nextEnclosure = snapshot.enclosure() != null ? snapshot.enclosure()
+                : reuse.enclosure() ? held(enclosure, reuse.enclosureFingerprint(), OverlayDelta::fingerprint) : null;
+        scan = nextScan;
+        world = nextWorld;
+        enclosure = nextEnclosure;
+        if (nextScan == snapshot.scan() && nextWorld == snapshot.world() && nextEnclosure == snapshot.enclosure()) {
+            return snapshot;
+        }
+        return new Snapshot(snapshot.gameTick(), snapshot.dayTime(), snapshot.dimension(), snapshot.status(),
+                snapshot.message(), snapshot.mobs(), snapshot.pois(), nextScan, nextWorld, nextEnclosure);
+    }
+
+    /** True once after a reference couldn't be restored. */
+    public boolean takeResync() {
+        boolean requested = resync;
+        resync = false;
+        return requested;
+    }
+
+    private <T> T held(T copy, int expected, ToIntFunction<T> fingerprint) {
+        if (copy != null && fingerprint.applyAsInt(copy) == expected) return copy;
+        resync = true;
+        return null;
+    }
+}

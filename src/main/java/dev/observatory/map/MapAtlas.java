@@ -11,15 +11,12 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.Comparator;
 import java.util.HashSet;
-import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -42,6 +39,9 @@ final class MapAtlas implements AutoCloseable {
     static final int REGION_SIZE = MapAtlasRegions.SIZE;
     private static final int MAX_CHUNKS = 8192;
     private static final int MAX_PENDING = 512;
+    // Drain early instead of waiting for the next scheduled refresh. Default survey limits can exceed the
+    // scheduled rate of 512 observations per 2 s.
+    private static final int WAKE_PENDING = MAX_PENDING / 2;
     private static final int MAX_DIMENSION_LENGTH = 256;
     private static final int MAX_CHUNK_COORDINATE = 1_875_000;
     private static final int SIDE = MapTerrain.OVERVIEW_SIDE;
@@ -52,7 +52,6 @@ final class MapAtlas implements AutoCloseable {
     private static final int COLOR_BYTES = CELLS * 3;
     private static final int HEIGHT_BYTES = CELLS * 2;
     private static final int NO_SURFACE = Short.MIN_VALUE;
-    private static final long CHECKPOINT_NANOS = TimeUnit.SECONDS.toNanos(15);
     private static final long MAX_FILE_BYTES = 12L + MAX_CHUNKS * (2 + MAX_DIMENSION_LENGTH + 8 + COLOR_BYTES + HEIGHT_BYTES);
     private static final Pattern DIMENSION = Pattern.compile("[a-z0-9_.-]+:[a-z0-9/_.-]+");
     private static final ConcurrentHashMap<Path, FileGate> FILE_GATES = new ConcurrentHashMap<>();
@@ -65,15 +64,17 @@ final class MapAtlas implements AutoCloseable {
     private final ArrayDeque<Observation> pending = new ArrayDeque<>(MAX_PENDING);
     private final Set<Key> archived = ConcurrentHashMap.newKeySet();
     private final Set<Key> queuedOverview = ConcurrentHashMap.newKeySet();
+    private final Set<Key> queuedDetail = ConcurrentHashMap.newKeySet();
     private final ScheduledThreadPoolExecutor worker;
     // Access order drives eviction. Only the atlas worker reads or changes these entries.
     private final LinkedHashMap<Key, Tile> tiles = new LinkedHashMap<>(128, 0.75f, true);
     private final Set<Key> waitingForFirstObservation = new HashSet<>();
     private volatile Snapshot published;
     private boolean closed;
+    private boolean drainQueued;
     private boolean dirty;
+    private boolean unsavedRegions;
     private boolean markLegacyImported;
-    private long lastCheckpoint = System.nanoTime();
 
     MapAtlas(Path worldDirectory) { this(worldDirectory, MAX_CHUNKS); }
 
@@ -103,9 +104,11 @@ final class MapAtlas implements AutoCloseable {
         enqueue(new DetailedObservation(new Key(dimension, raw.x(), raw.z()), raw.rgb(), raw.height()));
     }
 
+    /** True when the chunk is archived or already waiting for the worker, so a survey can skip it. */
     boolean contains(String dimension, int x, int z) {
         var key = new Key(dimension, x, z);
-        return archived.contains(key) || queuedOverview.contains(key) || regions.contains(dimension, x, z);
+        return archived.contains(key) || queuedDetail.contains(key) || queuedOverview.contains(key)
+                || regions.contains(dimension, x, z);
     }
 
     /** Coarse observations fill unexplored cells. Live detail alone can replace a cached tile. */
@@ -120,10 +123,17 @@ final class MapAtlas implements AutoCloseable {
             if (observation instanceof OverviewObservation
                     && (contains(observation.key().dimension(), observation.key().x(), observation.key().z())
                             || !queuedOverview.add(observation.key()))) return;
-            if (pending.size() == MAX_PENDING && pending.removeFirst() instanceof OverviewObservation discarded) {
-                queuedOverview.remove(discarded.key());
+            if (pending.size() == MAX_PENDING) {
+                var discarded = pending.removeFirst();
+                if (discarded instanceof OverviewObservation) queuedOverview.remove(discarded.key());
+                else queuedDetail.remove(discarded.key());
             }
+            if (observation instanceof DetailedObservation) queuedDetail.add(observation.key());
             pending.addLast(observation);
+            if (pending.size() > WAKE_PENDING && !drainQueued) {
+                drainQueued = true;
+                worker.execute(this::drain);
+            }
         }
     }
 
@@ -204,11 +214,35 @@ final class MapAtlas implements AutoCloseable {
         trim();
     }
 
+    /** The scheduled pass: accept queued observations, then save changed regions. */
     private void refresh(boolean checkpoint) {
+        drain();
+        synchronized (gate) {
+            if (gate.owner == lease) {
+                if (unsavedRegions && !Files.isRegularFile(file)) markLegacyImported = true;
+                checkpointRegions();
+            }
+        }
+        unsavedRegions = false;
+        // The legacy archive is read only when a map session opens, and region files hold the durable overview.
+        // Rewriting the whole recent atlas every few seconds only added disk writes, so it is saved on close.
+        if (dirty && checkpoint) {
+            try {
+                write();
+                dirty = false;
+            } catch (IOException | RuntimeException failure) {
+                LOGGER.warn("Unable to save the Observatory atlas at {}: {}", file, failure.toString());
+            }
+        }
+    }
+
+    /** Accepts queued observations in memory. Region files wait for the scheduled refresh. */
+    private void drain() {
         List<Observation> batch;
         synchronized (pending) {
             batch = new ArrayList<>(pending);
             pending.clear();
+            drainQueued = false;
         }
         boolean changed = false;
         for (var observation : batch) {
@@ -217,26 +251,13 @@ final class MapAtlas implements AutoCloseable {
                 queuedOverview.remove(overview.key());
             } else if (observation instanceof DetailedObservation detailed) {
                 changed |= acceptDetail(detailed);
-            }
-        }
-        synchronized (gate) {
-            if (gate.owner == lease) {
-                if (changed && !Files.isRegularFile(file)) markLegacyImported = true;
-                checkpointRegions();
+                queuedDetail.remove(detailed.key());
             }
         }
         if (changed) {
             dirty = true;
+            unsavedRegions = true;
             publish();
-        }
-        if (dirty && (checkpoint || System.nanoTime() - lastCheckpoint >= CHECKPOINT_NANOS)) {
-            lastCheckpoint = System.nanoTime();
-            try {
-                write();
-                dirty = false;
-            } catch (IOException | RuntimeException failure) {
-                LOGGER.warn("Unable to save the Observatory atlas at {}: {}", file, failure.toString());
-            }
         }
     }
 
@@ -410,43 +431,25 @@ final class MapAtlas implements AutoCloseable {
         return dimension != null && dimension.length() <= MAX_DIMENSION_LENGTH && DIMENSION.matcher(dimension).matches();
     }
 
-    private static String etag(byte[] json) {
-        try {
-            return '"' + HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(json)) + '"';
-        } catch (NoSuchAlgorithmException impossible) {
-            throw new IllegalStateException("Java runtime lacks SHA-256", impossible);
-        }
-    }
-
+    /** Encodes on the first request. Every overview route shares the same validator and compression rules. */
     static final class Snapshot {
-        private Supplier<?> frame;
-        private volatile Encoded encoded;
+        private final Supplier<HttpPayload> payload;
 
-        Snapshot(byte[] json, String etag) { encoded = new Encoded(json.clone(), etag); }
+        Snapshot(byte[] json, String etag) {
+            var fixed = HttpPayload.of(json.clone(), etag);
+            payload = () -> fixed;
+        }
 
-        Snapshot(Supplier<?> frame) { this.frame = frame; }
+        Snapshot(Supplier<?> frame) {
+            payload = HttpPayload.lazy(() -> JSON.toJson(frame.get()).getBytes(StandardCharsets.UTF_8));
+        }
 
-        byte[] json() { return responseBytes().clone(); }
-
-        // HTTP treats the response as read-only and can reuse its compressed representation.
-        byte[] responseBytes() { return payload().json(); }
+        byte[] json() { return payload().bytes().clone(); }
 
         String etag() { return payload().etag(); }
 
-        private Encoded payload() {
-            var result = encoded;
-            if (result != null) return result;
-            synchronized (this) {
-                if (encoded == null) {
-                    byte[] json = JSON.toJson(frame.get()).getBytes(StandardCharsets.UTF_8);
-                    encoded = new Encoded(json, MapAtlas.etag(json));
-                    frame = null;
-                }
-                return encoded;
-            }
-        }
-
-        private record Encoded(byte[] json, String etag) {}
+        // HTTP treats the payload as read-only and can reuse its compressed representation.
+        HttpPayload payload() { return payload.get(); }
     }
 
     private record Key(String dimension, int x, int z) {

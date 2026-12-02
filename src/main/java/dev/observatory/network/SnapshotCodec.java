@@ -13,59 +13,103 @@ import net.minecraft.network.FriendlyByteBuf;
 
 /** Bounded binary transport; no NBT blob, reflection, or debug-string parsing. */
 public final class SnapshotCodec {
+    // Each overlay is absent, sent in full, or a reference to the copy the receiver holds.
+    private static final int ABSENT = 0;
+    private static final int FULL = 1;
+    private static final int UNCHANGED = 2;
+
     private SnapshotCodec() {}
-    public static void write(FriendlyByteBuf b, Snapshot s) {
+
+    /** A decoded snapshot. Overlays named in {@code reuse} are null until a receiver restores them. */
+    public record Decoded(Snapshot snapshot, OverlayReuse reuse) {}
+
+    public static void write(FriendlyByteBuf b, Snapshot s) { write(b, s, OverlayReuse.NONE); }
+
+    public static void write(FriendlyByteBuf b, Snapshot s, OverlayReuse reuse) {
         b.writeLong(s.gameTick()); b.writeLong(s.dayTime());
         text(b, s.dimension()); text(b, s.status()); text(b, s.message());
         list(b, s.mobs(), InspectionLimits.MAX_MOBS, SnapshotCodec::mob);
         list(b, s.pois(), InspectionLimits.MAX_POIS, (buf, p) -> {
             text(buf, p.kind()); pos(buf, p.x(), p.y(), p.z()); buf.writeVarInt(p.freeTickets());
         });
-        b.writeBoolean(s.scan() != null);
-        if (s.scan() != null) {
-            var scan = s.scan();
-            b.writeUUID(scan.mob()); point(b, scan.origin()); b.writeVarInt(scan.radius());
-            b.writeBoolean(scan.truncated()); text(b, scan.note());
-            list(b, scan.tiles(), InspectionLimits.MAX_TILES, (buf, t) -> {
-                pos(buf, t.x(), t.y(), t.z()); buf.writeByte(t.status());
-            });
-            b.writeBoolean("open_gates".equals(scan.mode()));
-            b.writeBoolean(scan.complete());
-            b.writeBoolean(scan.comparisonAvailable());
-            b.writeVarInt(scan.connected());
-            b.writeVarInt(scan.additional());
-            b.writeVarInt(scan.gates());
-        }
-        b.writeBoolean(s.world() != null);
-        if (s.world() != null) writeWorld(b, s.world());
-        b.writeBoolean(s.enclosure() != null);
-        if (s.enclosure() != null) writeEnclosure(b, s.enclosure());
+        overlay(b, s.scan(), reuse.scan(), reuse.scanFingerprint(), SnapshotCodec::writeScan);
+        overlay(b, s.world(), reuse.world(), reuse.worldFingerprint(), SnapshotCodec::writeWorld);
+        overlay(b, s.enclosure(), reuse.enclosure(), reuse.enclosureFingerprint(), SnapshotCodec::writeEnclosure);
     }
+
+    /** Reads a self-contained snapshot; one that references held overlays is rejected. */
     public static Snapshot read(FriendlyByteBuf b) {
+        var decoded = readWire(b);
+        if (decoded.reuse().any()) throw new DecoderException("Snapshot refers to overlays the reader doesn't hold");
+        return decoded.snapshot();
+    }
+
+    public static Decoded readWire(FriendlyByteBuf b) {
         long tick = b.readLong(), day = b.readLong();
         String dimension = text(b), status = text(b), message = text(b);
         var mobs = list(b, InspectionLimits.MAX_MOBS, SnapshotCodec::mob);
         var pois = list(b, InspectionLimits.MAX_POIS, buf -> new PoiView(text(buf), buf.readInt(), buf.readInt(), buf.readInt(), buf.readVarInt()));
-        AreaScan scan = null;
-        if (b.readBoolean()) {
-            UUID id = b.readUUID(); Point origin = point(b); int radius = b.readVarInt();
-            if (radius < 0 || radius > InspectionLimits.MAX_SCAN_RADIUS) throw new DecoderException("Invalid scan radius");
-            boolean truncated = b.readBoolean(); String note = text(b);
-            var tiles = list(b, InspectionLimits.MAX_TILES, buf -> {
-                int x = buf.readInt(), y = buf.readInt(), z = buf.readInt(), value = buf.readUnsignedByte();
-                if (value > 3) throw new DecoderException("Invalid tile status");
-                return new Tile(x, y, z, value);
-            });
-            String mode = b.readBoolean() ? "open_gates" : "current";
-            boolean complete = b.readBoolean();
-            boolean comparisonAvailable = b.readBoolean();
-            int connected = tileCount(b), additional = tileCount(b), gates = tileCount(b);
-            scan = new AreaScan(id, origin, radius, tiles, truncated, note,
-                    mode, complete, comparisonAvailable, connected, additional, gates);
+        int scanTag = tag(b);
+        int scanPrint = scanTag == UNCHANGED ? b.readInt() : 0;
+        AreaScan scan = scanTag == FULL ? readScan(b) : null;
+        int worldTag = tag(b);
+        int worldPrint = worldTag == UNCHANGED ? b.readInt() : 0;
+        WorldOverlay world = worldTag == FULL ? readWorld(b) : null;
+        int enclosureTag = tag(b);
+        int enclosurePrint = enclosureTag == UNCHANGED ? b.readInt() : 0;
+        EnclosureView enclosure = enclosureTag == FULL ? readEnclosure(b) : null;
+        var reuse = new OverlayReuse(scanTag == UNCHANGED, scanPrint, worldTag == UNCHANGED, worldPrint,
+                enclosureTag == UNCHANGED, enclosurePrint);
+        return new Decoded(new Snapshot(tick, day, dimension, status, message, mobs, pois, scan, world, enclosure),
+                reuse.any() ? reuse : OverlayReuse.NONE);
+    }
+
+    private static <T> void overlay(FriendlyByteBuf b, T value, boolean unchanged, int fingerprint,
+            BiConsumer<FriendlyByteBuf, T> writer) {
+        if (value == null) {
+            b.writeByte(ABSENT);
+        } else if (unchanged) {
+            b.writeByte(UNCHANGED);
+            b.writeInt(fingerprint);
+        } else {
+            b.writeByte(FULL);
+            writer.accept(b, value);
         }
-        WorldOverlay world = b.readBoolean() ? readWorld(b) : null;
-        EnclosureView enclosure = b.readBoolean() ? readEnclosure(b) : null;
-        return new Snapshot(tick, day, dimension, status, message, mobs, pois, scan, world, enclosure);
+    }
+
+    private static int tag(FriendlyByteBuf b) {
+        int tag = b.readUnsignedByte();
+        if (tag > UNCHANGED) throw new DecoderException("Invalid overlay tag");
+        return tag;
+    }
+
+    private static void writeScan(FriendlyByteBuf b, AreaScan scan) {
+        b.writeUUID(scan.mob()); point(b, scan.origin()); b.writeVarInt(scan.radius());
+        b.writeBoolean(scan.truncated()); text(b, scan.note());
+        CompactCodec.writeCells(b, scan.origin(), scan.tiles(), InspectionLimits.MAX_TILES,
+                Tile::x, Tile::y, Tile::z, Tile::status);
+        b.writeBoolean("open_gates".equals(scan.mode()));
+        b.writeBoolean(scan.complete());
+        b.writeBoolean(scan.comparisonAvailable());
+        b.writeVarInt(scan.connected());
+        b.writeVarInt(scan.additional());
+        b.writeVarInt(scan.gates());
+    }
+
+    private static AreaScan readScan(FriendlyByteBuf b) {
+        UUID id = b.readUUID(); Point origin = point(b); int radius = b.readVarInt();
+        if (radius < 0 || radius > InspectionLimits.MAX_SCAN_RADIUS) throw new DecoderException("Invalid scan radius");
+        boolean truncated = b.readBoolean(); String note = text(b);
+        var tiles = CompactCodec.readCells(b, origin, InspectionLimits.MAX_TILES, true, (x, y, z, value) -> {
+            if (value > 3) throw new DecoderException("Invalid tile status");
+            return new Tile(x, y, z, value);
+        });
+        String mode = b.readBoolean() ? "open_gates" : "current";
+        boolean complete = b.readBoolean();
+        boolean comparisonAvailable = b.readBoolean();
+        int connected = tileCount(b), additional = tileCount(b), gates = tileCount(b);
+        return new AreaScan(id, origin, radius, tiles, truncated, note,
+                mode, complete, comparisonAvailable, connected, additional, gates);
     }
     private static void writeEnclosure(FriendlyByteBuf b, EnclosureView view) {
         b.writeByte(switch (view.status()) {
@@ -79,8 +123,8 @@ public final class SnapshotCodec {
         b.writeLong(view.sampledAt());
         point(b, view.anchor());
         text(b, view.note());
-        list(b, view.cells(), InspectionLimits.MAX_ENCLOSURE_CELLS,
-                (buf, cell) -> pos(buf, cell.x(), cell.y(), cell.z()));
+        CompactCodec.writeCells(b, view.anchor(), view.cells(), InspectionLimits.MAX_ENCLOSURE_CELLS,
+                EnclosureCell::x, EnclosureCell::y, EnclosureCell::z, null);
         list(b, view.animals(), InspectionLimits.MAX_ENCLOSURE_ANIMALS, (buf, animal) -> {
             buf.writeUUID(animal.id());
             buf.writeVarInt(animal.entityId());
@@ -105,8 +149,8 @@ public final class SnapshotCodec {
         long sampledAt = b.readLong();
         Point anchor = point(b);
         String note = text(b);
-        var cells = list(b, InspectionLimits.MAX_ENCLOSURE_CELLS,
-                buf -> new EnclosureCell(buf.readInt(), buf.readInt(), buf.readInt()));
+        var cells = CompactCodec.readCells(b, anchor, InspectionLimits.MAX_ENCLOSURE_CELLS, false,
+                (x, y, z, value) -> new EnclosureCell(x, y, z));
         int animalLimit = status == EnclosureStatus.CLOSED ? InspectionLimits.MAX_ENCLOSURE_ANIMALS : 0;
         var animals = list(b, animalLimit, buf -> new EnclosureAnimal(buf.readUUID(), buf.readVarInt(), text(buf),
                 text(buf), point(buf), buf.readVarInt(), buf.readBoolean() ? readHorse(buf) : null));
@@ -124,10 +168,8 @@ public final class SnapshotCodec {
         b.writeVarInt(world.radius());
         b.writeBoolean(world.complete());
         text(b, world.note());
-        list(b, world.tiles(), InspectionLimits.MAX_WORLD_TILES, (buf, tile) -> {
-            pos(buf, tile.x(), tile.y(), tile.z());
-            buf.writeByte(tile.value());
-        });
+        CompactCodec.writeRaster(b, world.tiles(), InspectionLimits.MAX_WORLD_TILES,
+                WorldTile::x, WorldTile::y, WorldTile::z, WorldTile::value);
         if (world.layer() == WorldLayer.GOLEM_SPAWN || world.layer() == WorldLayer.SPAWNER) {
             b.writeBoolean(world.attemptBounds() != null);
             if (world.attemptBounds() != null) writeBounds(b, world.attemptBounds());
@@ -168,13 +210,9 @@ public final class SnapshotCodec {
         boolean complete = b.readBoolean();
         String note = text(b);
         int tileLimit = layer == WorldLayer.STRUCTURES ? 0 : InspectionLimits.MAX_WORLD_TILES;
-        var tiles = list(b, tileLimit, buf -> {
-            int x = buf.readInt(), y = buf.readInt(), z = buf.readInt(), value = buf.readUnsignedByte();
-            if (value > maximum || layer.chunkTiles() && ((x | z) & 15) != 0) {
-                throw new DecoderException("Invalid world overlay tile");
-            }
-            return new WorldTile(x, y, z, value);
-        });
+        var tiles = CompactCodec.readRaster(b, tileLimit,
+                (x, y, z, value) -> value <= maximum && !(layer.chunkTiles() && ((x | z) & 15) != 0),
+                WorldTile::new);
         var bounds = (layer == WorldLayer.GOLEM_SPAWN || layer == WorldLayer.SPAWNER) && b.readBoolean()
                 ? readBounds(b) : null;
         List<StructureBox> structures = layer == WorldLayer.STRUCTURES
@@ -270,7 +308,7 @@ public final class SnapshotCodec {
         list(b,v.destinations(),InspectionLimits.MAX_DESTINATIONS,(buf,d)->{
             text(buf,d.kind()); text(buf,d.dimension()); pos(buf,d.x(),d.y(),d.z());
         });
-        list(b,v.path(),InspectionLimits.MAX_PATH_NODES,SnapshotCodec::point); b.writeVarInt(v.pathIndex());
+        CompactCodec.writePath(b, v.path(), InspectionLimits.MAX_PATH_NODES); b.writeVarInt(v.pathIndex());
         list(b,v.schedule(),InspectionLimits.MAX_SCHEDULE,(buf,s)->{buf.writeVarInt(s.tick()); text(buf,s.activity());});
         list(b,v.notes(),InspectionLimits.MAX_NOTES,SnapshotCodec::text);
         text(b, v.type()); text(b, v.category()); text(b, v.navigation()); text(b, v.intent());
@@ -336,7 +374,7 @@ public final class SnapshotCodec {
         UUID id=b.readUUID(); int entity=b.readVarInt(); String name=text(b), profession=text(b); Point position=point(b);
         String activity=text(b); int age=b.readVarInt(),food=b.readVarInt(); boolean sleeping=b.readBoolean(),breed=b.readBoolean();
         var destinations=list(b,InspectionLimits.MAX_DESTINATIONS,buf->new Destination(text(buf),text(buf),buf.readInt(),buf.readInt(),buf.readInt()));
-        var path=list(b,InspectionLimits.MAX_PATH_NODES,SnapshotCodec::point); int index=b.readVarInt();
+        var path=CompactCodec.readPath(b, InspectionLimits.MAX_PATH_NODES); int index=b.readVarInt();
         if(index<0 || index>InspectionLimits.MAX_PATH_NODES)throw new DecoderException("Invalid path progress");
         var schedule=list(b,InspectionLimits.MAX_SCHEDULE,buf->{
             int tick=buf.readVarInt(); if(tick<0 || tick>=24000)throw new DecoderException("Invalid schedule tick");

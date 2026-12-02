@@ -88,13 +88,17 @@ final class MapAccess {
 
     private void writeState(String state) throws IOException {
         Path world = worldDirectory.toRealPath();
+        writeAtomically(stateFile(world, identity(world)), state);
+    }
+
+    static UUID identity(Path world) throws IOException {
         Path marker = world.resolve(MARKER);
         UUID identity = readIdentity(marker);
         if (identity == null) {
             identity = UUID.randomUUID();
             writeAtomically(marker, identity + "\n");
         }
-        writeAtomically(stateFile(world, identity), state);
+        return identity;
     }
 
     private Path stateFile(Path world, UUID identity) {

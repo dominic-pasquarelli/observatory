@@ -1,7 +1,7 @@
 ---
 title: Cold-start development and playthrough testing
 status: living
-updated: 2026-11-28
+updated: 2026-12-02
 ---
 
 # Cold-start development and playthrough testing
@@ -21,7 +21,7 @@ Use a 64-bit JDK 21 and the project's included Gradle wrapper. Get the source fr
 
 On Windows, use `.\gradlew.bat` instead. These are the configured development tasks; [NEXT](NEXT.md) records which have actually passed. `runServer` requires accepting Minecraft's EULA in its generated run directory before startup. Never turn a normal internet-facing server into an offline-mode test server to work around development authentication; use an isolated development instance.
 
-Find the current `observatory-1.21.1-neoforge-*.jar` under `build/libs`. Install the same alpha.12 build on the inspecting client and server when testing the API. Alpha.9 through alpha.12 use protocol 8. [Bundle packaging and installation](TESTING_AND_UPDATES.md#builds-and-installable-bundles)
+Find the current `observatory-1.21.1-neoforge-*.jar` under `build/libs`. Install the same build on the inspecting client and server. Alpha.9 through alpha.36 use protocol 8; alpha.37 uses protocol 9. [Bundle packaging and installation](TESTING_AND_UPDATES.md#builds-and-installable-bundles)
 
 ## Playthrough testing
 
@@ -35,7 +35,9 @@ The [update workflow](TESTING_AND_UPDATES.md) owns installation details and roll
 
 ## Inspector controls and server settings
 
-Use **Open Observatory** or enter `/observatory` to open the inspector in any game mode. The panel stays open while singleplayer continues running. Hover an icon tab to see its name. Double-click an animal in **Nearby** to inspect it, or use **Pick in world** to close the panel and enable inspect mode.
+Use **Open Observatory** or enter `/observatory` to open the inspector in any game mode. Press **Open Observatory** again or Esc to close it. While a text box such as the Nearby search has focus, the key types instead. The panel stays open while singleplayer continues running. Hover an icon tab to see its name and shortcut: keys 1–6 open a tab when no text box has focus, and Ctrl+Tab or Ctrl+Shift+Tab cycle through the tabs. A disabled button's tooltip says why it is unavailable.
+
+**Nearby** opens with the search box focused. Rows stay in place as mobs move: newly reported mobs join at the end and mobs no longer reported drop out. Use **Row order** to switch to **Nearest first**, which re-sorts on every update, or **By name**. Each row shows the mob's distance from you. Double-click a mob to inspect it, or use **Pick in world** to close the panel and enable inspect mode. Click a row's **Pin** chip, or press P on the highlighted row, to pin or unpin that mob without inspecting it. Pins last for the session and are kept separately for each dimension. **Inspector → Deselect** clears the selection.
 
 In the world, use **Toggle mob inspection**, then left-click a mob to select it or a fence, wall, or closed gate to open **Enclosure**. Press the same shortcut again to restore the usual left-click action. [Enclosure controls](MOB_TERRAIN.md#inspect-a-pen)
 
@@ -58,8 +60,9 @@ The server's `[inspection]` configuration currently declares:
 | `maxRadius` | `48` | Server cap on the requested observation radius; configurable 8–64 |
 | `maxVillagers` | `32` | Maximum observed mobs per snapshot, configurable 1–48. The key keeps its alpha.1 name so existing settings carry forward. |
 | `refreshTicks` | `20` | Minimum snapshot interval; configurable 10–200 ticks |
+| `inspectionBudgetMicros` | `2000` | Target server-thread time per tick for scans and snapshots, shared fairly between viewers and Java scan jobs; configurable 500–10,000 microseconds |
 
-The client may request a larger radius than the server allows. The same permission check applies in Survival, Creative, Adventure and Spectator. A missing or mismatched channel or denied server permission switches the panel to **Client view**. [Session capabilities](COMPATIBILITY.md#session-capabilities)
+The client may request a larger radius than the server allows. **Radius** then shows both values, such as **64 → 48**, and its tooltip names the server limit. The same permission check applies in Survival, Creative, Adventure and Spectator. A missing or mismatched channel or denied server permission switches the panel to **Client view**. [Session capabilities](COMPATIBILITY.md#session-capabilities)
 
 Observations become stale after 15 seconds without a usable update. Turning off the overlays clears the live display. See [NEXT](NEXT.md) for the visual smoke test status.
 
@@ -69,9 +72,9 @@ For a selected villager, **Inspector → Trades** jumps to its level, experience
 
 ## Route recording controls
 
-Select a mob, open **Routes** and press **Record**. **Stop** keeps the current recording available for review. **Replace** starts a new recording of the current selection and **Clear** discards the existing recording. Cycle the display through **Trail**, **Heatmap**, and **Off**. The trail draws the recorded line and sample marker. The heatmap counts observed positions in each block up to the current timeline position, with separate cells at each height. Stronger colors show more samples. Gaps contribute no cells, and sample counts can differ from elapsed time.
+Select a mob, open **Routes** and press **Record**. **Stop** keeps the current recording available for review. **Replace** starts a new recording of the current selection and **Clear** discards the existing recording. Both ask for a second press within four seconds before discarding a capture, and their tooltips name the mob and capture involved. Cycle the display through **Trail**, **Heatmap**, and **Off**. The trail draws the recorded line and sample marker. The heatmap counts observed positions in each block up to the current timeline position, with separate cells at each height. Stronger colors show more samples. Gaps contribute no cells, and sample counts can differ from elapsed time.
 
-Drag the timeline or use the arrow keys to step through observed positions and activities. The right end follows the latest sample. Lines break when the mob goes out of observation, the sample interval exceeds the continuity limit or the mob jumps a long distance. A recording covers one mob for up to 6,000 ticks, about five minutes at the normal tick rate, and stays in memory for the client session. The **Inspector** schedule slider previews a villager's planned activities independently of the **Routes** timeline.
+Drag the timeline, or press Left and Right anywhere on the tab, to step through observed positions and activities. Home and End jump to the first and latest sample. The right end follows the latest sample. Lines break when the mob goes out of observation, the sample interval exceeds the continuity limit or the mob jumps a long distance. A recording covers one mob for up to 6,000 ticks, about five minutes at the normal tick rate, and stays in memory for the client session. The **Inspector** schedule slider previews a villager's planned activities independently of the **Routes** timeline.
 
 ## World overlay controls
 
@@ -92,6 +95,9 @@ Open **World**, click the current layer name to open the layer picker, then sele
 | **Structure borders** | Outlines nearby generated structures and their available pieces in 3D across **All heights**. See [structure borders](#structure-borders). |
 
 The panel reports the sample's age, center, coverage, and height when applicable. Age starts when the server begins the scan. Scans read available terrain without loading or generating chunks.
+
+With the panel closed, aim at any sampled cell, as far as the scan reaches, to read it at the top left of the screen, for example **Block light: Level 9 · -3, 70, 5** or **Chunk status: Block ticking · chunk -1, 2**. The readout follows the coloured overlay at the sampled height and falls back to the block you aim at when terrain hides the overlay. It uses the client's own view of loaded terrain and sends nothing to the server.
+
 
 ### Structure borders
 

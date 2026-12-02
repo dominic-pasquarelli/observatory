@@ -1,7 +1,7 @@
 ---
 title: Testing and update workflow
 status: living
-updated: 2026-11-30
+updated: 2026-12-02
 ---
 
 # Testing and update workflow
@@ -55,12 +55,18 @@ Develop with a **64-bit JDK 21**. CI should build distributable JARs and record 
 35. Compare the aggregate map response with the marker, terrain, and model parts. Check that marker movement can update without changing the terrain validator and an unrelated capture leaves a saved page's validator unchanged. Read the same large authorized response with gzip and identity encoding, compare decoded payloads, and verify a matching `If-None-Match` returns `304` after authorization. [Map API](WORLD_MAP.md#read-map-data-programmatically)
 36. Pan across a populated map in both views, then jump to an archived area. Check that coarse terrain stays visible while finer pages arrive. In 2D, compare coastlines, elevation shading, and close block textures with the game. Find a moving airship, select it by clicking its hull away from the marker, and follow it through a turn. Switch to close 3D and verify that the saved surface is replaced with full relief. [Browser map](WORLD_MAP.md)
 37. In **Explore**, use **Fit**, move the pointer over an archived area away from the screen center, and scroll to close 3D and back. Check the anchor, tilt, first requested page, and visible coverage through both transitions. Repeat with a delayed page response and a quick move elsewhere. Verify that **2D** and **3D** hold their chosen projection, the selection survives reload, and a followed moving airship keeps its framing as the camera tilts. [Browser map](WORLD_MAP.md#explore)
+38. In **Navigation**, place a waypoint and create or draft an approach. Check both projections, correct a gate's altitude, and compare live course, nose and ground track during a turn. Confirm a viewer cannot edit. Reopen the same world and check that the route revision and permanent pin survive, and that expired contacts are gone. Open `/observatory navigation` and check the selected gate in the Radar or optional JourneyMap display. [Navigation](NAVIGATION.md)
+39. Warm the map around a detailed build, then repeat a pan, orbit, and zoom across the surface and relief transition. Check that already loaded terrain and textures stay visible and that new pages load as their coverage enters view. Repeat with a delayed neighboring texture response. [Saved terrain detail](WORLD_MAP.md#saved-terrain-detail)
+40. Stage a compatible map update while the game runs. Confirm it requires management access, preserves the map URL and run, restores framing and follow after the browser refresh, and can be rolled back. In close 3D, compare center and edge relief. Toggle Orbit, Chase and Adaptive zoom while the tracked airship climbs and turns. [Browser-only updates](#update-only-the-browser-map) · [Follow cameras](WORLD_MAP.md#follow-an-airship)
+41. On a server with `maxRadius = 48`, set the panel radius to 64 and confirm **Radius** reads **64 → 48**. In **Nearby**, watch the rows while mobs move and confirm they keep their places; switch the row order. Use the number keys and Ctrl+Tab to change tabs, pin a mob from its row, then make a Nether round trip and check the pins return. Use **Deselect**. In **Routes**, confirm **Clear** and **Replace** ask for a second click. In **Inspector**, move the schedule preview, close and reopen the panel later in the day, and use **Now**. Close the panel and aim at a scanned cell beyond normal reach on several World layers. Compare the bell-range gold with the selected mob's path gold. [Inspector controls](ONBOARDING.md#inspector-controls-and-server-settings)
+42. In the full pack, scan terrain, World layers and an enclosure among Create and Aeronautics blocks and modded mobs. Search the server log for `showing it as unknown` and confirm inspection continued, the named block or mob is the one you expect, and each source is logged in full once. Let a finished terrain estimate's animal walk away and check the origin note. Record tick time with the panel closed, with overlays on, and during a scan at the default `inspectionBudgetMicros`. [Mob terrain](MOB_TERRAIN.md)
+43. Open the browser map with a trackpad and a touchscreen, and in Firefox or Safari if available. Pinch to zoom, pan with two fingers and twist to rotate in 3D. Switch away from a singleplayer game so it pauses, and confirm markers dim and show their age. Reload and check the view and layers return. Follow a banking airship in 2D. Repeat over an SSH tunnel and compare responsiveness with alpha.33. [Browser map](WORLD_MAP.md)
 
 Only report checks actually run. Where diagnostics estimate reachability or future behavior, validate their labels and limits as well as their rendering.
 
 ## Change-based validation and evidence
 
-Start from the changed behavior and its consumers. Pure model, policy, schedule and codec changes need focused host tests for the affected contracts; client/server adapter changes additionally need a target-version build and relevant runtime smoke checks. Installer changes need staging, validation, rollback and unrelated-file preservation checks. Documentation-only edits need a link/status review, not an unrelated game build. Broaden testing when a shared dependency, failure or unresolved concern justifies it.
+Start from the changed behavior and its consumers. Pure browser-map modules have Node tests: run `node --test "src/test/js/*.test.mjs"` with Node 22 or later. The Chromium browser tests run with `node --test --test-concurrency=1 src/test/browser/*.test.cjs` and a local Playwright; `OBSERVATORY_CHROMIUM` and `OBSERVATORY_MAP_RESOURCES` optionally select a browser binary and an asset directory. Two terrain-motion tests depend on frame timing and can fail on a slow software renderer; rerun them before treating a failure as a regression. Gradle and CI don't run either suite yet. Pure model, policy, schedule and codec changes need focused host tests for the affected contracts; client/server adapter changes additionally need a target-version build and relevant runtime smoke checks. Installer changes need staging, validation, rollback and unrelated-file preservation checks. Documentation-only edits need a link/status review, not an unrelated game build. Broaden testing when a shared dependency, failure or unresolved concern justifies it.
 
 For each handoff, record scope, exact command, actual result, environment and deferred checks in the [audit log](audit-log.md). Distinguish these proof levels:
 
@@ -122,6 +128,18 @@ Replace both example paths with the actual bundle and cloned profile. Minecraft 
 The installer validates bundle metadata, platform dependency declarations and checksums, stages and rechecks the JAR, and identifies installed Observatory files by mod metadata. It backs up those files to the profile's `observatory-backups` directory and restores them if the transaction fails. It preserves other mods, worlds and game configuration and refuses unrecognized destination-file collisions. Restart Minecraft after installation.
 
 To roll back, close Minecraft and reinstall an earlier verified bundle using the same command. Previous Observatory JARs are also retained in the printed backup directory; do not remove other mods during recovery.
+
+## Update only the browser map
+
+Install alpha.36 or newer once to enable browser-only updates. After that, a compatible `Observatory-<version>-Map-Update.zip` can update the map while Minecraft is running. This package works with integrated singleplayer and dedicated servers.
+
+1. Extract the map-update ZIP outside the profile on the machine that runs Minecraft. Use a bundle from the Observatory project, since its files are served as executable browser code from the map's origin.
+2. Run **Stage-Observatory-Map.cmd** and select the Minecraft profile or dedicated game directory. On Linux or macOS use `python3 observatory_map_bundle.py --profile /srv/minecraft` from the extracted folder. The stage updates `config/observatory-map/browser.zip`.
+3. Open `/observatory_map manage` and choose **Settings → Apply update**. In Minecraft, `/observatory_map reload` does the same activation. For a dedicated console, use `observatory_map reload`. Refresh an existing tab after command-based activation.
+
+The browser refresh from the management panel restores framing and follow on the same listener. The active update survives listener and game restarts. Use **Roll back** or `/observatory_map rollback` to switch to the previous map. The regular installer still handles updates to Java code or Minecraft-side capabilities.
+
+With a map bearer, `GET /api/v1/web-update` returns the active version, bundle ID, source, staged status and rollback availability. A management bearer can send an empty-body `POST` to activate the staged file, or `POST /api/v1/web-update?action=rollback` to switch to the previous generation. The loopback listener accepts a fixed bundle format and exact browser API version. It verifies all file hashes before activation.
 
 ## Script an update from GitHub
 

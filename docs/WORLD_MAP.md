@@ -1,7 +1,7 @@
 ---
 title: Browser world map
 status: living
-updated: 2026-11-30
+updated: 2026-12-02
 ---
 
 # Browser world map
@@ -40,15 +40,30 @@ Keep the tunnel open and use the same link in your local browser. Set `autoStart
 
 ## Explore
 
-- The map fills the browser window. Use the floating toolbar to change dimension or view and open **Layers** to control overlays and select tracked entities. Collapse **Layers** for an unobstructed view.
-- **Explore** starts north-up. Scroll over a place to bring it closer while the camera eases into a low-angle 3D view. Scroll back out or use **Fit** to return to the overhead map. **2D** keeps the camera overhead, and **3D** keeps its selected angle as you zoom. The browser remembers your view choice. The angled views use WebGL2.
-- Drag to pan and scroll to zoom. With the map focused, use arrow keys, **+** or **−**, and **F** to fit the visible coverage.
-- Right-drag or Shift-drag to orbit and tilt when the 3D camera is visible. The toolbar and **Q** and **E** rotate in steps. A manual camera adjustment switches **Explore** to the fixed **3D** view. Select **Low** for a shallower view across terrain and structures. **Isometric**, **Classic**, and **Steep** provide higher angles.
-- Use the dimension selector and the Players or Aeronautics layer toggles. Select a marker to see coordinates. When following an airship, zoom, drag to pan, or orbit in 3D and the camera keeps that framing as the ship moves. Click the tracked airship again to recenter. **Stop follow**, **Fit**, and **Esc** exit follow.
-- The map refreshes nearby blocks around players and loaded sub-levels and keeps up to 384 live detailed tiles in memory. The background survey saves detail across the loaded part of each player's render distance. Ceiling dimensions such as the Nether can show markers with no terrain background. [Saved terrain detail](#saved-terrain-detail)
+- The map fills the browser window. Use the floating toolbar to change dimension or view and open **Layers** to control overlays and select tracked entities. Collapse **Layers** for an unobstructed view. In windows up to 780 pixels wide, **Layers**, **Settings** and the connection status sit above the footer.
+- **Explore** starts north-up. Scroll over a place to bring it closer while the camera eases into a low-angle 3D view. Scroll back out or use **Fit** to return to the overhead map. **2D** keeps the camera overhead, and **3D** keeps its selected angle as you zoom. The angled views use WebGL2. After a graphics reset, the map shows the overhead view until the browser restores WebGL, then returns to 3D.
+- Drag to pan and scroll to zoom. A trackpad pinch zooms the map, not the page. On a touch screen, pinch with two fingers to zoom and drag them to pan. Use the arrow keys, **+** or **−**, and **F** to fit the visible coverage. These keys work anywhere on the page except in text fields and lists.
+- Right-drag or Shift-drag to orbit and tilt when the 3D camera is visible. On a touch screen, twist two fingers to turn the 3D camera. The toolbar and **Q** and **E** rotate in steps. A manual camera adjustment switches **Explore** to the fixed **3D** view. Select **Low** for a shallower view across terrain and structures. **Isometric**, **Classic**, and **Steep** provide higher angles.
+- Use the dimension selector and the Players or Aeronautics layer toggles. Select a marker to see coordinates. When following an airship, zoom, drag to pan, or orbit in 3D and the camera keeps that framing as the ship moves. Click the tracked airship again to recenter. **Stop follow** and **Fit** exit follow. **Esc** first closes the drawer you are working in, then exits follow, then closes an open **Layers** or **Settings** drawer.
+- The browser remembers your view choice and layer toggles. The address bar keeps the dimension, position, zoom and view, so a reload returns to the same place. Each dimension keeps its own camera when you switch away and back.
+- When the world pauses or samples stop arriving for more than 12 seconds, player and airship markers and their list entries dim, and the selection shows how long ago it was last seen. Singleplayer pauses when you switch to the browser unless **Pause on lost focus** is off.
+- The footer shows **Loading detail** with the number of visible areas still arriving, or **Building terrain** while 3D or overhead terrain is still being prepared.
+- The map refreshes nearby blocks around players and loaded sub-levels and keeps up to 384 live detailed tiles in memory. The background survey saves detail across the loaded part of each player's render distance. Ceiling dimensions such as the Nether can show markers with no terrain background. The footer then reads **No surface map for this dimension**, as it does for any dimension where a player has been present for 20 seconds without sampled terrain. [Saved terrain detail](#saved-terrain-detail)
 - An Aeronautics craft uses its real altitude and full orientation in the parent world. Both views show the sampled hull. In 2D, the hull moves and turns over the terrain and can be clicked to select the craft. Distant craft and craft without a captured hull use a marker. In 3D, adjoining exterior faces form a continuous hull and keep openings in the voxel geometry. A selected craft can show its recent observed flight path. The layer also includes other loaded Sable contraptions.
 - The overhead map uses one visible surface per block column. The 3D view samples up to 32 blocks down from each column's top in loaded chunks, so roofs and ledges can show the actual walls and air below. Deeper geometry is outside this preview.
-- The map samples up to one eligible craft model per update and retains up to eight. Each model can include up to 8,192 combined faces from a scan of up to 131,072 candidate cells. Shapes exceeding the capture limits use an orientation-aware symbol.
+- The map samples up to one eligible craft model per update and retains up to eight. Each model can include up to 8,192 combined faces from a scan of up to 131,072 candidate cells. Shapes exceeding the capture limits use an orientation-aware symbol, and the server retries them at doubling intervals. Hull capture pauses when no browser or client has read craft geometry for 30 seconds.
+
+### Follow an airship
+
+Select an airship from **Layers** and choose **Follow**. The camera controls appear below the selected airship.
+
+| Camera | Behavior |
+| --- | --- |
+| **Fixed** | Tracks the ship at the current angle. Pan or orbit manually to adjust the framing. |
+| **Chase** | Looks along the direction of travel in 3D. At low speed it uses the available ship heading. |
+| **Orbit** | Slowly circles the ship in 3D. Automatic rotation pauses while you adjust the camera and respects the browser's reduced-motion preference. |
+
+Enable **Adaptive zoom** with any follow camera to pull back as the ship flies faster or climbs higher above sampled terrain. When the surface is unavailable, altitude is measured from where follow began. Zoom manually to change the base framing. **2D** and **Explore** use the fixed follow camera. Stop following from **Layers** or press **Esc**.
 
 ### Browser settings
 
@@ -62,9 +77,15 @@ Open **Settings** in the top toolbar to choose a preset or adjust any of its con
 
 **Terrain detail** controls how much saved geometry the browser requests and at what zoom it shifts from an overview to block surfaces and full 3D relief. **Economy** uses fewer pages and simpler distant surfaces. **Full** shows relief from farther out. **3D resolution** scales the scene at 50%, 75%, or 100%. Map labels and menus stay at their normal resolution. **Reduced** live updates polls player positions, airship telemetry, terrain and hulls less often to reduce work while viewing the map. Browser choices leave Minecraft's capture and disk limits independent. [Server capture settings](#server-capture-settings)
 
+With a live map update staged on the host, the management link shows **Settings → Apply update**. The browser returns to the same running map and restores the camera and tracked airship. Viewers can refresh once the operator has switched the bundle. [Install or roll back a browser update](TESTING_AND_UPDATES.md#update-only-the-browser-map)
+
 ### Rename an airship
 
 As the singleplayer owner or a level-four operator, run `/observatory_map manage` and open the private management link. The dedicated console can issue it with `observatory_map manage`. Select a loaded airship and click the pencil beside its name in **Layers**. Enter a name and choose **Save**. **Reset** restores the default label. Observatory saves the name with the world and shows it on the map and in telemetry. The airship keeps its UUID and its name in Create Aeronautics. Use the regular read-only map link for viewers.
+
+### Waypoints and flight charts
+
+Use **Navigation** to show shared waypoints and select an airship approach. The private management link can place pins, edit ordered gates and draft a route from a recent flight. The same chart is available on the in-game HUD. [Waypoints and approaches](NAVIGATION.md)
 
 ### Inspect mobs and structures
 
@@ -86,7 +107,9 @@ With the default `[browserMap] detailDistance = 0`, Observatory surveys across t
 
 By default, Observatory stores up to 16,384 detailed chunks or 256 MiB per save in `observatory-map/detail-v1/`. The browser requests compact block surfaces in 2D and at wider 3D zoom. It adds full sampled relief at close 3D zoom. This includes terrain in front of a tilted camera and behind a moving craft while it stays in view. Live samples take precedence. The browser holds recently drawn terrain during requests. Dragging around in the browser reads the cache and leaves Minecraft's chunk loading unchanged.
 
-As you zoom, the visible area near your pointer gets the first saved surface request. Close 3D fills in relief chunk by chunk over the surface. Existing terrain and the coarse overview stay visible while closer pages and meshes prepare. Requests that leave the view during large moves can give way to the newly visible area.
+The map fills visible terrain surfaces before prefetching around the edges of the view. It requests full 3D relief where the scale and quality preset can show the finer geometry. At close zoom, refinement extends across the visible area as pages and meshes become ready. Existing terrain and the coarse overview stay visible underneath. Large moves give priority to the newly visible area. Wide views use coarser samples and a bounded render budget.
+
+The browser keeps recently viewed terrain pages, textures, and rendered geometry in bounded caches. Panning and orbiting reuse nearby data. Zooming out can reuse a cached full-detail page as a surface, while zooming in requests missing relief. Texture downloads follow newly visible block materials. Live terrain still refreshes on its normal schedule.
 
 Existing saved detail is reused. Revisit previously explored areas that have only an overview so the background survey can capture their block geometry.
 
@@ -101,7 +124,7 @@ Edit the `[browserMap]` section of `config/observatory_debug-server.toml` or the
 | `overviewChunksPerTick` | 10 | 0–32 | Upper limit on new background overview samples each tick. Zero pauses the overview survey. |
 | `detailChunksPerTick` | 5 | 0–16 | Upper limit on new background detail samples each tick. Zero pauses the detail survey. |
 | `liveRefreshTicks` | 100 | 20–1,200 ticks | Minimum interval between live samples of the same chunk. |
-| `airshipModelRefreshTicks` | 100 | 20–1,200 ticks | Minimum interval between geometry captures for the same airship. Position and orientation still update through the live pose stream. |
+| `airshipModelRefreshTicks` | 100 | 20–1,200 ticks | Minimum interval between geometry captures for the same airship. A hull over the capture limits waits up to 32 intervals. Position and orientation still update through the live pose stream. |
 | `detailCacheChunks` | 16,384 | 1,024–32,768 chunks | Maximum detailed chunks stored per save. |
 | `detailCacheMiB` | 256 | 32–1,024 MiB | Maximum saved detail size per save. |
 
@@ -129,6 +152,8 @@ Vines follow their attached wall and ceiling faces. Short grass, tall grass, and
 
 Authenticated map responses carry `X-Observatory-Run`. This value identifies the current listener run so consumers can refresh live subscriptions and sequence counters after a reconnect.
 
+Live data and saved data are served by separate request queues, so markers, parts, diagnostics and telemetry stay responsive while saved detail, overview pages or materials are prepared. When the saved-data queue is full, those routes return `503` with `Retry-After: 1`.
+
 Use the complete `GET /api/v1/map` frame or request the data you need at its own cadence. Each part uses the version-one frame shape, with unused arrays empty.
 
 | Map query | Included data |
@@ -137,7 +162,11 @@ Use the complete `GET /api/v1/map` frame or request the data you need at its own
 | `?part=terrain` | Live terrain tiles and relief |
 | `?part=models` | Captured airship geometry |
 
-Part responses support `If-None-Match` with their `ETag`, including when the latest sample has the same data. Use the `X-Observatory-Sampled-At` header to read the latest sample time in Unix milliseconds on either a new response or `304 Not Modified`. The map also supports `ETag` on materials, explored overview and saved detail. Large JSON responses can use `Content-Encoding: gzip` when the client advertises gzip through `Accept-Encoding`.
+Add `dimension` to any part query, for example `?part=terrain&dimension=minecraft%3Aoverworld`, to receive only that dimension. A dimension absent from the latest sample returns an empty `dimensions` list. A filtered response keeps its `ETag` while its own dimension is unchanged, even when another dimension's data changes. An invalid dimension returns `400`, and other query fields return `404`.
+
+Every successful map response has an `ETag` derived from its content and supports `If-None-Match`. An unchanged part keeps its `ETag` when the latest sample has the same data. Use the `X-Observatory-Sampled-At` header to read the latest sample time in Unix milliseconds on either a new response or `304 Not Modified`. Large JSON responses can use `Content-Encoding: gzip` when the client advertises gzip through `Accept-Encoding`.
+
+Successful keyed responses use `Cache-Control: private, no-cache`. A browser can keep them only for the requesting user and must revalidate them with the key before reuse. Errors use `no-store`. The frontend's static files are compressed once at startup and revalidated by `ETag`. The listener keeps HTTP/1.1 connections open between reads, which reduces connection setup over an SSH tunnel. A request with a body closes its connection after the response.
 
 The version-one frame contains `schemaVersion`, `sampledAt` in Unix milliseconds, `dimensions`, and `integrations`. A dimension contains its registry `id`, a world-space `center`, `tiles`, and `markers`. Each tile contains integer chunk `x` and `z`, plus `rgb` with 768 Base64-encoded RGB bytes for a 16 × 16 grid. Rows increase along Z and columns increase along X. Markers include `id`, `kind`, `label`, and world-space `x`, `y`, and `z`, with `yaw` in Minecraft degrees when available. The Aeronautics integration reports `available`, `missing`, or `unavailable`.
 

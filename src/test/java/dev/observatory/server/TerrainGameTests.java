@@ -88,6 +88,40 @@ public final class TerrainGameTests {
         helper.succeed();
     }
 
+    @GameTest(template = "empty")
+    public static void failingModdedCollisionStaysLocalAndUnknown(GameTestHelper helper) {
+        for (int x = 3; x <= 11; x++) {
+            for (int z = 3; z <= 11; z++) helper.setBlock(x, 0, z, Blocks.STONE);
+        }
+        // Stand in for a modded block whose collision hook needs a live Level and throws.
+        BlockPos broken = new BlockPos(9, 0, 7);
+        helper.setBlock(broken, Blocks.LODESTONE);
+        GeometryScan.ShapeReader failing = (state, view, pos) -> {
+            if (state.is(Blocks.LODESTONE)) throw new IllegalStateException("fixture collision failure");
+            return GeometryScan.WORLD_SHAPES.read(state, view, pos);
+        };
+        var cow = helper.spawn(EntityType.COW, new BlockPos(6, 1, 7));
+        cow.setNoAi(true);
+        cow.setOnGround(true);
+        var level = helper.getLevel();
+        BlockPos brokenAbsolute = helper.absolutePos(broken);
+        var before = level.getBlockState(brokenAbsolute);
+
+        ScanFailures.reset();
+        var scan = finish(helper, new GeometryScan(level, cow, 6, cow.blockPosition(), 16, false, failing));
+        helper.assertTrue(has(scan, helper.absolutePos(new BlockPos(9, 1, 7)), 2),
+                "Standing space over the failing block must be unknown, not open or blocked");
+        helper.assertTrue(has(scan, helper.absolutePos(new BlockPos(6, 1, 5)), 0),
+                "Ordinary terrain beside the failing block must still be estimated");
+        helper.assertTrue(scan.note().contains("minecraft:lodestone"),
+                "The note should name the block that couldn't be read: " + scan.note());
+        helper.assertTrue(scan.note().length() <= dev.observatory.model.InspectionLimits.MAX_TEXT,
+                "The note must stay within the protocol text limit");
+        helper.assertTrue(level.getBlockState(brokenAbsolute) == before,
+                "Inspection must leave the failing block unchanged");
+        helper.succeed();
+    }
+
     private static AreaScan finish(GameTestHelper helper, GeometryScan scan) {
         for (int batch = 0; batch < 128 && !scan.complete(); batch++) {
             scan.advance(helper.getLevel(), Long.MAX_VALUE, 64);
