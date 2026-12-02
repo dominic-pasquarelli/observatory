@@ -4,13 +4,19 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonSerializer;
+import com.google.gson.reflect.TypeToken;
 import dev.observatory.integration.SableMapGeometry;
+import java.io.IOException;
+import java.io.StringWriter;
+import java.io.UncheckedIOException;
+import java.lang.reflect.Type;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -62,14 +68,18 @@ final class MapPublication {
                 return tuple;
             }).create();
 
+    private static final Type MARKERS = new TypeToken<List<Marker>>() {}.getType();
+    private static final Type MODELS = new TypeToken<List<SableMapGeometry.Model>>() {}.getType();
+    private static final Type INTEGRATIONS = new TypeToken<List<Integration>>() {}.getType();
+
     private final Frame frame;
     private final EnumMap<MapHttp.FramePart, EncodedFrame> parts = new EnumMap<>(MapHttp.FramePart.class);
     private final Supplier<HttpPayload> payload;
     private Set<String> materialKeys;
 
-    MapPublication(Frame frame, MapPublication previous) {
+    MapPublication(Frame frame, MapPublication previous, TileJson tiles) {
         this.frame = frame;
-        this.payload = HttpPayload.lazy(() -> JSON.toJson(frame).getBytes(StandardCharsets.UTF_8));
+        this.payload = HttpPayload.lazy(() -> encode(frame, tiles));
         for (var part : MapHttp.FramePart.values()) {
             var dimensions = frame.dimensions().stream().map(dimension -> switch (part) {
                 case MARKERS -> new Dimension(dimension.id(), dimension.center(), List.of(), dimension.markers(), List.of());
@@ -84,7 +94,7 @@ final class MapPublication {
                     && before.frame.integrations().equals(integrations)) {
                 parts.put(part, before);
             } else {
-                parts.put(part, new EncodedFrame(current));
+                parts.put(part, new EncodedFrame(current, tiles));
             }
         }
     }
@@ -170,6 +180,75 @@ final class MapPublication {
         return !key.isEmpty() && key.length() <= 512;
     }
 
+    /**
+     * Writes the same bytes as {@code JSON.toJson(frame)}, but takes each tile's JSON from the cache, so a frame
+     * that differs from the previous one by a few tiles encodes only those tiles.
+     */
+    static byte[] encode(Frame frame, TileJson tiles) {
+        var buffer = new StringWriter(16_384);
+        try (var writer = JSON.newJsonWriter(buffer)) {
+            writer.beginObject();
+            writer.name("schemaVersion").value(frame.schemaVersion());
+            writer.name("sampledAt").value(frame.sampledAt());
+            writer.name("dimensions").beginArray();
+            for (var dimension : frame.dimensions()) {
+                writer.beginObject();
+                writer.name("id").value(dimension.id());
+                writer.name("center");
+                JSON.toJson(dimension.center(), Center.class, writer);
+                writer.name("tiles").beginArray();
+                for (var tile : dimension.tiles()) writer.jsonValue(tiles.json(tile));
+                writer.endArray();
+                writer.name("markers");
+                JSON.toJson(dimension.markers(), MARKERS, writer);
+                writer.name("airshipModels");
+                JSON.toJson(dimension.airshipModels(), MODELS, writer);
+                writer.endObject();
+            }
+            writer.endArray();
+            writer.name("integrations");
+            JSON.toJson(frame.integrations(), INTEGRATIONS, writer);
+            writer.endObject();
+        } catch (IOException impossible) {
+            throw new UncheckedIOException(impossible);
+        }
+        return buffer.toString().getBytes(StandardCharsets.UTF_8);
+    }
+
+    /**
+     * Keeps each live tile's JSON while MapSnapshots keeps publishing the same tile object. An unchanged tile is
+     * the same object across samples, so identity is the key. The least recently encoded tiles leave first.
+     */
+    static final class TileJson {
+        private final int capacity;
+        private final LinkedHashMap<Identity, String> encoded = new LinkedHashMap<>(64, .75f, true);
+
+        TileJson(int capacity) { this.capacity = capacity; }
+
+        String json(MapTerrain.Tile tile) {
+            var key = new Identity(tile);
+            synchronized (encoded) {
+                var cached = encoded.get(key);
+                if (cached != null) return cached;
+            }
+            String json = JSON.toJson(tile);
+            synchronized (encoded) {
+                encoded.put(key, json);
+                while (encoded.size() > capacity) encoded.pollFirstEntry();
+            }
+            return json;
+        }
+
+        int size() {
+            synchronized (encoded) { return encoded.size(); }
+        }
+
+        private record Identity(MapTerrain.Tile tile) {
+            @Override public boolean equals(Object other) { return other instanceof Identity key && key.tile == tile; }
+            @Override public int hashCode() { return System.identityHashCode(tile); }
+        }
+    }
+
     record Center(double x, double z) {}
     record Marker(String id, String kind, String label, double x, double y, double z, Double yaw) {}
     record Dimension(String id, Center center, List<MapTerrain.Tile> tiles, List<Marker> markers,
@@ -182,9 +261,9 @@ final class MapPublication {
         private final Frame frame;
         private final Supplier<HttpPayload> payload;
 
-        private EncodedFrame(Frame frame) {
+        private EncodedFrame(Frame frame, TileJson tiles) {
             this.frame = frame;
-            this.payload = HttpPayload.lazy(() -> JSON.toJson(frame).getBytes(StandardCharsets.UTF_8));
+            this.payload = HttpPayload.lazy(() -> encode(frame, tiles));
         }
     }
 }

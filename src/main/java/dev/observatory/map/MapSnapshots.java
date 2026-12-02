@@ -50,6 +50,8 @@ final class MapSnapshots {
     private final ArrayDeque<Sample> pending = new ArrayDeque<>();
     private final LinkedHashMap<ModelTarget, SableMapGeometry.Model> models = new LinkedHashMap<>();
     private final HullCapturePlan<ModelTarget> hulls = new HullCapturePlan<>();
+    // Room for every live tile plus those replaced since the last encoding.
+    private final MapPublication.TileJson tileJson = new MapPublication.TileJson(MAX_TILES + 128);
     private List<Anchor> activeAnchors = List.of();
     private List<WorldView> worlds = List.of();
     private Integration aeronautics = new Integration("aeronautics", "missing");
@@ -83,7 +85,7 @@ final class MapSnapshots {
                 detailChunksPerTick);
         coverage.sample(tick, deadline, overviewChunksPerTick);
         if (publish) {
-            published = new MapPublication(buildFrame(), published);
+            published = new MapPublication(buildFrame(), published, tileJson);
         }
     }
 
