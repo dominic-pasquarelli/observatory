@@ -26,7 +26,7 @@ const elements = Object.fromEntries([
   "integration", "entities", "count", "entity-empty", "selection", "selected-name",
   "selected-position", "selected-age", "selected-model", "follow", "relief", "view-explore", "view-2d", "view-3d", "rotate",
   "rotate-left", "rotate-right", "camera-angle", "automatic-camera-angle", "custom-camera-angle", "map-help", "trajectory-key", "material-key",
-  "archive-key", "map-drawer", "mob-paths", "structures", "diagnostics-status", "selected-diagnostic",
+  "archive-key", "loading", "map-drawer", "mob-paths", "structures", "diagnostics-status", "selected-diagnostic",
   "rename-airship", "airship-rename", "airship-name", "save-airship-name", "reset-airship-name",
   "cancel-airship-rename", "rename-airship-status", "map-settings", "quality-preset", "terrain-quality",
   "render-resolution", "live-updates"
@@ -101,6 +101,8 @@ let reliefUnavailable = false;
 let reliefLost = false;
 let tileView = null;
 let overheadTextureActive = false;
+let reliefBuilding = false;
+let overheadBuilding = false;
 let terrainPlan = null;
 let splitMap = true;
 let mapEtag = null;
@@ -728,6 +730,7 @@ async function pollAtlasPage(request) {
       atlasPages.revision++;
       invalidateMap();
     }
+    updateLoading();
   });
   const response = await request.fetch("/api/v1/atlas-region" + scope.query, previous?.etag);
   if (response.status === 304 || response.status === 404) return atlasInterval;
@@ -961,6 +964,7 @@ async function pollDetails(request) {
       detailFeed.revision++;
       invalidateMap();
     }
+    updateLoading();
   });
   const response = await request.fetch("/api/v1/detail" + scope.query, previous?.etag);
   if (scope.surface && (response.status === 400 || response.status === 404)) {
@@ -1777,8 +1781,12 @@ function drawMap(now) {
     try {
       if (sceneDirty) {
         const quality = terrainQuality[settings.terrain];
+        reliefBuilding = false;
         relief.render({
-          tiles, ships, trail, materials: materialFeed.table, refine: invalidateMap,
+          tiles, ships, trail, materials: materialFeed.table, refine: () => {
+            reliefBuilding = true;
+            invalidateMap();
+          },
           archiveTiles: archive?.tiles, archivePreview: archive?.index?.previews ?? archive?.previews,
           archivePreviewSize: archive?.previewSize, focus: state.zoomFocus?.until >= now ? state.zoomFocus : null,
           surfaceStep: surfaceDetail() ? quality.surfaceStep : 1,
@@ -1798,8 +1806,12 @@ function drawMap(now) {
   if (!tilted || blendingOverhead) {
     context.save();
     context.globalAlpha = tilted ? 1 - state.exploreMix : 1;
+    overheadBuilding = false;
     overheadTerrain.draw(context, { camera: state.camera, view: state.view, tiles, archive,
-      materials: materialFeed.table, refine: () => invalidateMap(false) });
+      materials: materialFeed.table, refine: () => {
+        overheadBuilding = true;
+        invalidateMap(false);
+      } });
     overlay.trail(trail);
     overheadHulls = overheadShips.draw(context, ships, materialFeed.table, state.camera, state.view);
     context.restore();
@@ -1817,6 +1829,29 @@ function drawMap(now) {
     setText(elements.coords, "X —  Z —");
     setText(elements.scale, "");
   }
+  if (!tilted) reliefBuilding = false;
+  if (tilted && !blendingOverhead) overheadBuilding = false;
+  updateLoading();
+}
+
+/** Visible terrain pages that are wanted but have not arrived yet. */
+function pendingPages(pages) {
+  let count = 0;
+  for (const scope of pages.scopes) if (!pages.pages.get(scope.query)?.tiles) count++;
+  return count;
+}
+
+/** Shows how much visible detail is still loading or being built, and marks the map busy. */
+function updateLoading() {
+  const pending = pendingPages(detailFeed) + (wantsAtlas() ? pendingPages(atlasPages) : 0);
+  const building = reliefBuilding || overheadBuilding;
+  const busy = pending > 0 || building;
+  elements.loading.hidden = !busy;
+  if (busy) {
+    setText(elements.loading, pending ? "Loading detail · " + formatNumber(pending) + (pending === 1 ? " area" : " areas")
+      : "Building terrain…");
+  }
+  if (canvas.getAttribute("aria-busy") !== String(busy)) canvas.setAttribute("aria-busy", String(busy));
 }
 
 function updateCoordinates() {

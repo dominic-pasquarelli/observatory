@@ -435,7 +435,11 @@ button:disabled, select:disabled { opacity: .55; }
   font-size: .72rem;
 }
 .map-legend { display: flex; gap: 4px 10px; flex-wrap: wrap; }
-.missing-key, .trajectory-key, .material-key, .archive-key { display: inline-flex; gap: 5px; align-items: center; white-space: nowrap; }
+.missing-key, .trajectory-key, .material-key, .archive-key, .loading-key { display: inline-flex; gap: 5px; align-items: center; white-space: nowrap; }
+.loading-key { color: #cbd7dd; }
+.loading-key::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--teal); animation: loading-pulse 1.2s ease-in-out infinite; }
+@keyframes loading-pulse { 50% { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .loading-key::before { animation: none; } }
 .archive-key i { width: 10px; height: 10px; border: 1px solid #87967f; border-radius: 2px; background: #485641; }
 .missing-key i { width: 10px; height: 10px; border: 1px solid #6d8793; border-radius: 2px; background: repeating-linear-gradient(135deg, #141e25 0 3px, #35505e 3px 4px); }
 .trajectory-key i { width: 10px; height: 2px; border-radius: 2px; background: #7df2cf; }
