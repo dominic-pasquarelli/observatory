@@ -77,6 +77,7 @@ public final class ClientSmoke {
     private static CompletableFuture<ObservatoryPanel.ExportResult> sdkExport;
     private static ClientDisplay sdkPreviousDisplay;
     private static int sdkSampleY;
+    private static UUID pinTarget;
 
     private ClientSmoke() {}
 
@@ -316,10 +317,23 @@ public final class ClientSmoke {
             }
             case CLIENT_VIEW_PANEL -> {
                 if (clientViewReady() && hasInactiveWidget(event.getScreen(), "Nearby")) {
-                    stage = Stage.CLIENT_VIEW_WORLD_OPEN;
+                    stage = Stage.CLIENT_VIEW_PIN;
                     LOGGER.info("Observatory smoke CLIENT_VIEW_RENDERED");
                 } else if (clientViewReady()) {
                     locate(event.getScreen(), "Nearby", "CLIENT_VIEW_NEARBY_TAB");
+                }
+            }
+            case CLIENT_VIEW_PIN -> {
+                // Pin the first Nearby row from its chip; the row must not be inspected.
+                if (pinTarget == null) {
+                    pinTarget = ClientPanel.nearbyOrder().getFirst();
+                    require(!ClientState.isPinned(pinTarget), "The first Nearby row should start unpinned");
+                    markPinChip(event.getScreen());
+                } else if (ClientState.isPinned(pinTarget)) {
+                    require(ObservatoryPanel.state().tab() == ObservatoryPanel.Tab.NEARBY,
+                            "Pinning from a row must not open the Inspector");
+                    stage = Stage.CLIENT_VIEW_WORLD_OPEN;
+                    LOGGER.info("Observatory smoke CLIENT_VIEW_PINNED");
                 }
             }
             case CLIENT_VIEW_WORLD_OPEN -> {
@@ -648,6 +662,21 @@ public final class ClientSmoke {
         return false;
     }
 
+    private static void markPinChip(Screen screen) {
+        var font = Minecraft.getInstance().font;
+        int chipWidth = Math.max(font.width(Component.translatable("observatory_debug.nearby.pin")),
+                font.width(Component.translatable("observatory_debug.nearby.pinned"))) + 8;
+        for (var child : screen.children()) {
+            if (child instanceof ObjectSelectionList<?> list && !list.children().isEmpty()) {
+                // Row content starts 4 pixels below the list top; the chip is centred in the 22-pixel row.
+                markScreenPoint("CLIENT_VIEW_PIN_CHIP", list.getRowLeft() + list.getRowWidth() - 6 - chipWidth / 2.0,
+                        list.getY() + 4 + 11);
+                return;
+            }
+        }
+        throw new AssertionError("No Nearby list to pin from");
+    }
+
     private static boolean locateCowRow(Screen screen) {
         for (var child : screen.children()) {
             if (child instanceof ObjectSelectionList<?> list && !list.children().isEmpty()
@@ -678,6 +707,8 @@ public final class ClientSmoke {
         SDK_CLIENT_ENABLE, SDK_CLIENT_START, SDK_CLIENT_SCAN, SDK_CLIENT_PANEL, SDK_CLIENT_LIVE_CHANGE, SDK_CLIENT_VISIBLE,
         SDK_CLIENT_CLOSING,
         SDK_EXAMPLE_PANEL,
-        CLIENT_VIEW_ENABLE, CLIENT_VIEW_READY, CLIENT_VIEW_PANEL, CLIENT_VIEW_WORLD_OPEN, CLIENT_VIEW_WORLD, COMPLETE
+        CLIENT_VIEW_ENABLE, CLIENT_VIEW_READY, CLIENT_VIEW_PANEL, CLIENT_VIEW_PIN, CLIENT_VIEW_WORLD_OPEN, CLIENT_VIEW_WORLD,
+        COMPLETE
+
     }
 }

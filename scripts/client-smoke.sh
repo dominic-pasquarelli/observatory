@@ -245,6 +245,11 @@ if grep -qF 'Observatory smoke CLIENT_VIEW_NEARBY_TAB ' "$log"; then
 fi
 wait_for_marker CLIENT_VIEW_RENDERED 45
 import -window "$window" "$output/client-view.png"
+wait_for_marker CLIENT_VIEW_PIN_CHIP 45
+click_marker CLIENT_VIEW_PIN_CHIP
+wait_for_marker CLIENT_VIEW_PINNED 45
+import -window "$window" "$output/client-view-pinned.png"
+
 wait_for_marker CLIENT_VIEW_WORLD_TAB 45
 click_marker CLIENT_VIEW_WORLD_TAB
 wait_for_marker CLIENT_VIEW_WORLD_LOCKED 45
