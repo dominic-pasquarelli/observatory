@@ -49,5 +49,14 @@
   "observatory_debug.routes.replace.tooltip": "Record %1$s and discard the %3$s capture of %2$s. Asks for a second press.",
   "observatory_debug.routes.replace.armed": "Press again within %1$s seconds to discard the capture of %2$s and start a new recording.",
   "observatory_debug.routes.clear.tooltip": "Discard the capture of %s. Asks for a second press.",
-  "observatory_debug.routes.clear.armed": "Press again within %1$s seconds to discard the capture of %2$s."
+  "observatory_debug.routes.clear.armed": "Press again within %1$s seconds to discard the capture of %2$s.",
+  "observatory_debug.nearby.pin": "Pin",
+  "observatory_debug.nearby.pinned": "Pinned",
+  "observatory_debug.nearby.pin.tooltip": "Pin this mob so its overlays stay visible in Selected + pinned scope. P toggles the highlighted row.",
+  "observatory_debug.nearby.unpin.tooltip": "Unpin this mob. P toggles the highlighted row.",
+  "observatory_debug.nearby.row.pinned": "Pinned. Press Enter to inspect or P to unpin.",
+  "observatory_debug.nearby.row.unpinned": "Press Enter to inspect or P to pin.",
+  "observatory_debug.inspector.deselect": "Deselect",
+  "observatory_debug.inspector.deselect.tooltip": "Clear the selection. Pinned mobs stay pinned.",
+  "observatory_debug.inspector.pin.full": "%s mobs are already pinned in this dimension. Pinning this one unpins the oldest."
 }

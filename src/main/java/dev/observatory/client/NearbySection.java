@@ -24,6 +24,9 @@ import net.minecraft.client.gui.components.CycleButton;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.ObjectSelectionList;
 import net.minecraft.client.gui.components.Tooltip;
+import net.minecraft.client.resources.sounds.SimpleSoundInstance;
+import net.minecraft.sounds.SoundEvents;
+
 import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.FormattedCharSequence;
@@ -34,6 +37,12 @@ import org.lwjgl.glfw.GLFW;
 /** Nearby: the filterable list of observed mobs. */
 final class NearbySection extends AbstractSection {
     private static final int MIN_SEARCH_WIDTH = 90;
+    private static final int CHIP_HEIGHT = 12;
+    private static final Component PIN = Component.translatable("observatory_debug.nearby.pin");
+    private static final Component PINNED = Component.translatable("observatory_debug.nearby.pinned");
+    private static final Component PIN_HINT = Component.translatable("observatory_debug.nearby.pin.tooltip");
+    private static final Component UNPIN_HINT = Component.translatable("observatory_debug.nearby.unpin.tooltip");
+    private int chipWidth;
     private static final Tooltip INSPECT_HELP = Tooltip.create(Component.translatable("observatory_debug.nearby.inspect.tooltip"));
     private static final Tooltip SORT_HELP = Tooltip.create(
             Component.translatable("observatory_debug.nearby.sort.tooltip"));
@@ -51,6 +60,7 @@ final class NearbySection extends AbstractSection {
     @Override public void init() {
         shownCategory = ClientPanel.category();
         shownSearch = ClientPanel.search();
+        chipWidth = Math.max(font.width(PIN), font.width(PINNED)) + 8;
         int categoryWidth = Math.min(108, innerWidth() / 2);
         categoryButton = host.place(CycleButton.builder(PanelText::categoryLabel).withValues(NearbyCategory.values())
                 .withInitialValue(ClientPanel.category()).displayOnlyValue()
@@ -182,6 +192,10 @@ final class NearbySection extends AbstractSection {
 
         @Override
         public boolean keyPressed(int key, int scanCode, int modifiers) {
+            if (key == GLFW.GLFW_KEY_P && getSelected() != null) {
+                getSelected().togglePin();
+                return true;
+            }
             if (inspectButton.active && (key == GLFW.GLFW_KEY_ENTER || key == GLFW.GLFW_KEY_KP_ENTER || key == GLFW.GLFW_KEY_SPACE)) {
                 inspectHighlighted();
                 return true;
@@ -196,6 +210,7 @@ final class NearbySection extends AbstractSection {
         private long lastClick = -1;
         private int shownDistance = -1;
         private String distanceText = "";
+        private int chipLeft = Integer.MIN_VALUE, chipTop = Integer.MIN_VALUE;
 
         MobRow(MobView mob) {
             this.mob = mob;
@@ -205,11 +220,25 @@ final class NearbySection extends AbstractSection {
         @Override public Component getNarration() {
             return Component.literal(mob.name() + ", " + typeName(mob.type()) + ", " + status() + ", ")
                     .append(Component.translatable("observatory_debug.nearby.distance.narration", distance()))
-                    .append(". Press Enter to inspect.");
+                    .append(". ").append(Component.translatable(ClientState.isPinned(mob.id())
+                            ? "observatory_debug.nearby.row.pinned" : "observatory_debug.nearby.row.unpinned"));
+        }
+
+        void togglePin() {
+            ClientState.setPinned(mob.id(), !ClientState.isPinned(mob.id()));
+        }
+
+        private boolean overChip(double mouseX, double mouseY) {
+            return mouseX >= chipLeft && mouseX < chipLeft + chipWidth && mouseY >= chipTop && mouseY < chipTop + CHIP_HEIGHT;
         }
 
         @Override public boolean mouseClicked(double mouseX, double mouseY, int button) {
             if (button != 0) return false;
+            if (overChip(mouseX, mouseY)) {
+                togglePin();
+                minecraft().getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
+                return true;
+            }
             long now = Util.getMillis();
             boolean inspect = nearby.getSelected() == this && lastClick >= 0 && now - lastClick < 325;
             lastClick = now;
@@ -228,15 +257,26 @@ final class NearbySection extends AbstractSection {
                 shownDistance = distance;
                 distanceText = Component.translatable("observatory_debug.nearby.distance", distance).getString();
             }
-            int right = x + width - 6;
+            // A pin chip on the right: always shown when pinned, otherwise on the hovered or highlighted row.
+            chipLeft = x + width - 6 - chipWidth;
+            chipTop = y + (height - CHIP_HEIGHT) / 2;
+            boolean pinned = ClientState.isPinned(mob.id());
+            boolean overChip = hovered && overChip(mouseX, mouseY);
+            if (pinned || hovered || nearby.getSelected() == this) {
+                int chipColor = pinned ? PanelStyle.ACCENT : PanelStyle.MUTED;
+                graphics.fill(chipLeft, chipTop, chipLeft + chipWidth, chipTop + CHIP_HEIGHT, overChip ? 0x50FFFFFF : 0x80000000);
+                graphics.renderOutline(chipLeft, chipTop, chipWidth, CHIP_HEIGHT, 0xFF000000 | chipColor);
+                graphics.drawCenteredString(font, pinned ? PINNED : PIN, chipLeft + chipWidth / 2, chipTop + 2, chipColor);
+            }
+            if (overChip) host.showTooltip(pinned ? UNPIN_HINT : PIN_HINT);
+            int right = chipLeft - 6;
             graphics.drawString(font, distanceText, right - font.width(distanceText), y + 2, PanelStyle.MUTED);
             int nameRoom = right - font.width(distanceText) - 6 - (x + 22);
-            boolean pinned = ClientState.pinned().contains(mob.id());
-            graphics.drawString(font, fit(mob.name() + (pinned ? "  •  Pinned" : ""), nameRoom), x + 22, y + 2, PanelStyle.WHITE);
+            graphics.drawString(font, fit(mob.name(), nameRoom), x + 22, y + 2, PanelStyle.WHITE);
             String info = typeName(mob.type()) + " · " + status();
             int color = mob.warden() != null ? angerColor(mob.warden())
                     : mob.attackTarget() != null ? OverlayRenderer.ATTACK_TARGET_COLOR : PanelStyle.MUTED;
-            graphics.drawString(font, fit(info, width - 24), x + 22, y + 13, color);
+            graphics.drawString(font, fit(info, right - (x + 22)), x + 22, y + 13, color);
         }
 
         /** Whole blocks from the viewer to the mob's last observed position. */

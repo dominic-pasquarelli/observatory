@@ -32,9 +32,15 @@ final class InspectorSection extends AbstractSection {
     private static final int NOW_WIDTH = 40;
     private DetailPane details;
     private PreviewSlider preview;
-    private Button tradeButton, horseMateButton, terrainButton, gatesButton, pinButton, nowButton;
     private static final Tooltip PIN_HELP = Tooltip.create(
             Component.literal("Keep this mob's overlays visible in selected and pinned scope."));
+    private static final Tooltip PIN_FULL_HELP = Tooltip.create(
+            Component.translatable("observatory_debug.inspector.pin.full", ClientState.MAX_PINS));
+    private static final Tooltip DESELECT_HELP = Tooltip.create(
+            Component.translatable("observatory_debug.inspector.deselect.tooltip"));
+    private static final int PIN_WIDTH = 88;
+    private static final int DESELECT_WIDTH = 72;
+    private Button tradeButton, horseMateButton, terrainButton, gatesButton, pinButton, deselectButton, nowButton;
     private List<MobView> horseCandidates = List.of();
     private Tooltip mateHelp;
     private Snapshot displayed;
@@ -66,8 +72,11 @@ final class InspectorSection extends AbstractSection {
                 () -> ClientState.scanTerrain(false)));
         gatesButton = host.place(button("Compare open gates", innerLeft() + half + GAP, footer() - 23,
                 innerWidth() - half - GAP, () -> ClientState.scanTerrain(true)));
-        pinButton = host.place(button("Pin mob", innerLeft(), footer(), 88, ClientState::togglePin));
+        pinButton = host.place(button("Pin mob", innerLeft(), footer(), PIN_WIDTH, ClientState::togglePin));
         pinButton.setTooltip(PIN_HELP);
+        deselectButton = host.place(button(Component.translatable("observatory_debug.inspector.deselect"),
+                innerLeft() + PIN_WIDTH + GAP, footer(), DESELECT_WIDTH, () -> ClientState.select(null)));
+        deselectButton.setTooltip(DESELECT_HELP);
     }
 
     @Override public void tick(Snapshot snapshot, boolean changed) {
@@ -82,8 +91,10 @@ final class InspectorSection extends AbstractSection {
         if (ClientPanel.takeInspectorAnchor()) details.scrollToAnchor();
         MobView mob = ClientState.selectedView();
         UUID selection = ClientState.selected();
-        Availability.apply(pinButton, selection == null ? Reasons.NO_SELECTION : null, PIN_HELP);
-        boolean pinned = selection != null && ClientState.pinned().contains(selection);
+        boolean pinned = ClientState.isPinned(selection);
+        Availability.apply(pinButton, selection == null ? Reasons.NO_SELECTION : null,
+                !pinned && ClientState.pinsFull() ? PIN_FULL_HELP : PIN_HELP);
+        Availability.apply(deselectButton, selection == null ? Reasons.NO_SELECTION : null, DESELECT_HELP);
         pinButton.setMessage(Component.literal(pinned ? "Unpin mob" : "Pin mob"));
         Component scanBlocked = Reasons.serverTools();
         if (scanBlocked == null) scanBlocked = Reasons.selection();
@@ -153,7 +164,9 @@ final class InspectorSection extends AbstractSection {
         graphics.drawString(font, fit(subtitle, available), innerLeft() + 22, contentTop() + 11, PanelStyle.MUTED);
         if (ClientState.scanPending()) {
             String queued = "open_gates".equals(ClientState.scanMode()) ? "Sending comparison…" : "Sending scan…";
-            graphics.drawString(font, fit(queued, innerWidth() - 164), innerLeft() + 94, footer() + 6, PanelStyle.WARNING);
+            int x = innerLeft() + PIN_WIDTH + GAP + DESELECT_WIDTH + GAP + 4;
+            graphics.drawString(font, fit(queued, innerRight() - 72 - GAP - x), x, footer() + 6, PanelStyle.WARNING);
+
         }
     }
 

@@ -21,7 +21,9 @@ import dev.observatory.model.RouteHistory;
 import dev.observatory.network.ObservatoryNetwork;
 import dev.observatory.network.QueryPayload;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -35,6 +37,7 @@ import net.minecraft.tags.BlockTags;
 /** Client-only session state. It never reads or changes an entity's server brain. */
 public final class ClientState {
     private static final long STALE_AFTER_NANOS = 15_000_000_000L;
+    static final int MAX_PINS = 16;
     public static boolean enabled;
     public static boolean inspect;
     public static boolean paths = true;
@@ -56,7 +59,9 @@ public final class ClientState {
     private static final RouteHistory ROUTE_HISTORY = new RouteHistory();
     private static Snapshot snapshot = Snapshot.message("waiting", "Open Observatory to begin inspection.");
     private static UUID selected;
-    private static final Set<UUID> pinned = new LinkedHashSet<>();
+    /** Pins per dimension for the session, so a round trip through a portal keeps them. */
+    private static final Map<String, Set<UUID>> pinsByDimension = new HashMap<>();
+    private static Set<UUID> pinned = new LinkedHashSet<>();
     private static long receivedNanos;
     private static int ticks;
     private static int lastSentTick = -80;
@@ -195,6 +200,9 @@ public final class ClientState {
     public static RouteHistory routeHistory() { return ROUTE_HISTORY; }
     public static UUID selected() { return selected; }
     public static Set<UUID> pinned() { return Set.copyOf(pinned); }
+    public static boolean isPinned(UUID id) { return id != null && pinned.contains(id); }
+    /** True when another pin would replace the oldest one in this dimension. */
+    static boolean pinsFull() { return pinned.size() >= MAX_PINS; }
     public static boolean visible(UUID id) { return showAll || id.equals(selected) || pinned.contains(id); }
     public static boolean serverToolsAvailable() { return ObservatoryNetwork.canQuery() && !serverDenied; }
     public static boolean clientOnly() { return !serverToolsAvailable(); }
@@ -332,7 +340,7 @@ public final class ClientState {
     public static void setPinned(UUID id, boolean value) {
         if (!value) pinned.remove(id);
         else if (!pinned.contains(id)) {
-            if (pinned.size() >= 16) pinned.remove(pinned.iterator().next());
+            if (pinned.size() >= MAX_PINS) pinned.remove(pinned.iterator().next());
             pinned.add(id);
         }
     }
@@ -547,7 +555,7 @@ public final class ClientState {
         if (!dimension.equals(current)) {
             dimension = current;
             selected = null;
-            pinned.clear();
+            pinned = pinsByDimension.computeIfAbsent(current, key -> new LinkedHashSet<>());
             snapshot = Snapshot.message("waiting", "Waiting for a server snapshot.");
             receivedNanos = 0;
             pendingScan = ScanMode.NONE;
@@ -571,7 +579,9 @@ public final class ClientState {
         enabled = false;
         inspect = false;
         selected = null;
-        pinned.clear();
+        pinsByDimension.clear();
+        pinned = new LinkedHashSet<>();
+
         snapshot = Snapshot.message("waiting", "Not connected to a world.");
         receivedNanos = 0;
         dimension = "";
