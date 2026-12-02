@@ -1956,7 +1956,7 @@ window.addEventListener("hashchange", () => {
   if (fragment.has("key") || fragment.has("manage")) location.reload();
 });
 
-elements["map-drawer"].open = matchMedia("(min-width: 760px) and (min-height: 500px)").matches;
+elements["map-drawer"].open = matchMedia("(min-width: 781px) and (min-height: 500px)").matches;
 showSettings(elements, settings);
 updateViewMode(null);
 

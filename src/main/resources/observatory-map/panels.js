@@ -111,6 +111,7 @@ export function setText(element, value) {
 
 export function setStatus(elements, status, label) {
   elements.connection.dataset.state = status;
+  elements.connection.title = label;
   setText(elements.connection, label);
 }
 

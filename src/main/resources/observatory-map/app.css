@@ -443,11 +443,18 @@ button:disabled, select:disabled { opacity: .55; }
 .material-key::before { content: ""; width: 10px; height: 10px; border: 1px solid #6d8793; border-radius: 2px; background: #374b55; }
 .material-key[data-textured="true"]::before { background: conic-gradient(#567f74 25%, #233b3b 25% 50%, #567f74 50% 75%, #233b3b 75%); }
 
-@media (max-width: 880px) {
+@media (max-width: 1040px) {
   .last-update { display: none; }
 }
 
-@media (max-width: 560px) {
+/* Between the stacked layout and 900 px, the status shows only its coloured dot so a long label
+   never covers the toolbar. The label remains the status text for assistive technology and a tooltip. */
+@media (min-width: 781px) and (max-width: 900px) {
+  .status { gap: 0; padding-inline: 9px; font-size: 0; }
+}
+
+/* Below 781 px the toolbar and the status, Layers and Settings controls no longer fit in one row. */
+@media (max-width: 780px) {
   .map-panel { top: auto; bottom: calc(var(--bottom) + 84px); }
   .drawer-panel {
     top: auto;
