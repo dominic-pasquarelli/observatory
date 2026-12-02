@@ -31,9 +31,12 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /** A loopback-only HTTP endpoint for immutable snapshots published by the server thread. */
 public final class MapHttp implements AutoCloseable {
+    private static final Logger LOGGER = LoggerFactory.getLogger(MapHttp.class);
     private static final String MAP_PATH = "/api/v1/map";
     private static final String ATLAS_PATH = "/api/v1/atlas";
     private static final String ATLAS_INDEX_PATH = "/api/v1/atlas-index";
@@ -311,8 +314,12 @@ public final class MapHttp implements AutoCloseable {
         } catch (IOException disconnected) {
             // The client left. Closing the exchange releases its connection.
         } catch (RuntimeException failure) {
+            LOGGER.debug("Observatory could not prepare map data for {}", match.request().path(), failure);
             try {
-                if (exchange.getResponseCode() == -1) sendText(exchange, 500, "The map could not prepare this data");
+                if (exchange.getResponseCode() == -1) {
+                    exchange.getResponseHeaders().remove("Content-Encoding");
+                    sendText(exchange, 500, "The map could not prepare this data");
+                }
             } catch (IOException ignored) {
                 // The connection closes with the exchange.
             }
