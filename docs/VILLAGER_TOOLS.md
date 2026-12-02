@@ -1,7 +1,7 @@
 ---
 title: Villager tools and overlay semantics
 status: living
-updated: 2026-11-28
+updated: 2026-12-02
 ---
 
 # Villager tools
@@ -40,7 +40,7 @@ A generic geometric flood-fill is an estimate. Accurate support requires validat
 
 Keep three capabilities separate:
 
-1. **Schedule preview:** inspect the selected villager's configured schedule at the chosen time, then highlight its currently assigned relevant destination. Forecasts are estimated; panic, raids, competing POI claims and other events can interrupt the schedule.
+1. **Schedule preview:** inspect the selected villager's configured schedule at the chosen time, then highlight its currently assigned relevant destination. The slider follows the current time of day until you move it; it then keeps your time for the session, notches mark the current time, and **Now** returns to following it. Forecasts are estimated; panic, raids, competing POI claims and other events can interrupt the schedule.
 2. **Recorded route.** Capture a selected mob's observed positions and activities while it ticks. Scrub those observations in the separate [Routes tab](ONBOARDING.md#route-recording-controls). The current recording holds up to 6,000 ticks. Full-day capture and movement-density heatmaps are future work.
 3. **World simulation:** a later experimental capability in an isolated test world or copy. Changing daylight time alone neither simulates the intervening ticks nor provides a rewind of the world.
 
@@ -58,7 +58,8 @@ The inspector leaves bed reservations unchanged. Modded breeding rules can chang
 
 The meeting-point note checks whether the remembered position contains a vanilla bell and whether the selected villager is within its nominal 32-block hearing radius. It shows free meeting POI tickets when cached. The villager's last heard bell time comes from its memory. That memory does not identify the bell it heard.
 
-Turn on **Overlays → Bell range** for a selected villager with a verified, loaded meeting bell. The wireframe marks the nominal sphere inside which a ring can update a mob's bell memory. Sound distance, hiding behavior, and raider highlighting have separate rules.
+Turn on **Overlays → Bell range** for a selected villager with a verified, loaded meeting bell. The gold wireframe marks the nominal sphere inside which a ring can update a mob's bell memory. **POI markers** draw cyan boxes for points of interest with a free ticket and slate boxes when every ticket is claimed; the villager's meeting assignment keeps its violet line.
+ Sound distance, hiding behavior, and raider highlighting have separate rules.
 
 Select a villager and scan **World → Iron golem spawn** to see an attempt box extending eight blocks horizontally and six blocks vertically from the villager's position at scan start. The **Y** slider chooses the feet-height slice within that box. A scan distinguishes terrain candidates, blocked support or clearance, columns where a higher surface takes priority, and unknown cells. It checks terrain without making a spawn attempt. Villager group readiness, random column choice, live entity overlap, and modded spawn hooks can also affect where a golem actually appears.
 
