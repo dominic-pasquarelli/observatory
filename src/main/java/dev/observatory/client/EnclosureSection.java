@@ -4,6 +4,7 @@ import static dev.observatory.client.PanelText.titleCase;
 import static dev.observatory.client.PanelText.typeName;
 
 import dev.observatory.api.ObservatoryPanel.NearbyCategory;
+import dev.observatory.client.gui.Availability;
 import dev.observatory.client.gui.IconButton;
 import dev.observatory.client.gui.PanelStyle;
 import dev.observatory.client.gui.RowList;
@@ -29,6 +30,13 @@ import org.lwjgl.glfw.GLFW;
 
 /** Enclosure: animals inside a picked pen and the recommended horse pair. */
 final class EnclosureSection extends AbstractSection {
+    private static final Tooltip HIGHLIGHT_HELP = Tooltip.create(Component.literal("Outline these two horses in the world"));
+    private static final Tooltip RESCAN_HELP = Tooltip.create(Component.literal("Scan this enclosure again"));
+    private static final Tooltip PICK_HELP = Tooltip.create(Component.literal("Return to the world to click a fence"));
+    private static final Tooltip CLEAR_HELP = Tooltip.create(Component.literal("Hide the enclosure and its markers"));
+    private static final Tooltip LOCATE_HELP = Tooltip.create(Component.literal("Show or hide the selected animal's marker"));
+    private static final Tooltip INSPECT_HELP = Tooltip.create(Component.literal("Inspect the selected animal"));
+    private final List<Tooltip> goalHelp = new ArrayList<>();
     private final List<IconButton> pairingGoalButtons = new ArrayList<>();
     private EnclosureList enclosureList;
     private Button enclosureClearButton, highlightPairButton, enclosureInspectButton;
@@ -47,13 +55,14 @@ final class EnclosureSection extends AbstractSection {
             var goalButton = new IconButton(titleCase(goal.name()), PanelIcons.goal(goal),
                     innerLeft() + goal.ordinal() * (goalWidth + GAP), contentTop() + 16, goalWidth,
                     () -> choosePairingGoal(goal), false);
-            goalButton.setTooltip(Tooltip.create(Component.literal("Prioritize " + titleCase(goal.name()).toLowerCase(Locale.ROOT))));
+            goalHelp.add(Tooltip.create(Component.literal("Prioritize " + titleCase(goal.name()).toLowerCase(Locale.ROOT))));
+            goalButton.setTooltip(goalHelp.get(goal.ordinal()));
             pairingGoalButtons.add(host.place(goalButton));
         }
         int highlightWidth = 99;
         highlightPairButton = host.place(button("Highlight pair", innerRight() - highlightWidth,
                 contentTop() + 40, highlightWidth, this::togglePairHighlight));
-        highlightPairButton.setTooltip(Tooltip.create(Component.literal("Outline these two horses in the world")));
+        highlightPairButton.setTooltip(HIGHLIGHT_HELP);
 
         int listTop = contentTop() + 64;
         enclosureList = host.place(new EnclosureList(listTop, footer() - listTop - 4));
@@ -63,13 +72,13 @@ final class EnclosureSection extends AbstractSection {
                 innerLeft(), footer(), actionWidth, this::scanEnclosure, false));
         enclosureClearButton = host.place(button("Clear", innerLeft() + actionStep,
                 footer(), actionWidth, ClientState::clearEnclosure));
-        enclosureClearButton.setTooltip(Tooltip.create(Component.literal("Hide the enclosure and its markers")));
+        enclosureClearButton.setTooltip(CLEAR_HELP);
         enclosureLocateButton = host.place(new IconButton("Locate", Items.SPYGLASS,
                 innerLeft() + 2 * actionStep, footer(), actionWidth, this::toggleEnclosureLocation, false));
-        enclosureLocateButton.setTooltip(Tooltip.create(Component.literal("Show or hide the selected animal's marker")));
+        enclosureLocateButton.setTooltip(LOCATE_HELP);
         enclosureInspectButton = host.place(button("Inspect", innerLeft() + 3 * actionStep,
                 footer(), actionWidth, this::inspectEnclosureAnimal));
-        enclosureInspectButton.setTooltip(Tooltip.create(Component.literal("Inspect the selected animal")));
+        enclosureInspectButton.setTooltip(INSPECT_HELP);
     }
 
     @Override public void tick(Snapshot snapshot, boolean changed) {
@@ -118,29 +127,36 @@ final class EnclosureSection extends AbstractSection {
     }
 
     private void updateEnclosureActions() {
-        boolean available = ClientState.serverToolsAvailable();
         boolean closed = displayedEnclosure != null && displayedEnclosure.status() == EnclosureStatus.CLOSED;
-        boolean fresh = ClientState.isFresh() && !displayedEnclosurePending;
+        Component stale = displayedEnclosurePending ? Reasons.ENCLOSURE_PENDING
+                : ClientState.isFresh() ? null : Reasons.NOT_FRESH;
+        Component restriction = Reasons.serverTools();
         boolean hasTwoHorses = closed && displayedEnclosure.animals().stream()
                 .filter(animal -> animal.horse() != null).limit(2).count() == 2;
         for (HorsePairing.Goal goal : HorsePairing.Goal.values()) {
             IconButton button = pairingGoalButtons.get(goal.ordinal());
             button.visible = hasTwoHorses;
-            button.active = fresh && goal != ClientPanel.pairingGoal();
-            button.setMarked(goal == ClientPanel.pairingGoal());
+            boolean chosen = goal == ClientPanel.pairingGoal();
+            Availability.apply(button, stale, goalHelp.get(goal.ordinal()));
+            // The chosen goal is marked rather than clickable again.
+            if (chosen) button.active = false;
+            button.setMarked(chosen);
         }
         highlightPairButton.visible = recommendedPair != null;
-        highlightPairButton.active = fresh && available && recommendedPair != null;
+        Availability.apply(highlightPairButton, restriction != null ? restriction : stale, HIGHLIGHT_HELP);
         boolean highlighted = recommendedPair != null
                 && ClientState.pairHighlighted(recommendedPair.first().id(), recommendedPair.second().id());
         highlightPairButton.setMessage(Component.literal(highlighted ? "Hide pair" : "Highlight pair"));
-        enclosureScanButton.active = available && !displayedEnclosurePending;
+        Availability.apply(enclosureScanButton, restriction != null ? restriction
+                : displayedEnclosurePending ? Reasons.ENCLOSURE_PENDING : null,
+                ClientState.hasEnclosureAnchor() ? RESCAN_HELP : PICK_HELP);
         enclosureScanButton.setMessage(Component.literal(ClientState.hasEnclosureAnchor() ? "Rescan" : "Pick fence"));
-        enclosureScanButton.setTooltip(Tooltip.create(Component.literal(!available ? ClientState.serverToolsRestriction()
-                : ClientState.hasEnclosureAnchor() ? "Scan this enclosure again" : "Return to the world to click a fence")));
-        enclosureClearButton.active = ClientState.hasEnclosureAnchor();
-        enclosureInspectButton.active = closed && fresh && enclosureList.getSelected() != null;
-        enclosureLocateButton.active = available && enclosureInspectButton.active;
+        Availability.apply(enclosureClearButton, ClientState.hasEnclosureAnchor() ? null : Reasons.NO_ENCLOSURE, CLEAR_HELP);
+        Component animalBlocked = !closed ? Reasons.NO_ENCLOSURE
+                : enclosureList.getSelected() == null ? Reasons.NO_ANIMAL : stale;
+        Availability.apply(enclosureInspectButton, animalBlocked, INSPECT_HELP);
+        Availability.apply(enclosureLocateButton, restriction != null ? restriction : animalBlocked, LOCATE_HELP);
+
         EnclosureRow selected = enclosureList.getSelected();
         boolean located = selected != null && selected.animal.id().equals(ClientState.locatedEnclosureAnimal());
         String markerLabel = font.width("Hide marker") + IconButton.LABEL_PADDING <= enclosureLocateButton.getWidth()

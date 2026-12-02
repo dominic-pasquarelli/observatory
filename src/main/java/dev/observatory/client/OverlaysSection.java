@@ -2,6 +2,7 @@ package dev.observatory.client;
 
 import dev.observatory.api.ClientDisplay.Overlay;
 import dev.observatory.api.ClientDisplay.Scope;
+import dev.observatory.client.gui.Availability;
 import dev.observatory.client.gui.PanelStyle;
 import dev.observatory.client.gui.WidgetRowList;
 import dev.observatory.model.InspectionData.Snapshot;
@@ -74,15 +75,11 @@ final class OverlaysSection extends AbstractSection {
     }
 
     @Override public void tick(Snapshot snapshot, boolean changed) {
-        boolean serverTools = ClientState.serverToolsAvailable();
-        Tooltip restriction = serverTools ? null : Tooltip.create(Component.literal(ClientState.serverToolsRestriction()));
+        Component restriction = Reasons.serverTools();
         scopeButton.setValue(ClientState.showAll);
         radiusButton.setValue(ClientState.radius);
         opacitySlider.syncValue();
-        serverOverlays.forEach((widget, tooltip) -> {
-            widget.active = serverTools;
-            widget.setTooltip(serverTools ? tooltip : restriction);
-        });
+        serverOverlays.forEach((widget, help) -> Availability.apply(widget, restriction, help));
         for (ToggleBinding toggle : toggles) {
             boolean value = toggle.getter().getAsBoolean();
             if (toggle.button().getValue() != value) toggle.button().setValue(value);

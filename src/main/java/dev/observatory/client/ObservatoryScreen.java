@@ -5,6 +5,7 @@ import static dev.observatory.client.PanelText.titleCase;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import dev.observatory.api.ObservatoryPanel.Tab;
+import dev.observatory.client.gui.Availability;
 import dev.observatory.client.gui.IconButton;
 import dev.observatory.client.gui.PanelStyle;
 import dev.observatory.model.InspectionData.Snapshot;
@@ -28,6 +29,9 @@ import org.lwjgl.glfw.GLFW;
 public final class ObservatoryScreen extends Screen implements PanelHost {
     private static final int GAP = PanelStyle.GAP;
     private static final int BUTTON_HEIGHT = PanelStyle.BUTTON_HEIGHT;
+    private static final Component EXPORT_LABEL = Component.translatable("observatory_debug.export.button");
+    private static final Component SAVING_LABEL = Component.translatable("observatory_debug.export.saving");
+    private static final Tooltip EXPORT_HELP = Tooltip.create(Component.translatable("observatory_debug.export.tooltip"));
     private Tab tab;
     private boolean chooseWorldLayer;
     private boolean closing;
@@ -75,13 +79,12 @@ public final class ObservatoryScreen extends Screen implements PanelHost {
     }
 
     private void addExportButton() {
-        Component label = Component.translatable("observatory_debug.export.button");
         int x = layout.innerLeft() + font.width(getTitle()) + 10;
-        int buttonWidth = Math.max(font.width(label), font.width(Component.translatable("observatory_debug.export.saving"))) + 16;
+        int buttonWidth = Math.max(font.width(EXPORT_LABEL), font.width(SAVING_LABEL)) + 16;
         if (x + buttonWidth + 10 > layout.innerRight() - font.width("Server data · Waiting")) return;
-        exportButton = addRenderableWidget(Button.builder(label, button -> ClientSnapshotExport.request())
+        exportButton = addRenderableWidget(Button.builder(EXPORT_LABEL, button -> ClientSnapshotExport.request())
                 .bounds(x, layout.top() + 3, buttonWidth, 18).build());
-        exportButton.setTooltip(Tooltip.create(Component.translatable("observatory_debug.export.tooltip")));
+        exportButton.setTooltip(EXPORT_HELP);
     }
 
     private void addTabs() {
@@ -127,9 +130,9 @@ public final class ObservatoryScreen extends Screen implements PanelHost {
         section.tick(snapshot, changed);
         if (exportButton != null) {
             boolean saving = ClientSnapshotExport.writing();
-            exportButton.active = ClientState.enabled && ClientState.isFresh() && !saving;
-            exportButton.setMessage(Component.translatable(saving
-                    ? "observatory_debug.export.saving" : "observatory_debug.export.button"));
+            Component reason = Reasons.live();
+            Availability.apply(exportButton, reason == null && saving ? Reasons.SAVING : reason, EXPORT_HELP);
+            exportButton.setMessage(saving ? SAVING_LABEL : EXPORT_LABEL);
         }
     }
 

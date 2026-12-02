@@ -8,6 +8,7 @@ import static dev.observatory.client.PanelText.targetName;
 import static dev.observatory.client.PanelText.typeName;
 
 import dev.observatory.api.ObservatoryPanel.NearbyCategory;
+import dev.observatory.client.gui.Availability;
 import dev.observatory.client.gui.IconButton;
 import dev.observatory.client.gui.PanelStyle;
 import dev.observatory.client.gui.RowList;
@@ -33,6 +34,7 @@ import org.lwjgl.glfw.GLFW;
 /** Nearby: the filterable list of observed mobs. */
 final class NearbySection extends AbstractSection {
     private static final int MIN_SEARCH_WIDTH = 90;
+    private static final Tooltip INSPECT_HELP = Tooltip.create(Component.translatable("observatory_debug.nearby.inspect.tooltip"));
     private static final Tooltip SORT_HELP = Tooltip.create(
             Component.translatable("observatory_debug.nearby.sort.tooltip"));
     private CycleButton<NearbyCategory> categoryButton;
@@ -99,7 +101,7 @@ final class NearbySection extends AbstractSection {
             updateNearby(true);
         }
         nearby.updateSelection();
-        inspectButton.active = nearby.getSelected() != null && ClientState.isFresh();
+        Availability.apply(inspectButton, nearby.getSelected() == null ? Reasons.NO_ROW : Reasons.live(), INSPECT_HELP);
     }
 
     @Override public GuiEventListener initialFocus() { return searchField; }

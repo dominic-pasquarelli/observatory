@@ -1,6 +1,7 @@
 package dev.observatory.client;
 
 import dev.observatory.api.ObservatoryPanel.Tab;
+import dev.observatory.client.gui.Availability;
 import dev.observatory.client.gui.DetailPane;
 import dev.observatory.client.gui.IconButton;
 import dev.observatory.client.gui.PanelStyle;
@@ -20,7 +21,9 @@ final class WorldSection extends AbstractSection {
     private int shownWorldOffset;
     private WorldHeightSlider worldHeight;
     private DetailPane worldDetails;
+    private static final Tooltip CLEAR_HELP = Tooltip.create(Component.literal("Hide the current World overlay."));
     private Button worldScanButton, worldClearButton;
+    private Tooltip scanHelp;
     private boolean displayedWorldPending, displayedWorldFresh;
     private Snapshot displayed;
 
@@ -41,14 +44,14 @@ final class WorldSection extends AbstractSection {
                 PanelIcons.worldLayer(worldDraft), innerLeft(), contentTop(), layerWidth,
                 () -> ClientPanel.setWorldChooser(true), false));
         layer.setTooltip(Tooltip.create(Component.literal("Choose a world layer")));
-        lower.setTooltip(Tooltip.create(Component.literal("Lower the sample by one block.")));
         host.place(lower);
         host.place(height);
-        raise.setTooltip(Tooltip.create(Component.literal("Raise the sample by one block.")));
         host.place(raise);
         height.syncLayer();
-        lower.active = height.active;
-        raise.active = height.active;
+        Component allHeights = height.active ? null : Component.literal("Structure borders are collected at all heights.");
+        Availability.apply(lower, allHeights, Tooltip.create(Component.literal("Lower the sample by one block.")));
+        Availability.apply(raise, allHeights, Tooltip.create(Component.literal("Raise the sample by one block.")));
+
 
         int detailTop = contentTop() + 24;
         worldDetails = host.place(new DetailPane(font, innerLeft(), detailTop, innerWidth() - 8,
@@ -56,11 +59,15 @@ final class WorldSection extends AbstractSection {
         worldDetails.setHeight(Math.max(1, footer() - detailTop - GAP));
 
         int actionWidth = (innerWidth() - 2 * GAP - 72) / 2;
+        scanHelp = Tooltip.create(Component.literal(switch (worldDraft) {
+            case GOLEM_SPAWN -> "Sample around the selected villager.";
+            case SPAWNER -> "Find the nearest loaded monster spawner and sample around it.";
+            default -> "Sample around your position.";
+        }));
         worldScanButton = host.place(button("Scan area", innerLeft(), footer(), actionWidth, this::scanWorld));
-        updateWorldScanTooltip();
         worldClearButton = host.place(button("Clear", innerLeft() + actionWidth + GAP, footer(),
                 actionWidth, this::clearWorldScan));
-        worldClearButton.setTooltip(Tooltip.create(Component.literal("Hide the current World overlay.")));
+        updateWorldActions();
     }
 
     @Override public boolean needsRebuild() { return worldDraft != ClientPanel.worldLayer(); }
@@ -107,22 +114,15 @@ final class WorldSection extends AbstractSection {
     }
 
     private void updateWorldActions() {
-        worldScanButton.active = ClientState.serverToolsAvailable()
-                && (worldDraft != WorldLayer.GOLEM_SPAWN || hasGolemTarget());
-        updateWorldScanTooltip();
+        Component scanBlocked = Reasons.serverTools();
+        if (scanBlocked == null && worldDraft == WorldLayer.GOLEM_SPAWN && !hasGolemTarget()) scanBlocked = Reasons.NO_VILLAGER;
+        Availability.apply(worldScanButton, scanBlocked, scanHelp);
         boolean sameLayer = ClientState.worldLayer == worldDraft && ClientState.worldOffset == ClientPanel.worldOffset();
         worldScanButton.setMessage(Component.literal(sameLayer ? "Refresh" : "Scan area"));
-        worldClearButton.active = ClientState.worldLayer != WorldLayer.NONE;
+        Availability.apply(worldClearButton, ClientState.worldLayer == WorldLayer.NONE ? Reasons.NO_WORLD_LAYER : null,
+                CLEAR_HELP);
     }
 
-    private void updateWorldScanTooltip() {
-        worldScanButton.setTooltip(Tooltip.create(Component.literal(!ClientState.serverToolsAvailable()
-                ? ClientState.serverToolsRestriction() : switch (worldDraft) {
-                    case GOLEM_SPAWN -> "Sample around the selected villager.";
-                    case SPAWNER -> "Find the nearest loaded monster spawner and sample around it.";
-                    default -> "Sample around your position.";
-                })));
-    }
 
     private final class WorldHeightSlider extends AbstractSliderButton {
         WorldHeightSlider(int x, int y, int width) {

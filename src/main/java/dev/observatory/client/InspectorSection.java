@@ -6,6 +6,7 @@ import static dev.observatory.client.PanelText.coords;
 import static dev.observatory.client.PanelText.titleCase;
 import static dev.observatory.client.PanelText.typeName;
 
+import dev.observatory.client.gui.Availability;
 import dev.observatory.client.gui.DetailPane;
 import dev.observatory.client.gui.PanelStyle;
 import dev.observatory.model.InspectionData.MobView;
@@ -29,7 +30,10 @@ final class InspectorSection extends AbstractSection {
     private DetailPane details;
     private PreviewSlider preview;
     private Button tradeButton, horseMateButton, terrainButton, gatesButton, pinButton;
+    private static final Tooltip PIN_HELP = Tooltip.create(
+            Component.literal("Keep this mob's overlays visible in selected and pinned scope."));
     private List<MobView> horseCandidates = List.of();
+    private Tooltip mateHelp;
     private Snapshot displayed;
     private int shownPreviewTick;
     private UUID shownHorseMate;
@@ -55,12 +59,10 @@ final class InspectorSection extends AbstractSection {
         gatesButton = host.place(button("Compare open gates", innerLeft() + half + GAP, footer() - 23,
                 innerWidth() - half - GAP, () -> ClientState.scanTerrain(true)));
         pinButton = host.place(button("Pin mob", innerLeft(), footer(), 88, ClientState::togglePin));
-        pinButton.setTooltip(Tooltip.create(Component.literal("Keep this mob's overlays visible in selected and pinned scope.")));
+        pinButton.setTooltip(PIN_HELP);
     }
 
     @Override public void tick(Snapshot snapshot, boolean changed) {
-        boolean serverTools = ClientState.serverToolsAvailable();
-        Tooltip restriction = serverTools ? null : Tooltip.create(Component.literal(ClientState.serverToolsRestriction()));
         if (changed) {
             displayed = snapshot;
             updateDetails();
@@ -72,15 +74,17 @@ final class InspectorSection extends AbstractSection {
         if (ClientPanel.takeInspectorAnchor()) details.scrollToAnchor();
         MobView mob = ClientState.selectedView();
         UUID selection = ClientState.selected();
-        pinButton.active = selection != null;
+        Availability.apply(pinButton, selection == null ? Reasons.NO_SELECTION : null, PIN_HELP);
         boolean pinned = selection != null && ClientState.pinned().contains(selection);
         pinButton.setMessage(Component.literal(pinned ? "Unpin mob" : "Pin mob"));
-        boolean canScan = mob != null && "ground".equals(mob.navigation()) && serverTools && ClientState.isFresh();
-        terrainButton.active = canScan;
-        gatesButton.active = canScan;
-        terrainButton.setTooltip(serverTools ? TERRAIN_HELP : restriction);
-        gatesButton.setTooltip(serverTools ? GATES_HELP : restriction);
-        horseMateButton.active = horseMateButton.visible && !horseCandidates.isEmpty() && ClientState.isFresh();
+        Component scanBlocked = Reasons.serverTools();
+        if (scanBlocked == null) scanBlocked = Reasons.selection();
+        if (scanBlocked == null && !"ground".equals(mob.navigation())) scanBlocked = Reasons.NOT_GROUND;
+        if (scanBlocked == null && !ClientState.isFresh()) scanBlocked = Reasons.NOT_FRESH;
+        Availability.apply(terrainButton, scanBlocked, TERRAIN_HELP);
+        Availability.apply(gatesButton, scanBlocked, GATES_HELP);
+        Availability.apply(horseMateButton, horseCandidates.isEmpty() ? Reasons.NO_MATES
+                : ClientState.isFresh() ? null : Reasons.NOT_FRESH, mateHelp);
     }
 
     private void updateDetails() {
@@ -108,7 +112,8 @@ final class InspectorSection extends AbstractSection {
         horseMateButton.setMessage(Component.literal(fit(text, horseMateButton.getWidth() - 10)));
         String tip = mate == null ? "Click to cycle nearby adult horses. Shift-click goes back."
                 : mate.name() + " at " + coords(mate.position()) + ". Click to cycle, or Shift-click to go back.";
-        horseMateButton.setTooltip(Tooltip.create(Component.literal(tip)));
+        mateHelp = Tooltip.create(Component.literal(tip));
+        horseMateButton.setTooltip(mateHelp);
     }
 
     private MobView currentHorseMate() {

@@ -4,6 +4,7 @@ import static dev.observatory.client.PanelText.duration;
 import static dev.observatory.client.PanelText.titleCase;
 
 import dev.observatory.api.ClientDisplay.RouteDisplay;
+import dev.observatory.client.gui.Availability;
 import dev.observatory.client.gui.DetailPane;
 import dev.observatory.model.InspectionData.MobView;
 import dev.observatory.model.InspectionData.Snapshot;
@@ -18,6 +19,11 @@ import org.lwjgl.glfw.GLFW;
 
 /** Routes: record one mob's observed movement and scrub through the samples. */
 final class RoutesSection extends AbstractSection {
+    private static final Tooltip RECORD_HELP = Tooltip.create(Component.literal("Capture positions from the selected mob."));
+    private static final Tooltip REPLACE_HELP = Tooltip.create(
+            Component.literal("Start a recording for the selected mob and replace this capture."));
+    private static final Tooltip STOP_HELP = Tooltip.create(Component.literal("Finish recording and keep the captured route."));
+    private static final Tooltip CLEAR_HELP = Tooltip.create(Component.literal("Discard the current recording."));
     private RouteSlider routeSlider;
     private CycleButton<RouteDisplay> routeDisplayButton;
     private DetailPane routeDetails;
@@ -60,9 +66,9 @@ final class RoutesSection extends AbstractSection {
             ClientState.clearRouteRecording();
             updateRoutes();
         }));
-        routeStartButton.setTooltip(Tooltip.create(Component.literal("Capture positions from the selected mob.")));
-        routeStopButton.setTooltip(Tooltip.create(Component.literal("Finish recording and keep the captured route.")));
-        routeClearButton.setTooltip(Tooltip.create(Component.literal("Discard the current recording.")));
+        routeStartButton.setTooltip(RECORD_HELP);
+        routeStopButton.setTooltip(STOP_HELP);
+        routeClearButton.setTooltip(CLEAR_HELP);
     }
 
     @Override public void tick(Snapshot snapshot, boolean changed) {
@@ -109,12 +115,13 @@ final class RoutesSection extends AbstractSection {
         displayedRouteFresh = ClientState.isFresh();
         boolean recording = displayedRouteStatus == RouteHistory.Status.RECORDING;
         boolean empty = displayedRouteStatus == RouteHistory.Status.EMPTY;
-        routeStartButton.active = !recording && selected != null && displayedRouteFresh;
+        Component recordBlocked = recording ? Reasons.RECORDING : Reasons.selection();
+        if (recordBlocked == null && !displayedRouteFresh) recordBlocked = Reasons.NOT_FRESH;
+        Availability.apply(routeStartButton, recordBlocked, empty ? RECORD_HELP : REPLACE_HELP);
         routeStartButton.setMessage(Component.literal(empty || recording ? "Record" : "Replace"));
-        routeStartButton.setTooltip(Tooltip.create(Component.literal(empty ? "Capture positions from the selected mob."
-                : "Start a recording for the selected mob and replace this capture.")));
-        routeStopButton.active = recording;
-        routeClearButton.active = !empty;
+        Availability.apply(routeStopButton, recording ? null : Reasons.NOT_RECORDING, STOP_HELP);
+        Availability.apply(routeClearButton, empty ? Reasons.NO_RECORDING : null, CLEAR_HELP);
+
         routeSlider.sync(route);
         Snapshot snapshot = ClientState.snapshot();
         routeDetails.setLines(RouteText.details(new RouteText.Input(route, selected, displayedRouteFresh,

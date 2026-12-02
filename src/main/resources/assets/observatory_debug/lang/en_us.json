@@ -18,5 +18,22 @@
   "observatory_debug.nearby.distance": "%s m",
   "observatory_debug.nearby.distance.narration": "%s blocks away",
   "observatory_debug.tab.tooltip": "%s · Key %s, or Ctrl+Tab to cycle tabs",
-  "observatory_debug.routes.timeline.tooltip": "Drag, or use Left and Right, to review a sampled position. Home and End jump to the first and latest sample; the right edge follows the latest."
+  "observatory_debug.routes.timeline.tooltip": "Drag, or use Left and Right, to review a sampled position. Home and End jump to the first and latest sample; the right edge follows the latest.",
+  "observatory_debug.nearby.inspect.tooltip": "Inspect the highlighted mob. Enter or a double-click does the same.",
+  "observatory_debug.reason.paused": "Inspection is off. Turn it on in Overlays.",
+  "observatory_debug.reason.not_fresh": "Waiting for a live observation.",
+  "observatory_debug.reason.saving": "Saving the previous export…",
+  "observatory_debug.reason.no_row": "Highlight a mob in the list first.",
+  "observatory_debug.reason.no_selection": "Select a mob in Nearby or with Inspect click first.",
+  "observatory_debug.reason.unobserved": "The selected mob is unloaded or outside the inspection radius.",
+  "observatory_debug.reason.not_ground": "Terrain scans need a mob that walks on the ground.",
+  "observatory_debug.reason.recording": "A recording is running. Stop it first.",
+  "observatory_debug.reason.not_recording": "Nothing is being recorded.",
+  "observatory_debug.reason.no_recording": "There is no recording to discard.",
+  "observatory_debug.reason.no_villager": "Select a nearby villager first.",
+  "observatory_debug.reason.no_world_layer": "No World overlay is shown.",
+  "observatory_debug.reason.no_enclosure": "Pick a fence of a closed enclosure first.",
+  "observatory_debug.reason.enclosure_pending": "Waiting for the enclosure scan.",
+  "observatory_debug.reason.no_animal": "Select an animal in the list first.",
+  "observatory_debug.reason.no_mates": "No other adult horse is reported nearby."
 }
