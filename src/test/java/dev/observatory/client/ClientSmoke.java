@@ -129,6 +129,10 @@ public final class ClientSmoke {
                 && hit.getEntity().getUUID().equals(combatFixture.join().warden())) {
             stage = Stage.WARDEN_INSPECT;
             LOGGER.info("Observatory smoke WARDEN_AIMED");
+        } else if (stage == Stage.KEYBOARD_CLOSE && game.screen == null) {
+            // The script pressed the Open Observatory key again; it closes the panel.
+            stage = Stage.SDK_CLIENT_ENABLE;
+            LOGGER.info("Observatory smoke KEYBOARD_CLOSED");
         } else if (stage == Stage.SDK_CLIENT_START && game.screen == null) {
             startSdkControl(game);
         } else if (stage == Stage.SDK_CLIENT_SCAN && sdkScanFinished()) {
@@ -272,8 +276,15 @@ public final class ClientSmoke {
                             || observation.snapshot() != ClientState.snapshot()) {
                         throw new AssertionError("Client API should return the same authoritative Warden observation");
                     }
-                    stage = Stage.SDK_CLIENT_ENABLE;
+                    stage = Stage.KEYBOARD_TAB;
                     LOGGER.info("Observatory smoke WARDEN_INSPECTOR_RENDERED");
+                }
+            }
+            case KEYBOARD_TAB -> {
+                // The script pressed 5: a digit opens that tab when no text box has focus.
+                if (ObservatoryPanel.state().tab() == ObservatoryPanel.Tab.ROUTES && hasWidget(event.getScreen(), "Record")) {
+                    stage = Stage.KEYBOARD_CLOSE;
+                    LOGGER.info("Observatory smoke KEYBOARD_TAB_SWITCHED");
                 }
             }
             case SDK_CLIENT_PANEL -> {
@@ -648,7 +659,7 @@ public final class ClientSmoke {
         SPAWNER_OPEN, SPAWNER_LAYER, SPAWNER_CHOICE, SPAWNER_TAB, SPAWNER_SCAN, SPAWNER_OVERLAY,
         ENCLOSURE_OPEN, ENCLOSURE_FIXTURE, ENCLOSURE_PAIR, ENCLOSURE_HIGHLIGHT, ENCLOSURE_OVERLAY,
         ENCLOSURE_LOCATE_ROW, ENCLOSURE_LOCATE_BUTTON, ENCLOSURE_LOCATE_OVERLAY, ENCLOSURE_HIDE_BUTTON,
-        ENCLOSURE_HIDE_COMPLETE, TARGETS_START, TARGETS_FIXTURE, WARDEN_PICK, WARDEN_INSPECT,
+        ENCLOSURE_HIDE_COMPLETE, TARGETS_START, TARGETS_FIXTURE, WARDEN_PICK, WARDEN_INSPECT, KEYBOARD_TAB, KEYBOARD_CLOSE,
         SDK_CLIENT_ENABLE, SDK_CLIENT_START, SDK_CLIENT_SCAN, SDK_CLIENT_PANEL, SDK_CLIENT_LIVE_CHANGE, SDK_CLIENT_VISIBLE,
         SDK_CLIENT_CLOSING,
         SDK_EXAMPLE_PANEL,

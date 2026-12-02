@@ -12,6 +12,7 @@ import net.minecraft.client.gui.components.AbstractSliderButton;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.CycleButton;
 import net.minecraft.client.gui.components.Tooltip;
+import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.network.chat.Component;
 import org.lwjgl.glfw.GLFW;
 
@@ -72,6 +73,28 @@ final class RoutesSection extends AbstractSection {
         }
     }
 
+    @Override public GuiEventListener initialFocus() {
+        return routeSlider.active ? routeSlider : routeStartButton.active ? routeStartButton : null;
+    }
+
+    /** Left and Right step through samples and Home and End jump to the ends, wherever focus is. */
+    @Override public boolean keyPressed(int key, int scanCode, int modifiers) {
+        int count = ClientState.routeHistory().samples().size();
+        if (count < 2) return false;
+        int current = RouteText.sampleIndex(ClientState.routePlaybackIndex, count);
+        int target = switch (key) {
+            case GLFW.GLFW_KEY_LEFT -> current - 1;
+            case GLFW.GLFW_KEY_RIGHT -> current + 1;
+            case GLFW.GLFW_KEY_HOME -> 0;
+            case GLFW.GLFW_KEY_END -> count - 1;
+            default -> Integer.MIN_VALUE;
+        };
+        if (target == Integer.MIN_VALUE) return false;
+        routeSlider.selectSample(Math.clamp(target, 0, count - 1), count);
+        routeSlider.sync(ClientState.routeHistory());
+        return true;
+    }
+
     private static RouteDisplay routeDisplay() {
         return !ClientState.routeTrace ? RouteDisplay.OFF
                 : ClientState.routeHeatmap ? RouteDisplay.HEATMAP : RouteDisplay.TRAIL;
@@ -102,7 +125,7 @@ final class RoutesSection extends AbstractSection {
     private final class RouteSlider extends AbstractSliderButton {
         RouteSlider(int x, int y, int width) {
             super(x, y, width, BUTTON_HEIGHT, Component.literal("Recording timeline"), 1);
-            setTooltip(Tooltip.create(Component.literal("Drag to review a sampled position. The right edge follows the latest sample.")));
+            setTooltip(Tooltip.create(Component.translatable("observatory_debug.routes.timeline.tooltip")));
         }
 
         void sync(RouteHistory route) {
@@ -116,18 +139,6 @@ final class RoutesSection extends AbstractSection {
                 String label = ClientState.routePlaybackIndex < 0 ? "Latest" : "Sample " + (index + 1);
                 setMessage(Component.literal(label + " · " + duration(route.samples().get(index).tick())));
             }
-        }
-
-        @Override public boolean keyPressed(int key, int scanCode, int modifiers) {
-            int count = ClientState.routeHistory().samples().size();
-            int current = RouteText.sampleIndex(ClientState.routePlaybackIndex, count);
-            boolean handled = super.keyPressed(key, scanCode, modifiers);
-            if (handled && active && (key == GLFW.GLFW_KEY_LEFT || key == GLFW.GLFW_KEY_RIGHT)) {
-                int step = key == GLFW.GLFW_KEY_LEFT ? -1 : 1;
-                selectSample(Math.clamp(current + step, 0, count - 1), count);
-                sync(ClientState.routeHistory());
-            }
-            return handled;
         }
 
         @Override protected void updateMessage() { sync(ClientState.routeHistory()); }

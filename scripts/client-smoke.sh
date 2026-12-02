@@ -173,7 +173,11 @@ xdotool click 1
 xdotool key --clearmodifiers o
 wait_for_marker WARDEN_INSPECTOR_RENDERED 45
 import -window "$window" "$output/warden-inspector.png"
-xdotool key --clearmodifiers Escape
+xdotool key --clearmodifiers 5
+wait_for_marker KEYBOARD_TAB_SWITCHED 45
+import -window "$window" "$output/keyboard-routes.png"
+xdotool key --clearmodifiers o
+wait_for_marker KEYBOARD_CLOSED 45
 
 check_export() {
     local source=$1

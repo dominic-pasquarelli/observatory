@@ -23,6 +23,7 @@ import net.minecraft.client.gui.components.CycleButton;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.ObjectSelectionList;
 import net.minecraft.client.gui.components.Tooltip;
+import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.world.item.ItemStack;
@@ -100,6 +101,8 @@ final class NearbySection extends AbstractSection {
         nearby.updateSelection();
         inspectButton.active = nearby.getSelected() != null && ClientState.isFresh();
     }
+
+    @Override public GuiEventListener initialFocus() { return searchField; }
 
     private void updateNearby(boolean resetScroll) {
         // Order every reported mob first, so changing the filter never reshuffles the rows that remain.

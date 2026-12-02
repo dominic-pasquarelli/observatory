@@ -3,19 +3,23 @@ package dev.observatory.client;
 import static dev.observatory.client.PanelText.tabName;
 import static dev.observatory.client.PanelText.titleCase;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import dev.observatory.api.ObservatoryPanel.Tab;
 import dev.observatory.client.gui.IconButton;
 import dev.observatory.client.gui.PanelStyle;
 import dev.observatory.model.InspectionData.Snapshot;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.Renderable;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.narration.NarratableEntry;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
+import org.lwjgl.glfw.GLFW;
 
 /**
  * In-world inspector using the same widgets and textures as Minecraft menus. The screen owns
@@ -31,6 +35,7 @@ public final class ObservatoryScreen extends Screen implements PanelHost {
     private PanelSection section;
     private Snapshot displayed;
     private Button exportButton;
+    private FocusKey restoreFocus;
 
     public ObservatoryScreen() {
         this(false);
@@ -99,7 +104,8 @@ public final class ObservatoryScreen extends Screen implements PanelHost {
                     : (allocated + minimum) * available / needed - allocated * available / needed;
             Button button = addRenderableWidget(new IconButton(name, PanelIcons.tab(value), x, layout.top() + 23, width,
                     () -> openTab(value), tab == value, icons));
-            button.setTooltip(Tooltip.create(Component.literal(name)));
+            button.setTooltip(Tooltip.create(Component.translatable("observatory_debug.tab.tooltip", name,
+                    value.ordinal() + 1)));
             button.active = tab != value;
             allocated += minimum;
             x += width + gap;
@@ -149,14 +155,62 @@ public final class ObservatoryScreen extends Screen implements PanelHost {
 
     @Override
     public boolean keyPressed(int key, int scanCode, int modifiers) {
+        boolean typing = getFocused() instanceof EditBox box && box.canConsumeInput();
+        if (!typing && ClientModEvents.OPEN.isActiveAndMatches(InputConstants.getKey(key, scanCode))) {
+            closePanel();
+            return true;
+        }
+        if (key == GLFW.GLFW_KEY_TAB && hasControlDown()) {
+            Tab[] tabs = Tab.values();
+            openTab(tabs[Math.floorMod(tab.ordinal() + (hasShiftDown() ? -1 : 1), tabs.length)]);
+            return true;
+        }
+        int shortcut = key - GLFW.GLFW_KEY_1;
+        if (!typing && shortcut >= 0 && shortcut < Tab.values().length
+                && (modifiers & (GLFW.GLFW_MOD_CONTROL | GLFW.GLFW_MOD_ALT | GLFW.GLFW_MOD_SUPER)) == 0) {
+            openTab(Tab.values()[shortcut]);
+            return true;
+        }
         return section.keyPressed(key, scanCode, modifiers) || super.keyPressed(key, scanCode, modifiers);
     }
 
     @Override
+    protected void rebuildWidgets() {
+        // Tab changes, layer choices and resizes rebuild every widget; remember where the keyboard was.
+        restoreFocus = FocusKey.of(getFocused());
+        try {
+            super.rebuildWidgets();
+        } finally {
+            restoreFocus = null;
+        }
+    }
+
+    @Override
     protected void setInitialFocus() {
+        if (restoreFocus != null && minecraft != null && minecraft.getLastInputType().isKeyboard()) {
+            for (GuiEventListener child : children()) {
+                if (!restoreFocus.matches(child)) continue;
+                setInitialFocus(child);
+                if (getFocused() != null) return;
+            }
+        }
         GuiEventListener focus = section.initialFocus();
         if (focus != null) setInitialFocus(focus);
-        else super.setInitialFocus();
+        if (getFocused() == null) super.setInitialFocus();
+    }
+
+    /** Identifies a widget across a rebuild by its type and label. */
+    private record FocusKey(Class<?> type, String label) {
+        static FocusKey of(GuiEventListener focused) {
+            if (focused == null) return null;
+            return new FocusKey(focused.getClass(), focused instanceof AbstractWidget widget ? widget.getMessage().getString() : "");
+        }
+
+        boolean matches(GuiEventListener candidate) {
+            if (candidate.getClass() != type) return false;
+            if (!(candidate instanceof AbstractWidget widget)) return true;
+            return widget.active && widget.visible && widget.getMessage().getString().equals(label);
+        }
     }
 
     @Override

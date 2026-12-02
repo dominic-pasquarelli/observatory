@@ -16,5 +16,7 @@
   "observatory_debug.nearby.sort.name": "By name",
   "observatory_debug.nearby.sort.tooltip": "Kept order leaves rows in place and adds newly reported mobs at the end. Nearest first re-sorts on every update.",
   "observatory_debug.nearby.distance": "%s m",
-  "observatory_debug.nearby.distance.narration": "%s blocks away"
+  "observatory_debug.nearby.distance.narration": "%s blocks away",
+  "observatory_debug.tab.tooltip": "%s · Key %s, or Ctrl+Tab to cycle tabs",
+  "observatory_debug.routes.timeline.tooltip": "Drag, or use Left and Right, to review a sampled position. Home and End jump to the first and latest sample; the right edge follows the latest."
 }
