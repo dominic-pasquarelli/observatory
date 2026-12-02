@@ -37,5 +37,11 @@
   "observatory_debug.reason.no_animal": "Select an animal in the list first.",
   "observatory_debug.reason.no_mates": "No other adult horse is reported nearby.",
   "observatory_debug.hud.cell": "%s: %s · %s",
-  "observatory_debug.hud.chunk": "%s: %s · chunk %s, %s"
+  "observatory_debug.hud.chunk": "%s: %s · chunk %s, %s",
+  "observatory_debug.inspector.preview": "Schedule preview  %s",
+  "observatory_debug.inspector.preview.now": "Schedule preview  %s · now",
+  "observatory_debug.inspector.preview.tooltip": "Preview scheduled activity without advancing world time. The preview follows the current time until you move it; the notches then mark the current time.",
+  "observatory_debug.inspector.now": "Now",
+  "observatory_debug.inspector.now.tooltip": "Return the schedule preview to the current time and keep following it.",
+  "observatory_debug.reason.following_now": "The preview already follows the current time."
 }

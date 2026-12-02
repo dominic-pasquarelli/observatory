@@ -40,6 +40,7 @@ public final class ClientPanel {
     private static int draftOffset;
     private static int golemOffset;
     private static int spawnerOffset;
+    /** The chosen preview time, or null to follow the observed time of day. */
     private static Integer previewTick;
     private static UUID primaryHorse;
     private static UUID horseMate;
@@ -80,7 +81,6 @@ public final class ClientPanel {
                     || tab == Tab.INSPECTOR && selected == null) changeTab(Tab.NEARBY);
         }
         explicitTab = false;
-        if (previewTick == null && ClientState.isFresh()) previewTick = previewTick();
     }
 
     static void closed() {
@@ -317,9 +317,21 @@ public final class ClientPanel {
 
     static int previewTick() {
         if (previewTick != null) return previewTick;
-        var snapshot = ClientState.snapshot();
-        return "ok".equals(snapshot.status()) ? (int) Math.floorMod(snapshot.dayTime(), 24000) : 6000;
+        int now = currentDayTick();
+        return now >= 0 ? now : 6000;
     }
+
+    /** The observed time of day, or -1 before the first usable snapshot. */
+    static int currentDayTick() {
+        var snapshot = ClientState.snapshot();
+        return "ok".equals(snapshot.status()) ? (int) Math.floorMod(snapshot.dayTime(), 24000) : -1;
+    }
+
+    /** True until the preview is moved; it then keeps its time for the session or until {@link #followSchedulePreviewNow()}. */
+    static boolean schedulePreviewFollowsNow() { return previewTick == null; }
+
+    static void followSchedulePreviewNow() { previewTick = null; }
+
 
     public static void setSchedulePreviewTick(int tick) {
         game();

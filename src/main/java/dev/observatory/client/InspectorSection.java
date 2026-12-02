@@ -27,9 +27,12 @@ final class InspectorSection extends AbstractSection {
             Component.literal("Estimate connected walking surfaces around the selected mob."));
     private static final Tooltip GATES_HELP = Tooltip.create(
             Component.literal("Show the additional surfaces that opening nearby fence gates could connect."));
+    private static final Tooltip NOW_HELP = Tooltip.create(Component.translatable("observatory_debug.inspector.now.tooltip"));
+    private static final Component FOLLOWING_NOW = Component.translatable("observatory_debug.reason.following_now");
+    private static final int NOW_WIDTH = 40;
     private DetailPane details;
     private PreviewSlider preview;
-    private Button tradeButton, horseMateButton, terrainButton, gatesButton, pinButton;
+    private Button tradeButton, horseMateButton, terrainButton, gatesButton, pinButton, nowButton;
     private static final Tooltip PIN_HELP = Tooltip.create(
             Component.literal("Keep this mob's overlays visible in selected and pinned scope."));
     private List<MobView> horseCandidates = List.of();
@@ -52,7 +55,12 @@ final class InspectorSection extends AbstractSection {
         int mateWidth = Math.min(136, innerWidth() / 2);
         horseMateButton = host.place(button("Choose mate", innerRight() - mateWidth, contentTop(),
                 mateWidth, this::cycleHorseMate));
-        preview = host.place(new PreviewSlider(innerLeft(), footer() - 46, innerWidth()));
+        preview = host.place(new PreviewSlider(innerLeft(), footer() - 46, innerWidth() - NOW_WIDTH - GAP));
+        nowButton = host.place(button(Component.translatable("observatory_debug.inspector.now"),
+                innerRight() - NOW_WIDTH, footer() - 46, NOW_WIDTH, () -> {
+                    ClientPanel.followSchedulePreviewNow();
+                    updateDetails();
+                }));
         int half = (innerWidth() - GAP) / 2;
         terrainButton = host.place(button("Scan terrain", innerLeft(), footer() - 23, half,
                 () -> ClientState.scanTerrain(false)));
@@ -85,6 +93,7 @@ final class InspectorSection extends AbstractSection {
         Availability.apply(gatesButton, scanBlocked, GATES_HELP);
         Availability.apply(horseMateButton, horseCandidates.isEmpty() ? Reasons.NO_MATES
                 : ClientState.isFresh() ? null : Reasons.NOT_FRESH, mateHelp);
+        Availability.apply(nowButton, ClientPanel.schedulePreviewFollowsNow() ? FOLLOWING_NOW : null, NOW_HELP);
     }
 
     private void updateDetails() {
@@ -95,6 +104,7 @@ final class InspectorSection extends AbstractSection {
         MobView mob = ClientState.selectedView();
         updateHorseMateButton(mob);
         preview.visible = mob != null && !mob.schedule().isEmpty();
+        nowButton.visible = preview.visible;
         details.setHeight(Math.max(17, (preview.visible ? footer() - 50 : footer() - 27) - details.getY()));
         var detail = InspectorText.details(new InspectorText.Input(displayed, mob, ClientState.selected() != null,
                 ClientState.serverToolsAvailable(), ClientPanel.schedulePreview(mob), currentHorseMate(),
@@ -151,7 +161,7 @@ final class InspectorSection extends AbstractSection {
         PreviewSlider(int x, int y, int width) {
             super(x, y, width, BUTTON_HEIGHT, Component.empty(), ClientPanel.previewTick() / 23999.0);
             updateMessage();
-            setTooltip(Tooltip.create(Component.literal("Preview scheduled activity without advancing world time.")));
+            setTooltip(Tooltip.create(Component.translatable("observatory_debug.inspector.preview.tooltip")));
         }
 
         void syncTick() {
@@ -160,8 +170,22 @@ final class InspectorSection extends AbstractSection {
         }
 
         @Override protected void updateMessage() {
-            setMessage(Component.literal("Schedule preview  " + clock(ClientPanel.previewTick())));
+            setMessage(Component.translatable(ClientPanel.schedulePreviewFollowsNow()
+                    ? "observatory_debug.inspector.preview.now" : "observatory_debug.inspector.preview",
+                    clock(ClientPanel.previewTick())));
         }
+
+        /** Notches at the current time once the preview has been moved away from it. */
+        @Override public void renderWidget(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+            super.renderWidget(graphics, mouseX, mouseY, partialTick);
+            int now = ClientPanel.currentDayTick();
+            if (!visible || ClientPanel.schedulePreviewFollowsNow() || now < 0) return;
+            int x = getX() + 4 + (int) Math.round(now / 23999.0 * (getWidth() - 8));
+            int color = 0xFF000000 | PanelStyle.ACCENT;
+            graphics.fill(x, getY() + 1, x + 1, getY() + 5, color);
+            graphics.fill(x, getBottom() - 5, x + 1, getBottom() - 1, color);
+        }
+
 
         @Override protected void applyValue() {
             ClientPanel.setSchedulePreviewTick((int) Math.round(value * 23999));
