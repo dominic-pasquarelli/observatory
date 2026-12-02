@@ -216,6 +216,8 @@ There are only 3 cached sprites, and each bake samples up to 800k points. A bank
 
 ### C1. The Nearby list reorders itself about once a second
 
+**Status:** Resolved in alpha.34 (`0882e15`). Rows keep their place; a session-only sort toggle and per-row distance were added.
+
 **Confidence:** Checked.
 
 **Where:** `MobInspector.java:105`, `ClientObservation.java:54`, `ObservatoryScreen.java:1635-1650`.
@@ -232,6 +234,8 @@ The server sorts mobs by "selected first, then distance", and the panel shows th
 
 ### C2. Overlay lines trail up to a second behind the mob, then snap to it
 
+**Status:** Resolved in alpha.34 (`48baf23`).
+
 **Confidence:** Checked.
 
 **Where:** `OverlayRenderer.java:145`, `148`, `156`, `317`.
@@ -243,6 +247,8 @@ Target, attack, assignment and path lines start at the snapshot position, which 
 **Effort:** S.
 
 ### C3. The panel has no keyboard navigation
+
+**Status:** Resolved in alpha.34 (`4ef1f40`). On Nearby the search box has focus, so digits and the open key type into it there.
 
 **Confidence:** Code path read.
 
@@ -263,6 +269,8 @@ There is no `keyPressed` or `setInitialFocus` override.
 
 ### C4. The aimed-block HUD readout reaches only about 4.5 blocks and covers only farm layers
 
+**Status:** Resolved in alpha.34 (`1107397`). The readout updates once per tick and reaches up to 160 blocks.
+
 **Confidence:** Code path read.
 
 **Where:** `ClientGameEvents.java:125-143`.
@@ -279,6 +287,8 @@ After a 24-block scan you have to walk up to a cell to read why it's red. The li
 
 ### C5. The schedule preview gets stuck at the time the panel was first opened
 
+**Status:** Resolved in alpha.34 (`4353da4`). The SDK's `schedulePreviewTick()` now follows the clock until a tick is set.
+
 **Confidence:** Checked.
 
 **Where:** `ClientPanel.java:81`.
@@ -288,6 +298,8 @@ After a 24-block scan you have to walk up to a cell to read why it's red. The li
 **Effort:** S.
 
 ### C6. Route Clear and Replace discard up to 5 minutes of recording in one click
+
+**Status:** Resolved in alpha.34 (`eb824ae`). SDK route calls still act at once.
 
 **Confidence:** Code path read.
 
@@ -305,6 +317,8 @@ If the selected mob is out of range, the panel says "Select a mob…" even thoug
 
 ### C7. There's no way to clear the selection, and pins are lost on dimension change
 
+**Status:** Resolved in alpha.34 (`dc2683a`). A 17th pin still evicts the oldest, as the API documents; the tooltip now warns first.
+
 **Confidence:** Code path read.
 
 **Where:** `ClientState:332-338`, `545-551`.
@@ -321,6 +335,8 @@ A Nether round trip wipes all 16 pins, and the 17th pin silently evicts the olde
 
 ### C8. Colour and legend issues
 
+**Status:** Resolved in alpha.34 (`89540c9`). The bell gold is close to the selected path's gold and needs an in-game look.
+
 **Confidence:** Code path read.
 
 **Where:** `OverlayRenderer:66`, `77`, `79`.
@@ -335,6 +351,8 @@ A Nether round trip wipes all 16 pins, and the 17th pin silently evicts the olde
 
 ### C9. Disabled buttons often don't say why
 
+**Status:** Resolved in alpha.34 (`f4f340f`).
+
 **Confidence:** Code path read.
 
 This affects Export, Inspect, Scan terrain, Compare open gates and Record.
@@ -345,6 +363,8 @@ This affects Export, Inspect, Scan terrain, Compare open gates and Record.
 
 ### C10. The panel shows the requested radius, not the one the server applies
 
+**Status:** Resolved in alpha.34 (`8a81e00`, `5f322ba`). Protocol 9 reports the applied radius and the button reads, for example, 64 → 48.
+
 **Confidence:** Code path read.
 
 **Fix:** report the effective radius in the snapshot, for example "64 (server 48)".
@@ -353,6 +373,8 @@ This affects Export, Inspect, Scan terrain, Compare open gates and Record.
 
 ### C11. Translations: one key is missing and most strings are hardcoded
 
+**Status:** Partly resolved in alpha.34 (`2272d43`). The missing key was added and a test guards used keys. Older hardcoded strings remain untranslated.
+
 **Confidence:** Code path read.
 
 `observatory_debug.inspect_enclosure_hint` is used at `ClientGameEvents:117` but is missing from `en_us.json`.
@@ -360,6 +382,8 @@ This affects Export, Inspect, Scan terrain, Compare open gates and Record.
 **Effort:** S to add the missing key, L for full coverage.
 
 ### C12. All overlay geometry is rebuilt every frame in immediate mode
+
+**Status:** Open.
 
 **Confidence:** Checked that the immediate path runs every frame; the cost is an estimate.
 
@@ -378,6 +402,8 @@ Worst case, that is tens of thousands of vertices per frame: 4,096 terrain tiles
 
 ### C13. Small per-frame allocations in the screen
 
+**Status:** Resolved for the panel in alpha.34 (`a4160ff`). OverlayRenderer allocations remain with C12.
+
 **Confidence:** Code path read; low impact.
 
 - `MobRow.render` calls `ClientState.pinned()`, which does a `Set.copyOf`, for every row on every frame.
@@ -391,6 +417,8 @@ Worst case, that is tens of thousands of vertices per frame: 4,096 terrain tiles
 ## 3. Server scans and networking (`server/`, `network/`)
 
 ### S-A. One misbehaving modded block makes inspection fail every 4 seconds
+
+**Status:** Resolved in alpha.34 (`ad5271c`).
 
 **Confidence:** Checked.
 
@@ -411,6 +439,8 @@ The client renews its request every 80 ticks (`ClientState.java:534`), so the su
 
 ### S-B. Finished overlays are re-sent in full on every snapshot
 
+**Status:** Resolved in alpha.34 (`8a81e00`). Finished overlays are referenced by fingerprint instead of resent; scans in progress still resend in full.
+
 **Confidence:** Checked.
 
 **Where:** `SubscriptionService.java:289-298`, `SnapshotCodec.java:24-42`.
@@ -426,6 +456,8 @@ Up to 4,096 terrain tiles, 2,401 World tiles and 2,401 enclosure cells are re-en
 **Effort:** M, with a protocol version bump. Client and server must already match, so a bump is consistent with the current policy.
 
 ### S-C. The wire format is 10-100× larger than needed
+
+**Status:** Resolved in alpha.34 (`8a81e00`). A measured busy-village snapshot fell from 398,597 to 74,149 bytes. Paths of unselected mobs are still sent whatever the display shows.
 
 **Confidence:** Checked.
 
@@ -445,6 +477,8 @@ Each tile costs three int32 coordinates plus a status byte, and each path node c
 
 ### S-D. Overlays disappear without giving a reason
 
+**Status:** Resolved in alpha.34 (`ad5271c`). Finished terrain estimates stay for 1,200 ticks with their origin labelled.
+
 **Confidence:** Checked.
 
 **Where:** `SubscriptionService.java:238-251`, `276-287`.
@@ -460,6 +494,8 @@ A terrain scan is discarded when its mob moves more than 4 blocks or after 600 t
 **Effort:** S-M.
 
 ### S-E. Slow feedback, and the budget is shared unevenly
+
+**Status:** Partly resolved in alpha.34 (`9458eb1`). Time slices and proportional sharing replace the count caps. Early snapshots were declined because `refreshTicks` is the documented minimum interval, and the documented 600-tick job timeout is unchanged.
 
 **Confidence:** Code path read; timings estimated.
 
@@ -478,6 +514,8 @@ A terrain scan is discarded when its mob moves more than 4 blocks or after 600 t
 
 ### S-F. Snapshot building runs outside the 2 ms budget
 
+**Status:** Resolved in alpha.34 (`9458eb1`). The budget is now `inspectionBudgetMicros`; it is separate from the map's budget.
+
 **Confidence:** Code path read.
 
 The 2 ms budget is hard-coded, while the map's budget (3 ms) is configurable, so Observatory can exceed 5 ms per tick.
@@ -490,6 +528,8 @@ The 2 ms budget is hard-coded, while the map's budget (3 ms) is configurable, so
 **Effort:** S.
 
 ### S-G. GeometryScan holds its working memory, and its cap produces false UNKNOWNs
+
+**Status:** Resolved in alpha.34 (`0ffed55`).
 
 **Confidence:** Code path read.
 
@@ -506,6 +546,8 @@ After a scan finishes it keeps about 2-4 MB per viewer for 30 s. After 32,768 po
 **Effort:** S-M.
 
 ### S-H. Hot-loop overheads
+
+**Status:** Resolved in alpha.34 (`8005c98`).
 
 **Confidence:** Code path read; impact modest.
 
