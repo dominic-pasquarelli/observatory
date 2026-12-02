@@ -58,5 +58,13 @@
   "observatory_debug.nearby.row.unpinned": "Press Enter to inspect or P to pin.",
   "observatory_debug.inspector.deselect": "Deselect",
   "observatory_debug.inspector.deselect.tooltip": "Clear the selection. Pinned mobs stay pinned.",
-  "observatory_debug.inspector.pin.full": "%s mobs are already pinned in this dimension. Pinning this one unpins the oldest."
+  "observatory_debug.inspector.pin.full": "%s mobs are already pinned in this dimension. Pinning this one unpins the oldest.",
+  "observatory_debug.overlays.paths.tooltip": "The selected mob's live navigation path is gold. Other mobs' paths use their own colour and draw fainter while a mob is selected. Walked segments fade.",
+  "observatory_debug.overlays.assignments.tooltip": "Lines from each mob to its remembered destinations:",
+  "observatory_debug.overlays.home": "Home",
+  "observatory_debug.overlays.work": "Work",
+  "observatory_debug.overlays.meeting": "Meeting point",
+  "observatory_debug.overlays.pois.tooltip": "Boxes on village points of interest:",
+  "observatory_debug.overlays.poi_free": "Free ticket",
+  "observatory_debug.overlays.poi_claimed": "All tickets claimed"
 }

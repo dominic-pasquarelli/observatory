@@ -48,16 +48,35 @@ final class OverlaysSection extends AbstractSection {
         var attacks = toggle("Attack targets", () -> ClientState.attackTargets, value -> ClientState.setOverlay(Overlay.ATTACK_TARGETS, value), half);
         attacks.setTooltip(Tooltip.create(Component.literal("Orange-red lines lead to the mob's active attack target.")));
         addServerOverlays(movement, attacks);
-        addServerOverlays(toggle("Live paths", () -> ClientState.paths, value -> ClientState.setOverlay(Overlay.PATHS, value), half),
-                toggle("Assignments", () -> ClientState.destinations, value -> ClientState.setOverlay(Overlay.ASSIGNMENTS, value), half));
+        var paths = toggle("Live paths", () -> ClientState.paths, value -> ClientState.setOverlay(Overlay.PATHS, value), half);
+        paths.setTooltip(Tooltip.create(Component.empty()
+                .append(swatch(OverlayRenderer.SELECTED_PATH_COLOR))
+                .append(Component.translatable("observatory_debug.overlays.paths.tooltip"))));
+        var assignments = toggle("Assignments", () -> ClientState.destinations,
+                value -> ClientState.setOverlay(Overlay.ASSIGNMENTS, value), half);
+        assignments.setTooltip(Tooltip.create(Component.translatable("observatory_debug.overlays.assignments.tooltip")
+                .append("\n").append(swatch(OverlayRenderer.HOME_COLOR_RGB))
+                .append(Component.translatable("observatory_debug.overlays.home"))
+                .append("  ").append(swatch(OverlayRenderer.WORK_COLOR_RGB))
+                .append(Component.translatable("observatory_debug.overlays.work"))
+                .append("  ").append(swatch(OverlayRenderer.MEETING_COLOR_RGB))
+                .append(Component.translatable("observatory_debug.overlays.meeting"))));
+        addServerOverlays(paths, assignments);
         var terrain = toggle("Terrain", () -> ClientState.terrain, value -> ClientState.setOverlay(Overlay.TERRAIN, value), half);
         terrain.setTooltip(Tooltip.create(Component.literal("Green shows connected surfaces. Cyan shows added surfaces with gates open. Red marks blocked terrain. Amber marks unknown terrain.")));
         var extent = toggle("Scan extent", () -> ClientState.curtains, value -> ClientState.setOverlay(Overlay.SCAN_EXTENT, value), half);
         extent.setTooltip(Tooltip.create(Component.literal("Blue vertical lines mark the scan limit.")));
         addServerOverlays(terrain, extent);
         var bell = toggle("Bell range", () -> ClientState.bellRange, value -> ClientState.setOverlay(Overlay.BELL_RANGE, value), half);
-        bell.setTooltip(Tooltip.create(Component.literal("Outline the nominal hearing range of the selected villager's confirmed meeting bell.")));
-        addServerOverlays(toggle("POI markers", () -> ClientState.pois, value -> ClientState.setOverlay(Overlay.POIS, value), half), bell);
+        bell.setTooltip(Tooltip.create(Component.empty().append(swatch(OverlayRenderer.BELL_COLOR))
+                .append(Component.literal("Outline the nominal hearing range of the selected villager's confirmed meeting bell."))));
+        var pois = toggle("POI markers", () -> ClientState.pois, value -> ClientState.setOverlay(Overlay.POIS, value), half);
+        pois.setTooltip(Tooltip.create(Component.translatable("observatory_debug.overlays.pois.tooltip")
+                .append("\n").append(swatch(OverlayRenderer.FREE_POI_COLOR_RGB))
+                .append(Component.translatable("observatory_debug.overlays.poi_free"))
+                .append("  ").append(swatch(OverlayRenderer.CLAIMED_POI_COLOR_RGB))
+                .append(Component.translatable("observatory_debug.overlays.poi_claimed"))));
+        addServerOverlays(pois, bell);
         opacitySlider = new OpacitySlider(overlays.getRowWidth());
         overlays.add(opacitySlider);
     }
@@ -67,7 +86,11 @@ final class OverlaysSection extends AbstractSection {
         overlays.add(widgets);
     }
 
+    /** A coloured square that ties tooltip text to the colour drawn in the world. */
+    private static Component swatch(int color) { return Component.literal("■ ").withColor(color); }
+
     private CycleButton<Boolean> toggle(String name, BooleanSupplier getter, Consumer<Boolean> setter, int width) {
+
         CycleButton<Boolean> button = CycleButton.onOffBuilder(getter.getAsBoolean())
                 .create(0, 0, width, BUTTON_HEIGHT, Component.literal(name), (widget, value) -> setter.accept(value));
         toggles.add(new ToggleBinding(button, getter));

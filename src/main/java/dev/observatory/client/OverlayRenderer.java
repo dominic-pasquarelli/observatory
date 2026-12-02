@@ -53,6 +53,17 @@ public final class OverlayRenderer {
     static final int ENCLOSURE_LOCATE_COLOR = 0xFFE178;
     static final int MOVE_TARGET_COLOR = 0xFF66D9;
     static final int ATTACK_TARGET_COLOR = 0xFF7554;
+    static final int SELECTED_PATH_COLOR = 0xFFD940;
+    static final int HOME_COLOR_RGB = 0x4D99FF;
+    static final int WORK_COLOR_RGB = 0xFFA633;
+    static final int MEETING_COLOR_RGB = 0xE659FF;
+    static final int FREE_POI_COLOR_RGB = 0x40E6F2;
+    /** Slate rather than purple, so a claimed POI is not confused with a meeting assignment. */
+    static final int CLAIMED_POI_COLOR_RGB = 0xB7C3D0;
+    /** Bell gold, distinct from the violet meeting assignment that often marks the same block. */
+    static final int BELL_COLOR = 0xF5C542;
+    /** Unselected mobs' paths draw at this share of the opacity while a mob is selected. */
+    private static final float UNSELECTED_PATH_ALPHA = 0.45F;
     private static final float[] RECORDED_COLOR = {0.95F, 0.96F, 1.0F};
     private static final float[] GOLEM_BOUNDS_EDGE = rgb(GOLEM_BOUNDS_COLOR);
     private static final float[] STRUCTURE_EDGE = rgb(STRUCTURE_COLOR);
@@ -63,20 +74,20 @@ public final class OverlayRenderer {
     private static final float[] ENCLOSURE_BORDER = rgb(ENCLOSURE_BORDER_COLOR);
     private static final float[] PAIR_HIGHLIGHT = rgb(PAIR_HIGHLIGHT_COLOR);
     private static final float[] ENCLOSURE_LOCATE = rgb(ENCLOSURE_LOCATE_COLOR);
-    private static final float[] BELL_EDGE = rgb(0xDB97FB);
+    private static final float[] BELL_EDGE = rgb(BELL_COLOR);
     private static final double ROUTE_HEIGHT = 0.24;
-    private static final float[] SELECTED_COLOR = {1F, 0.85F, 0.25F};
+    private static final float[] SELECTED_COLOR = rgb(SELECTED_PATH_COLOR);
     private static final float[] REACHABLE_COLOR = {0.15F, 0.95F, 0.6F};
     private static final float[] GATE_ACCESS_COLOR = {0.1F, 0.85F, 1F};
     private static final float[] MOVE_TARGET = rgb(MOVE_TARGET_COLOR);
     private static final float[] ATTACK_TARGET = rgb(ATTACK_TARGET_COLOR);
     private static final float[] BLOCKED_COLOR = {1F, 0.3F, 0.25F};
     private static final float[] UNKNOWN_COLOR = {1F, 0.75F, 0.2F};
-    private static final float[] HOME_COLOR = {0.3F, 0.6F, 1F};
-    private static final float[] WORK_COLOR = {1F, 0.65F, 0.2F};
-    private static final float[] MEETING_COLOR = {0.9F, 0.35F, 1F};
-    private static final float[] FREE_POI_COLOR = {0.25F, 0.9F, 0.95F};
-    private static final float[] RESERVED_POI_COLOR = {0.85F, 0.45F, 0.95F};
+    private static final float[] HOME_COLOR = rgb(HOME_COLOR_RGB);
+    private static final float[] WORK_COLOR = rgb(WORK_COLOR_RGB);
+    private static final float[] MEETING_COLOR = rgb(MEETING_COLOR_RGB);
+    private static final float[] FREE_POI_COLOR = rgb(FREE_POI_COLOR_RGB);
+    private static final float[] RESERVED_POI_COLOR = rgb(CLAIMED_POI_COLOR_RGB);
     private static final float[] CURTAIN_COLOR = {0.35F, 0.65F, 1F};
     private static final int UNKNOWN_WORLD = 0xF4B14C;
     private static final int BLOCK_LIGHT_DARK = 0x6244AF;
@@ -144,7 +155,11 @@ public final class OverlayRenderer {
                 Entity entity = trackedEntity(minecraft.level, mob);
                 Vec3 rendered = entity == null ? null : entity.getPosition(partialTick);
                 Point anchor = rendered == null ? mob.position() : new Point(rendered.x, rendered.y, rendered.z);
-                if (ClientState.paths) drawPath(pose, lines, camera, mob, anchor, color, alpha);
+                if (ClientState.paths) {
+                    boolean dim = !selected && ClientState.selected() != null;
+                    drawPath(pose, lines, camera, mob, anchor, color, dim ? alpha * UNSELECTED_PATH_ALPHA : alpha);
+                }
+
                 float targetAlpha = selected ? alpha : alpha * 0.65F;
                 if (serverTools && ClientState.intents && mob.target() != null) {
                     drawMoveTarget(pose, lines, camera, anchor, mob.target(), mob.targetBlock(), targetAlpha);
