@@ -163,6 +163,11 @@ class MapHttpTest {
             assertTrue(page.headers().firstValue("Content-Security-Policy").orElseThrow().contains("frame-ancestors 'none'"));
             assertEquals(200, get(client, map, "/app.css", null).statusCode());
             assertEquals(200, get(client, map, "/app.js", null).statusCode());
+            assertEquals(200, get(client, map, "/protocol.js", null).statusCode());
+            assertEquals(200, get(client, map, "/feed.js", null).statusCode());
+            assertEquals(200, get(client, map, "/camera.js", null).statusCode());
+            assertEquals(200, get(client, map, "/overlay.js", null).statusCode());
+            assertEquals(200, get(client, map, "/panels.js", null).statusCode());
             assertEquals(200, get(client, map, "/relief.js", null).statusCode());
             assertEquals(200, get(client, map, "/overhead.js", null).statusCode());
             assertEquals(200, get(client, map, "/airship-top.js", null).statusCode());

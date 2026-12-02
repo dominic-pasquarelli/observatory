@@ -109,6 +109,7 @@
                   </button>
                 </div>
                 <span id="selected-position"></span>
+                <span id="selected-age" hidden></span>
                 <span id="selected-model" hidden></span>
                 <span id="selected-diagnostic" hidden></span>
               </div>
@@ -128,7 +129,7 @@
             </div>
           </section>
 
-          <p id="map-help" class="help">Drag to pan. Scroll to zoom. Use the arrow keys, + or −, and F to fit with the map focused.</p>
+          <p id="map-help" class="help">Drag to pan. Scroll or pinch to zoom. Use the arrow keys, + or −, and F to fit.</p>
         </div>
       </details>
 
@@ -185,6 +186,7 @@
         </div>
         <div class="map-footer">
           <span id="coverage">Waiting for terrain</span>
+          <span id="loading" class="loading-key" hidden></span>
           <div class="map-legend">
             <span id="material-key" class="material-key" hidden></span>
             <span id="archive-key" class="archive-key" title="Overview of terrain sampled earlier" hidden><i aria-hidden="true"></i> Archived terrain</span>

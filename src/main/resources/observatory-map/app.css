@@ -382,6 +382,9 @@ button:disabled, select:disabled { opacity: .55; }
 .rename-status[data-error="true"] { color: var(--gold); }
 #selected-position { color: var(--muted); font: .68rem var(--mono); }
 #selected-model, #selected-diagnostic { color: var(--quiet); font-size: .72rem; line-height: 1.4; }
+#selected-age { color: var(--gold); font-size: .72rem; line-height: 1.4; }
+.entity-row[data-stale="true"] .marker-key, .entity-row[data-stale="true"] .entity-name,
+.entity-row[data-stale="true"] .entity-location { opacity: .55; }
 .help { margin: 0; border-top: 1px solid var(--divider); padding: 9px 16px; color: var(--quiet); font-size: .73rem; line-height: 1.45; }
 
 .map-message {
@@ -432,7 +435,11 @@ button:disabled, select:disabled { opacity: .55; }
   font-size: .72rem;
 }
 .map-legend { display: flex; gap: 4px 10px; flex-wrap: wrap; }
-.missing-key, .trajectory-key, .material-key, .archive-key { display: inline-flex; gap: 5px; align-items: center; white-space: nowrap; }
+.missing-key, .trajectory-key, .material-key, .archive-key, .loading-key { display: inline-flex; gap: 5px; align-items: center; white-space: nowrap; }
+.loading-key { color: #cbd7dd; }
+.loading-key::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--teal); animation: loading-pulse 1.2s ease-in-out infinite; }
+@keyframes loading-pulse { 50% { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .loading-key::before { animation: none; } }
 .archive-key i { width: 10px; height: 10px; border: 1px solid #87967f; border-radius: 2px; background: #485641; }
 .missing-key i { width: 10px; height: 10px; border: 1px solid #6d8793; border-radius: 2px; background: repeating-linear-gradient(135deg, #141e25 0 3px, #35505e 3px 4px); }
 .trajectory-key i { width: 10px; height: 2px; border-radius: 2px; background: #7df2cf; }
@@ -440,11 +447,18 @@ button:disabled, select:disabled { opacity: .55; }
 .material-key::before { content: ""; width: 10px; height: 10px; border: 1px solid #6d8793; border-radius: 2px; background: #374b55; }
 .material-key[data-textured="true"]::before { background: conic-gradient(#567f74 25%, #233b3b 25% 50%, #567f74 50% 75%, #233b3b 75%); }
 
-@media (max-width: 880px) {
+@media (max-width: 1040px) {
   .last-update { display: none; }
 }
 
-@media (max-width: 560px) {
+/* Between the stacked layout and 900 px, the status shows only its coloured dot so a long label
+   never covers the toolbar. The label remains the status text for assistive technology and a tooltip. */
+@media (min-width: 781px) and (max-width: 900px) {
+  .status { gap: 0; padding-inline: 9px; font-size: 0; }
+}
+
+/* Below 781 px the toolbar and the status, Layers and Settings controls no longer fit in one row. */
+@media (max-width: 780px) {
   .map-panel { top: auto; bottom: calc(var(--bottom) + 84px); }
   .drawer-panel {
     top: auto;

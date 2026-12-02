@@ -171,13 +171,18 @@ public final class MapHttp implements AutoCloseable {
 
     /** The frontend files served without a key. Register additional modules here. */
     private static Map<String, Resource> staticAssets() throws IOException {
-        return Map.of(
-                "/", readAsset("index.html", "text/html; charset=utf-8"),
-                "/app.css", readAsset("app.css", "text/css; charset=utf-8"),
-                "/app.js", readAsset("app.js", "text/javascript; charset=utf-8"),
-                "/relief.js", readAsset("relief.js", "text/javascript; charset=utf-8"),
-                "/overhead.js", readAsset("overhead.js", "text/javascript; charset=utf-8"),
-                "/airship-top.js", readAsset("airship-top.js", "text/javascript; charset=utf-8"));
+        return Map.ofEntries(
+                Map.entry("/", readAsset("index.html", "text/html; charset=utf-8")),
+                Map.entry("/app.css", readAsset("app.css", "text/css; charset=utf-8")),
+                Map.entry("/app.js", readAsset("app.js", "text/javascript; charset=utf-8")),
+                Map.entry("/protocol.js", readAsset("protocol.js", "text/javascript; charset=utf-8")),
+                Map.entry("/feed.js", readAsset("feed.js", "text/javascript; charset=utf-8")),
+                Map.entry("/camera.js", readAsset("camera.js", "text/javascript; charset=utf-8")),
+                Map.entry("/overlay.js", readAsset("overlay.js", "text/javascript; charset=utf-8")),
+                Map.entry("/panels.js", readAsset("panels.js", "text/javascript; charset=utf-8")),
+                Map.entry("/relief.js", readAsset("relief.js", "text/javascript; charset=utf-8")),
+                Map.entry("/overhead.js", readAsset("overhead.js", "text/javascript; charset=utf-8")),
+                Map.entry("/airship-top.js", readAsset("airship-top.js", "text/javascript; charset=utf-8")));
     }
 
     /** Declares every route this listener serves. A route exists only when its source was supplied. */

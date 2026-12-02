@@ -1,0 +1,436 @@
+/**
+ * Camera math, zoom motion and camera input for the map.
+ *
+ * Functions take a `scene`, the view state shared with app.js:
+ *   camera        { x, y, z, scale (pixels per block), azimuth, tilt }
+ *   view          { width, height, pixelRatio } in CSS pixels
+ *   mode          "2d" or "3d": the projection on screen
+ *   preferredMode "explore", "2d" or "3d": the user's view choice
+ *   followOffset  camera offset from a followed craft, or null
+ *   zoomFocus     { x, y, until }: the viewport point being zoomed, or null
+ *   overviewScale the scale that fits the whole explored map
+ */
+import { project3D, unproject3D } from "/relief.js";
+
+export const radiansPerDegree = Math.PI / 180;
+export const tiltPresets = [18, 35, 54, 72];
+export const defaultTilt = 54 * radiansPerDegree;
+export const minimumTilt = 12 * radiansPerDegree;
+export const maximumTilt = 82 * radiansPerDegree;
+export const overheadTilt = Math.PI / 2;
+export const minimumScale = 0.0000001;
+export const maximumScale = 32;
+const exploreCloseTilt = 27 * radiansPerDegree;
+const zoomSettleMillis = 240;
+const zoomFocusMillis = 760;
+
+/** Projects a world position to viewport pixels. */
+export function screenPoint(scene, x, z, y = scene.camera.y) {
+  const { camera, view } = scene;
+  if (scene.mode === "3d") return project3D(x, y, z, camera, view);
+  return { x: view.width / 2 + (x - camera.x) * camera.scale, y: view.height / 2 + (z - camera.z) * camera.scale };
+}
+
+/** Finds the world position under a viewport point, on the plane at `height`. */
+export function worldPoint(scene, x, y, height = scene.camera.y) {
+  const { camera, view } = scene;
+  if (scene.mode === "3d") return unproject3D(x, y, height, camera, view);
+  return { x: camera.x + (x - view.width / 2) / camera.scale, y: height, z: camera.z + (y - view.height / 2) / camera.scale };
+}
+
+function smoothLogScale(scale, from, to) {
+  const t = Math.max(0, Math.min(1, Math.log(scale / from) / Math.log(to / from)));
+  return t * t * (3 - 2 * t);
+}
+
+/**
+ * The Explore pose at `scale`: `mix` blends the overhead map into 3D as you zoom in from the
+ * overview, and `tilt` eases from overhead to a low angle at close zoom.
+ */
+export function explorePose(scale, overviewScale) {
+  const start = Math.max(.28, overviewScale);
+  const blendEnd = Math.max(.57, start * 1.45);
+  const close = Math.max(3.75, start * 4);
+  const tilt = smoothLogScale(scale, blendEnd, close);
+  return { mix: smoothLogScale(scale, start, blendEnd), tilt: overheadTilt + (exploreCloseTilt - overheadTilt) * tilt };
+}
+
+/** The compass needle angle, in radians, for the current camera. */
+export function northAngle(scene) {
+  const { camera } = scene;
+  return scene.mode === "3d" ? Math.atan2(-Math.sin(camera.azimuth), Math.cos(camera.azimuth) * Math.sin(camera.tilt)) : 0;
+}
+
+/** The scale bar: a power-of-two block length close to 86 pixels, and its width in pixels. */
+export function scaleBar(scale) {
+  const blocks = 2 ** Math.max(0, Math.floor(Math.log2(86 / scale)));
+  return { blocks, width: Math.max(34, blocks * scale) };
+}
+
+/** Bounds, in chunk pages of `side` chunks, of the area the viewport can show. */
+export function viewportPages(scene, side, lowest, highest, margin) {
+  const { camera, view } = scene;
+  const tilted = scene.mode === "3d";
+  const cosine = tilted ? Math.abs(Math.cos(camera.azimuth)) : 1;
+  const sine = tilted ? Math.abs(Math.sin(camera.azimuth)) : 0;
+  const halfWidth = (view.width / 2 + margin) / camera.scale;
+  const halfHeight = (view.height / 2 + margin) / camera.scale;
+  const elevation = Math.max(Math.abs(camera.y - lowest), Math.abs(highest - camera.y));
+  const depth = tilted ? (halfHeight + elevation * Math.cos(camera.tilt)) / Math.sin(camera.tilt) : halfHeight;
+  // Include a boundary page even if only one of its corners is within the projected view.
+  const limitX = cosine * halfWidth + sine * depth + side * 16;
+  const limitZ = sine * halfWidth + cosine * depth + side * 16;
+  const page = value => Math.floor(value / (16 * side)) * side;
+  return { minX: page(camera.x - limitX), maxX: page(camera.x + limitX),
+    minZ: page(camera.z - limitZ), maxZ: page(camera.z + limitZ) };
+}
+
+/**
+ * Returns `(x, z, side, lowest, highest, margin) => priority` for a square of `side` chunks at
+ * chunk `x`, `z`. Squares outside the viewport plus `margin` pixels return Infinity. Lower
+ * values are nearer the zoom `focus` (or the viewport centre); off-screen fringe sorts last.
+ */
+export function pageProjection(scene, focus) {
+  const { camera, view } = scene;
+  const tilted = scene.mode === "3d";
+  const cosine = tilted ? Math.cos(camera.azimuth) : 1;
+  const sine = tilted ? Math.sin(camera.azimuth) : 0;
+  const down = tilted ? Math.sin(camera.tilt) : 1;
+  const vertical = tilted ? Math.cos(camera.tilt) : 0;
+  const focusX = focus ? focus.x - view.width / 2 : 0;
+  const focusY = focus ? focus.y - view.height / 2 : 0;
+  const viewportPenalty = Math.hypot(view.width, view.height);
+  return (x, z, side, lowest, highest, margin) => {
+    const half = side * 8;
+    const dx = x * 16 + half - camera.x, dz = z * 16 + half - camera.z;
+    const dy = (highest + lowest) / 2 - camera.y;
+    const sx = (cosine * dx + sine * dz) * camera.scale;
+    const sy = (down * (cosine * dz - sine * dx) - vertical * dy) * camera.scale;
+    const extent = half * (Math.abs(cosine) + Math.abs(sine));
+    const xRadius = extent * camera.scale;
+    const yRadius = (extent * down + (highest - lowest) / 2 * vertical) * camera.scale;
+    const fringe = Math.max(Math.abs(sx) - view.width / 2 - xRadius, Math.abs(sy) - view.height / 2 - yRadius);
+    if (fringe > margin) return Infinity;
+    const dxToFocus = Math.abs(sx - focusX), dyToFocus = Math.abs(sy - focusY);
+    const distanceToPage = Math.hypot(Math.max(0, dxToFocus - xRadius), Math.max(0, dyToFocus - yRadius));
+    return (fringe > 0 ? viewportPenalty : 0) + distanceToPage + Math.hypot(dxToFocus, dyToFocus) * .1;
+  };
+}
+
+/** Moves the camera, keeping any follow offset in step. */
+export function translateCamera(scene, dx, dz) {
+  const { camera, followOffset } = scene;
+  camera.x += dx;
+  camera.z += dz;
+  if (followOffset) {
+    followOffset.x += dx;
+    followOffset.z += dz;
+  }
+}
+
+/** Places the camera on a followed marker plus the follow offset. */
+export function followMarker(scene, marker) {
+  const { camera, followOffset } = scene;
+  camera.x = marker.x + (followOffset?.x ?? 0);
+  camera.y = marker.y;
+  camera.z = marker.z + (followOffset?.z ?? 0);
+}
+
+/** The viewport point of a followed craft, so a projection change can keep it in place. */
+export function followedShipPoint(scene) {
+  const { camera, followOffset } = scene;
+  return followOffset ? screenPoint(scene, camera.x - followOffset.x, camera.z - followOffset.z) : null;
+}
+
+export function restoreFollowPoint(scene, point) {
+  const position = worldPoint(scene, point.x, point.y);
+  const { camera, followOffset } = scene;
+  translateCamera(scene, camera.x - followOffset.x - position.x, camera.z - followOffset.z - position.z);
+}
+
+/**
+ * Computes the camera that frames world `bounds` ({ x0, x1, y0, y1, z0, z1 }; Y may be
+ * non-finite). Returns the centre, the scale for the current projection, and the overhead
+ * scale used as the Explore overview.
+ */
+export function fitCamera(scene, { x0, x1, y0, y1, z0, z1 }) {
+  const { width, height } = scene.view;
+  const center = { x: (x0 + x1) / 2, y: Number.isFinite(y0) ? (y0 + y1) / 2 : scene.camera.y, z: (z0 + z1) / 2 };
+  let spanX = x1 - x0, spanY = z1 - z0;
+  const fitScale = (x, z) => Math.max(minimumScale, Math.min(8,
+    (width - 64) / Math.max(16, x), (height - 64) / Math.max(16, z)));
+  const overviewScale = fitScale(spanX, spanY);
+  if (scene.mode === "3d" && scene.preferredMode !== "explore") {
+    const unitCamera = { ...scene.camera, ...center, scale: 1 };
+    let right = 0, down = 0;
+    for (const x of [x0, x1]) for (const z of [z0, z1]) {
+      for (const y of Number.isFinite(y0) ? [y0, y1] : [center.y]) {
+        const point = project3D(x, y, z, unitCamera, scene.view);
+        right = Math.max(right, Math.abs(point.x - width / 2));
+        down = Math.max(down, Math.abs(point.y - height / 2));
+      }
+    }
+    spanX = right * 2;
+    spanY = down * 2;
+  }
+  return { center, scale: fitScale(spanX, spanY), overviewScale };
+}
+
+/**
+ * Eased zoom toward a viewport point. The world point under the cursor stays under it while the
+ * scale settles, including across the Explore change from overhead to 3D.
+ */
+export class ZoomMotion {
+  /**
+   * @param scene shared view state
+   * @param {object} hooks
+   * @param {(x: number, z: number) => number|null} hooks.heightAt terrain height for the Explore pivot
+   * @param {() => void} hooks.relayout re-evaluates the projection after the scale changes
+   * @param {() => boolean} hooks.reducedMotion whether to skip the easing
+   */
+  constructor(scene, { heightAt, relayout, reducedMotion }) {
+    this.scene = scene;
+    this.hooks = { heightAt, relayout, reducedMotion };
+    this.motion = null;
+  }
+
+  get active() {
+    return this.motion !== null;
+  }
+
+  cancel() {
+    this.motion = null;
+    this.scene.zoomFocus = null;
+  }
+
+  pivotAt(x, y) {
+    const { scene } = this;
+    const { camera, followOffset } = scene;
+    const base = worldPoint(scene, x, y);
+    if (followOffset) {
+      return { x: base.x - camera.x + followOffset.x, y: base.y - camera.y, z: base.z - camera.z + followOffset.z };
+    }
+    const height = scene.preferredMode === "explore" ? this.hooks.heightAt(base.x, base.z) : null;
+    return height === null ? base : worldPoint(scene, x, y, height);
+  }
+
+  /**
+   * Adds `factor` to the target scale, anchored at viewport point `x`, `y`. `immediate` applies it
+   * without easing, for continuous gestures such as a pinch.
+   */
+  zoom(factor, x, y, immediate = false) {
+    const { scene } = this;
+    const now = performance.now();
+    const prior = this.motion;
+    const target = Math.max(Math.log(minimumScale), Math.min(Math.log(maximumScale),
+      (prior?.target ?? Math.log(scene.camera.scale)) + Math.log(factor)));
+    const place = prior && Math.hypot(x - prior.x, y - prior.y) < 1
+      ? { x: prior.x, y: prior.y, pivot: prior.pivot } : { x, y, pivot: this.pivotAt(x, y) };
+    this.motion = { ...place, target, at: now, lastFrame: prior?.lastFrame ?? now };
+    scene.zoomFocus = { x: place.x, y: place.y, until: now + zoomFocusMillis };
+    if (immediate || this.hooks.reducedMotion()) this.advance(now + zoomSettleMillis);
+  }
+
+  /** Advances the easing to `now`. Returns true while more frames are needed. */
+  advance(now) {
+    const motion = this.motion;
+    if (!motion) return false;
+    const { scene } = this;
+    const { camera, followOffset } = scene;
+    const current = Math.log(camera.scale);
+    const done = now - motion.at >= zoomSettleMillis || Math.abs(motion.target - current) < .001;
+    const progress = done ? 1 : 1 - Math.exp(-Math.max(0, now - motion.lastFrame) / 52);
+    motion.lastFrame = Math.max(motion.lastFrame, now);
+    const point = followOffset ? { x: camera.x - followOffset.x + motion.pivot.x, y: camera.y + motion.pivot.y,
+      z: camera.z - followOffset.z + motion.pivot.z } : motion.pivot;
+    camera.scale = Math.exp(current + (motion.target - current) * progress);
+    if (!followOffset && scene.preferredMode === "explore") camera.y += (point.y - camera.y) * progress;
+    this.hooks.relayout();
+    const adjusted = worldPoint(scene, motion.x, motion.y, point.y);
+    translateCamera(scene, point.x - adjusted.x, point.z - adjusted.z);
+    if (done) this.motion = null;
+    return !done;
+  }
+}
+
+const twistThreshold = 10 * radiansPerDegree;
+const wheelZoomRate = .002;
+const pinchWheelZoomRate = .01;
+
+/** Whether a key press belongs to a text field, list box or other control that uses the keys itself. */
+function editingTarget(target) {
+  return target instanceof Element
+    && (target.closest("input, select, textarea, [contenteditable]:not([contenteditable='false'])") !== null);
+}
+
+/**
+ * Connects pointer, touch, trackpad and keyboard input to camera actions.
+ *
+ * One pointer drags to pan, or orbits with the right button or Shift. Two touch pointers pinch to
+ * zoom about their midpoint and pan with it, and in 3D a deliberate twist turns the camera.
+ * Ctrl+wheel (a trackpad pinch in Chrome, Edge and Firefox) and Safari gesture events zoom the
+ * map instead of the page. Keys work anywhere on the page except in text fields and lists.
+ *
+ * @param {HTMLCanvasElement} canvas
+ * @param {object} actions
+ * @param {() => boolean} actions.enabled whether the map has something to move over
+ * @param {() => boolean} actions.tilted whether orbiting is available
+ * @param {() => void} actions.interrupt stops eased motion before direct manipulation
+ * @param {(dx: number, dy: number) => void} actions.pan moves by viewport pixels
+ * @param {(factor: number, x?: number, y?: number, immediate?: boolean) => void} actions.zoom
+ * @param {(turn: number, tilt?: number) => void} actions.rotate
+ * @param {() => void} actions.fit
+ * @param {(event: KeyboardEvent) => boolean} actions.escape handles Escape; returns whether it did anything
+ * @param {(point: {x: number, y: number}|null) => void} actions.pointer pointer position or null on leave
+ * @param {(point: {x: number, y: number}|null) => void} actions.hover hover over a point, or null when dragging or leaving
+ * @param {(point: {x: number, y: number}) => void} actions.tap a click without movement
+ */
+export function bindCameraInput(canvas, actions) {
+  const pointers = new Map();
+  let drag = null;
+  let pinch = null;
+  let gestureScale = 1;
+  const position = event => {
+    const rectangle = canvas.getBoundingClientRect();
+    return { x: event.clientX - rectangle.left, y: event.clientY - rectangle.top };
+  };
+  const twoPointers = () => {
+    const [a, b] = pointers.values();
+    return { center: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
+      distance: Math.hypot(b.x - a.x, b.y - a.y), angle: Math.atan2(b.y - a.y, b.x - a.x) };
+  };
+
+  canvas.addEventListener("pointerdown", event => {
+    if (!actions.enabled() || pointers.has(event.pointerId)) return;
+    const point = position(event);
+    if (pointers.size === 0) {
+      const rotate = actions.tilted() && (event.shiftKey || event.button === 2);
+      if (event.button !== 0 && !rotate) return;
+      actions.interrupt();
+      pointers.set(event.pointerId, point);
+      drag = { id: event.pointerId, start: point, last: point, moved: false, rotate };
+      canvas.setPointerCapture(event.pointerId);
+    } else if (pointers.size === 1 && event.pointerType !== "mouse" && !drag?.rotate) {
+      // A second finger turns the drag into a pinch; neither finger counts as a tap.
+      pointers.set(event.pointerId, point);
+      canvas.setPointerCapture(event.pointerId);
+      drag = null;
+      pinch = { ...twoPointers(), twist: 0, twisting: false };
+      canvas.classList.add("dragging");
+      actions.hover(null);
+    }
+  });
+
+  canvas.addEventListener("pointermove", event => {
+    const point = position(event);
+    if (pointers.has(event.pointerId)) {
+      pointers.set(event.pointerId, point);
+      if (pinch) {
+        const next = twoPointers();
+        const dx = pinch.center.x - next.center.x, dy = pinch.center.y - next.center.y;
+        if (dx || dy) actions.pan(dx, dy);
+        if (pinch.distance > 0 && next.distance > 0 && next.distance !== pinch.distance) {
+          actions.zoom(next.distance / pinch.distance, next.center.x, next.center.y, true);
+        }
+        let turn = next.angle - pinch.angle;
+        if (turn > Math.PI) turn -= Math.PI * 2;
+        if (turn < -Math.PI) turn += Math.PI * 2;
+        pinch.twist += turn;
+        // A twist only turns the camera once it is clearly deliberate, so pinching stays steady.
+        if (actions.tilted() && (pinch.twisting || Math.abs(pinch.twist) >= twistThreshold)) {
+          actions.rotate(pinch.twisting ? -turn : -pinch.twist);
+          pinch.twisting = true;
+        }
+        Object.assign(pinch, { center: next.center, distance: next.distance, angle: next.angle });
+      } else if (drag?.id === event.pointerId) {
+        if (!drag.moved && Math.hypot(point.x - drag.start.x, point.y - drag.start.y) >= 4) {
+          drag.moved = true;
+          canvas.classList.add("dragging");
+          actions.hover(null);
+        }
+        if (drag.moved) {
+          const dx = drag.last.x - point.x, dy = drag.last.y - point.y;
+          if (drag.rotate) actions.rotate(dx * .009, dy * .006);
+          else actions.pan(dx, dy);
+          drag.last = point;
+        }
+      }
+    } else actions.hover(point);
+    actions.pointer(point);
+  });
+
+  const endPointer = event => {
+    if (!pointers.has(event.pointerId)) return;
+    pointers.delete(event.pointerId);
+    if (pinch) {
+      // Lifting one finger of a pinch keeps panning with the other, without a jump or a tap.
+      pinch = null;
+      const [remaining] = pointers;
+      if (remaining) drag = { id: remaining[0], start: remaining[1], last: remaining[1], moved: true, rotate: false };
+      else canvas.classList.remove("dragging");
+      return;
+    }
+    const ended = drag;
+    drag = null;
+    canvas.classList.remove("dragging");
+    if (event.type === "pointerup" && ended && !ended.moved && !ended.rotate) actions.tap(position(event));
+  };
+  canvas.addEventListener("pointerup", endPointer);
+  canvas.addEventListener("pointercancel", endPointer);
+  canvas.addEventListener("lostpointercapture", endPointer);
+  canvas.addEventListener("contextmenu", event => {
+    if (actions.tilted()) event.preventDefault();
+  });
+  canvas.addEventListener("pointerleave", () => {
+    actions.pointer(null);
+    actions.hover(null);
+  });
+
+  canvas.addEventListener("wheel", event => {
+    if (!actions.enabled() || event.metaKey) return;
+    // Trackpad pinches arrive as ctrl+wheel with small deltas; zoom the map, not the page.
+    event.preventDefault();
+    const point = position(event);
+    const rect = canvas.getBoundingClientRect();
+    const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? rect.height : 1);
+    const rate = event.ctrlKey ? pinchWheelZoomRate : wheelZoomRate;
+    actions.zoom(Math.exp(Math.max(-1, Math.min(1, -delta * rate))), point.x, point.y, event.ctrlKey);
+  }, { passive: false });
+
+  // Safari reports trackpad pinches as non-standard gesture events with a cumulative scale.
+  // iOS also sends them alongside touch pointers, which the pinch above already handles.
+  canvas.addEventListener("gesturestart", event => {
+    event.preventDefault();
+    gestureScale = 1;
+  });
+  canvas.addEventListener("gesturechange", event => {
+    event.preventDefault();
+    if (!actions.enabled() || pointers.size > 1 || !(event.scale > 0)) return;
+    const point = position(event);
+    actions.zoom(event.scale / gestureScale, point.x, point.y, true);
+    gestureScale = event.scale;
+  });
+  canvas.addEventListener("gestureend", event => event.preventDefault());
+
+  document.addEventListener("keydown", event => {
+    if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key === "Escape") {
+      if (actions.escape(event)) event.preventDefault();
+      return;
+    }
+    if (editingTarget(event.target) || !actions.enabled()) return;
+    switch (event.key) {
+      case "ArrowLeft": actions.pan(-45, 0); break;
+      case "ArrowRight": actions.pan(45, 0); break;
+      case "ArrowUp": actions.pan(0, -45); break;
+      case "ArrowDown": actions.pan(0, 45); break;
+      case "=": case "+": actions.zoom(1.45); break;
+      case "-": actions.zoom(1 / 1.45); break;
+      case "q": case "Q": actions.rotate(-Math.PI / 4); break;
+      case "e": case "E": actions.rotate(Math.PI / 4); break;
+      case "f": case "F": actions.fit(); break;
+      default: return;
+    }
+    event.preventDefault();
+  });
+}
