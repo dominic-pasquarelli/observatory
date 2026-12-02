@@ -30,6 +30,8 @@ public final class ClientPanel {
     private static UUID lastSelection;
     private static NearbyCategory category = NearbyCategory.ALL;
     private static String search = "";
+    private static NearbyOrder.Sort nearbySort = NearbyOrder.Sort.KEPT;
+    private static List<UUID> nearbyOrder = List.of();
     private static UUID nearbySelection;
     private static UUID animalSelection;
     private static boolean nearbySelectionSet;
@@ -93,6 +95,8 @@ public final class ClientPanel {
         lastSelection = null;
         category = NearbyCategory.ALL;
         search = "";
+        nearbySort = NearbyOrder.Sort.KEPT;
+        nearbyOrder = List.of();
         nearbySelection = null;
         animalSelection = null;
         nearbySelectionSet = false;
@@ -133,6 +137,11 @@ public final class ClientPanel {
     static boolean worldChooserOpen() { return worldChooser; }
     static NearbyCategory category() { return category; }
     static String search() { return search; }
+    static NearbyOrder.Sort nearbySort() { return nearbySort; }
+    static void setNearbySort(NearbyOrder.Sort sort) { nearbySort = Objects.requireNonNull(sort, "sort"); }
+    /** The Nearby row order last shown, kept for the session so reopening the panel does not reshuffle it. */
+    static List<UUID> nearbyOrder() { return nearbyOrder; }
+    static void setNearbyOrder(List<UUID> order) { nearbyOrder = List.copyOf(order); }
 
     public static boolean pickInWorld() {
         var minecraft = game();

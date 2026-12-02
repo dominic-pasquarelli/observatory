@@ -9,5 +9,12 @@
   "observatory_debug.export.pending": "Saving Observatory snapshot…",
   "observatory_debug.export.empty": "Open Observatory and wait for a fresh observation before exporting.",
   "observatory_debug.export.saved": "Observatory snapshot saved: %s",
-  "observatory_debug.export.failed": "Could not save the Observatory snapshot. Check the game log."
+  "observatory_debug.export.failed": "Could not save the Observatory snapshot. Check the game log.",
+  "observatory_debug.nearby.sort": "Row order",
+  "observatory_debug.nearby.sort.kept": "Kept order",
+  "observatory_debug.nearby.sort.nearest": "Nearest first",
+  "observatory_debug.nearby.sort.name": "By name",
+  "observatory_debug.nearby.sort.tooltip": "Kept order leaves rows in place and adds newly reported mobs at the end. Nearest first re-sorts on every update.",
+  "observatory_debug.nearby.distance": "%s m",
+  "observatory_debug.nearby.distance.narration": "%s blocks away"
 }

@@ -12,6 +12,7 @@ import dev.observatory.client.gui.IconButton;
 import dev.observatory.client.gui.PanelStyle;
 import dev.observatory.client.gui.RowList;
 import dev.observatory.model.InspectionData.MobView;
+import dev.observatory.model.InspectionData.Point;
 import dev.observatory.model.InspectionData.Snapshot;
 import java.util.List;
 import java.util.Objects;
@@ -30,7 +31,11 @@ import org.lwjgl.glfw.GLFW;
 
 /** Nearby: the filterable list of observed mobs. */
 final class NearbySection extends AbstractSection {
+    private static final int MIN_SEARCH_WIDTH = 90;
+    private static final Tooltip SORT_HELP = Tooltip.create(
+            Component.translatable("observatory_debug.nearby.sort.tooltip"));
     private CycleButton<NearbyCategory> categoryButton;
+    private CycleButton<NearbyOrder.Sort> sortButton;
     private EditBox searchField;
     private MobList nearby;
     private Button inspectButton;
@@ -49,6 +54,19 @@ final class NearbySection extends AbstractSection {
                 .create(innerLeft(), contentTop(), categoryWidth, BUTTON_HEIGHT, Component.literal("Mob category"),
                         (button, selected) -> ClientPanel.setFilter(selected, ClientPanel.search())));
         int x = innerLeft() + categoryWidth + GAP;
+        int sortWidth = 12;
+        for (NearbyOrder.Sort sort : NearbyOrder.Sort.values()) sortWidth = Math.max(sortWidth, font.width(sortLabel(sort)) + 12);
+        if (innerRight() - x - sortWidth - GAP >= MIN_SEARCH_WIDTH) {
+            sortButton = host.place(CycleButton.builder(NearbySection::sortLabel).withValues(NearbyOrder.Sort.values())
+                    .withInitialValue(ClientPanel.nearbySort()).displayOnlyValue()
+                    .withTooltip(sort -> SORT_HELP)
+                    .create(x, contentTop(), sortWidth, BUTTON_HEIGHT, Component.translatable("observatory_debug.nearby.sort"),
+                            (button, sort) -> {
+                                ClientPanel.setNearbySort(sort);
+                                updateNearby(true);
+                            }));
+            x += sortWidth + GAP;
+        }
         searchField = host.place(new EditBox(font, x, contentTop(), innerRight() - x, BUTTON_HEIGHT,
                 Component.literal("Search nearby mobs")));
         searchField.setMaxLength(64);
@@ -68,6 +86,10 @@ final class NearbySection extends AbstractSection {
             displayed = snapshot;
             updateNearby(false);
         }
+        if (sortButton != null && sortButton.getValue() != ClientPanel.nearbySort()) {
+            sortButton.setValue(ClientPanel.nearbySort());
+            updateNearby(true);
+        }
         if (!Objects.equals(shownSearch, ClientPanel.search()) || shownCategory != ClientPanel.category()) {
             shownSearch = ClientPanel.search();
             shownCategory = ClientPanel.category();
@@ -80,7 +102,26 @@ final class NearbySection extends AbstractSection {
     }
 
     private void updateNearby(boolean resetScroll) {
-        nearby.update(ClientPanel.matchingMobs(ClientState.snapshot().mobs()), resetScroll);
+        // Order every reported mob first, so changing the filter never reshuffles the rows that remain.
+        Snapshot snapshot = ClientState.snapshot();
+        List<MobView> ordered = NearbyOrder.arrange(ClientPanel.nearbyOrder(), snapshot.mobs(),
+                ClientPanel.nearbySort(), viewer());
+        // A waiting or expired snapshot has no mobs; keep the order for when they are reported again.
+        if ("ok".equals(snapshot.status())) ClientPanel.setNearbyOrder(NearbyOrder.ids(ordered));
+        nearby.update(ClientPanel.matchingMobs(ordered), resetScroll);
+    }
+
+    private Point viewer() {
+        var player = minecraft().player;
+        return player == null ? new Point(0, 0, 0) : new Point(player.getX(), player.getY(), player.getZ());
+    }
+
+    private static Component sortLabel(NearbyOrder.Sort sort) {
+        return Component.translatable(switch (sort) {
+            case KEPT -> "observatory_debug.nearby.sort.kept";
+            case NEAREST -> "observatory_debug.nearby.sort.nearest";
+            case NAME -> "observatory_debug.nearby.sort.name";
+        });
     }
 
     private void inspectHighlighted() { ClientPanel.inspectHighlightedMob(); }
@@ -148,6 +189,8 @@ final class NearbySection extends AbstractSection {
         private MobView mob;
         private final ItemStack icon;
         private long lastClick = -1;
+        private int shownDistance = -1;
+        private String distanceText = "";
 
         MobRow(MobView mob) {
             this.mob = mob;
@@ -155,7 +198,9 @@ final class NearbySection extends AbstractSection {
         }
 
         @Override public Component getNarration() {
-            return Component.literal(mob.name() + ", " + typeName(mob.type()) + ", " + status() + ". Press Enter to inspect.");
+            return Component.literal(mob.name() + ", " + typeName(mob.type()) + ", " + status() + ", ")
+                    .append(Component.translatable("observatory_debug.nearby.distance.narration", distance()))
+                    .append(". Press Enter to inspect.");
         }
 
         @Override public boolean mouseClicked(double mouseX, double mouseY, int button) {
@@ -173,12 +218,29 @@ final class NearbySection extends AbstractSection {
                 int mouseX, int mouseY, boolean hovered, float partialTick) {
             if (hovered && nearby.getSelected() != this) graphics.fill(x, y, x + width - 3, y + height, 0x32FFFFFF);
             graphics.renderItem(icon, x + 1, y + 3);
+            int distance = distance();
+            if (distance != shownDistance) {
+                shownDistance = distance;
+                distanceText = Component.translatable("observatory_debug.nearby.distance", distance).getString();
+            }
+            int right = x + width - 6;
+            graphics.drawString(font, distanceText, right - font.width(distanceText), y + 2, PanelStyle.MUTED);
+            int nameRoom = right - font.width(distanceText) - 6 - (x + 22);
             boolean pinned = ClientState.pinned().contains(mob.id());
-            graphics.drawString(font, fit(mob.name() + (pinned ? "  •  Pinned" : ""), width - 24), x + 22, y + 2, PanelStyle.WHITE);
+            graphics.drawString(font, fit(mob.name() + (pinned ? "  •  Pinned" : ""), nameRoom), x + 22, y + 2, PanelStyle.WHITE);
             String info = typeName(mob.type()) + " · " + status();
             int color = mob.warden() != null ? angerColor(mob.warden())
                     : mob.attackTarget() != null ? OverlayRenderer.ATTACK_TARGET_COLOR : PanelStyle.MUTED;
             graphics.drawString(font, fit(info, width - 24), x + 22, y + 13, color);
+        }
+
+        /** Whole blocks from the viewer to the mob's last observed position. */
+        private int distance() {
+            var player = minecraft().player;
+            if (player == null) return 0;
+            Point position = mob.position();
+            double dx = player.getX() - position.x(), dy = player.getY() - position.y(), dz = player.getZ() - position.z();
+            return (int) Math.round(Math.sqrt(dx * dx + dy * dy + dz * dz));
         }
 
         private String status() {
