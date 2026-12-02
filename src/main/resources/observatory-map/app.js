@@ -10,8 +10,8 @@ import {
 import { Overlay } from "/overlay.js";
 import {
   AirshipRenameEditor, EntityList, bindSettings, closeDrawer, coordinates, diagnosticsMessage, formatNumber, readSettings,
-  readViewMode, setMessage, setStatus, setText, showCameraAngle, showDimensions, showFollowing, showIntegration,
-  showSelection, showSettings, showViewMode, terrainQuality, updateRates, writeSettings, writeViewMode
+  readViewFragment, readViewMode, restoreLayers, saveLayers, setMessage, setStatus, setText, showCameraAngle, showDimensions, showFollowing, showIntegration,
+  showSelection, showSettings, showViewMode, terrainQuality, updateRates, viewFragment, writeSettings, writeViewMode
 } from "/panels.js";
 import {
   archiveGrid, archivePageSize, detailPage, detailPageSide, detailRadius, indexedPages, maximumChunkCoordinate,
@@ -72,10 +72,24 @@ const state = {
   camera: { x: 0, y: 0, z: 0, scale: 4, azimuth: Math.PI * .25, tilt: defaultTilt },
   view: { width: 0, height: 0, pixelRatio: 1 },
   pointer: null, hovered: null, frame: 0, sceneDirty: true, overlayDirty: true, animating: null, firstFit: true,
+  cameraRestored: false,
   mapSampledAt: null, sampleAdvancedAt: 0, stale: false, mode: "2d", preferredMode: readViewMode(), overviewScale: 0, exploreMix: 0,
   zoomFocus: null, drawnMarkers: new Map(), drawnStructures: new Map()
 };
 const manualView = { azimuth: Math.PI / 4, tilt: defaultTilt };
+// The camera last used in each dimension, so switching back returns to the same place.
+const cameras = new Map();
+const layerInputs = { players: elements.players, airships: elements.airships, mobs: elements["mob-paths"],
+  structures: elements.structures };
+restoreLayers(layerInputs);
+// A view in the address fragment (from a reload or a shared link) wins over the saved view mode.
+const linkedView = readViewFragment(location.hash);
+let startDimension = linkedView?.dimension ?? null;
+if (linkedView) {
+  if (linkedView.mode) state.preferredMode = linkedView.mode;
+  cameras.set(linkedView.dimension, linkedView);
+}
+let viewUrlTimer = null;
 const overlay = new Overlay(context, state, { visible: isVisible, hulls: overheadShips });
 const zoom = new ZoomMotion(state, {
   heightAt: (x, z) => terrainHeightAt(x, z),
@@ -162,7 +176,11 @@ function applySettings(next) {
 function readAccessKeys() {
   const fragment = new URLSearchParams(location.hash.slice(1));
   if (fragment.has("key") || fragment.has("manage")) {
-    history.replaceState(null, "", location.pathname + location.search);
+    // Remove the keys from the address bar but keep any view parameters.
+    const rest = new URLSearchParams(fragment);
+    rest.delete("key");
+    rest.delete("manage");
+    history.replaceState(null, "", location.pathname + location.search + (rest.size ? "#" + rest : ""));
   }
   if (fragment.has("key")) {
     const key = fragment.get("key").trim();
@@ -325,7 +343,8 @@ function receiveSnapshot(data, run, part = "all", sampledAt = data?.sampledAt, a
     else if (!occupiedSince.has(id)) occupiedSince.set(id, performance.now());
   }
   updateSampleTime(sampledAt, age);
-  const preferred = next.has("minecraft:overworld") ? "minecraft:overworld" : next.keys().next().value;
+  const preferred = [startDimension, "minecraft:overworld"].find(id => id && next.has(id)) ?? next.keys().next().value;
+  startDimension = null;
   if (!next.has(state.dimension)) {
     selectDimension(preferred ?? null);
   } else {
@@ -339,7 +358,7 @@ function receiveSnapshot(data, run, part = "all", sampledAt = data?.sampledAt, a
   }
   updateDimensions();
   showIntegration(elements, data.integrations);
-  if (!atlasFeed.loaded && !atlasFeed.initialView && currentDimension()) {
+  if (!atlasFeed.loaded && !atlasFeed.initialView && currentDimension() && !state.cameraRestored) {
     atlasFeed.initialView = { ...state.camera, dimension: state.dimension };
   }
   syncAtlas();
@@ -636,6 +655,11 @@ async function pollAtlas(request) {
   });
   updatePanels();
   if (fit && hasCoverage) fitMap();
+  else if (state.cameraRestored && hasCoverage) {
+    state.cameraRestored = false;
+    state.overviewScale = overviewScaleOf(currentDimension()) || state.overviewScale;
+    updateViewMode(currentDimension());
+  }
   return delay;
 }
 
@@ -1534,7 +1558,12 @@ function updateCoverage(dimension) {
 }
 
 function selectDimension(id) {
+  if (state.dimension && state.dimension !== id && currentDimension()) {
+    const { x, y, z, scale, azimuth, tilt } = state.camera;
+    cameras.set(state.dimension, { x, y, z, scale, azimuth, tilt, overviewScale: state.overviewScale });
+  }
   state.overviewScale = 0;
+  state.cameraRestored = false;
   state.dimension = id;
   state.selected = null;
   state.selectedStructure = null;
@@ -1544,9 +1573,49 @@ function selectDimension(id) {
   state.firstFit = true;
   changeFollowing(false);
   updatePanels();
-  fitMap();
-  if (currentDimension() && !currentArchive()) atlasFeed.initialView = { ...state.camera, dimension: id };
+  const saved = id && cameras.get(id);
+  if (saved && currentDimension()) restoreCamera(saved);
+  else {
+    fitMap();
+    if (currentDimension() && !currentArchive()) atlasFeed.initialView = { ...state.camera, dimension: id };
+  }
   syncAtlas();
+}
+
+/** Returns to a remembered or linked camera instead of fitting the map. */
+function restoreCamera(saved) {
+  cancelZoom();
+  const { camera } = state;
+  camera.x = saved.x;
+  camera.z = saved.z;
+  camera.scale = saved.scale;
+  camera.y = Number.isFinite(saved.y) ? saved.y : referenceHeight(currentDimension());
+  if (Number.isFinite(saved.azimuth)) manualView.azimuth = saved.azimuth;
+  if (Number.isFinite(saved.tilt)) manualView.tilt = saved.tilt;
+  if (state.preferredMode === "3d") Object.assign(camera, manualView);
+  state.overviewScale = saved.overviewScale || overviewScaleOf(currentDimension());
+  state.firstFit = false;
+  state.cameraRestored = true;
+  atlasFeed.initialView = null;
+  updateViewMode(currentDimension());
+  invalidateMap();
+}
+
+/** The overhead scale that fits everything known in the dimension, without moving the camera. */
+function overviewScaleOf(dimension) {
+  const bounds = dimension && mapBounds(dimension);
+  return bounds && state.view.width && state.view.height ? fitCamera(state, bounds).overviewScale : 0;
+}
+
+/** Mirrors the view into the address fragment at most twice a second, so a reload returns to it. */
+function scheduleViewUrl() {
+  if (viewUrlTimer !== null || !state.dimension || session.denied) return;
+  viewUrlTimer = setTimeout(() => {
+    viewUrlTimer = null;
+    if (!state.dimension || session.denied) return;
+    const hash = viewFragment(location.hash, { dimension: state.dimension, camera: state.camera, mode: state.preferredMode });
+    if (hash !== location.hash) history.replaceState(null, "", location.pathname + location.search + hash);
+  }, 500);
 }
 
 function selectMarker(id, center) {
@@ -1632,6 +1701,23 @@ function fitMap() {
   const { width, height } = state.view;
   if (!dimension || !width || !height) return;
   cancelZoom();
+  changeFollowing(false);
+  const bounds = mapBounds(dimension, detail, archive);
+  if (!bounds) {
+    centerOn(dimension.center);
+    return;
+  }
+  const fitted = fitCamera(state, bounds);
+  state.overviewScale = fitted.overviewScale;
+  state.camera.scale = fitted.scale;
+  state.firstFit = dimension.tiles.size === 0 && !detail?.tiles.size && !archive;
+  state.cameraRestored = false;
+  centerOn(fitted.center);
+  updateViewMode(dimension);
+}
+
+/** World bounds of the dimension's terrain, explored overview and visible markers, or null when empty. */
+function mapBounds(dimension, detail = currentDetail(), archive = currentArchive()) {
   const bounds = { x0: Infinity, y0: dimension.lowest, z0: Infinity, x1: -Infinity, y1: dimension.highest, z1: -Infinity };
   const include = (x, z, y) => {
     bounds.x0 = Math.min(bounds.x0, x);
@@ -1657,17 +1743,7 @@ function fitMap() {
       include(position.x, position.z, position.y);
     }
   }
-  changeFollowing(false);
-  if (!Number.isFinite(bounds.x0)) {
-    centerOn(dimension.center);
-    return;
-  }
-  const fitted = fitCamera(state, bounds);
-  state.overviewScale = fitted.overviewScale;
-  state.camera.scale = fitted.scale;
-  state.firstFit = dimension.tiles.size === 0 && !detail?.tiles.size && !archive;
-  centerOn(fitted.center);
-  updateViewMode(dimension);
+  return Number.isFinite(bounds.x0) ? bounds : null;
 }
 
 /**
@@ -1829,6 +1905,7 @@ function drawMap(now) {
     setText(elements.coords, "X —  Z —");
     setText(elements.scale, "");
   }
+  if (sceneDirty) scheduleViewUrl();
   if (!tilted) reliefBuilding = false;
   if (tilted && !blendingOverhead) overheadBuilding = false;
   updateLoading();
@@ -1987,8 +2064,9 @@ elements["camera-angle"].addEventListener("change", event => {
 elements["zoom-out"].addEventListener("click", () => zoomAt(1 / 1.45));
 elements["zoom-in"].addEventListener("click", () => zoomAt(1.45));
 bindSettings(elements, () => settings, applySettings);
-elements.players.addEventListener("change", updatePanels);
-elements.airships.addEventListener("change", updatePanels);
+for (const input of Object.values(layerInputs)) input.addEventListener("change", () => saveLayers(layerInputs));
+elements.players.addEventListener("change", () => updatePanels());
+elements.airships.addEventListener("change", () => updatePanels());
 for (const layer of [elements["mob-paths"], elements.structures]) {
   layer.addEventListener("change", () => {
     updateDiagnosticsScope();

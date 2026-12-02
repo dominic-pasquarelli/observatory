@@ -3,10 +3,11 @@
  * the tracked-entity list, the selection details, the airship rename editor and the camera
  * controls. Functions here take plain data and update elements; app.js decides what to show.
  */
-import { radiansPerDegree, tiltPresets } from "/camera.js";
+import { maximumScale, maximumTilt, minimumScale, minimumTilt, radiansPerDegree, tiltPresets } from "/camera.js";
 
 const settingsStorage = "observatory.map.settings";
 const viewStorage = "observatory.map.view";
+const layerStorage = "observatory.map.layers";
 const maximumAirshipNameLength = 48;
 const pendingNameMillis = 12000;
 const maximumPendingNames = 96;
@@ -69,6 +70,71 @@ export function writeViewMode(mode) {
   } catch {
     // The current selection still applies in this tab.
   }
+}
+
+/** Restores the saved layer checkboxes. `inputs` maps a stable name to each checkbox. */
+export function restoreLayers(inputs) {
+  try {
+    const saved = JSON.parse(localStorage.getItem(layerStorage));
+    for (const [name, input] of Object.entries(inputs)) if (typeof saved?.[name] === "boolean") input.checked = saved[name];
+  } catch {
+    // The page defaults apply when storage is disabled or the saved value is unreadable.
+  }
+}
+
+export function saveLayers(inputs) {
+  try {
+    localStorage.setItem(layerStorage, JSON.stringify(Object.fromEntries(
+      Object.entries(inputs).map(([name, input]) => [name, input.checked]))));
+  } catch {
+    // The layers remain as chosen in this tab.
+  }
+}
+
+const viewModes = ["explore", "2d", "3d"];
+const fragmentKeys = ["dim", "x", "y", "z", "zoom", "view", "yaw", "tilt"];
+
+/**
+ * Reads a view from the address fragment, for example `#dim=minecraft:overworld&x=12&y=70&z=-40&zoom=2.5&view=3d`.
+ * Returns { dimension, x, y, z, scale, mode, azimuth, tilt } with only the valid fields, or null
+ * without a dimension and position. The fragment never reaches the server.
+ */
+export function readViewFragment(hash) {
+  const fragment = new URLSearchParams(hash.replace(/^#/, ""));
+  const finite = (name, limit) => {
+    if (!fragment.has(name)) return undefined;
+    const value = Number(fragment.get(name));
+    return Number.isFinite(value) && Math.abs(value) <= limit ? value : undefined;
+  };
+  const dimension = fragment.get("dim");
+  const x = finite("x", 30_000_000), z = finite("z", 30_000_000), y = finite("y", 32_767);
+  const scale = finite("zoom", maximumScale);
+  if (!dimension || dimension.length > 256 || x === undefined || z === undefined || !(scale >= minimumScale)) return null;
+  const view = { dimension, x, y, z, scale };
+  const mode = fragment.get("view");
+  if (viewModes.includes(mode)) view.mode = mode;
+  const yaw = finite("yaw", 360), tilt = finite("tilt", 90);
+  if (yaw !== undefined) view.azimuth = yaw * radiansPerDegree;
+  if (tilt !== undefined) view.tilt = Math.max(minimumTilt, Math.min(maximumTilt, tilt * radiansPerDegree));
+  return view;
+}
+
+/** Writes the view into the address fragment, keeping any other fragment parameters. */
+export function viewFragment(hash, { dimension, camera, mode }) {
+  const fragment = new URLSearchParams(hash.replace(/^#/, ""));
+  for (const key of fragmentKeys) fragment.delete(key);
+  const round = (value, places) => String(Number(value.toFixed(places)));
+  fragment.set("dim", dimension);
+  fragment.set("x", round(camera.x, 0));
+  fragment.set("y", round(camera.y, 0));
+  fragment.set("z", round(camera.z, 0));
+  fragment.set("zoom", String(Number(camera.scale.toPrecision(4))));
+  fragment.set("view", mode);
+  if (mode === "3d") {
+    fragment.set("yaw", round(camera.azimuth / radiansPerDegree, 1));
+    fragment.set("tilt", round(camera.tilt / radiansPerDegree, 1));
+  }
+  return "#" + fragment.toString().replaceAll("%3A", ":");
 }
 
 /** Shows `settings` in the Settings form, naming the matching preset or Custom. */
