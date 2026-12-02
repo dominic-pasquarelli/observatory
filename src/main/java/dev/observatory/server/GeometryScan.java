@@ -18,13 +18,14 @@ import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
+import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 
 /** Bounded geometry estimate. Both passes share the same sampled block states. */
@@ -33,7 +34,8 @@ final class GeometryScan {
     private static final int BLOCKED = 1;
     private static final int UNKNOWN = 2;
     private static final int OPEN_GATE_ACCESS = 3;
-    private static final int MAX_SAMPLED_BLOCKS = 32768;
+    /** Primitive-keyed maps hold three times the former 32,768 states in similar memory. */
+    private static final int MAX_SAMPLED_BLOCKS = 98_304;
     private static final double EPSILON = 1.0e-6;
     private static final Direction[] HORIZONTAL = {
             Direction.NORTH, Direction.SOUTH, Direction.WEST, Direction.EAST};
@@ -52,10 +54,12 @@ final class GeometryScan {
     private final boolean compareGates;
     private final ShapeReader shapes;
     private String unsupportedBlock;
-    private final Map<BlockPos, BlockState> sampled = new HashMap<>();
-    private final LinkedHashMap<BlockPos, Tile> tiles = new LinkedHashMap<>();
-    private final Set<BlockPos> currentAccess = new HashSet<>();
-    private final Set<BlockPos> newlyReachableGates = new HashSet<>();
+    // Working state, released once the scan completes and its result is frozen.
+    private Long2ObjectOpenHashMap<BlockState> sampled = new Long2ObjectOpenHashMap<>();
+    private Long2ObjectLinkedOpenHashMap<Tile> tiles = new Long2ObjectLinkedOpenHashMap<>();
+    private LongOpenHashSet currentAccess = new LongOpenHashSet();
+    private LongOpenHashSet newlyReachableGates = new LongOpenHashSet();
+    private AreaScan frozen;
     private final BlockPos seed;
     private Pass pass;
     private int additional;
@@ -119,6 +123,7 @@ final class GeometryScan {
     long sampledAt() { return sampledAt; }
 
     void advance(ServerLevel level, long deadline, int maximumSteps) {
+        if (complete) return;
         TerrainView view = new TerrainView(level, pass.openGates);
         int steps = 0;
         while (!complete && steps < maximumSteps && System.nanoTime() < deadline) {
@@ -172,7 +177,7 @@ final class GeometryScan {
             pass.missingGeometry = true;
             truncated = true;
         }
-        if (!connectedNeighbor && !tiles.containsKey(adjacent)) record(adjacent, frontierStatus);
+        if (!connectedNeighbor && !tiles.containsKey(adjacent.asLong())) record(adjacent, frontierStatus);
     }
 
     private Placement placement(TerrainView view, BlockPos position) {
@@ -239,15 +244,16 @@ final class GeometryScan {
         // into the next block. Fluids only matter inside the body itself.
         int minY = Mth.floor(body.minY);
         boolean blocked = false;
+        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
         for (int x = Mth.floor(body.minX); x <= maxX; x++) {
             for (int z = Mth.floor(body.minZ); z <= maxZ; z++) {
                 for (int y = minY - 1; y <= maxY; y++) {
-                    BlockPos pos = new BlockPos(x, y, z);
-                    BlockState state = view.getBlockState(pos);
+                    BlockState state = view.getBlockState(cursor.set(x, y, z));
                     try {
                         if (y >= minY && !state.getFluidState().isEmpty()) blocked = true;
                         if (state.isAir()) continue;
-                        for (AABB collision : shapes.read(state, view, pos).toAabbs()) {
+                        // Other mods' shape hooks receive an immutable position, as from vanilla callers.
+                        for (AABB collision : shapes.read(state, view, cursor.immutable()).toAabbs()) {
                             if (body.intersects(collision.move(x, y, z))) blocked = true;
                         }
                     } catch (RuntimeException failure) {
@@ -269,33 +275,50 @@ final class GeometryScan {
     }
 
     private void reach(Placement placement) {
-        if (placement.status() != CONNECTED || !pass.reached.add(placement.pos())) return;
         BlockPos pos = placement.pos();
+        long key = pos.asLong();
+        if (placement.status() != CONNECTED || !pass.reached.add(key)) return;
         if (!pass.openGates) {
             if (!record(pos, CONNECTED)) return;
-            currentAccess.add(pos);
-        } else if (!currentAccess.contains(pos)) {
+            currentAccess.add(key);
+        } else if (!currentAccess.contains(key)) {
             if (!record(pos, OPEN_GATE_ACCESS)) return;
             additional++;
-            BlockState state = sampled.get(pos);
+            BlockState state = sampled.get(key);
             if (state != null && state.getBlock() instanceof FenceGateBlock
-                    && !state.getValue(FenceGateBlock.OPEN)) newlyReachableGates.add(pos);
+                    && !state.getValue(FenceGateBlock.OPEN)) newlyReachableGates.add(key);
         }
         pass.frontier.addLast(placement);
     }
 
     private boolean record(BlockPos pos, int status) {
-        if (tiles.size() >= InspectionLimits.MAX_TILES && !tiles.containsKey(pos)) {
+        long key = pos.asLong();
+        if (tiles.size() >= InspectionLimits.MAX_TILES && !tiles.containsKey(key)) {
             truncated = true;
             comparisonUnavailable = compareGates && !pass.openGates;
             complete = true;
             return false;
         }
-        tiles.put(pos, new Tile(pos.getX(), pos.getY(), pos.getZ(), status));
+        tiles.put(key, new Tile(pos.getX(), pos.getY(), pos.getZ(), status));
         return true;
     }
 
     AreaScan snapshot() {
+        if (frozen != null) return frozen;
+        AreaScan result = describe();
+        if (complete) {
+            // A finished scan can stay visible for a minute; keep only its result.
+            frozen = result;
+            sampled = null;
+            tiles = null;
+            currentAccess = null;
+            newlyReachableGates = null;
+            pass = null;
+        }
+        return result;
+    }
+
+    private AreaScan describe() {
         String note;
         if (currentAccess.isEmpty()) {
             note = "ESTIMATED terrain. A supported, grounded starting position is needed.";
@@ -335,7 +358,7 @@ final class GeometryScan {
     private static final class Pass {
         final boolean openGates;
         final ArrayDeque<Placement> frontier = new ArrayDeque<>();
-        final Set<BlockPos> reached = new HashSet<>();
+        final LongOpenHashSet reached = new LongOpenHashSet();
         final Map<BlockPos, Placement> placements = new HashMap<>();
         boolean missingGeometry;
 
@@ -365,12 +388,13 @@ final class GeometryScan {
         @Override
         public BlockState getBlockState(BlockPos pos) {
             if (isOutsideBuildHeight(pos)) return Blocks.VOID_AIR.defaultBlockState();
-            BlockState state = sampled.get(pos);
+            long key = pos.asLong();
+            BlockState state = sampled.get(key);
             if (state == null && sampled.size() < MAX_SAMPLED_BLOCKS) {
                 var chunk = level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4);
                 if (chunk != null) {
                     state = chunk.getBlockState(pos);
-                    sampled.put(pos.immutable(), state);
+                    sampled.put(key, state);
                 }
             }
             if (state == null) {
