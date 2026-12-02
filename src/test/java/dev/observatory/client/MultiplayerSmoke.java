@@ -21,6 +21,8 @@ public final class MultiplayerSmoke {
     private static final String HORSE = "NetworkStable";
     private static final Logger LOGGER = LoggerFactory.getLogger(MultiplayerSmoke.class);
     private static Stage stage = Stage.CONNECTING;
+    private static dev.observatory.model.InspectionData.WorldOverlay rendered;
+    private static long renderedTick;
 
     private MultiplayerSmoke() {}
 
@@ -70,9 +72,21 @@ public final class MultiplayerSmoke {
                 var overlay = snapshot.world();
                 if (overlay != null && overlay.layer() == WorldLayer.HOSTILE_SPAWN
                         && overlay.complete() && !overlay.tiles().isEmpty()) {
-                    stage = Stage.COMPLETE;
+                    rendered = overlay;
+                    renderedTick = snapshot.gameTick();
+                    stage = Stage.RETAIN;
                     LOGGER.info("Observatory smoke REMOTE_SCAN_RENDERED");
                 }
+            }
+            case RETAIN -> {
+                // Protocol 9 references a finished overlay instead of resending it. Two refresh
+                // intervals later the client must still hold the identical result.
+                if (snapshot.gameTick() < renderedTick + 40) break;
+                if (!rendered.equals(snapshot.world())) {
+                    throw new AssertionError("The finished World layer was not retained across later snapshots");
+                }
+                stage = Stage.COMPLETE;
+                LOGGER.info("Observatory smoke REMOTE_SCAN_RETAINED");
             }
             default -> { }
         }
@@ -99,5 +113,5 @@ public final class MultiplayerSmoke {
         if (!expected.contentEquals(text)) throw new AssertionError("Unexpected disabled scan tooltip: " + text);
     }
 
-    private enum Stage { CONNECTING, LOCAL_ROSTER, LOCAL_WORLD, AUTHORIZED, SCAN, COMPLETE }
+    private enum Stage { CONNECTING, LOCAL_ROSTER, LOCAL_WORLD, AUTHORIZED, SCAN, RETAIN, COMPLETE }
 }
