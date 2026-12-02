@@ -194,6 +194,34 @@ class MapDetailStoreTest {
     }
 
     @Test
+    void coverageChecksAlternateDimensionsAndRejectInvalidScopes() throws Exception {
+        Path world = saves.resolve("world");
+        String nether = "minecraft:the_nether";
+        try (var store = new MapDetailStore(world)) {
+            await(store::ready);
+            store.observe(OVERWORLD, tile(2, 3, 70, "minecraft:stone"));
+            store.observe(nether, tile(2, 3, 40, "minecraft:netherrack"));
+            store.observe("Bad Dimension", tile(2, 3, 40, "minecraft:stone"));
+            store.observe(OVERWORLD, tile(1_875_001, 0, 70, "minecraft:stone"));
+            // Queued observations already count, before the disk worker saves them.
+            assertTrue(store.hasObservation(nether, 2, 3));
+            await(() -> store.count() == 2);
+            for (int round = 0; round < 3; round++) {
+                for (String dimension : List.of(OVERWORLD, nether, END)) {
+                    assertEquals(!dimension.equals(END), store.hasObservation(dimension, 2, 3), dimension);
+                    assertFalse(store.hasObservation(dimension, 3, 2));
+                }
+            }
+            assertFalse(store.hasObservation("Bad Dimension", 2, 3));
+            assertFalse(store.hasObservation(null, 2, 3));
+            assertFalse(store.hasObservation(OVERWORLD, 1_875_001, 0));
+            assertTrue(store.get("Bad Dimension", 2, 3).isEmpty());
+            assertTrue(store.coordinates("Bad Dimension").isEmpty());
+            assertEquals(1, store.coordinates(nether).size());
+        }
+    }
+
+    @Test
     void rebuiltDetailPagesKeepTheirValidatorUntilTheirTilesChange() throws Exception {
         Path world = saves.resolve("world");
         var page = new MapDetail.Query(OVERWORLD, 0, 0, 8);
