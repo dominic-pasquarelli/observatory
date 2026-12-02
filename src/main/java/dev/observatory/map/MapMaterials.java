@@ -53,10 +53,14 @@ public final class MapMaterials {
 
     private final ResourceSource resources;
     private final Path suppliedPack;
+    // The resolver and these caches are single-threaded. Only a bank build holds this monitor.
+    private final Object resolving = new Object();
     private final LinkedHashMap<String, Sprite[]> states = new LinkedHashMap<>(64, 0.75f, true);
     private final LinkedHashMap<String, Optional<List<ModelTriangle>>> models = new LinkedHashMap<>(32, 0.75f, true);
     private final LinkedHashMap<Sprite, byte[]> images = new LinkedHashMap<>(64, 0.75f, true);
-    private final LinkedHashMap<List<String>, HttpPayload> banks = new LinkedHashMap<>(8, 0.75f, true);
+    // Guarded by its own monitor, so a finished bank is served while another one builds.
+    private final LinkedHashMap<BankKey, HttpPayload> banks = new LinkedHashMap<>(8, 0.75f, true);
+    private final InFlight<BankKey, HttpPayload> building = new InFlight<>();
     private Map<String, List<Path>> installedRoots;
     private ZipFile packArchive;
 
@@ -80,37 +84,51 @@ public final class MapMaterials {
         clientResources = new ClientResources(resources);
     }
 
-    synchronized HttpPayload json(Set<String> observedStateKeys) {
-        var keys = observedStateKeys.stream().limit(MAX_STATES).toList();
-        ClientResources active = clientResources;
-        if (generation != active) {
-            generation = active;
-            resolver = new BlockTextureResolver(resources);
-            states.clear();
-            models.clear();
-            cachedModelTriangles = 0;
-            images.clear();
-            banks.clear();
-            cachedBankBytes = 0;
-        }
-        var existing = banks.get(keys);
-        if (existing != null) return existing;
+    /** Returns a cached bank at once. Concurrent requests for the same uncached bank share one build. */
+    HttpPayload json(Set<String> observedStateKeys) {
+        var key = new BankKey(clientResources, observedStateKeys.stream().limit(MAX_STATES).toList());
+        var cached = cachedBank(key);
+        return cached != null ? cached : building.compute(key, () -> build(key));
+    }
 
-        // A supplied client JAR is opened once for the whole bank and immediately released.
+    private HttpPayload cachedBank(BankKey key) {
+        synchronized (banks) { return banks.get(key); }
+    }
+
+    private HttpPayload build(BankKey key) {
+        var cached = cachedBank(key);
+        if (cached != null) return cached;
         HttpPayload encoded = null;
-        try (var archive = openPackArchive()) {
-            packArchive = archive;
-            encoded = HttpPayload.of(JSON.toJson(bank(keys)).getBytes(StandardCharsets.UTF_8));
-        } catch (IOException unreadable) {
-            LOGGER.debug("The map could not close its texture pack", unreadable);
-        } finally {
-            packArchive = null;
+        synchronized (resolving) {
+            if (generation != key.generation()) {
+                generation = key.generation();
+                resolver = new BlockTextureResolver(resources);
+                states.clear();
+                models.clear();
+                cachedModelTriangles = 0;
+                images.clear();
+                synchronized (banks) {
+                    banks.clear();
+                    cachedBankBytes = 0;
+                }
+            }
+            // A supplied client JAR is opened once for the whole bank and immediately released.
+            try (var archive = openPackArchive()) {
+                packArchive = archive;
+                encoded = HttpPayload.of(JSON.toJson(bank(key.states())).getBytes(StandardCharsets.UTF_8));
+            } catch (IOException unreadable) {
+                LOGGER.debug("The map could not close its texture pack", unreadable);
+            } finally {
+                packArchive = null;
+            }
         }
         if (encoded != null) {
-            banks.put(keys, encoded);
-            cachedBankBytes += encoded.size();
-            while (banks.size() > MAX_CACHED_BANKS || cachedBankBytes > MAX_BANK_BYTES) {
-                cachedBankBytes -= banks.pollFirstEntry().getValue().size();
+            synchronized (banks) {
+                banks.put(key, encoded);
+                cachedBankBytes += encoded.size();
+                while (banks.size() > MAX_CACHED_BANKS || cachedBankBytes > MAX_BANK_BYTES) {
+                    cachedBankBytes -= banks.pollFirstEntry().getValue().size();
+                }
             }
         }
         return encoded;
@@ -361,6 +379,14 @@ public final class MapMaterials {
     }
 
     private record ClientResources(ResourceManager manager) {}
+    // Generations compare by identity, so a resource reload never serves a bank built from older resources.
+    private record BankKey(ClientResources generation, List<String> states) {
+        @Override public boolean equals(Object other) {
+            return other instanceof BankKey key && key.generation == generation && key.states.equals(states);
+        }
+
+        @Override public int hashCode() { return System.identityHashCode(generation) * 31 + states.hashCode(); }
+    }
     private record SpriteFrame(int x, int y, int width, int height) {}
     private record TextureBank(int schemaVersion, Map<String, int[]> materials, List<String> textures,
             Map<String, String> models) {}

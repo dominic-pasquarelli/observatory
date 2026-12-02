@@ -24,6 +24,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -64,11 +65,16 @@ public final class MapHttp implements AutoCloseable {
     // The frontend carries no world data or credentials. Revalidation keeps an updated mod's modules consistent.
     private static final String PUBLIC_REVALIDATE = "no-cache";
     private static final int BACKLOG = 16;
-    private static final int WORKERS = 2;
-    private static final int QUEUE_CAPACITY = 32;
+    // The listener's own threads parse requests and serve inline and live routes.
+    private static final int LIVE_WORKERS = 2;
+    private static final int LIVE_QUEUE = 64;
+    // Builds that read disk or resources queue separately, so a cold page cannot delay a live poll.
+    private static final int BUILD_WORKERS = 2;
+    private static final int BUILD_QUEUE = 32;
 
     private final HttpServer server;
     private final ThreadPoolExecutor workers;
+    private final ThreadPoolExecutor builds;
     private final int port;
     private final String key;
     private final String run = UUID.randomUUID().toString();
@@ -78,10 +84,11 @@ public final class MapHttp implements AutoCloseable {
     private final Builder sources;
     private final HttpRoutes routes;
 
-    private MapHttp(HttpServer server, ThreadPoolExecutor workers, Builder sources, String key,
-            Map<String, Resource> assets) {
+    private MapHttp(HttpServer server, ThreadPoolExecutor workers, ThreadPoolExecutor builds, Builder sources,
+            String key, Map<String, Resource> assets) {
         this.server = server;
         this.workers = workers;
+        this.builds = builds;
         this.port = server.getAddress().getPort();
         this.sources = sources;
         this.key = key;
@@ -139,10 +146,10 @@ public final class MapHttp implements AutoCloseable {
         var assets = staticAssets();
         var address = new InetSocketAddress(InetAddress.getByAddress(new byte[]{127, 0, 0, 1}), port);
         var server = HttpServer.create(address, BACKLOG);
-        var workers = new ThreadPoolExecutor(WORKERS, WORKERS, 0, TimeUnit.MILLISECONDS,
-                new ArrayBlockingQueue<>(QUEUE_CAPACITY), Thread.ofPlatform().daemon().name("Observatory map ", 1).factory());
+        var workers = pool(LIVE_WORKERS, LIVE_QUEUE, "Observatory map ");
+        var builds = pool(BUILD_WORKERS, BUILD_QUEUE, "Observatory map build ");
         try {
-            var http = new MapHttp(server, workers, sources, key, assets);
+            var http = new MapHttp(server, workers, builds, sources, key, assets);
             server.setExecutor(workers);
             server.createContext("/", http::handle);
             server.start();
@@ -150,8 +157,14 @@ public final class MapHttp implements AutoCloseable {
         } catch (RuntimeException | Error failure) {
             server.stop(0);
             workers.shutdownNow();
+            builds.shutdownNow();
             throw failure;
         }
+    }
+
+    private static ThreadPoolExecutor pool(int threads, int queue, String name) {
+        return new ThreadPoolExecutor(threads, threads, 0, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(queue),
+                Thread.ofPlatform().daemon().name(name, 1).factory());
     }
 
     /** The frontend files served without a key. Register additional modules here. */
@@ -219,11 +232,13 @@ public final class MapHttp implements AutoCloseable {
             server.stop(0);
         } finally {
             workers.shutdownNow();
+            builds.shutdownNow();
         }
     }
 
     private void handle(HttpExchange exchange) throws IOException {
-        try (exchange) {
+        boolean deferred = false;
+        try {
             var response = exchange.getResponseHeaders();
             // Errors and writes are never stored. Successful reads replace this with a revalidation policy.
             response.set("Cache-Control", "no-store");
@@ -249,7 +264,7 @@ public final class MapHttp implements AutoCloseable {
                 else sendText(exchange, 403, "Forbidden");
             } else if (writable && route.accepts(target.getRawQuery())) {
                 if (post) {
-                    dispatch(exchange, match);
+                    deferred = dispatch(exchange, match);
                 } else {
                     response.set("Allow", "POST");
                     sendText(exchange, 405, "Method not allowed");
@@ -262,17 +277,49 @@ public final class MapHttp implements AutoCloseable {
             } else if (route == null || writable || !route.accepts(target.getRawQuery())) {
                 sendText(exchange, 404, "Not found");
             } else {
-                dispatch(exchange, match);
+                deferred = dispatch(exchange, match);
             }
+        } finally {
+            if (!deferred) exchange.close();
         }
     }
 
-    /** Enforces the route's credential scope, then runs its handler. */
-    private void dispatch(HttpExchange exchange, HttpRoutes.Match match) throws IOException {
+    /**
+     * Enforces the route's credential scope, then runs its handler on the route's lane. Returns true when a build
+     * worker now owns the exchange and will close it.
+     */
+    private boolean dispatch(HttpExchange exchange, HttpRoutes.Match match) throws IOException {
         var route = match.route();
-        if (!authorize(exchange, route.scope())) return;
+        if (!authorize(exchange, route.scope())) return false;
         if (route.scope() != Scope.PUBLIC) exchange.getResponseHeaders().set("X-Observatory-Run", run);
-        route.handler().handle(exchange, match.request());
+        if (route.lane() != Lane.HEAVY) {
+            route.handler().handle(exchange, match.request());
+            return false;
+        }
+        try {
+            builds.execute(() -> build(exchange, match));
+            return true;
+        } catch (RejectedExecutionException busy) {
+            exchange.getResponseHeaders().set("Retry-After", "1");
+            sendText(exchange, 503, "The map is busy preparing other data");
+            return false;
+        }
+    }
+
+    private static void build(HttpExchange exchange, HttpRoutes.Match match) {
+        try {
+            match.route().handler().handle(exchange, match.request());
+        } catch (IOException disconnected) {
+            // The client left. Closing the exchange releases its connection.
+        } catch (RuntimeException failure) {
+            try {
+                if (exchange.getResponseCode() == -1) sendText(exchange, 500, "The map could not prepare this data");
+            } catch (IOException ignored) {
+                // The connection closes with the exchange.
+            }
+        } finally {
+            exchange.close();
+        }
     }
 
     private boolean isLocalRequest(Headers headers) {

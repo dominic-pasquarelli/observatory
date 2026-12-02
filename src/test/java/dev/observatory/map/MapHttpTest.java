@@ -589,6 +589,60 @@ class MapHttpTest {
     }
 
     @Test
+    void liveRoutesAnswerWhileSavedDetailBuildsAreBlocked() throws Exception {
+        String key = MapHttp.newKey();
+        var release = new java.util.concurrent.CountDownLatch(1);
+        var entered = new java.util.concurrent.Semaphore(0);
+        var detailSource = new MapHttp.SavedDetail(scope -> {
+            entered.release();
+            try {
+                release.await();
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+            return new MapDetail.View(scope, List.of(), 0, 0);
+        }, views -> payload("{}"), dimension -> null);
+        var markers = new MapHttp.PublishedPart(1, payload("{\"markers\":[]}"));
+        try (var map = MapHttp.builder(() -> payload(FRAME)).key(key).detail(detailSource)
+                .materials(() -> {
+                    entered.release();
+                    try {
+                        release.await();
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                    }
+                    return payload("{}");
+                })
+                .parts(part -> markers).telemetry(new Fixture(), null)
+                .diagnostics(query -> payload("{\"mobs\":[]}")).start(0);
+                var client = HttpClient.newHttpClient()) {
+            var pending = new ArrayList<java.util.concurrent.CompletableFuture<HttpResponse<String>>>();
+            for (int i = 0; i < 3; i++) {
+                pending.add(client.sendAsync(HttpRequest.newBuilder(uri(map, "/api/v1/detail?dimension=minecraft%3Aoverworld&x="
+                        + i + "&z=0")).header("Authorization", "Bearer " + key).build(), HttpResponse.BodyHandlers.ofString()));
+            }
+            pending.add(client.sendAsync(HttpRequest.newBuilder(uri(map, MATERIALS)).header("Authorization", "Bearer " + key)
+                    .build(), HttpResponse.BodyHandlers.ofString()));
+            // Every build worker is now waiting on the blocked source.
+            assertTrue(entered.tryAcquire(2, 5, java.util.concurrent.TimeUnit.SECONDS));
+
+            long started = System.nanoTime();
+            assertEquals(200, get(client, map, API + "?part=markers", key).statusCode());
+            assertEquals(200, get(client, map, AIRSHIPS, key).statusCode());
+            assertEquals(200, get(client, map, TRAJECTORY, key).statusCode());
+            assertEquals(200, get(client, map, API, key).statusCode());
+            assertEquals(200, get(client, map, DIAGNOSTICS + "?dimension=minecraft%3Aoverworld&x=0&z=0&layers=mobs", key)
+                    .statusCode());
+            assertEquals(200, get(client, map, "/app.js", null).statusCode());
+            assertTrue(System.nanoTime() - started < java.util.concurrent.TimeUnit.SECONDS.toNanos(2));
+            assertTrue(pending.stream().noneMatch(java.util.concurrent.CompletableFuture::isDone));
+
+            release.countDown();
+            for (var response : pending) assertEquals(200, response.get(5, java.util.concurrent.TimeUnit.SECONDS).statusCode());
+        }
+    }
+
+    @Test
     void savedDetailAndScopedMaterialsShareMapPermissionsAndScope() throws Exception {
         String scoped = "?dimension=minecraft%3Aoverworld&x=-8&z=20";
         String detail = "/api/v1/detail";

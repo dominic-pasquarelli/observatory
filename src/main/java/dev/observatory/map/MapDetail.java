@@ -33,38 +33,63 @@ final class MapDetail {
     private static final List<ChunkPos> REGION_OFFSETS = regionOffsets();
 
     private final MapDetailStore store;
+    // These monitors guard only the cache maps. Disk reads and index scans run outside them.
     private final LinkedHashMap<Query, View> views = new LinkedHashMap<>(8, .75f, true);
     private final LinkedHashMap<String, IndexSnapshot> indexes = new LinkedHashMap<>(4, .75f, true);
+    private final InFlight<Query, View> viewBuilds = new InFlight<>();
+    private final InFlight<String, MapAtlas.Snapshot> indexBuilds = new InFlight<>();
     private long cachedWireBytes;
 
     MapDetail(MapDetailStore store) { this.store = store; }
 
     MapAtlas.Snapshot indexSnapshot(String dimension) {
         if (!store.ready()) return null;
+        var cached = cachedIndex(dimension, store.indexRevision(dimension));
+        return cached != null ? cached : indexBuilds.compute(dimension, () -> buildIndex(dimension));
+    }
+
+    private MapAtlas.Snapshot cachedIndex(String dimension, long revision) {
         synchronized (indexes) {
-            long revision = store.indexRevision(dimension);
             var previous = indexes.get(dimension);
-            if (previous != null && previous.revision() == revision) return previous.snapshot();
-            var coordinates = store.coordinates(dimension);
-            coordinates.sort(Comparator.<int[]>comparingInt(tile -> tile[0]).thenComparingInt(tile -> tile[1]));
-            var snapshot = MapAtlas.encode(new Index(1, dimension, coordinates));
-            indexes.put(dimension, new IndexSnapshot(revision, snapshot));
-            if (indexes.size() > MAX_INDEXES) indexes.pollFirstEntry();
-            return snapshot;
+            return previous != null && previous.revision() == revision ? previous.snapshot() : null;
         }
     }
 
-    synchronized View view(Query query) {
+    private MapAtlas.Snapshot buildIndex(String dimension) {
+        long revision = store.indexRevision(dimension);
+        var cached = cachedIndex(dimension, revision);
+        if (cached != null) return cached;
+        var coordinates = store.coordinates(dimension);
+        coordinates.sort(Comparator.<int[]>comparingInt(tile -> tile[0]).thenComparingInt(tile -> tile[1]));
+        var snapshot = MapAtlas.encode(new Index(1, dimension, coordinates));
+        synchronized (indexes) {
+            indexes.put(dimension, new IndexSnapshot(revision, snapshot));
+            if (indexes.size() > MAX_INDEXES) indexes.pollFirstEntry();
+        }
+        return snapshot;
+    }
+
+    /** Serves a current cached view without waiting. Concurrent requests for one stale view share its rebuild. */
+    View view(Query query) {
         if (!store.ready()) return null;
+        var previous = cachedView(query);
+        if (previous != null && previous.current(store.revision(), System.nanoTime())) return previous;
+        return viewBuilds.compute(query, () -> buildView(query));
+    }
+
+    private View cachedView(Query query) {
+        synchronized (views) { return views.get(query); }
+    }
+
+    private View buildView(Query query) {
         long revision = store.revision();
         long now = System.nanoTime();
-        var previous = views.get(query);
-        if (previous != null && (previous.revision == revision || now - previous.readAt < UPDATE_NANOS)) return previous;
+        var previous = cachedView(query);
+        if (previous != null && previous.current(revision, now)) return previous;
 
         long[] scope = store.viewRevisions(query);
-        if (previous != null && Arrays.equals(previous.scope, scope)) {
-            previous.revision = revision;
-            previous.readAt = now;
+        if (previous != null && Arrays.equals(previous.validation.scope(), scope)) {
+            previous.validation = new Validation(scope, revision, now);
             return previous;
         }
         var tiles = new ArrayList<MapTerrain.Tile>();
@@ -82,18 +107,18 @@ final class MapDetail {
             if (tiles.size() == MAX_TILES) break;
         }
         if (previous != null && previous.tiles().equals(tiles)) {
-            previous.scope = scope;
-            previous.revision = revision;
-            previous.readAt = now;
+            previous.validation = new Validation(scope, revision, now);
             return previous;
         }
         var view = new View(query, List.copyOf(tiles), revision, now);
-        view.scope = scope;
-        if (previous != null) cachedWireBytes -= previous.wireBytes;
-        views.put(query, view);
-        cachedWireBytes += view.wireBytes;
-        while (views.size() > MAX_VIEWS || cachedWireBytes > MAX_CACHED_WIRE_BYTES) {
-            cachedWireBytes -= views.pollFirstEntry().getValue().wireBytes;
+        view.validation = new Validation(scope, revision, now);
+        synchronized (views) {
+            var replaced = views.put(query, view);
+            if (replaced != null) cachedWireBytes -= replaced.wireBytes;
+            cachedWireBytes += view.wireBytes;
+            while (views.size() > MAX_VIEWS || cachedWireBytes > MAX_CACHED_WIRE_BYTES) {
+                cachedWireBytes -= views.pollFirstEntry().getValue().wireBytes;
+            }
         }
         return view;
     }
@@ -232,16 +257,20 @@ final class MapDetail {
         private final Frame frame;
         private final long wireBytes;
         private final Supplier<HttpPayload> payload;
-        private long[] scope;
-        private long revision;
-        private long readAt;
+        // Replaced as a whole by the single builder for this query, and read without a lock.
+        private volatile Validation validation;
 
         View(Query query, List<MapTerrain.Tile> tiles, long revision, long readAt) {
             frame = new Frame(1, query.dimension(), query.x(), query.z(), tiles);
             payload = HttpPayload.lazy(() -> JSON.toJson(frame).getBytes(StandardCharsets.UTF_8));
             wireBytes = 512 + tiles.stream().mapToLong(MapDetail::wireBytes).sum();
-            this.revision = revision;
-            this.readAt = readAt;
+            validation = new Validation(null, revision, readAt);
+        }
+
+        /** Unchanged since the store's last write, or checked within the last update interval. */
+        private boolean current(long revision, long now) {
+            var checked = validation;
+            return checked.revision() == revision || now - checked.readAt() < UPDATE_NANOS;
         }
 
         List<MapTerrain.Tile> tiles() { return frame.tiles(); }
@@ -257,4 +286,5 @@ final class MapDetail {
     private record Frame(int schemaVersion, String dimension, int x, int z, List<MapTerrain.Tile> tiles) {}
     private record Index(int schemaVersion, String dimension, List<int[]> tiles) {}
     private record IndexSnapshot(long revision, MapAtlas.Snapshot snapshot) {}
+    private record Validation(long[] scope, long revision, long readAt) {}
 }
