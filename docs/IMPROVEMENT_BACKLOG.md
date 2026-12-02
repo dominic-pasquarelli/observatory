@@ -563,6 +563,8 @@ After a scan finishes it keeps about 2-4 MB per viewer for 30 s. After 32,768 po
 
 ### M1. Heavy requests block the live marker and airship polls
 
+**Status:** Resolved in alpha.34 (`1f09787`). Live routes use the listener's threads and builds use a separate bounded pool. Different uncached material banks still build one at a time.
+
 **Confidence:** Checked the pool size and locks.
 
 **Where:** `MapHttp.java:54`, `MapDetail.java:57`, `MapMaterials.java:83`.
@@ -580,6 +582,8 @@ When a cold materials bank and the detail pages are building, the 250 ms telemet
 
 ### M2. `Connection: close` and `Cache-Control: no-store` are set on every response
 
+**Status:** Resolved in alpha.34 (`4764db4`, `d898db6`, `81a3e73`). Keyed responses are now `private, no-cache` and errors `no-store`; see ADR 0010.
+
 **Confidence:** Checked.
 
 **Where:** `MapHttp.java:226-227`.
@@ -596,6 +600,8 @@ Every request needs a new TCP connection, which is costly over the documented SS
 **Effort:** S.
 
 ### M3. Sable hull meshing is an unbudgeted tick spike
+
+**Status:** Partly resolved in alpha.34 (`335a895`). Oversized hulls back off and hulls are captured only while a client reads them. Dense arrays and meshing on a worker remain open.
 
 **Confidence:** Checked that it runs on every refresh, without regard to viewers.
 
@@ -615,6 +621,8 @@ Every request needs a new TCP connection, which is costly over the documented SS
 
 ### M4. The live terrain part is resent whole when any tile changes
 
+**Status:** Partly resolved in alpha.34 (`94deaf4`, `127b593`). Tile JSON is cached per tile and parts accept `dimension=`. Terrain deltas (`since=`) remain open.
+
 **Confidence:** Code path read; sizes estimated.
 
 **Where:** `MapSnapshots.java:400-418`, `508`, `MapHttp.java:391`.
@@ -631,6 +639,8 @@ A crop growing or a furnace lighting creates a new frame with a random ETag. The
 
 ### M5. Saved-detail ETags are random UUIDs, and the server cache is smaller than one tab's working set
 
+**Status:** Resolved in alpha.34 (`469119f`). Validators hash the page content, because tiles restored from disk have no stored digest.
+
 **Confidence:** Code path read.
 
 **Where:** `MapDetail.java:26`, `234`, `MapDetailStore.java:48`.
@@ -646,6 +656,8 @@ When a view is evicted it is rebuilt with a new ETag, so the browser re-download
 
 ### M6. Block-state keys are rebuilt with a stream, sort and StringJoiner on the tick thread
 
+**Status:** Resolved in alpha.34 (`116fbdb`).
+
 **Confidence:** Checked.
 
 **Where:** `BlockMaterials.java:67-74`, called from `MapTerrain.java:87-90`.
@@ -657,6 +669,8 @@ This runs once per distinct state per sampled tile, not once per block, but the 
 **Effort:** S.
 
 ### M7. The atlas observation queue overflows at default settings
+
+**Status:** Resolved in alpha.34 (`2c3ba70`).
 
 **Confidence:** Code path read.
 
@@ -672,6 +686,8 @@ This runs once per distinct state per sampled tile, not once per block, but the 
 **Effort:** S.
 
 ### M8. MapDetailStore tick-thread lookups
+
+**Status:** Resolved in alpha.34 (`dc5ab7d`).
 
 **Confidence:** Code path read.
 
@@ -690,6 +706,8 @@ This runs once per distinct state per sampled tile, not once per block, but the 
 
 ### M9. The index endpoints rebuild completely on every revision
 
+**Status:** Open.
+
 **Confidence:** Code path read.
 
 **Where:** `MapDetail.java:42-55`, `MapAtlasRegions.java:137-171`.
@@ -705,6 +723,8 @@ While the survey runs, every newly saved tile triggers about 0.5 MB of re-encodi
 
 ### M10. The detail survey never settles when active areas exceed the cache
 
+**Status:** Open.
+
 **Confidence:** Likely.
 
 **Where:** `MapCoverage.java:95-98`, `MapDetailStore.java:306-368`.
@@ -717,6 +737,8 @@ Eviction is by write age. With about 6 or more spread-out players at a 32-chunk 
 
 ### M11. Disk writes are amplified
 
+**Status:** Partly resolved in alpha.34 (`144b6aa`). The legacy archive is written only when the map closes. Batching region rewrites remains open.
+
 **Confidence:** Code path read.
 
 **Where:** `MapAtlas.java:232-240`, `339-370`.
@@ -728,6 +750,8 @@ The legacy `atlas-v1.bin` (about 0.9 MB) is rewritten every 15 s, although the b
 **Effort:** S.
 
 ### M12. Resource lookups are not cached
+
+**Status:** Resolved in alpha.34 (`86421e0`). The texture-pack archive path is compiled but not unit-tested.
 
 **Confidence:** Code path read.
 
