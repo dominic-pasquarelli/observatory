@@ -18,6 +18,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
@@ -328,12 +329,49 @@ class MapHttpTest {
                 var capabilities = get(client, map, CAPABILITIES, key);
                 assertEquals(200, capabilities.statusCode());
                 assertEquals("{\"apiVersion\":1}", capabilities.body());
-                assertEquals("no-store", capabilities.headers().firstValue("Cache-Control").orElseThrow());
+                assertEquals("private, no-cache", capabilities.headers().firstValue("Cache-Control").orElseThrow());
                 assertFalse(capabilities.headers().firstValue("Access-Control-Allow-Origin").isPresent());
                 assertEquals(200, get(client, map, AIRSHIPS, key).statusCode());
                 assertEquals("{\"airship\":\"" + SHIP + "\"}", get(client, map, DETAIL, key).body());
                 assertEquals("{\"samples\":[]}", get(client, map, TRAJECTORY, key).body());
             }
+        }
+    }
+
+    @Test
+    void telemetryRevalidatesAndCompressesLikeMapData() throws Exception {
+        String token = "t".repeat(32);
+        var data = new Fixture();
+        var list = payload("{\"airships\":[" + "{\"name\":\"Cloud Skipper\"},".repeat(600) + "{}]}");
+        data.airshipList.set(list);
+        try (var map = MapHttp.builder(() -> null).telemetry(data, token).start(0); var client = HttpClient.newHttpClient()) {
+            var request = HttpRequest.newBuilder(uri(map, AIRSHIPS)).timeout(Duration.ofSeconds(3))
+                    .header("Authorization", "Bearer " + token);
+            var first = client.send(request.copy().header("Accept-Encoding", "gzip").build(),
+                    HttpResponse.BodyHandlers.ofByteArray());
+            assertEquals(200, first.statusCode());
+            assertEquals("gzip", first.headers().firstValue("Content-Encoding").orElseThrow());
+            assertEquals("W/" + list.etag(), first.headers().firstValue("ETag").orElseThrow());
+            assertTrue(first.headers().firstValue("X-Observatory-Run").isPresent());
+            try (var decoded = new GZIPInputStream(new ByteArrayInputStream(first.body()))) {
+                assertArrayEquals(list.bytes(), decoded.readAllBytes());
+            }
+
+            // A republished capture with the same content keeps its validator for every credential.
+            data.airshipList.set(HttpPayload.of(list.bytes().clone()));
+            for (String key : List.of(token, key(map))) {
+                var unchanged = client.send(HttpRequest.newBuilder(uri(map, AIRSHIPS)).timeout(Duration.ofSeconds(3))
+                        .header("Authorization", "Bearer " + key).header("If-None-Match", list.etag()).build(),
+                        HttpResponse.BodyHandlers.ofByteArray());
+                assertEquals(304, unchanged.statusCode());
+                assertEquals(0, unchanged.body().length);
+            }
+            data.airshipList.set(payload("{\"airships\":[]}"));
+            assertEquals(200, client.send(request.copy().header("If-None-Match", list.etag()).build(),
+                    HttpResponse.BodyHandlers.discarding()).statusCode());
+            var detail = get(client, map, DETAIL, token);
+            assertEquals("\"" + HexFormat.of().formatHex(HttpPayload.sha256(detail.body().getBytes(StandardCharsets.UTF_8)))
+                    + "\"", detail.headers().firstValue("ETag").orElseThrow());
         }
     }
 

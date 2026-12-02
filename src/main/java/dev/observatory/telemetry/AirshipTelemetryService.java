@@ -38,8 +38,7 @@ public final class AirshipTelemetryService {
         var collector = COLLECTORS.get(server);
         var frame = collector == null ? null : collector.published;
         if (frame == null) return Optional.empty();
-        var snapshot = frame.snapshot();
-        return Optional.of(collector.names == null ? snapshot : withNames(snapshot, collector.names.snapshot()));
+        return Optional.of(collector.names == null ? frame.snapshot() : collector.named(frame));
     }
 
     /** Changes an Observatory label for a tracked airship. An empty name restores the captured native name. */
@@ -88,10 +87,21 @@ public final class AirshipTelemetryService {
         private final AirshipNames names;
         private final Map<UUID, AirshipTrack> tracks = new LinkedHashMap<>();
         private volatile Frame published;
+        private volatile Named named;
         private long sequence;
 
         private Collector(MinecraftServer server) {
             names = installed ? new AirshipNames(server.getWorldPath(LevelResource.ROOT)) : null;
+        }
+
+        /** Applies saved names once per capture and alias change, so readers share one immutable snapshot. */
+        private Snapshot named(Frame frame) {
+            var aliases = names.snapshot();
+            var cached = named;
+            if (cached != null && cached.frame() == frame && cached.aliases() == aliases) return cached.snapshot();
+            var snapshot = withNames(frame.snapshot(), aliases);
+            named = new Named(frame, aliases, snapshot);
+            return snapshot;
         }
 
         private void capture(MinecraftServer server) {
@@ -141,4 +151,5 @@ public final class AirshipTelemetryService {
     }
 
     private record Frame(Snapshot snapshot, Map<UUID, Trajectory> trajectories) {}
+    private record Named(Frame frame, Map<UUID, String> aliases, Snapshot snapshot) {}
 }

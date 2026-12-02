@@ -1,7 +1,7 @@
 ---
 title: Airship telemetry API
 status: living
-updated: 2026-11-30
+updated: 2026-12-02
 ---
 
 # Airship telemetry API
@@ -24,6 +24,8 @@ For an unattended integration, set a fixed listener port and supply `OBSERVATORY
 ### Set an Observatory display name
 
 `POST /api/v1/airships/{id}/name` accepts the private management bearer from the `manage` fragment parameter of the `/observatory_map manage` link. Map and telemetry read credentials have no write scope. Send `Content-Type: application/json` and a JSON object with one string field, for example `{"name":"Cloud Skipper"}`. Use up to 48 Unicode code points on one line. Surrounding whitespace is trimmed. An empty name restores the craft's default label. Success returns `200` with the lowercase UUID in `id` and the resolved display name in `name`. An invalid name returns `400`, a missing management key returns `401`, and an airship absent from live telemetry returns `404`. The alias is stored per save and appears in both the Java SDK and HTTP snapshots.
+
+Telemetry responses follow the map's [HTTP caching rules](WORLD_MAP.md#read-map-data-programmatically). Each successful response has a content-derived `ETag`, answers a matching `If-None-Match` with `304 Not Modified`, and can use gzip. The server encodes each capture once and shares it across clients. Responses carry `X-Observatory-Run`, which changes when the listener restarts.
 
 Airship IDs in paths use the canonical lowercase UUID. An unreported or unloaded UUID returns `404`. An absent or invalid bearer returns `401`. The list returns `503` while the first frame is pending. In the list, `missing` means the optional mods are absent, and `unavailable` means their runtime telemetry could not be read. A list with `available` and no craft is a valid result. Check `truncated` when using a list to reconcile all known craft.
 

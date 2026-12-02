@@ -469,7 +469,7 @@ public final class MapHttp implements AutoCloseable {
 
     private static void sendTelemetry(HttpExchange exchange, HttpPayload payload, boolean pending) throws IOException {
         if (payload != null) {
-            send(exchange, 200, JSON, payload.bytes());
+            sendPayload(exchange, payload);
         } else if (pending) {
             exchange.getResponseHeaders().set("Retry-After", "2");
             sendText(exchange, 503, "Waiting for the first telemetry snapshot");
