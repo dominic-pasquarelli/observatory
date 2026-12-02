@@ -1,12 +1,48 @@
 ---
 title: Validation and audit evidence
 status: living
-updated: 2026-11-30
+updated: 2026-12-02
 ---
 
 # Validation and audit evidence
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
+
+## 2026-12-02 — Alpha.34 UX and performance backlog
+
+Scope: a source review of alpha.33 recorded in the [improvement backlog](IMPROVEMENT_BACKLOG.md), then four workstreams: server scans and protocol 9, the in-game panel, the map server, and the browser map. Environment: a Linux container with Java 21.0.13, Minecraft 1.21.1 and NeoForge 21.1.265, a software-rendered Xvfb client and headless Chromium. Create, Aeronautics and Sable were not installed.
+
+These checks ran on the merged tree at `0260d12`:
+
+- `./gradlew --no-daemon check build` passed 204 Java tests (baseline 114) and the SDK consumer check.
+- `./gradlew --no-daemon runGameTestServer` passed all 33 required GameTests. One new test gives a single block a failing collision hook and confirms that the scan finishes, only that space is unknown, the note names the block and the block is unchanged. Another confirms that an unreadable mob's placeholder survives the snapshot codec.
+- `node --test "src/test/js/*.test.mjs"` passed 14 browser-module tests.
+- `python3 -m unittest discover -s src/test/python` ran 23 tests and skipped 10 that need PowerShell.
+- `scripts/package_build.py` packaged alpha.34. The JAR contains all 11 browser assets.
+- The graphical client smoke passed: Survival overlays, SDK controls and both JSON export sources. New stages read an aimed World cell 11 blocks away, switched tabs with the number keys and pinned a mob from its Nearby row.
+- The multiplayer smoke passed over loopback TCP with a dedicated NeoForge server and a vanilla server. A new stage confirmed that the client still held a finished World layer two refresh intervals after it rendered, while protocol 9 referenced it instead of resending it. The separate SDK example completed a 2,401-cell scan.
+- Chromium against a dedicated development server built from the merged tree:
+  - All 11 assets loaded, and idle 3D drew no WebGL calls.
+  - Ctrl+wheel zoomed the map, and arrow keys still moved it after a toolbar click.
+  - **Mob paths** listed 22 mobs, and a reload restored the view and layers.
+  - After a lost WebGL context, 3D returned on restore, and the Nether showed its no-surface message.
+  - Static assets revalidated with `304`, and keyed map responses carried `private, no-cache` with ETags.
+  - Two `503` responses appeared while diagnostics warmed up, as in alpha.33.
+
+Measurements:
+
+- One busy-village snapshot had 48 mobs with 256-node paths, a 4,096-tile terrain scan, a 49×49 World layer and a 49×49 pen with 96 horses. Encoded with each codec, it took 398,597 bytes in protocol 8 and 74,149 bytes in protocol 9, and 48,279 bytes while its overlays were unchanged.
+- In mocked Chromium sessions, WebGL draw calls per second fell from 38 to 0 when idle in 3D, from 431 to 0 with a parked craft, and from 96 to 0 with Mob paths on. A banking craft's hull sprite bakes fell from 56 to 24 per 6 seconds.
+
+Limitations:
+
+- Several panel behaviours compiled and passed unit tests only: line following (C2), the schedule **Now** control, the Routes double-click confirmation, pins across a dimension change, and Ctrl+Tab.
+- Browser touch and trackpad gestures, Safari and Firefox, a paused singleplayer world, and real airships are untested.
+- The map server's hull back-off and trajectory deltas were tested only in unit tests.
+- Tick and frame time were not profiled.
+- The full All of Create pack and a Windows installation were not exercised.
+
+Next: run [validation gates 38–40](TESTING_AND_UPDATES.md#validation-gates) in a cloned profile.
 
 ## 2026-11-30 — Alpha.33 Explore zoom and terrain priority
 

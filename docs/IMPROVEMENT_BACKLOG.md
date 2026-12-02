@@ -24,6 +24,8 @@ All items are open unless marked otherwise.
 
 ### B1. The 3D scene re-renders while nothing visible changes
 
+**Status:** Resolved in alpha.34 (`9b83dba`). In a mocked Chromium session, WebGL draw calls per second fell from 38 to 0 when idle in 3D, 431 to 0 with a parked craft, and 96 to 0 with Mob paths on.
+
 **Confidence:** Checked.
 
 **Where:**
@@ -49,6 +51,8 @@ All items are open unless marked otherwise.
 
 ### B2. Trackpad pinch zooms the page, not the map, and touch has no gestures
 
+**Status:** Resolved in alpha.34 (`d5061ae`). Covers ctrl+wheel pinch, Safari gestures, two-finger pinch and pan, and a twist to rotate. A tilt gesture and double-tap were not added; physical touchscreens and trackpads are untested.
+
 **Confidence:** Checked.
 
 **Where:**
@@ -66,6 +70,8 @@ All items are open unless marked otherwise.
 
 ### B3. Keyboard shortcuts only work while the canvas has focus
 
+**Status:** Resolved in alpha.34 (`c92da99`).
+
 **Confidence:** Checked.
 
 **Where:** `app.js:3219`.
@@ -78,6 +84,8 @@ After clicking any toolbar button, F, Q, E and the arrow keys do nothing. Esc cl
 
 ### B4. A lost WebGL context disables 3D until the page is reloaded
 
+**Status:** Resolved in alpha.34 (`59314f8`).
+
 **Confidence:** Checked.
 
 **Where:** `app.js:3201`, `2096`.
@@ -89,6 +97,8 @@ There is no `preventDefault` and no `webglcontextrestored` handler, and `reliefU
 **Effort:** S.
 
 ### B5. Stale positions look live
+
+**Status:** Resolved in alpha.34 (`1065f53`). A first sample's age uses the server's `Date` header.
 
 **Confidence:** Code path read.
 
@@ -108,6 +118,8 @@ Staleness compares the browser clock with server time (`app.js:721`, `991`). Clo
 
 ### B6. Mid-width windows (about 561-765 px) hide Fit behind the status pill
 
+**Status:** Resolved in alpha.34 (`c27da27`). Checked from 360 to 1,100 px wide.
+
 **Confidence:** Measured by the reviewer in headless Chrome.
 
 **Where:** `app.css:443-459`.
@@ -119,6 +131,8 @@ At 683 px (half of a 1366 px laptop screen) with "Reconnecting" showing, Fit and
 **Effort:** S.
 
 ### B7. The Nether permanently shows "Waiting for terrain" over the player
+
+**Status:** Resolved by heuristic in alpha.34 (`5709e32`). The server doesn't report which dimensions have a ceiling, so the Nether is named by ID and other dimensions use a 20-second terrain timeout.
 
 **Confidence:** Code path read.
 
@@ -132,6 +146,8 @@ Ceiling dimensions never get terrain, so the message never clears. Fit also cent
 
 ### B8. Nothing shows that detail is still loading
 
+**Status:** Resolved in alpha.34 (`ad91818`).
+
 **Confidence:** Code path read.
 
 `detailFeed.loading`, `atlasPages.loading` and the relief "deferred" state exist, but none of them reach the UI.
@@ -141,6 +157,8 @@ Ceiling dimensions never get terrain, so the message never clears. Fit also cent
 **Effort:** S.
 
 ### B9. Reloading loses the view
+
+**Status:** Resolved in alpha.34 (`5965274`, `d3873c4`). The view is kept in the address fragment, because the server answers `/` with a query string with 404.
 
 **Confidence:** Code path read.
 
@@ -157,6 +175,8 @@ Only presets and the view mode persist. Dimension, camera and layer toggles rese
 **Effort:** S-M.
 
 ### B10. Material table churn throws away every mesh and leaves holes while they rebuild
+
+**Status:** Open.
 
 **Confidence:** Code path read; the flicker was not observed live.
 
@@ -177,6 +197,8 @@ Only presets and the view mode persist. Dimension, camera and layer toggles rese
 
 ### B11. Request contention: up to about 11 requests in flight against 2 server workers
 
+**Status:** Resolved in alpha.34 (`fb515f2`). The server's separate request lanes are M1.
+
 **Confidence:** Likely.
 
 **Fix:** use `fetch(..., {priority})`: high for markers and telemetry, low for detail, atlas and materials.
@@ -184,6 +206,8 @@ Only presets and the view mode persist. Dimension, camera and layer toggles rese
 **Effort:** S. Pair this with S1.
 
 ### B12. Geometry building runs on the main thread
+
+**Status:** Open.
 
 **Confidence:** Code path read; not profiled.
 
@@ -199,6 +223,8 @@ Vertices are built with `Array.push` and per-face allocations, then copied in fu
 **Effort:** M-L.
 
 ### B13. Overhead hull sprites bake synchronously
+
+**Status:** Resolved in alpha.34 (`796f321`). Each hull keeps 8 sprites; a mocked banking craft baked 24 instead of 56 times in 6 seconds.
 
 **Confidence:** Likely.
 
@@ -776,17 +802,21 @@ The legacy `atlas-v1.bin` (about 0.9 MB) is rewritten every 15 s, although the b
      - `camera.js`
      - `overlay.js`
      - `panels.js`
+   - **Status:** Done in alpha.34 (`c659a93` to `5eef720`). `app.js` fell from 3,330 to 2,120 lines; terrain-page planning and telemetry stay there. Node tests cover `protocol.js` and `feed.js`.
 2. **`ObservatoryScreen.java` (about 2,030 lines).** It holds about 40 nullable per-tab fields.
    - Use one `PanelSection` per tab.
    - Move the pure text builders (inspector, world legends, `farmTileLabel`) into testable, translatable helpers.
    - Move the widgets into `client.gui`.
    - This makes C3, C9 and C11 systematic instead of repeated.
+   - **Status:** Done in alpha.34 (`3fafec9`, `4921492`, `be8e59a`). `ObservatoryScreen` fell to 282 lines.
 3. **Five different lazy-encoding and ETag schemes on the server.** These are random UUID, SHA-256, random UUID, none and none.
    - One shared immutable payload type (bytes, content ETag and cached gzip) fixes M2 and M5 everywhere at once.
    - A `MapHttp` route table (handler, auth scope, executor) replaces 14 `start()` overloads and enables M1.
+   - **Status:** Done in alpha.34 (`d3e492c`, `ecd183d`). `HttpPayload` and `HttpRoutes` replace the five schemes and the overloads.
 4. **Scanners.** Introduce one `BudgetedTask.step()`, driven by a single time-sliced scheduler, plus a shared raster-sampler base.
    - This removes the duplicated 64 and 96 step constants and gives one exception policy (S-A).
    - It also provides the compact byte raster for S-C.
+   - **Status:** Partly done in alpha.34 (`ad5271c`, `9458eb1`, `8a81e00`). A fair time-sliced queue and one failure policy (`ScanFailures`) are shared. The compact raster lives in the network codec instead of a shared sampler base, and the scanners keep their own step loops.
 
 ---
 

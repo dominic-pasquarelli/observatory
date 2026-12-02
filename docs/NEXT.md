@@ -1,19 +1,20 @@
 ---
 title: Current work and resume point
 status: living
-updated: 2026-11-30
+updated: 2026-12-02
 ---
 
 # Current work and resume point
 
 ## Active focus
 
-Open the alpha.33 [browser map](WORLD_MAP.md) in a cloned profile on Minecraft 1.21.1 and NeoForge 21.1.265. Start in **Explore**, fit the map, and scroll over a distant build until the camera tilts into close 3D. Zoom out and repeat while following a moving craft. Use **2D** or **3D** to hold the projection at any zoom. [Install the offline Windows bundle](TESTING_AND_UPDATES.md#install-from-a-downloaded-bundle)
+Alpha.34 applies the [UX and performance backlog](IMPROVEMENT_BACKLOG.md). It changes the inspection protocol from 8 to 9, so install the same build on client and server. Run [validation gates 38–40](TESTING_AND_UPDATES.md#validation-gates) in a cloned profile on Minecraft 1.21.1 and NeoForge 21.1.265. Start with gate 39 in the full pack: watch the server log for blocks or mobs reported as unknown, and record tick time during a scan. [Install the offline Windows bundle](TESTING_AND_UPDATES.md#install-from-a-downloaded-bundle)
 
 ## Current evidence
 
 | Area | State |
 | --- | --- |
+| Alpha.34 UX and performance backlog | 204 Java tests, 33 required GameTests, 14 Node map tests and 23 distribution tests passed (10 Windows-only skips). The graphical client smoke and the multiplayer smoke passed, including a finished World layer retained across protocol 9 snapshots over TCP. Chromium verified the split browser map against the merged dedicated server. A measured busy-village snapshot fell from 398,597 to 74,149 bytes. The full pack is untested. [Backlog](IMPROVEMENT_BACKLOG.md) · [Audit log](audit-log.md#2026-12-02--alpha34-ux-and-performance-backlog) |
 | Alpha.33 Explore zoom and terrain priority | 114 Java tests, 31 required GameTests and 23 distribution tests passed. On the pinned modded server, Chromium held the cursor target from overhead to 27° and back, loaded its archived surface first, and retained Follow across the tilt. [Browser map](WORLD_MAP.md#explore) · [Audit log](audit-log.md#2026-11-30--alpha33-explore-zoom-and-terrain-priority) |
 | Alpha.32 responsive map and overhead airships | 114 Java tests, 31 required GameTests and 23 distribution tests passed. The pinned modded server and Chromium verified faster archived jumps, staged 3D terrain and a real moving airship hull under 2D Follow. Browser fixtures verified overhead hull selection and whole-world Fit. [Browser map](WORLD_MAP.md#explore) · [Audit log](audit-log.md#2026-11-30--alpha32-responsive-map-and-overhead-airships) |
 | Alpha.31 map performance and settings | 114 Java tests, 31 required GameTests and 23 distribution tests passed. With the pinned modded server and Chromium, map API transfer dropped by about 94% while following a real moving craft. Browser presets persisted and earlier cached terrain stayed readable. [Settings](WORLD_MAP.md#browser-settings) · [Audit log](audit-log.md#2026-11-30--alpha31-map-performance-and-settings) |
@@ -75,6 +76,7 @@ Build and install commands are in [onboarding](ONBOARDING.md) and [testing and u
 | Continuous diagnostics beyond the map and airship telemetry | An integration needs another observed data type. Use the [API and JSON exports](API.md) to define that data first. |
 | Fabric port; Forge/Quilt qualification | NeoForge's useful inspector is stable |
 | Moving-structure adapter | Exact Aeronautics/Sable versions and an in-pack test case are available |
+| Remaining backlog items: overlay vertex caching (C12), browser material slots and worker meshing (B10, B12), map index and survey eviction (M9, M10), hull meshing off the tick thread (M3) | Gates 38–40 show where alpha.34 still costs frame or tick time. [Backlog](IMPROVEMENT_BACKLOG.md) |
 | Open-source licensing and public binary release | Owner separately chooses licensing and publishes a reviewed release; public source does not itself grant a license |
 
 Move completed one-off work out of the active list; retain dated evidence in the audit log or git history. [ROADMAP](ROADMAP.md) owns the broader acceptance criteria.

@@ -1,7 +1,7 @@
 ---
 title: Testing and update workflow
 status: living
-updated: 2026-11-30
+updated: 2026-12-02
 ---
 
 # Testing and update workflow
@@ -55,12 +55,15 @@ Develop with a **64-bit JDK 21**. CI should build distributable JARs and record 
 35. Compare the aggregate map response with the marker, terrain, and model parts. Check that marker movement can update without changing the terrain validator and an unrelated capture leaves a saved page's validator unchanged. Read the same large authorized response with gzip and identity encoding, compare decoded payloads, and verify a matching `If-None-Match` returns `304` after authorization. [Map API](WORLD_MAP.md#read-map-data-programmatically)
 36. Pan across a populated map in both views, then jump to an archived area. Check that coarse terrain stays visible while finer pages arrive. In 2D, compare coastlines, elevation shading, and close block textures with the game. Find a moving airship, select it by clicking its hull away from the marker, and follow it through a turn. Switch to close 3D and verify that the saved surface is replaced with full relief. [Browser map](WORLD_MAP.md)
 37. In **Explore**, use **Fit**, move the pointer over an archived area away from the screen center, and scroll to close 3D and back. Check the anchor, tilt, first requested page, and visible coverage through both transitions. Repeat with a delayed page response and a quick move elsewhere. Verify that **2D** and **3D** hold their chosen projection, the selection survives reload, and a followed moving airship keeps its framing as the camera tilts. [Browser map](WORLD_MAP.md#explore)
+38. On a server with `maxRadius = 48`, set the panel radius to 64 and confirm **Radius** reads **64 → 48**. In **Nearby**, watch the rows while mobs move and confirm they keep their places; switch the row order. Use the number keys and Ctrl+Tab to change tabs, pin a mob from its row, then make a Nether round trip and check the pins return. Use **Deselect**. In **Routes**, confirm **Clear** and **Replace** ask for a second click. In **Inspector**, move the schedule preview, close and reopen the panel later in the day, and use **Now**. Close the panel and aim at a scanned cell beyond normal reach on several World layers. Compare the bell-range gold with the selected mob's path gold. [Inspector controls](ONBOARDING.md#inspector-controls-and-server-settings)
+39. In the full pack, scan terrain, World layers and an enclosure among Create and Aeronautics blocks and modded mobs. Search the server log for `showing it as unknown` and confirm inspection continued, the named block or mob is the one you expect, and each source is logged in full once. Let a finished terrain estimate's animal walk away and check the origin note. Record tick time with the panel closed, with overlays on, and during a scan at the default `inspectionBudgetMicros`. [Mob terrain](MOB_TERRAIN.md)
+40. Open the browser map with a trackpad and a touchscreen, and in Firefox or Safari if available. Pinch to zoom, pan with two fingers and twist to rotate in 3D. Switch away from a singleplayer game so it pauses, and confirm markers dim and show their age. Reload and check the view and layers return. Follow a banking airship in 2D. Repeat over an SSH tunnel and compare responsiveness with alpha.33. [Browser map](WORLD_MAP.md)
 
 Only report checks actually run. Where diagnostics estimate reachability or future behavior, validate their labels and limits as well as their rendering.
 
 ## Change-based validation and evidence
 
-Start from the changed behavior and its consumers. Pure model, policy, schedule and codec changes need focused host tests for the affected contracts; client/server adapter changes additionally need a target-version build and relevant runtime smoke checks. Installer changes need staging, validation, rollback and unrelated-file preservation checks. Documentation-only edits need a link/status review, not an unrelated game build. Broaden testing when a shared dependency, failure or unresolved concern justifies it.
+Start from the changed behavior and its consumers. Pure browser-map modules have Node tests: run `node --test "src/test/js/*.test.mjs"` with Node 22 or later. Gradle and CI don't run them yet. Pure model, policy, schedule and codec changes need focused host tests for the affected contracts; client/server adapter changes additionally need a target-version build and relevant runtime smoke checks. Installer changes need staging, validation, rollback and unrelated-file preservation checks. Documentation-only edits need a link/status review, not an unrelated game build. Broaden testing when a shared dependency, failure or unresolved concern justifies it.
 
 For each handoff, record scope, exact command, actual result, environment and deferred checks in the [audit log](audit-log.md). Distinguish these proof levels:
 
