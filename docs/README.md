@@ -1,7 +1,7 @@
 ---
 title: Documentation index
 status: living
-updated: 2026-11-28
+updated: 2026-12-02
 ---
 
 # Documentation index
@@ -25,6 +25,7 @@ Start with [NEXT](NEXT.md) to resume work. This small index is maintained by han
 | [Compatibility](COMPATIBILITY.md) | Supported-environment policy and limits |
 | [Testing and updates](TESTING_AND_UPDATES.md) | Validation levels, evidence and installation contract |
 | [Roadmap](ROADMAP.md) | Milestone goals and acceptance criteria |
+| [Improvement backlog](IMPROVEMENT_BACKLOG.md) | UX and performance review findings and their resolution status |
 | [Decisions](decisions/README.md) | Numbered architectural decisions and tradeoffs |
 | [Documentation practice](DOC_SPEC.md) | Placement, freshness and handoff rules |
 | [Audit log](audit-log.md) | Dated checks actually performed and limitations |
