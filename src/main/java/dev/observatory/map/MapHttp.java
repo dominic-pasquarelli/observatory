@@ -12,6 +12,7 @@ import java.io.IOException;
 import java.io.StringReader;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.URLDecoder;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -21,7 +22,6 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
@@ -49,7 +49,6 @@ public final class MapHttp implements AutoCloseable {
     private static final Pattern AIRSHIP_PATH = Pattern.compile(AIRSHIP_ID_PATH);
     private static final Pattern TRAJECTORY_PATH = Pattern.compile(AIRSHIP_ID_PATH + "/trajectory");
     private static final Pattern AIRSHIP_NAME_PATH = Pattern.compile(AIRSHIP_ID_PATH + "/name");
-    private static final Set<String> PART_QUERIES = Set.of("part=markers", "part=terrain", "part=models");
     private static final Pattern SINCE_QUERY = Pattern.compile("since=([^&]*)");
     private static final Pattern SEQUENCE = Pattern.compile("0|[1-9][0-9]{0,18}");
     private static final Pattern JSON_TYPE = Pattern.compile("application/json(?:;\\s*charset=utf-8)?", Pattern.CASE_INSENSITIVE);
@@ -183,7 +182,7 @@ public final class MapHttp implements AutoCloseable {
         var table = HttpRoutes.builder();
         var parts = sources.parts;
         table.get(MAP_PATH, Scope.MAP, Lane.LIVE,
-                query -> query == null || parts != null && PART_QUERIES.contains(query), this::serveMap);
+                query -> query == null || parts != null && PartQuery.parse(query) != null, this::serveMap);
         if (sources.atlas != null) {
             table.get(ATLAS_PATH, Scope.MAP, Lane.HEAVY, HttpRoutes.NO_QUERY, this::serveAtlas);
         }
@@ -399,11 +398,11 @@ public final class MapHttp implements AutoCloseable {
             else sendPayload(exchange, frame);
             return;
         }
-        var part = switch (request.query()) {
-            case "part=markers" -> FramePart.MARKERS;
-            case "part=terrain" -> FramePart.TERRAIN;
-            default -> FramePart.MODELS;
-        };
+        var part = PartQuery.parse(request.query());
+        if (part.dimension() != null && !MapDetail.validDimension(part.dimension())) {
+            sendText(exchange, 400, "Invalid map dimension");
+            return;
+        }
         var published = sources.parts.apply(part);
         if (published == null) {
             unavailable(exchange, "Waiting for the first map snapshot");
@@ -648,7 +647,7 @@ public final class MapHttp implements AutoCloseable {
     /** Published sources for one listener. Each optional source enables its routes. */
     static final class Builder {
         private final Supplier<HttpPayload> frames;
-        private Function<FramePart, PublishedPart> parts;
+        private Function<PartQuery, PublishedPart> parts;
         private Supplier<HttpPayload> materials;
         private Supplier<MapAtlas.Snapshot> atlas;
         private SavedAtlas archive;
@@ -661,7 +660,7 @@ public final class MapHttp implements AutoCloseable {
 
         private Builder(Supplier<HttpPayload> frames) { this.frames = Objects.requireNonNull(frames, "frames"); }
 
-        Builder parts(Function<FramePart, PublishedPart> parts) { this.parts = parts; return this; }
+        Builder parts(Function<PartQuery, PublishedPart> parts) { this.parts = parts; return this; }
         Builder materials(Supplier<HttpPayload> materials) { this.materials = materials; return this; }
         Builder atlas(Supplier<MapAtlas.Snapshot> atlas) { this.atlas = atlas; return this; }
         Builder archive(SavedAtlas archive) { this.archive = archive; return this; }
@@ -691,6 +690,42 @@ public final class MapHttp implements AutoCloseable {
             Function<String, MapAtlas.Snapshot> index) {}
 
     enum FramePart { MARKERS, TERRAIN, MODELS }
+
+    /**
+     * A {@code part=} request with an optional {@code dimension=} filter, in either order. The part name is matched
+     * exactly. The dimension is decoded here and validated after authorization.
+     */
+    record PartQuery(FramePart part, String dimension) {
+        PartQuery(FramePart part) { this(part, null); }
+
+        static PartQuery parse(String raw) {
+            if (raw == null || raw.length() > 512) return null;
+            FramePart part = null;
+            String dimension = null;
+            var fields = raw.split("&", -1);
+            if (fields.length > 2) return null;
+            for (String field : fields) {
+                if (field.startsWith("part=") && part == null) {
+                    part = switch (field.substring("part=".length())) {
+                        case "markers" -> FramePart.MARKERS;
+                        case "terrain" -> FramePart.TERRAIN;
+                        case "models" -> FramePart.MODELS;
+                        default -> null;
+                    };
+                    if (part == null) return null;
+                } else if (field.startsWith("dimension=") && dimension == null) {
+                    try {
+                        dimension = URLDecoder.decode(field.substring("dimension=".length()), StandardCharsets.UTF_8);
+                    } catch (IllegalArgumentException malformed) {
+                        dimension = "";
+                    }
+                } else {
+                    return null;
+                }
+            }
+            return part == null ? null : new PartQuery(part, dimension);
+        }
+    }
 
     record PublishedPart(long sampledAt, HttpPayload payload) {}
 

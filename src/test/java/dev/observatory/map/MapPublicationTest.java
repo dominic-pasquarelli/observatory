@@ -67,6 +67,36 @@ class MapPublicationTest {
         assertEquals(first.payload().etag(), rebuilt.payload().etag());
     }
 
+    @Test
+    void dimensionFilterServesOneDimensionAndKeepsItsValidatorWhileAnotherChanges() {
+        var tiles = new MapPublication.TileJson(16);
+        var overworld = List.of(tile(0, 0, "AAAA"), tile(1, 0, "BBBB"));
+        var first = new MapPublication(frame(1_000, overworld, List.of(tile(4, 4, "CCCC")), "Cloud Skipper"), null, tiles);
+        var terrain = first.part(MapHttp.FramePart.TERRAIN, OVERWORLD);
+        var expected = new Frame(1, 1_000, List.of(new Dimension(OVERWORLD, new Center(0, 0), overworld, List.of(),
+                List.of())), List.of());
+        assertArrayEquals(MapPublication.JSON.toJson(expected).getBytes(StandardCharsets.UTF_8), terrain.bytes());
+        assertSame(first.part(MapHttp.FramePart.TERRAIN), first.part(MapHttp.FramePart.TERRAIN, null));
+
+        // A dimension the frame lacks answers with an empty list instead of growing a cache entry per name.
+        var absent = first.part(MapHttp.FramePart.TERRAIN, "example:unknown");
+        assertEquals("{\"schemaVersion\":1,\"sampledAt\":1000,\"dimensions\":[],\"integrations\":[]}",
+                new String(absent.bytes(), StandardCharsets.UTF_8));
+        assertSame(absent, first.part(MapHttp.FramePart.TERRAIN, "example:other"));
+
+        // Only the nether's terrain changes. The overworld filter keeps its bytes and validator.
+        var second = new MapPublication(frame(2_000, overworld, List.of(tile(4, 4, "DDDD")), "Cloud Skipper"), first, tiles);
+        assertNotEquals(first.part(MapHttp.FramePart.TERRAIN).etag(), second.part(MapHttp.FramePart.TERRAIN).etag());
+        assertSame(terrain, second.part(MapHttp.FramePart.TERRAIN, OVERWORLD));
+        assertNotEquals(first.part(MapHttp.FramePart.TERRAIN, NETHER).etag(),
+                second.part(MapHttp.FramePart.TERRAIN, NETHER).etag());
+
+        // Markers keep their integrations when filtered.
+        String markers = new String(second.part(MapHttp.FramePart.MARKERS, NETHER).bytes(), StandardCharsets.UTF_8);
+        assertEquals(true, markers.contains("\"integrations\":[{\"id\":\"aeronautics\",\"status\":\"available\"}]"));
+        assertEquals(false, markers.contains(OVERWORLD));
+    }
+
     static Frame frame(long sampledAt, List<MapTerrain.Tile> overworld, List<MapTerrain.Tile> nether, String ship) {
         var model = new SableMapGeometry.Model("fa348f2c-0522-41a8-8877-3e4227c79840",
                 List.of(new SableMapGeometry.Block(0.5, 1, -2.25, 10, 20, 30)), List.of("minecraft:oak_planks"),

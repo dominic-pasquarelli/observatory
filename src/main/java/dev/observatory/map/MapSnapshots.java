@@ -99,11 +99,11 @@ final class MapSnapshots {
         return publication == null ? null : publication.payload();
     }
 
-    MapHttp.PublishedPart part(MapHttp.FramePart part) {
-        if (part == MapHttp.FramePart.MODELS) hulls.requested(System.nanoTime());
+    MapHttp.PublishedPart part(MapHttp.PartQuery query) {
+        if (query.part() == MapHttp.FramePart.MODELS) hulls.requested(System.nanoTime());
         var publication = published;
         if (publication == null) return null;
-        return new MapHttp.PublishedPart(publication.sampledAt(), publication.part(part));
+        return new MapHttp.PublishedPart(publication.sampledAt(), publication.part(query.part(), query.dimension()));
     }
 
     HttpPayload materials() {

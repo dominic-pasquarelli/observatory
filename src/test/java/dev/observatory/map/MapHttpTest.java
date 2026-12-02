@@ -77,8 +77,8 @@ class MapHttpTest {
         });
         var published = new AtomicReference<>(new MapHttp.PublishedPart(1234, null));
         try (var map = MapHttp.builder(() -> payload(FRAME)).key(view)
-                .parts(part -> part == MapHttp.FramePart.TERRAIN ? new MapHttp.PublishedPart(published.get().sampledAt(),
-                        encoded.get()) : null).start(0);
+                .parts(part -> part.equals(new MapHttp.PartQuery(MapHttp.FramePart.TERRAIN))
+                        ? new MapHttp.PublishedPart(published.get().sampledAt(), encoded.get()) : null).start(0);
                 var client = HttpClient.newHttpClient()) {
             var query = HttpRequest.newBuilder(uri(map, terrain)).timeout(Duration.ofSeconds(5));
             assertEquals(401, client.send(query.copy().header("If-None-Match", "*").build(),
@@ -112,6 +112,38 @@ class MapHttpTest {
             assertFalse(plain.headers().firstValue("Content-Encoding").isPresent());
             assertArrayEquals(data, plain.body());
             assertEquals(FRAME, get(client, map, API, view).body());
+        }
+    }
+
+    @Test
+    void mapPartsAcceptAnOptionalDimensionFilter() throws Exception {
+        String view = MapHttp.newKey();
+        var requested = new AtomicReference<MapHttp.PartQuery>();
+        try (var map = MapHttp.builder(() -> payload(FRAME)).key(view).parts(part -> {
+            requested.set(part);
+            return new MapHttp.PublishedPart(1, payload("{\"dimension\":\"" + part.dimension() + "\"}"));
+        }).start(0); var client = HttpClient.newHttpClient()) {
+            String terrain = API + "?part=terrain&dimension=minecraft%3Athe_nether";
+            assertEquals(401, get(client, map, terrain, null).statusCode());
+            assertEquals(null, requested.get());
+
+            assertEquals("{\"dimension\":\"minecraft:the_nether\"}", get(client, map, terrain, view).body());
+            assertEquals(new MapHttp.PartQuery(MapHttp.FramePart.TERRAIN, "minecraft:the_nether"), requested.get());
+            assertEquals(200, get(client, map, API + "?dimension=minecraft%3Aoverworld&part=models", view).statusCode());
+            assertEquals(new MapHttp.PartQuery(MapHttp.FramePart.MODELS, "minecraft:overworld"), requested.get());
+            assertEquals(new MapHttp.PartQuery(MapHttp.FramePart.MARKERS),
+                    get(client, map, API + "?part=markers", view).statusCode() == 200 ? requested.get() : null);
+
+            // The query shape is checked before the key, and the dimension value after it.
+            for (String unknown : List.of("?dimension=minecraft%3Aoverworld", "?part=terrain&dimension=a&dimension=b",
+                    "?part=terrain&radius=4", "?part=%74errain&dimension=minecraft%3Aoverworld", "?part=terrain&")) {
+                assertEquals(404, get(client, map, API + unknown, null).statusCode(), unknown);
+            }
+            requested.set(null);
+            for (String invalid : List.of("Overworld", "", "minecraft%3Aover%20world", "%E2%82", "minecraft:" + "a".repeat(260))) {
+                assertEquals(400, get(client, map, API + "?part=terrain&dimension=" + invalid, view).statusCode(), invalid);
+            }
+            assertEquals(null, requested.get());
         }
     }
 

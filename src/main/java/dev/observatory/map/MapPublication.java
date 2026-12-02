@@ -15,10 +15,12 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.Supplier;
@@ -94,7 +96,7 @@ final class MapPublication {
                     && before.frame.integrations().equals(integrations)) {
                 parts.put(part, before);
             } else {
-                parts.put(part, new EncodedFrame(current, tiles));
+                parts.put(part, new EncodedFrame(current, tiles, before));
             }
         }
     }
@@ -105,6 +107,16 @@ final class MapPublication {
     HttpPayload payload() { return payload.get(); }
 
     HttpPayload part(MapHttp.FramePart part) { return parts.get(part).payload.get(); }
+
+    /**
+     * One dimension of a part, or a part with no dimensions when the frame lacks that dimension. A dimension whose
+     * content is unchanged keeps its encoding and validator even when another dimension changed.
+     */
+    HttpPayload part(MapHttp.FramePart part, String dimension) {
+        var encoded = parts.get(part);
+        if (dimension == null) return encoded.payload.get();
+        return encoded.dimensions.getOrDefault(dimension, encoded.none).get();
+    }
 
     synchronized Set<String> materialKeys() {
         if (materialKeys == null) materialKeys = collectMaterialKeys(List.of());
@@ -260,10 +272,32 @@ final class MapPublication {
     private static final class EncodedFrame {
         private final Frame frame;
         private final Supplier<HttpPayload> payload;
+        // One entry per dimension in this frame, so the filtered encodings stay bounded by the frame.
+        private final Map<String, Supplier<HttpPayload>> dimensions;
+        private final Supplier<HttpPayload> none;
 
-        private EncodedFrame(Frame frame, TileJson tiles) {
+        private EncodedFrame(Frame frame, TileJson tiles, EncodedFrame before) {
             this.frame = frame;
             this.payload = HttpPayload.lazy(() -> encode(frame, tiles));
+            boolean sameIntegrations = before != null && before.frame.integrations().equals(frame.integrations());
+            var filtered = new HashMap<String, Supplier<HttpPayload>>();
+            for (var dimension : frame.dimensions()) {
+                var reused = sameIntegrations ? before.unchanged(dimension) : null;
+                var single = new Frame(frame.schemaVersion(), frame.sampledAt(), List.of(dimension), frame.integrations());
+                filtered.putIfAbsent(dimension.id(), reused != null ? reused : HttpPayload.lazy(() -> encode(single, tiles)));
+            }
+            this.dimensions = Map.copyOf(filtered);
+            var empty = new Frame(frame.schemaVersion(), frame.sampledAt(), List.of(), frame.integrations());
+            this.none = sameIntegrations ? before.none : HttpPayload.lazy(() -> encode(empty, tiles));
+        }
+
+        private Supplier<HttpPayload> unchanged(Dimension dimension) {
+            for (var previous : frame.dimensions()) {
+                if (previous.id().equals(dimension.id())) {
+                    return previous.equals(dimension) ? dimensions.get(dimension.id()) : null;
+                }
+            }
+            return null;
         }
     }
 }

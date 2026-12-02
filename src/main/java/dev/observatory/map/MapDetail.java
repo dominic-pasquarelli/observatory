@@ -168,9 +168,14 @@ final class MapDetail {
 
     private static String dimension(Map<String, String> fields) {
         String dimension = fields.getOrDefault("dimension", "");
-        if (dimension.length() > 256) return null;
+        return validDimension(dimension) ? dimension : null;
+    }
+
+    /** A decoded dimension registry ID in canonical form, at most 256 characters. */
+    static boolean validDimension(String dimension) {
+        if (dimension == null || dimension.length() > 256) return false;
         var id = ResourceLocation.tryParse(dimension);
-        return id != null && id.toString().equals(dimension) ? dimension : null;
+        return id != null && id.toString().equals(dimension);
     }
 
     static String indexDimension(String query) {

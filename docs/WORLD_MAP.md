@@ -137,6 +137,8 @@ Use the complete `GET /api/v1/map` frame or request the data you need at its own
 | `?part=terrain` | Live terrain tiles and relief |
 | `?part=models` | Captured airship geometry |
 
+Add `dimension` to any part query, for example `?part=terrain&dimension=minecraft%3Aoverworld`, to receive only that dimension. A dimension absent from the latest sample returns an empty `dimensions` list. A filtered response keeps its `ETag` while its own dimension is unchanged, even when another dimension's data changes. An invalid dimension returns `400`, and other query fields return `404`.
+
 Every successful map response has an `ETag` derived from its content and supports `If-None-Match`. An unchanged part keeps its `ETag` when the latest sample has the same data. Use the `X-Observatory-Sampled-At` header to read the latest sample time in Unix milliseconds on either a new response or `304 Not Modified`. Large JSON responses can use `Content-Encoding: gzip` when the client advertises gzip through `Accept-Encoding`.
 
 Successful keyed responses use `Cache-Control: private, no-cache`. A browser can keep them only for the requesting user and must revalidate them with the key before reuse. Errors use `no-store`. The frontend's static files are compressed once at startup and revalidated by `ETag`. The listener keeps HTTP/1.1 connections open between reads, which reduces connection setup over an SSH tunnel. A request with a body closes its connection after the response.
