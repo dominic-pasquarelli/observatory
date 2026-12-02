@@ -24,7 +24,7 @@ All items are open unless marked otherwise.
 
 ### B1. The 3D scene re-renders while nothing visible changes
 
-**Status:** Resolved in alpha.37 (`9b83dba`). In a mocked Chromium session, WebGL draw calls per second fell from 38 to 0 when idle in 3D, 431 to 0 with a parked craft, and 96 to 0 with Mob paths on.
+**Status:** Resolved in alpha.37 (`9b83dba`). In a mocked Chromium session, WebGL draw calls per second fell from 38 to 0 when idle in 3D, 431 to 0 with a parked craft, and 96 to 0 with Mob paths on. A followed craft now draws more per frame under the navigation work's 44-page terrain budget.
 
 **Confidence:** Checked.
 
@@ -118,7 +118,7 @@ Staleness compares the browser clock with server time (`app.js:721`, `991`). Clo
 
 ### B6. Mid-width windows (about 561-765 px) hide Fit behind the status pill
 
-**Status:** Resolved in alpha.37 (`c27da27`). Checked from 360 to 1,100 px wide.
+**Status:** Resolved in alpha.37 (`c27da27`). With the Navigation toggle added, Navigation and Settings show as icons only from 781 to 900 px. Checked from 360 to 1,440 px with fine and touch pointers.
 
 **Confidence:** Measured by the reviewer in headless Chrome.
 
@@ -176,7 +176,7 @@ Only presets and the view mode persist. Dimension, camera and layer toggles rese
 
 ### B10. Material table churn throws away every mesh and leaves holes while they rebuild
 
-**Status:** Open.
+**Status:** Resolved in alpha.37 by the navigation work's camera terrain reuse (`61e39bd`): a cumulative material table keeps a stable layer per image, and unchanged pages keep their identity.
 
 **Confidence:** Code path read; the flicker was not observed live.
 
@@ -802,7 +802,7 @@ The legacy `atlas-v1.bin` (about 0.9 MB) is rewritten every 15 s, although the b
      - `camera.js`
      - `overlay.js`
      - `panels.js`
-   - **Status:** Done in alpha.37 (`c659a93` to `5eef720`). `app.js` fell from 3,330 to 2,120 lines; terrain-page planning and telemetry stay there. Node tests cover `protocol.js` and `feed.js`.
+   - **Status:** Done in alpha.37 (`c659a93` to `5eef720`). `app.js` fell from 3,330 to 2,120 lines; terrain-page planning and telemetry stay there. Node tests cover `protocol.js`, `feed.js` and `camera.js`. The navigation, web-update and follow-camera code from the navigation work were ported into these modules.
 2. **`ObservatoryScreen.java` (about 2,030 lines).** It holds about 40 nullable per-tab fields.
    - Use one `PanelSection` per tab.
    - Move the pure text builders (inspector, world legends, `farmTileLabel`) into testable, translatable helpers.

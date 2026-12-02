@@ -10,39 +10,48 @@ Newest entries first. Record work actually performed: scope, environment, exact 
 
 ## 2026-12-02 — Alpha.37 UX and performance backlog
 
-Scope: a source review of alpha.33 recorded in the [improvement backlog](IMPROVEMENT_BACKLOG.md), then four workstreams: server scans and protocol 9, the in-game panel, the map server, and the browser map. Environment: a Linux container with Java 21.0.13, Minecraft 1.21.1 and NeoForge 21.1.265, a software-rendered Xvfb client and headless Chromium. Create, Aeronautics and Sable were not installed.
+Scope: a source review of alpha.33 recorded in the [improvement backlog](IMPROVEMENT_BACKLOG.md), then four workstreams: server scans and protocol 9, the in-game panel, the map server, and the browser map. At the owner's request, the navigation work from alpha.34 to alpha.36 was then merged in (`70a0979`), and its browser code was ported into the split modules. Environment: a Linux container with Java 21.0.13, Minecraft 1.21.1 and NeoForge 21.1.265, a software-rendered Xvfb client and headless Chromium. Create, Aeronautics and Sable were not installed.
 
-These checks ran on the merged tree at `0260d12`:
+These checks ran on the combined tree at `d082512`:
 
-- `./gradlew --no-daemon check build` passed 204 Java tests (baseline 114) and the SDK consumer check.
+- `./gradlew --no-daemon check build` passed 227 Java tests and the SDK consumer check.
 - `./gradlew --no-daemon runGameTestServer` passed all 33 required GameTests. One new test gives a single block a failing collision hook and confirms that the scan finishes, only that space is unknown, the note names the block and the block is unchanged. Another confirms that an unreadable mob's placeholder survives the snapshot codec.
-- `node --test "src/test/js/*.test.mjs"` passed 14 browser-module tests.
-- `python3 -m unittest discover -s src/test/python` ran 23 tests and skipped 10 that need PowerShell.
-- `scripts/package_build.py` packaged alpha.34. The JAR contains all 11 browser assets.
+- `node --test "src/test/js/*.test.mjs"` passed 22 browser-module tests.
+- `node --test --test-concurrency=1 src/test/browser/*.test.cjs` passed all 9 Chromium browser tests. The browser port reported that two terrain-motion tests are timing-sensitive on this host, including on the navigation branch's own assets.
+- `python3 -m unittest discover -s src/test/python` ran 29 tests and skipped 12 that need PowerShell.
+- `scripts/package_build.py` packaged alpha.37 and its separate map-update bundle. The JAR contains all 13 browser assets.
 - The graphical client smoke passed: Survival overlays, SDK controls and both JSON export sources. New stages read an aimed World cell 11 blocks away, switched tabs with the number keys and pinned a mob from its Nearby row.
-- The multiplayer smoke passed over loopback TCP with a dedicated NeoForge server and a vanilla server. A new stage confirmed that the client still held a finished World layer two refresh intervals after it rendered, while protocol 9 referenced it instead of resending it. The separate SDK example completed a 2,401-cell scan.
-- Chromium against a dedicated development server built from the merged tree:
-  - All 11 assets loaded, and idle 3D drew no WebGL calls.
-  - Ctrl+wheel zoomed the map, and arrow keys still moved it after a toolbar click.
-  - **Mob paths** listed 22 mobs, and a reload restored the view and layers.
-  - After a lost WebGL context, 3D returned on restore, and the Nether showed its no-surface message.
-  - Static assets revalidated with `304`, and keyed map responses carried `private, no-cache` with ETags.
-  - Two `503` responses appeared while diagnostics warmed up, as in alpha.33.
+- The multiplayer smoke passed over loopback TCP with a dedicated NeoForge server and a vanilla server, including every server API stage. A new stage confirmed that the client still held a finished World layer two refresh intervals after it rendered, while protocol 9 referenced it instead of resending it.
+  - The first combined run failed at running cancellation. Time slicing had finished the fixture's small scan in one visit.
+  - Earlier passes depended on host load. The fixture now caps steps per visit while it waits (`d082512`), and the rerun passed.
+- Chromium against dedicated development servers:
+  - Before the navigation merge (`0260d12`):
+    - All 11 assets loaded, and idle 3D drew no WebGL calls.
+    - Ctrl+wheel zoomed the map, and arrow keys still moved it after a toolbar click.
+    - **Mob paths** listed 22 mobs, and a reload restored the view and layers.
+    - After a lost WebGL context, 3D returned on restore, and the Nether showed its no-surface message.
+    - Static assets revalidated with `304`, and keyed map responses carried `private, no-cache` with ETags.
+  - On the combined tree, as reported by the browser port:
+    - All 13 assets loaded from the bundle generation path without console errors, and idle 3D drew no WebGL calls.
+    - The fragment view survived a reload.
+    - A waypoint and a two-gate approach were created with the management link and persisted across a reload.
+    - A staged bundle applied and rolled back with the same framing.
 
 Measurements:
 
 - One busy-village snapshot had 48 mobs with 256-node paths, a 4,096-tile terrain scan, a 49×49 World layer and a 49×49 pen with 96 horses. Encoded with each codec, it took 398,597 bytes in protocol 8 and 74,149 bytes in protocol 9, and 48,279 bytes while its overlays were unchanged.
-- In mocked Chromium sessions, WebGL draw calls per second fell from 38 to 0 when idle in 3D, from 431 to 0 with a parked craft, and from 96 to 0 with Mob paths on. A banking craft's hull sprite bakes fell from 56 to 24 per 6 seconds.
+- In mocked Chromium sessions, WebGL draw calls per second fell from 38 to 0 when idle in 3D, from 431 to 0 with a parked craft, and from 96 to 0 with Mob paths on. A banking craft's hull sprite bakes fell from 56 to 24 per 6 seconds. These results held after the port.
 
 Limitations:
 
 - Several panel behaviours compiled and passed unit tests only: line following (C2), the schedule **Now** control, the Routes double-click confirmation, pins across a dimension change, and Ctrl+Tab.
+- Orbit, Chase and adaptive zoom were checked only in mocked browser tests.
 - Browser touch and trackpad gestures, Safari and Firefox, a paused singleplayer world, and real airships are untested.
 - The map server's hull back-off and trajectory deltas were tested only in unit tests.
 - Tick and frame time were not profiled.
 - The full All of Create pack and a Windows installation were not exercised.
 
-Next: run [validation gates 41–43](TESTING_AND_UPDATES.md#validation-gates) in a cloned profile.
+Next: run [validation gates 38–43](TESTING_AND_UPDATES.md#validation-gates) in a cloned profile.
 ## 2026-12-01 — Alpha.36 live browser updates and follow cameras
 
 The exact target build passed 137 Java tests, 31 required NeoForge GameTests, and the standalone SDK check on Temurin Java 21.0.9. Nine Chromium tests and 29 Python and PowerShell distribution tests passed.
