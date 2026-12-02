@@ -1,5 +1,16 @@
 package dev.observatory.client;
 
+import static dev.observatory.client.PanelText.angerColor;
+import static dev.observatory.client.PanelText.angerLabel;
+import static dev.observatory.client.PanelText.categoryFromId;
+import static dev.observatory.client.PanelText.clock;
+import static dev.observatory.client.PanelText.coords;
+import static dev.observatory.client.PanelText.duration;
+import static dev.observatory.client.PanelText.tabName;
+import static dev.observatory.client.PanelText.targetName;
+import static dev.observatory.client.PanelText.titleCase;
+import static dev.observatory.client.PanelText.typeName;
+
 import dev.observatory.api.ClientDisplay.Overlay;
 import dev.observatory.api.ClientDisplay.RouteDisplay;
 import dev.observatory.api.ClientDisplay.Scope;
@@ -9,28 +20,13 @@ import dev.observatory.client.gui.DetailPane;
 import dev.observatory.client.gui.IconButton;
 import dev.observatory.client.gui.RowList;
 import dev.observatory.client.gui.WidgetRowList;
-import dev.observatory.model.InspectionData.AreaScan;
-import dev.observatory.model.InspectionData.AllayView;
-import dev.observatory.model.InspectionData.BlockPoint;
-import dev.observatory.model.InspectionData.Destination;
 import dev.observatory.model.InspectionData.EnclosureAnimal;
 import dev.observatory.model.InspectionData.EnclosureStatus;
 import dev.observatory.model.InspectionData.EnclosureView;
-import dev.observatory.model.InspectionData.EntityTarget;
 import dev.observatory.model.InspectionData.HorseView;
 import dev.observatory.model.InspectionData.MobView;
-import dev.observatory.model.InspectionData.Point;
 import dev.observatory.model.InspectionData.Snapshot;
-import dev.observatory.model.InspectionData.SpawnerView;
-import dev.observatory.model.InspectionData.StructureBox;
-import dev.observatory.model.InspectionData.TradeItem;
-import dev.observatory.model.InspectionData.TradeListing;
-import dev.observatory.model.InspectionData.TradeOffer;
-import dev.observatory.model.InspectionData.WardenView;
 import dev.observatory.model.InspectionData.WorldLayer;
-import dev.observatory.model.InspectionData.WorldOverlay;
-import dev.observatory.model.InspectionData.WorldTile;
-import dev.observatory.model.HorseBreeding;
 import dev.observatory.model.HorsePairing;
 import dev.observatory.model.InspectionLimits;
 import dev.observatory.model.RouteHistory;
@@ -43,7 +39,6 @@ import java.util.Objects;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
-import net.minecraft.ChatFormatting;
 import net.minecraft.Util;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractSliderButton;
@@ -54,15 +49,10 @@ import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.ObjectSelectionList;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
-import net.minecraft.network.chat.MutableComponent;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.FormattedCharSequence;
-import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-import net.minecraft.world.item.SpawnEggItem;
 import org.lwjgl.glfw.GLFW;
 
 /** In-world inspector using the same widgets and textures as Minecraft menus. */
@@ -214,7 +204,7 @@ public final class ObservatoryScreen extends Screen {
     private void addTabs() {
         Tab[] tabs = Tab.values();
         int labelSpace = 0;
-        for (Tab value : tabs) labelSpace += font.width(lowerTitle(value)) + IconButton.LABEL_PADDING;
+        for (Tab value : tabs) labelSpace += font.width(tabName(value)) + IconButton.LABEL_PADDING;
         int gap = innerWidth() >= labelSpace + (tabs.length - 1) * GAP ? GAP : 3;
         int available = innerWidth() - (tabs.length - 1) * gap;
         boolean icons = available >= labelSpace + tabs.length * IconButton.ICON_SPACE;
@@ -223,12 +213,12 @@ public final class ObservatoryScreen extends Screen {
         int x = innerLeft();
         int allocated = 0;
         for (Tab value : tabs) {
-            String name = lowerTitle(value);
+            String name = tabName(value);
             int minimum = font.width(name) + IconButton.LABEL_PADDING + (icons ? IconButton.ICON_SPACE : 0);
             int width = available >= needed
                     ? minimum + spare / tabs.length + (value.ordinal() < spare % tabs.length ? 1 : 0)
                     : (allocated + minimum) * available / needed - allocated * available / needed;
-            Button button = addRenderableWidget(new IconButton(name, tabIcon(value), x, top + 23, width,
+            Button button = addRenderableWidget(new IconButton(name, PanelIcons.tab(value), x, top + 23, width,
                     () -> openTab(value), tab == value, icons));
             button.setTooltip(Tooltip.create(Component.literal(name)));
             button.active = tab != value;
@@ -241,7 +231,7 @@ public final class ObservatoryScreen extends Screen {
 
     private void initNearby() {
         int categoryWidth = Math.min(108, innerWidth() / 2);
-        categoryButton = addRenderableWidget(CycleButton.builder(ObservatoryScreen::categoryLabel).withValues(NearbyCategory.values())
+        categoryButton = addRenderableWidget(CycleButton.builder(PanelText::categoryLabel).withValues(NearbyCategory.values())
                 .withInitialValue(ClientPanel.category()).displayOnlyValue()
                 .create(innerLeft(), contentTop, categoryWidth, BUTTON_HEIGHT, Component.literal("Mob category"),
                         (button, selected) -> ClientPanel.setFilter(selected, ClientPanel.search())));
@@ -334,7 +324,7 @@ public final class ObservatoryScreen extends Screen {
             lower.active = height.active;
             raise.active = height.active;
         };
-        var layer = addRenderableWidget(new IconButton(worldLayerLabel(worldDraft).getString(), worldLayerIcon(worldDraft),
+        var layer = addRenderableWidget(new IconButton(WorldLegendText.layerName(worldDraft).getString(), PanelIcons.worldLayer(worldDraft),
                 innerLeft(), contentTop, layerWidth, () -> ClientPanel.setWorldChooser(true), false));
         layer.setTooltip(Tooltip.create(Component.literal("Choose a world layer")));
         lower.setTooltip(Tooltip.create(Component.literal("Lower the sample by one block.")));
@@ -369,7 +359,7 @@ public final class ObservatoryScreen extends Screen {
     private void addWorldChoices(int x, int width, WorldLayer... layers) {
         int y = contentTop + 13;
         for (WorldLayer layer : layers) {
-            addRenderableWidget(new IconButton(worldLayerLabel(layer).getString(), worldLayerIcon(layer),
+            addRenderableWidget(new IconButton(WorldLegendText.layerName(layer).getString(), PanelIcons.worldLayer(layer),
                     x, y, width, () -> {
                         ClientPanel.changeWorldLayer(layer);
                         openTab(Tab.WORLD);
@@ -381,7 +371,7 @@ public final class ObservatoryScreen extends Screen {
     private void initEnclosure() {
         int goalWidth = (innerWidth() - 3 * GAP) / HorsePairing.Goal.values().length;
         for (HorsePairing.Goal goal : HorsePairing.Goal.values()) {
-            var goalButton = new IconButton(titleCase(goal.name()), goalIcon(goal),
+            var goalButton = new IconButton(titleCase(goal.name()), PanelIcons.goal(goal),
                     innerLeft() + goal.ordinal() * (goalWidth + GAP), contentTop + 16, goalWidth,
                     () -> choosePairingGoal(goal), false);
             goalButton.setTooltip(Tooltip.create(Component.literal("Prioritize " + titleCase(goal.name()).toLowerCase(Locale.ROOT))));
@@ -547,69 +537,10 @@ public final class ObservatoryScreen extends Screen {
         routeStopButton.active = recording;
         routeClearButton.active = !empty;
         routeSlider.sync(route);
-
-        List<Component> lines = new ArrayList<>();
-        if (empty) {
-            lines.add(Component.literal(selected == null ? "Select a mob from Nearby or with Inspect click."
-                    : "Selected mob  " + selected.name()));
-            lines.add(Component.literal("Record up to five minutes of observed movement for one mob.").withColor(MUTED));
-        } else {
-            heading(lines, "Recording for " + route.name());
-            String status = switch (displayedRouteStatus) {
-                case RECORDING -> "Recording";
-                case STOPPED -> "Stopped";
-                case LIMIT_REACHED -> "Capture limit reached";
-                case EMPTY -> "No recording";
-            };
-            List<RouteHistory.Sample> samples = route.samples();
-            lines.add(Component.literal(status + " · " + duration(route.elapsedTicks()) + " · "
-                    + samples.size() + (samples.size() == 1 ? " sample" : " samples") + " · " + route.gaps()
-                    + (route.gaps() == 1 ? " gap" : " gaps")));
-            if (recording && (!displayedRouteFresh || ClientState.snapshot().mobs().stream()
-                    .noneMatch(mob -> mob.id().equals(route.target())))) {
-                lines.add(Component.literal("Waiting for a new observation of this mob.").withColor(WARNING));
-            }
-            if (!samples.isEmpty()) {
-                int index = routeSampleIndex(samples.size());
-                RouteHistory.Sample sample = samples.get(index);
-                lines.add(Component.empty());
-                String title = ClientState.routePlaybackIndex < 0 ? "Latest sample" : "Sample " + (index + 1);
-                heading(lines, title + " · " + duration(sample.tick()));
-                lines.add(Component.literal("Position  " + coords(sample.position())));
-                if (!sample.activity().isBlank()) {
-                    lines.add(Component.literal("Activity  " + titleCase(sample.activity())));
-                }
-                if (index > 0 && !sample.connectedToPrevious()) {
-                    lines.add(Component.literal("Gap before this position").withColor(WARNING));
-                }
-            }
-        }
-        if (!empty && ClientState.routeTrace) {
-            lines.add(Component.empty());
-            if (ClientState.routeHeatmap) {
-                var heatmap = route.visitHeatmap(ClientState.routePlaybackIndex);
-                heading(lines, "Visit heatmap");
-                lines.add(Component.literal(heatmap.cells().size() + " blocks sampled · " + heatmap.peakSamples()
-                        + " at the busiest block"));
-                var low = Component.literal("Low").withColor(OverlayRenderer.VISITS_LOW_COLOR);
-                var high = Component.literal("High").withColor(OverlayRenderer.VISITS_HIGH_COLOR);
-                lines.add(low.append(Component.literal(" → ").withColor(MUTED)).append(high)
-                        .append(Component.literal(" observation count").withColor(MUTED)));
-                lines.add(Component.literal("Includes samples through the selected point on the timeline.").withColor(MUTED));
-            } else {
-                lines.add(Component.literal("White trace joins sampled positions. Breaks mark gaps in observation.")
-                        .withColor(OverlayRenderer.ROUTE_COLOR));
-            }
-        }
-        if (!displayedRouteFresh && !ClientState.snapshot().message().isBlank()) {
-            lines.add(Component.literal(ClientState.snapshot().message()).withColor(MUTED));
-        }
-        routeDetails.setLines(lines);
-    }
-
-    private static int routeSampleIndex(int count) {
-        int last = count - 1;
-        return ClientState.routePlaybackIndex < 0 ? last : Math.min(last, ClientState.routePlaybackIndex);
+        Snapshot snapshot = ClientState.snapshot();
+        routeDetails.setLines(RouteText.details(new RouteText.Input(route, selected, displayedRouteFresh,
+                ClientState.routePlaybackIndex, ClientState.routeTrace, ClientState.routeHeatmap, snapshot.mobs(),
+                snapshot.message())));
     }
 
     private void scanWorld() {
@@ -635,270 +566,11 @@ public final class ObservatoryScreen extends Screen {
         shownWorldOffset = ClientPanel.worldOffset();
         displayedWorldPending = ClientState.worldScanPending();
         displayedWorldFresh = ClientState.isFresh();
-        WorldOverlay world = displayed == null ? null : displayed.world();
-        if (world != null && world.layer() != ClientState.worldLayer) world = null;
-        boolean changes = worldDraft != ClientState.worldLayer || selectedWorldOffset() != ClientState.worldOffset;
-
-        List<Component> lines = new ArrayList<>();
-        if (ClientState.clientOnly()) {
-            lines.add(Component.literal(ClientState.serverToolsRestriction()).withColor(MUTED));
-            worldDetails.setLines(lines);
-            return;
-        } else if (displayed != null && !"ok".equals(displayed.status()) && !"waiting".equals(displayed.status())
-                && !displayed.message().isBlank()) {
-            lines.add(Component.literal(displayed.message()).withColor(WARNING));
-        } else if (displayedWorldPending && ClientState.worldLayer != WorldLayer.NONE) {
-            lines.add(Component.literal("Scanning " + worldLayerLabel(ClientState.worldLayer).getString()
-                    + switch (ClientState.worldLayer) {
-                        case GOLEM_SPAWN -> " around the selected villager…";
-                        case SPAWNER -> " near you…";
-                        default -> " around your position…";
-                    })
-                    .withColor(WARNING));
-        } else if (world != null && displayedWorldFresh) {
-            Point origin = world.origin();
-            boolean structures = world.layer() == WorldLayer.STRUCTURES;
-            String center = "Center X " + (int) Math.floor(origin.x()) + ", Z " + (int) Math.floor(origin.z());
-            String range = world.radius() + "-block scan radius";
-            lines.add(Component.literal(structures ? range + " · " + center
-                    : "Sample Y " + (int) Math.floor(origin.y()) + " · " + range + " · " + center));
-            if (world.tiles().isEmpty() && world.structures().isEmpty() && world.attemptBounds() == null
-                    && world.spawner() == null && world.complete() && !world.note().isBlank() && !structures) {
-                lines.add(Component.literal(world.note()).withColor(WARNING));
-                worldDetails.setLines(lines);
-                return;
-            }
-            String unit = world.layer().chunkTiles() ? " chunks" : " cells";
-            long elapsed = Math.max(0, displayed.gameTick() - world.sampledAt());
-            String age = elapsed < 20 ? "just now" : duration(elapsed) + " ago";
-            long wholeStructures = world.structures().stream().filter(box -> !box.piece()).count();
-            long pieces = world.structures().size() - wholeStructures;
-            String summary = structures ? wholeStructures + (wholeStructures == 1 ? " structure" : " structures")
-                    + " · " + pieces + (pieces == 1 ? " piece" : " pieces")
-                    : world.tiles().size() + unit + " sampled";
-            lines.add(Component.literal(world.complete() ? summary + " · " + age
-                    : "Scanning… " + summary).withColor(world.complete() ? MUTED : WARNING));
-            if (changes) lines.add(Component.literal("Scan again to apply the selected layer or Y offset.").withColor(MUTED));
-        } else if (ClientState.worldLayer != WorldLayer.NONE) {
-            lines.add(Component.literal("Sample unavailable. Run another scan.").withColor(WARNING));
-        } else if (worldDraft != WorldLayer.GOLEM_SPAWN && worldDraft != WorldLayer.STRUCTURES
-                && worldDraft != WorldLayer.SPAWNER) {
-            lines.add(Component.literal("Scans use your current position. Y offset is relative to your feet.").withColor(MUTED));
-        }
-        if (worldDraft == WorldLayer.GOLEM_SPAWN) {
-            MobView selected = ClientState.selectedView();
-            lines.add(hasGolemTarget() && selected != null
-                    ? Component.literal("Y offset is relative to " + selected.name() + "'s feet.").withColor(MUTED)
-                    : Component.literal("Select a nearby villager to enable this scan.").withColor(WARNING));
-        } else if (worldDraft == WorldLayer.SPAWNER) {
-            lines.add(Component.literal("Y offset is relative to the nearest loaded monster spawner.").withColor(MUTED));
-        }
-        lines.add(Component.empty());
-
-        WorldLayer legend = world != null || (displayedWorldPending && ClientState.worldLayer != WorldLayer.NONE)
-                ? ClientState.worldLayer : worldDraft;
-        int[] counts = world != null && displayedWorldFresh ? tileCounts(world) : null;
-        heading(lines, worldLayerLabel(legend).getString());
-        switch (legend) {
-            case HOSTILE_SPAWN -> {
-                worldLegend(lines, legend, 3, "Candidate", counts);
-                worldLegend(lines, legend, 2, "Too bright", counts);
-                worldLegend(lines, legend, 1, "Blocked terrain", counts);
-                worldLegend(lines, legend, 4, "Spawn rules suppressed or unavailable", counts);
-                worldLegend(lines, legend, 0, "Unknown", counts);
-                if (world == null) {
-                    lines.add(Component.literal("Checks placement and light for a standard ground hostile.")
-                            .withColor(MUTED));
-                }
-            }
-            case GUARDIAN_SPAWN, PILLAGER_SPAWN, PASSIVE_SPAWN -> describeFarmLayer(legend, counts, lines);
-            case SPAWNER -> describeSpawner(world != null && displayedWorldFresh ? world.spawner() : null, counts, lines);
-            case GOLEM_SPAWN -> {
-                worldLegend(lines, legend, 4, "Terrain candidate", counts);
-                worldLegend(lines, legend, 3, "Blocked support or clearance", counts);
-                worldLegend(lines, legend, 2, "Higher surface checked first", counts);
-                worldLegend(lines, legend, 1, "No surface at this height", counts);
-                worldLegend(lines, legend, 0, "Unknown", counts);
-                colorLegend(lines, OverlayRenderer.GOLEM_BOUNDS_COLOR, "Vanilla attempt bounds");
-            }
-            case BLOCK_LIGHT, SKY_LIGHT -> {
-                if (counts != null) lines.add(Component.literal(lightSummary(counts)));
-                worldLegend(lines, legend, 0, "0 · Dark", null);
-                worldLegend(lines, legend, 8, "8 · Medium", null);
-                worldLegend(lines, legend, 15, "15 · Bright", null);
-                worldLegend(lines, legend, 16, "Unknown", counts);
-                if (world == null) {
-                    lines.add(Component.literal(legend == WorldLayer.BLOCK_LIGHT
-                            ? "Shows light from blocks at the sampled height."
-                            : "Shows light from the sky at the sampled height.").withColor(MUTED));
-                }
-            }
-            case CHUNKS -> {
-                worldLegend(lines, legend, 3, "Entity ticking", counts);
-                worldLegend(lines, legend, 2, "Block ticking", counts);
-                worldLegend(lines, legend, 1, "Loaded", counts);
-                worldLegend(lines, legend, 0, "Unavailable", counts);
-                if (world == null) {
-                    lines.add(Component.literal("Y offset sets the height of the chunk map.").withColor(MUTED));
-                }
-            }
-            case SLIME_CHUNKS -> {
-                worldLegend(lines, legend, 2, "Slime chunk", counts);
-                worldLegend(lines, legend, 1, "Ordinary chunk", counts);
-                worldLegend(lines, legend, 0, "Unavailable", counts);
-                if (world != null && world.origin().y() >= 40) {
-                    lines.add(Component.literal("Spawn positions in slime chunks must be below Y 40.").withColor(WARNING));
-                }
-            }
-            case STRUCTURES -> {
-                colorLegend(lines, OverlayRenderer.STRUCTURE_COLOR, "Stored structure bounds");
-                colorLegend(lines, OverlayRenderer.PIECE_COLOR, "Stored piece bounds");
-                if (world == null) {
-                    lines.add(Component.literal("Inspect generated structure bounds around your position at all heights.")
-                            .withColor(MUTED));
-                } else if (displayedWorldFresh) {
-                    Map<String, Integer> kinds = new LinkedHashMap<>();
-                    for (StructureBox box : world.structures()) {
-                        if (!box.piece()) kinds.merge(box.kind(), 1, Integer::sum);
-                    }
-                    if (kinds.isEmpty()) lines.add(Component.literal("No structure bounds returned.").withColor(MUTED));
-                    kinds.forEach((kind, count) -> lines.add(Component.literal(kind + " · " + count)));
-                    long sources = world.structures().stream().filter(StructureBox::allaySource).count();
-                    if (sources > 0) {
-                        colorLegend(lines, OverlayRenderer.ALLAY_SOURCE_COLOR, "Allay generation pieces · " + sources);
-                        lines.add(Component.literal("Current occupants unverified.").withColor(MUTED));
-                    }
-                }
-            }
-            case NONE -> { }
-        }
-        if (world != null && displayedWorldFresh && !world.note().isBlank()) {
-            lines.add(Component.literal(world.note()).withColor(MUTED));
-        }
-        worldDetails.setLines(lines);
-    }
-
-    private static int[] tileCounts(WorldOverlay world) {
-        int[] counts = new int[17];
-        for (WorldTile tile : world.tiles()) counts[tile.value()]++;
-        return counts;
-    }
-
-    private void describeFarmLayer(WorldLayer layer, int[] counts, List<Component> lines) {
-        worldLegend(lines, layer, 3, farmTileLabel(layer, 3), counts);
-        if (layer == WorldLayer.GUARDIAN_SPAWN) worldLegend(lines, layer, 6, farmTileLabel(layer, 6), counts);
-        worldLegend(lines, layer, 1, farmTileLabel(layer, 1), counts);
-        if (layer != WorldLayer.GUARDIAN_SPAWN || counts != null && counts[2] > 0) {
-            worldLegend(lines, layer, 2, farmTileLabel(layer, 2), counts);
-        }
-        if (layer != WorldLayer.PASSIVE_SPAWN) worldLegend(lines, layer, 5, farmTileLabel(layer, 5), counts);
-        worldLegend(lines, layer, 4, farmTileLabel(layer, 4), counts);
-        worldLegend(lines, layer, 0, farmTileLabel(layer, 0), counts);
-        if (counts == null) lines.add(Component.literal(switch (layer) {
-            case GUARDIAN_SPAWN -> "Checks the monument spawn area, water, and the block above.";
-            case PILLAGER_SPAWN -> "Checks natural outpost spawning. Raids and patrols follow separate rules.";
-            default -> "Checks cows as a specific passive species. Other animals may need different conditions.";
-        }).withColor(MUTED));
-    }
-
-    private void describeSpawner(SpawnerView spawner, int[] counts, List<Component> lines) {
-        if (spawner != null) {
-            Component type = spawner.entityId().isBlank() ? Component.literal("Mob type unavailable")
-                    : Component.translatableWithFallback("entity." + spawner.entityId().replace(':', '.'),
-                            titleCase(spawner.entityId()));
-            lines.add(Component.empty().append(type).append(" · " + coords(spawner.center())).withColor(WHITE));
-            lines.add(Component.literal(spawner.active() ? "Player within activation range"
-                    : "Waiting for a player within " + spawner.activationRange() + " blocks")
-                    .withColor(spawner.active() ? MUTED : WARNING));
-            String delay = spawner.delay() < 0 ? "Delay resetting" : "Delay " + spawner.delay() + " ticks";
-            lines.add(Component.literal(delay + " · reset " + spawner.minDelay() + "–" + spawner.maxDelay() + " ticks"));
-            lines.add(Component.literal("Up to " + spawner.spawnCount() + " attempts · " + spawner.spawnRange() + "-block range"));
-            if (spawner.nearbyCount() >= 0) {
-                boolean full = spawner.nearbyCount() >= spawner.nearbyLimit();
-                lines.add(Component.literal("Nearby mobs of this kind " + spawner.nearbyCount() + " / " + spawner.nearbyLimit()
-                        + (full ? " · at cap" : "")).withColor(full ? WARNING : MUTED));
-            } else {
-                lines.add(Component.literal("Nearby mob count unavailable · limit " + spawner.nearbyLimit()).withColor(MUTED));
-            }
-            if (spawner.customPosition()) lines.add(Component.literal("Stored spawn positions affect this spawner.").withColor(WARNING));
-            if (spawner.customRules()) lines.add(Component.literal("Stored light rules affect this spawner.").withColor(MUTED));
-            lines.add(Component.empty());
-        } else {
-            lines.add(Component.literal("Finds the nearest loaded vanilla monster spawner within inspection range.")
-                    .withColor(MUTED));
-        }
-        worldLegend(lines, WorldLayer.SPAWNER, 3, farmTileLabel(WorldLayer.SPAWNER, 3), counts);
-        worldLegend(lines, WorldLayer.SPAWNER, 1, farmTileLabel(WorldLayer.SPAWNER, 1), counts);
-        worldLegend(lines, WorldLayer.SPAWNER, 5, farmTileLabel(WorldLayer.SPAWNER, 5), counts);
-        worldLegend(lines, WorldLayer.SPAWNER, 6, farmTileLabel(WorldLayer.SPAWNER, 6), counts);
-        worldLegend(lines, WorldLayer.SPAWNER, 2, farmTileLabel(WorldLayer.SPAWNER, 2), counts);
-        worldLegend(lines, WorldLayer.SPAWNER, 4, farmTileLabel(WorldLayer.SPAWNER, 4), counts);
-        worldLegend(lines, WorldLayer.SPAWNER, 0, farmTileLabel(WorldLayer.SPAWNER, 0), counts);
-        colorLegend(lines, OverlayRenderer.SPAWNER_ATTEMPT_COLOR, "Spawn attempt bounds");
-        colorLegend(lines, OverlayRenderer.SPAWNER_ACTIVATION_COLOR, "Player activation range");
-    }
-
-    static String farmTileLabel(WorldLayer layer, int value) {
-        if (layer == WorldLayer.SPAWNER) return switch (value) {
-            case 1 -> "Blocked by blocks";
-            case 2 -> "Light or spawn rules";
-            case 3 -> "Candidate at cell center";
-            case 4 -> "Outside spawn attempts";
-            case 5 -> "Blocked by an entity";
-            case 6 -> "Blocked by liquid";
-            default -> "Unknown";
-        };
-        return switch (value) {
-            case 1 -> layer == WorldLayer.GUARDIAN_SPAWN ? "Water or overhead space blocked" : "Floor or clearance blocked";
-            case 2 -> switch (layer) {
-                case PILLAGER_SPAWN -> "Light or outpost spawn list unsuitable";
-                case PASSIVE_SPAWN -> "Light or local spawn list unsuitable";
-                default -> "Environment unsuitable";
-            };
-            case 3 -> "Candidate";
-            case 4 -> "Spawning disabled or placement unsupported";
-            case 5 -> layer == WorldLayer.GUARDIAN_SPAWN ? "Outside monument spawn area" : "Outside outpost spawn area";
-            case 6 -> "Sky-exposed candidate, reduced chance";
-            default -> "Unknown";
-        };
-    }
-
-    private static String lightSummary(int[] counts) {
-        int low = 0;
-        while (low < 16 && counts[low] == 0) low++;
-        if (low == 16) return "No light readings available";
-        int high = 15;
-        while (counts[high] == 0) high--;
-        return (low == high ? "Light level " + low : "Light range " + low + "–" + high)
-                + " · " + counts[0] + " dark cells";
-    }
-
-    private void worldLegend(List<Component> lines, WorldLayer layer, int value, String label, int[] counts) {
-        Component text = Component.literal(label).withColor(WHITE);
-        lines.add(Component.literal("■ ").withColor(OverlayRenderer.worldColor(layer, value))
-                .append(text).append(counts == null ? Component.empty()
-                        : Component.literal(" · " + counts[value]).withColor(MUTED)));
-    }
-
-    private void colorLegend(List<Component> lines, int color, String label) {
-        lines.add(Component.literal("■ ").withColor(color).append(Component.literal(label).withColor(WHITE)));
-    }
-
-    private static Component worldLayerLabel(WorldLayer layer) {
-        return Component.literal(switch (layer) {
-            case HOSTILE_SPAWN -> "Hostile spawn";
-            case BLOCK_LIGHT -> "Block light";
-            case SKY_LIGHT -> "Skylight";
-            case CHUNKS -> "Chunk status";
-            case SLIME_CHUNKS -> "Slime chunks";
-            case GOLEM_SPAWN -> "Iron golem spawn";
-            case GUARDIAN_SPAWN -> "Guardian spawn";
-            case PILLAGER_SPAWN -> "Pillager outpost";
-            case PASSIVE_SPAWN -> "Cow spawn";
-            case SPAWNER -> "Mob spawner";
-            case STRUCTURES -> "Structure borders";
-            case NONE -> "Off";
-        });
+        MobView selected = ClientState.selectedView();
+        String golemVillager = hasGolemTarget() && selected != null ? selected.name() : null;
+        worldDetails.setLines(WorldLegendText.details(new WorldLegendText.Input(ClientState.clientOnly(),
+                ClientState.serverToolsRestriction(), displayed, ClientState.worldLayer, ClientState.worldOffset,
+                worldDraft, selectedWorldOffset(), displayedWorldPending, displayedWorldFresh, golemVillager)));
     }
 
     private CycleButton<Boolean> toggle(String name, BooleanSupplier getter, Consumer<Boolean> setter, int width) {
@@ -910,32 +582,6 @@ public final class ObservatoryScreen extends Screen {
 
     private Button button(String label, int x, int y, int width, Runnable action) {
         return Button.builder(Component.literal(label), button -> action.run()).bounds(x, y, width, BUTTON_HEIGHT).build();
-    }
-
-    private static Item worldLayerIcon(WorldLayer layer) {
-        return switch (layer) {
-            case HOSTILE_SPAWN -> Items.ROTTEN_FLESH;
-            case BLOCK_LIGHT -> Items.TORCH;
-            case SKY_LIGHT -> Items.DAYLIGHT_DETECTOR;
-            case CHUNKS -> Items.GRASS_BLOCK;
-            case SLIME_CHUNKS -> Items.SLIME_BALL;
-            case GOLEM_SPAWN -> Items.IRON_INGOT;
-            case GUARDIAN_SPAWN -> Items.PRISMARINE_SHARD;
-            case PILLAGER_SPAWN -> Items.CROSSBOW;
-            case PASSIVE_SPAWN -> Items.WHEAT;
-            case SPAWNER -> Items.SPAWNER;
-            case STRUCTURES -> Items.CHISELED_STONE_BRICKS;
-            case NONE -> Items.MAP;
-        };
-    }
-
-    private static Item goalIcon(HorsePairing.Goal goal) {
-        return switch (goal) {
-            case BALANCED -> Items.GOLDEN_CARROT;
-            case HEALTH -> Items.GOLDEN_APPLE;
-            case SPEED -> Items.SUGAR;
-            case JUMP -> Items.RABBIT_FOOT;
-        };
     }
 
     private void startScan(boolean openGates) {
@@ -1060,46 +706,11 @@ public final class ObservatoryScreen extends Screen {
         updateHorseMateButton(mob);
         preview.visible = mob != null && !mob.schedule().isEmpty();
         details.setHeight(Math.max(17, (preview.visible ? footer - 50 : footer - 27) - details.getY()));
-        List<Component> lines = new ArrayList<>();
-        int detailsAnchor = -1;
-        if (mob == null) {
-            lines.add(Component.literal(ClientState.selected() == null
-                    ? "Choose a mob from Nearby or use Inspect click in the world."
-                    : "The selected mob is unloaded or outside the inspection radius.").withColor(WARNING));
-            if (!"ok".equals(displayed.status()) && !displayed.message().isBlank()) {
-                lines.add(Component.literal(displayed.message()).withColor(MUTED));
-            }
-        } else {
-            if (mob.warden() != null) {
-                describeWarden(mob.warden(), lines);
-                lines.add(Component.empty());
-            }
-            describeMovement(mob, lines);
-            if (ClientState.serverToolsAvailable()) {
-                describeTerrain(mob, lines);
-                describeVillager(mob, lines);
-            }
-            if (mob.allay() != null) {
-                lines.add(Component.empty());
-                describeAllay(mob.allay(), lines);
-            }
-            if (mob.horse() != null) {
-                lines.add(Component.empty());
-                detailsAnchor = lines.size();
-                describeHorse(mob, lines);
-            }
-            if (!mob.notes().isEmpty()) {
-                lines.add(Component.empty());
-                for (String note : mob.notes()) lines.add(Component.literal(note).withColor(MUTED));
-            }
-            if (mob.trades() != null) {
-                lines.add(Component.empty());
-                detailsAnchor = lines.size();
-                describeTrades(mob.trades(), lines);
-            }
-        }
+        var detail = InspectorText.details(new InspectorText.Input(displayed, mob, ClientState.selected() != null,
+                ClientState.serverToolsAvailable(), ClientPanel.schedulePreview(mob), currentHorseMate(),
+                ClientPanel.horseMate() != null, InspectorText::registryItemName));
         tradeButton.visible = mob != null && mob.trades() != null;
-        details.setLines(lines, detailsAnchor);
+        details.setLines(detail.lines(), detail.anchor());
     }
 
     private void updateHorseMateButton(MobView selected) {
@@ -1127,225 +738,6 @@ public final class ObservatoryScreen extends Screen {
         if (!ClientPanel.setHorseMate(next == 0 ? null : horseCandidates.get(next - 1).id())) return;
         updateDetails();
         details.scrollToAnchor();
-    }
-
-    private void describeHorse(MobView mob, List<Component> lines) {
-        HorseView horse = mob.horse();
-        heading(lines, "Horse breeding");
-        lines.add(Component.literal(String.format(Locale.ROOT, "Base health %.1f HP · speed %.3f · jump %.3f",
-                horse.baseHealth(), horse.baseSpeed(), horse.baseJump())));
-        lines.add(horseReadiness(mob));
-        MobView mate = currentHorseMate();
-        if (mate == null) {
-            if (mob.age() >= 0) lines.add(Component.literal(ClientPanel.horseMate() != null
-                    ? "The chosen horse is outside the current observations."
-                    : "Choose a nearby adult horse to see potential foal stats.").withColor(MUTED));
-            return;
-        }
-        lines.add(Component.empty());
-        heading(lines, "Pair with " + mate.name());
-        lines.add(Component.literal("Mate position  " + coords(mate.position())).withColor(MUTED));
-        HorseView other = mate.horse();
-        lines.add(Component.literal(String.format(Locale.ROOT, "Base health %.1f HP · speed %.3f · jump %.3f",
-                other.baseHealth(), other.baseSpeed(), other.baseJump())));
-        lines.add(horseReadiness(mate));
-        lines.add(Component.literal("Estimated foal range and chance of exceeding the higher parent stat").withColor(MUTED));
-        var breeding = HorseBreeding.compare(horse, other);
-        describeOffspringStat(lines, "Health", breeding.health(), "%.1f", " HP");
-        describeOffspringStat(lines, "Speed", breeding.speed(), "%.3f", "");
-        describeOffspringStat(lines, "Jump", breeding.jump(), "%.3f", "");
-    }
-
-    private static Component horseReadiness(MobView mob) {
-        HorseView horse = mob.horse();
-        List<String> blockers = new ArrayList<>();
-        if (mob.age() < 0) blockers.add("foal");
-        if (mob.age() > 0) blockers.add("cooldown " + duration(mob.age()));
-        if (!horse.tamed()) blockers.add("untamed");
-        if (!horse.fullHealth()) blockers.add("needs full health");
-        if (horse.mounted()) blockers.add("mounted");
-        if (horse.loveTicks() <= 0 && mob.age() == 0) blockers.add("needs breeding food");
-        return blockers.isEmpty()
-                ? Component.literal("Ready to breed · in love for " + duration(horse.loveTicks()) + " more").withColor(0xA7F3BA)
-                : Component.literal("Waiting · " + String.join(" · ", blockers)).withColor(WARNING);
-    }
-
-    private static void describeOffspringStat(List<Component> lines, String label, HorseBreeding.Prediction stat,
-            String format, String unit) {
-        String range = String.format(Locale.ROOT, format + "–" + format, stat.minimum(), stat.maximum());
-        double chance = 100 * stat.chanceAboveBetterParent();
-        String odds = chance > 0 && chance < 0.1 ? "<0.1%" : String.format(Locale.ROOT, "%.1f%%", chance);
-        lines.add(Component.literal(label + " " + range + unit + " · " + odds));
-    }
-
-    private void describeAllay(AllayView allay, List<Component> lines) {
-        heading(lines, "Allay duplication");
-        String state = allay.cooldownTicks() > 0 ? "Cooldown " + duration(allay.cooldownTicks())
-                : !allay.canDuplicate() ? "Duplication unavailable" : !allay.dancing() ? "Waiting for a dance"
-                : "Ready to duplicate";
-        lines.add(Component.literal((allay.dancing() ? "Dancing" : "Idle") + " · " + state)
-                .withColor(allay.dancing() && allay.canDuplicate() ? 0xA7F3BA : MUTED));
-        lines.add(Component.literal("Use an amethyst shard on a dancing allay when duplication is ready.").withColor(MUTED));
-        lines.add(Component.literal("Outpost cages and mansion jail rooms can contain allays from world generation.").withColor(MUTED));
-    }
-
-    private void describeMovement(MobView mob, List<Component> lines) {
-        if (ClientState.clientOnly()) {
-            heading(lines, "Observed mob");
-            lines.add(Component.literal("Position  " + coords(mob.position())).withColor(MUTED));
-            lines.add(Component.literal(String.format(Locale.ROOT, "Health  %.1f HP%s", mob.health(),
-                    mob.age() < 0 ? " · Young" : "")));
-            return;
-        }
-        heading(lines, "Movement");
-        lines.add(Component.literal(mob.intent().isBlank() ? "No active movement target" : mob.intent()));
-        if (mob.targetBlock() != null) {
-            lines.add(Component.literal("Target block  " + coords(mob.targetBlock())).withColor(OverlayRenderer.MOVE_TARGET_COLOR));
-        } else if (mob.target() != null) {
-            lines.add(Component.literal("Move target  " + coords(mob.target())).withColor(OverlayRenderer.MOVE_TARGET_COLOR));
-        }
-        lines.add(Component.literal(mob.path().isEmpty() ? "No active route"
-                : "Live route  " + Math.max(0, mob.path().size() - mob.pathIndex()) + " nodes remaining"));
-        if (mob.attackTarget() != null) {
-            var target = mob.attackTarget();
-            lines.add(Component.literal("Attack target  " + targetName(target) + " · " + coords(target.position()))
-                    .withColor(OverlayRenderer.ATTACK_TARGET_COLOR));
-        } else if (mob.warden() != null || "hostile".equals(mob.category())) {
-            lines.add(Component.literal("No active attack target").withColor(MUTED));
-        }
-        lines.add(Component.literal("Position  " + coords(mob.position())).withColor(MUTED));
-        String age = mob.age() < 0 ? " · matures in " + (-(long) mob.age() + 19) / 20 + "s"
-                : mob.age() > 0 ? " · breeding cooldown " + ((long) mob.age() + 19) / 20 + "s" : "";
-        lines.add(Component.literal(String.format(Locale.ROOT, "Health  %.1f / %.1f%s", mob.health(), mob.maxHealth(), age)));
-    }
-
-    private void describeWarden(WardenView warden, List<Component> lines) {
-        heading(lines, "Warden anger");
-        lines.add(Component.literal(angerLabel(warden) + " · Angry at " + warden.angryThreshold())
-                .withColor(angerColor(warden)));
-        if (warden.suspect() != null) {
-            var suspect = warden.suspect();
-            lines.add(Component.literal("Leading suspect  " + targetName(suspect) + " · " + coords(suspect.position())));
-        }
-        if (warden.disturbance() != null) {
-            lines.add(Component.literal("Remembered disturbance  " + coords(warden.disturbance())).withColor(MUTED));
-        }
-    }
-
-    private static String angerLabel(WardenView warden) {
-        return titleCase(warden.state()) + " · Anger " + warden.anger();
-    }
-
-    private static int angerColor(WardenView warden) {
-        return switch (warden.state()) {
-            case "angry" -> OverlayRenderer.ATTACK_TARGET_COLOR;
-            case "agitated" -> WARNING;
-            default -> MUTED;
-        };
-    }
-
-    private static String targetName(EntityTarget target) {
-        return target.name().isBlank() ? typeName(target.type()) : target.name();
-    }
-
-    private void describeTerrain(MobView mob, List<Component> lines) {
-        lines.add(Component.empty());
-        heading(lines, "Terrain estimate");
-        if (!"ground".equals(mob.navigation())) {
-            lines.add(Component.literal("Terrain scans are available for ground navigation.").withColor(MUTED));
-            return;
-        }
-        AreaScan scan = displayed.scan();
-        if (scan == null || !mob.id().equals(scan.mob())) {
-            lines.add(Component.literal("Scan terrain around this mob or compare with nearby fence gates open.").withColor(MUTED));
-            return;
-        }
-        lines.add(Component.literal(scan.connected() + " connected surfaces · " + scan.radius() + "-block scan"));
-        if ("open_gates".equals(scan.mode())) {
-            if (!scan.complete()) {
-                lines.add(Component.literal("Comparing…").withColor(WARNING));
-            } else if (scan.comparisonAvailable()) {
-                lines.add(Component.literal("+" + scan.additional() + " with gates open · "
-                        + scan.gates() + " newly passable gates").withColor(0x68E5F8));
-            } else {
-                lines.add(Component.literal("Gate comparison unavailable").withColor(WARNING));
-            }
-        } else if (!scan.complete()) {
-            lines.add(Component.literal("Scanning…").withColor(WARNING));
-        }
-        if (scan.complete() && scan.truncated()) {
-            lines.add(Component.literal("Some terrain is unknown or outside the scan.").withColor(WARNING));
-        }
-        if (!scan.note().isBlank()) lines.add(Component.literal(scan.note()).withColor(MUTED));
-        lines.add(Component.literal("Rescan after changing gates, paths, or trenches.").withColor(MUTED));
-    }
-
-    private void describeVillager(MobView mob, List<Component> lines) {
-        if (!"villager".equals(mob.category())) return;
-        lines.add(Component.empty());
-        heading(lines, "Villager");
-        lines.add(Component.literal("Activity  " + titleCase(mob.activity())));
-        lines.add(Component.literal("Carried food points  " + mob.inventoryFoodUnits()
-                + " · " + (mob.sleeping() ? "Sleeping" : "Awake")));
-        lines.add(Component.literal("Individual breeding check  " + (mob.canBreed() ? "Passed" : "Waiting")));
-        if (mob.bell() != null) {
-            lines.add(Component.literal("Meeting bell  " + coords(mob.bell().center()) + " · "
-                    + Math.round(mob.bell().hearingRadius()) + "-block nominal hearing range").withColor(MUTED));
-        }
-        if (!mob.destinations().isEmpty()) {
-            lines.add(Component.empty());
-            heading(lines, "Remembered destinations");
-            for (Destination destination : mob.destinations()) {
-                String dim = destination.dimension().equals(displayed.dimension()) ? "" : " · " + destination.dimension();
-                lines.add(Component.literal(titleCase(destination.kind()) + "  "
-                        + destination.x() + ", " + destination.y() + ", " + destination.z() + dim));
-            }
-        }
-        ClientPanel.schedulePreview(mob).ifPresent(schedule -> {
-            lines.add(Component.empty());
-            heading(lines, "Schedule preview");
-            lines.add(Component.literal(clock(schedule.tick()) + "  " + titleCase(schedule.activity())));
-            schedule.destination().ifPresent(destination -> lines.add(Component.literal("Current "
-                    + destination.kind() + " assignment  " + destination.x() + ", " + destination.y() + ", " + destination.z())));
-            lines.add(Component.literal("Hourly schedule sample. Live events can interrupt it.").withColor(MUTED));
-        });
-    }
-
-    private void describeTrades(TradeListing trades, List<Component> lines) {
-        heading(lines, "Trades");
-        lines.add(Component.literal("Level " + trades.level() + " · " + trades.experience() + " experience"));
-        if (trades.offers().isEmpty()) {
-            lines.add(Component.literal(trades.generated() ? "This villager has no stored offers."
-                    : "The game hasn't generated offers for this villager yet.").withColor(MUTED));
-            return;
-        }
-        lines.add(Component.literal("Base prices. Demand and player discounts can change the trading screen price.")
-                .withColor(MUTED));
-        for (TradeOffer offer : trades.offers()) {
-            lines.add(Component.empty());
-            MutableComponent row = Component.literal("• ").append(tradeItem(offer.first()));
-            if (offer.second() != null) row.append(Component.literal(" + ").withColor(MUTED)).append(tradeItem(offer.second()));
-            row.append(Component.literal(" → ").withColor(MUTED)).append(tradeItem(offer.result()).withColor(0xA7F3BA));
-            lines.add(row);
-            String stock = offer.outOfStock() ? "Out of stock" : (offer.maxUses() - offer.uses()) + " remaining";
-            lines.add(Component.literal(stock + " · " + offer.uses() + "/" + offer.maxUses() + " used")
-                    .withColor(offer.outOfStock() ? WARNING : MUTED));
-        }
-        if (trades.truncated()) lines.add(Component.literal("Additional offers were omitted from this sample.").withColor(WARNING));
-    }
-
-    private static MutableComponent tradeItem(TradeItem item) {
-        ResourceLocation id = ResourceLocation.tryParse(item.item());
-        Component name = id == null ? Component.literal(item.item())
-                : BuiltInRegistries.ITEM.getOptional(id).map(Item::getDescription)
-                        .orElseGet(() -> Component.literal(item.item()));
-        MutableComponent label = Component.literal(item.count() + " × ").append(name);
-        if (!item.detail().isBlank()) label.append(Component.literal(" (" + item.detail() + ")").withColor(MUTED));
-        return label;
-    }
-
-    private void heading(List<Component> lines, String title) {
-        lines.add(Component.literal(title).withStyle(ChatFormatting.BOLD));
     }
 
     @Override
@@ -1444,12 +836,12 @@ public final class ObservatoryScreen extends Screen {
     private void renderInspectorHeader(GuiGraphics graphics) {
         MobView mob = ClientState.selectedView();
         if (mob == null) return;
-        graphics.renderItem(mobIcon(mob.type(), categoryFromId(mob.category())), innerLeft(), contentTop + 2);
+        graphics.renderItem(PanelIcons.mob(mob.type(), categoryFromId(mob.category())), innerLeft(), contentTop + 2);
         int actionRoom = tradeButton.visible ? tradeButton.getWidth() + GAP
                 : horseMateButton.visible ? horseMateButton.getWidth() + GAP : 0;
         int available = innerWidth() - 23 - actionRoom;
         graphics.drawString(font, fit(mob.name(), available), innerLeft() + 22, contentTop, WHITE);
-        String subtitle = typeName(mob) + (mob.profession().isBlank() ? "" : " · " + titleCase(mob.profession()));
+        String subtitle = typeName(mob.type()) + (mob.profession().isBlank() ? "" : " · " + titleCase(mob.profession()));
         graphics.drawString(font, fit(subtitle, available), innerLeft() + 22, contentTop + 11, MUTED);
         if (ClientState.scanPending()) {
             String queued = "open_gates".equals(ClientState.scanMode()) ? "Sending comparison…" : "Sending scan…";
@@ -1506,78 +898,6 @@ public final class ObservatoryScreen extends Screen {
     private void drawRight(GuiGraphics graphics, String value, int x, int y, int color) {
         graphics.drawString(font, value, x - font.width(value), y, color);
     }
-    private static String typeName(MobView mob) {
-        return typeName(mob.type());
-    }
-    private static String typeName(String type) {
-        return Component.translatableWithFallback("entity." + type.replace(':', '.'), titleCase(type)).getString();
-    }
-    private static ItemStack mobIcon(String type, NearbyCategory fallback) {
-        if (type.equals("minecraft:villager")) return new ItemStack(Items.EMERALD);
-        if (type.equals("minecraft:horse")) return new ItemStack(Items.SADDLE);
-        ResourceLocation id = ResourceLocation.tryParse(type);
-        var entityType = id == null ? null : BuiltInRegistries.ENTITY_TYPE.getOptional(id).orElse(null);
-        var egg = entityType == null ? null : SpawnEggItem.byId(entityType);
-        return egg != null ? new ItemStack(egg) : categoryIcon(fallback);
-    }
-    private static String shortId(String value) {
-        int namespace = value.indexOf(':');
-        return namespace < 0 ? value : value.substring(namespace + 1);
-    }
-    private static String coords(Point point) {
-        return (int) Math.floor(point.x()) + ", " + (int) Math.floor(point.y()) + ", " + (int) Math.floor(point.z());
-    }
-    private static String coords(BlockPoint point) {
-        return point.x() + ", " + point.y() + ", " + point.z();
-    }
-    private static String titleCase(String key) {
-        String name = shortId(key).toLowerCase(Locale.ROOT).replace('_', ' ');
-        return name.isBlank() ? "Unknown" : Character.toUpperCase(name.charAt(0)) + name.substring(1);
-    }
-    private static String lowerTitle(Tab tab) { return titleCase(tab.name()); }
-    private static String clock(int tick) {
-        int minutes = Math.floorMod(tick + 6000, 24000) * 60 / 1000;
-        return String.format(Locale.ROOT, "%02d:%02d", minutes / 60, minutes % 60);
-    }
-    private static String duration(long ticks) {
-        long seconds = ticks / 20;
-        return seconds < 60 ? seconds + "s" : seconds / 60 + "m " + seconds % 60 + "s";
-    }
-
-    private static Item tabIcon(Tab tab) {
-        return switch (tab) {
-            case NEARBY -> Items.SPYGLASS;
-            case INSPECTOR -> Items.BOOK;
-            case OVERLAYS -> Items.GLOW_INK_SAC;
-            case WORLD -> Items.MAP;
-            case ROUTES -> Items.COMPASS;
-            case ENCLOSURE -> Items.OAK_FENCE;
-        };
-    }
-
-    private static Component categoryLabel(NearbyCategory category) {
-        return Component.literal(switch (category) {
-            case ALL -> "All mobs";
-            case VILLAGER -> "Villagers";
-            case LIVESTOCK -> "Livestock";
-            case HOSTILE -> "Hostiles";
-            case OTHER -> "Other mobs";
-        });
-    }
-
-    private static NearbyCategory categoryFromId(String id) {
-        for (NearbyCategory value : NearbyCategory.values()) if (value.name().equalsIgnoreCase(id)) return value;
-        return NearbyCategory.OTHER;
-    }
-
-    private static ItemStack categoryIcon(NearbyCategory category) {
-        return new ItemStack(switch (category) {
-            case VILLAGER -> Items.EMERALD;
-            case LIVESTOCK -> Items.WHEAT;
-            case HOSTILE -> Items.ROTTEN_FLESH;
-            default -> Items.COMPASS;
-        });
-    }
 
     private record ToggleBinding(CycleButton<Boolean> button, BooleanSupplier getter) {}
 
@@ -1631,10 +951,10 @@ public final class ObservatoryScreen extends Screen {
         private long lastClick = -1;
         MobRow(MobView mob) {
             this.mob = mob;
-            icon = mobIcon(mob.type(), categoryFromId(mob.category()));
+            icon = PanelIcons.mob(mob.type(), categoryFromId(mob.category()));
         }
         @Override public Component getNarration() {
-            return Component.literal(mob.name() + ", " + typeName(mob) + ", " + status() + ". Press Enter to inspect.");
+            return Component.literal(mob.name() + ", " + typeName(mob.type()) + ", " + status() + ". Press Enter to inspect.");
         }
         @Override public boolean mouseClicked(double mouseX, double mouseY, int button) {
             if (button != 0) return false;
@@ -1652,7 +972,7 @@ public final class ObservatoryScreen extends Screen {
             graphics.renderItem(icon, x + 1, y + 3);
             boolean pinned = ClientState.pinned().contains(mob.id());
             graphics.drawString(font, fit(mob.name() + (pinned ? "  •  Pinned" : ""), width - 24), x + 22, y + 2, WHITE);
-            String info = typeName(mob) + " · " + status();
+            String info = typeName(mob.type()) + " · " + status();
             int color = mob.warden() != null ? angerColor(mob.warden())
                     : mob.attackTarget() != null ? OverlayRenderer.ATTACK_TARGET_COLOR : MUTED;
             graphics.drawString(font, fit(info, width - 24), x + 22, y + 13, color);
@@ -1708,7 +1028,7 @@ public final class ObservatoryScreen extends Screen {
 
         EnclosureRow(EnclosureAnimal animal) {
             this.animal = animal;
-            icon = mobIcon(animal.type(), NearbyCategory.LIVESTOCK);
+            icon = PanelIcons.mob(animal.type(), NearbyCategory.LIVESTOCK);
         }
 
         @Override public Component getNarration() {
@@ -1821,7 +1141,7 @@ public final class ObservatoryScreen extends Screen {
         void sync(RouteHistory route) {
             int count = route.samples().size();
             active = count > 1;
-            int index = routeSampleIndex(count);
+            int index = RouteText.sampleIndex(ClientState.routePlaybackIndex, count);
             value = active ? (double) index / (count - 1) : 1;
             if (count == 0) {
                 setMessage(Component.literal("Recording timeline"));
@@ -1833,7 +1153,7 @@ public final class ObservatoryScreen extends Screen {
 
         @Override public boolean keyPressed(int key, int scanCode, int modifiers) {
             int count = ClientState.routeHistory().samples().size();
-            int current = routeSampleIndex(count);
+            int current = RouteText.sampleIndex(ClientState.routePlaybackIndex, count);
             boolean handled = super.keyPressed(key, scanCode, modifiers);
             if (handled && active && (key == GLFW.GLFW_KEY_LEFT || key == GLFW.GLFW_KEY_RIGHT)) {
                 int step = key == GLFW.GLFW_KEY_LEFT ? -1 : 1;

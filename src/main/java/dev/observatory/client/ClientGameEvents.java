@@ -134,7 +134,7 @@ public final class ClientGameEvents {
         var column = hit.getBlockPos();
         for (var tile : world.tiles()) {
             if (tile.x() != column.getX() || tile.z() != column.getZ()) continue;
-            String label = "Sample Y " + tile.y() + " · " + ObservatoryScreen.farmTileLabel(world.layer(), tile.value());
+            String label = "Sample Y " + tile.y() + " · " + WorldLegendText.farmTileLabel(world.layer(), tile.value());
             int available = event.getGuiGraphics().guiWidth() - 16;
             event.getGuiGraphics().drawString(game.font, game.font.plainSubstrByWidth(label, available),
                     8, ClientState.inspect ? 20 : 8, 0xFFFFFF, true);
