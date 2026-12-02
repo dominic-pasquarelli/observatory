@@ -331,9 +331,9 @@ export function showViewMode(elements, { preferred, mode, hasRelief, unavailable
     elements["camera-angle"].value = "auto";
   } else showCameraAngle(elements, tilt);
   setText(elements["map-help"], explore
-    ? "Scroll over a place to zoom in and tilt. Drag to pan, or press F to fit the map."
-    : tilted ? "Drag to pan. Right-drag or Shift-drag to tilt and turn. Scroll to zoom. Q and E rotate, and F fits the map."
-      : "Drag to pan. Scroll to zoom. With the map focused, use arrow keys, + or −, and F to fit.");
+    ? "Scroll or pinch over a place to zoom in and tilt. Drag to pan, or press F to fit the map."
+    : tilted ? "Drag to pan. Right-drag or Shift-drag to tilt and turn, or twist two fingers to turn. Scroll or pinch to zoom. Q and E rotate, and F fits the map."
+      : "Drag to pan. Scroll or pinch to zoom. With the map focused, use arrow keys, + or −, and F to fit.");
 }
 
 /**

@@ -214,8 +214,11 @@ export class ZoomMotion {
     return height === null ? base : worldPoint(scene, x, y, height);
   }
 
-  /** Adds `factor` to the target scale, anchored at viewport point `x`, `y`. */
-  zoom(factor, x, y) {
+  /**
+   * Adds `factor` to the target scale, anchored at viewport point `x`, `y`. `immediate` applies it
+   * without easing, for continuous gestures such as a pinch.
+   */
+  zoom(factor, x, y, immediate = false) {
     const { scene } = this;
     const now = performance.now();
     const prior = this.motion;
@@ -225,7 +228,7 @@ export class ZoomMotion {
       ? { x: prior.x, y: prior.y, pivot: prior.pivot } : { x, y, pivot: this.pivotAt(x, y) };
     this.motion = { ...place, target, at: now, lastFrame: prior?.lastFrame ?? now };
     scene.zoomFocus = { x: place.x, y: place.y, until: now + zoomFocusMillis };
-    if (this.hooks.reducedMotion()) this.advance(now + zoomSettleMillis);
+    if (immediate || this.hooks.reducedMotion()) this.advance(now + zoomSettleMillis);
   }
 
   /** Advances the easing to `now`. Returns true while more frames are needed. */
@@ -250,8 +253,17 @@ export class ZoomMotion {
   }
 }
 
+const twistThreshold = 10 * radiansPerDegree;
+const wheelZoomRate = .002;
+const pinchWheelZoomRate = .01;
+
 /**
- * Connects pointer, wheel and keyboard input on `canvas` to camera actions.
+ * Connects pointer, touch, trackpad and keyboard input to camera actions.
+ *
+ * One pointer drags to pan, or orbits with the right button or Shift. Two touch pointers pinch to
+ * zoom about their midpoint and pan with it, and in 3D a deliberate twist turns the camera.
+ * Ctrl+wheel (a trackpad pinch in Chrome, Edge and Firefox) and Safari gesture events zoom the
+ * map instead of the page. Keys work while the map has focus.
  *
  * @param {HTMLCanvasElement} canvas
  * @param {object} actions
@@ -259,7 +271,7 @@ export class ZoomMotion {
  * @param {() => boolean} actions.tilted whether orbiting is available
  * @param {() => void} actions.interrupt stops eased motion before direct manipulation
  * @param {(dx: number, dy: number) => void} actions.pan moves by viewport pixels
- * @param {(factor: number, x?: number, y?: number) => void} actions.zoom
+ * @param {(factor: number, x?: number, y?: number, immediate?: boolean) => void} actions.zoom
  * @param {(turn: number, tilt?: number) => void} actions.rotate
  * @param {() => void} actions.fit
  * @param {() => void} actions.escape
@@ -268,49 +280,98 @@ export class ZoomMotion {
  * @param {(point: {x: number, y: number}) => void} actions.tap a click without movement
  */
 export function bindCameraInput(canvas, actions) {
+  const pointers = new Map();
   let drag = null;
+  let pinch = null;
+  let gestureScale = 1;
   const position = event => {
     const rectangle = canvas.getBoundingClientRect();
     return { x: event.clientX - rectangle.left, y: event.clientY - rectangle.top };
   };
+  const twoPointers = () => {
+    const [a, b] = pointers.values();
+    return { center: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
+      distance: Math.hypot(b.x - a.x, b.y - a.y), angle: Math.atan2(b.y - a.y, b.x - a.x) };
+  };
 
   canvas.addEventListener("pointerdown", event => {
-    const rotate = actions.tilted() && (event.shiftKey || event.button === 2);
-    if (!actions.enabled() || event.button !== 0 && !rotate || drag) return;
-    actions.interrupt();
+    if (!actions.enabled() || pointers.has(event.pointerId)) return;
     const point = position(event);
-    drag = { id: event.pointerId, start: point, last: point, moved: false, rotate };
-    canvas.setPointerCapture(event.pointerId);
+    if (pointers.size === 0) {
+      const rotate = actions.tilted() && (event.shiftKey || event.button === 2);
+      if (event.button !== 0 && !rotate) return;
+      actions.interrupt();
+      pointers.set(event.pointerId, point);
+      drag = { id: event.pointerId, start: point, last: point, moved: false, rotate };
+      canvas.setPointerCapture(event.pointerId);
+    } else if (pointers.size === 1 && event.pointerType !== "mouse" && !drag?.rotate) {
+      // A second finger turns the drag into a pinch; neither finger counts as a tap.
+      pointers.set(event.pointerId, point);
+      canvas.setPointerCapture(event.pointerId);
+      drag = null;
+      pinch = { ...twoPointers(), twist: 0, twisting: false };
+      canvas.classList.add("dragging");
+      actions.hover(null);
+    }
   });
 
   canvas.addEventListener("pointermove", event => {
     const point = position(event);
-    if (drag?.id === event.pointerId) {
-      if (!drag.moved && Math.hypot(point.x - drag.start.x, point.y - drag.start.y) >= 4) {
-        drag.moved = true;
-        canvas.classList.add("dragging");
-        actions.hover(null);
-      }
-      if (drag.moved) {
-        const dx = drag.last.x - point.x, dy = drag.last.y - point.y;
-        if (drag.rotate) actions.rotate(dx * .009, dy * .006);
-        else actions.pan(dx, dy);
-        drag.last = point;
+    if (pointers.has(event.pointerId)) {
+      pointers.set(event.pointerId, point);
+      if (pinch) {
+        const next = twoPointers();
+        const dx = pinch.center.x - next.center.x, dy = pinch.center.y - next.center.y;
+        if (dx || dy) actions.pan(dx, dy);
+        if (pinch.distance > 0 && next.distance > 0 && next.distance !== pinch.distance) {
+          actions.zoom(next.distance / pinch.distance, next.center.x, next.center.y, true);
+        }
+        let turn = next.angle - pinch.angle;
+        if (turn > Math.PI) turn -= Math.PI * 2;
+        if (turn < -Math.PI) turn += Math.PI * 2;
+        pinch.twist += turn;
+        // A twist only turns the camera once it is clearly deliberate, so pinching stays steady.
+        if (actions.tilted() && (pinch.twisting || Math.abs(pinch.twist) >= twistThreshold)) {
+          actions.rotate(pinch.twisting ? -turn : -pinch.twist);
+          pinch.twisting = true;
+        }
+        Object.assign(pinch, { center: next.center, distance: next.distance, angle: next.angle });
+      } else if (drag?.id === event.pointerId) {
+        if (!drag.moved && Math.hypot(point.x - drag.start.x, point.y - drag.start.y) >= 4) {
+          drag.moved = true;
+          canvas.classList.add("dragging");
+          actions.hover(null);
+        }
+        if (drag.moved) {
+          const dx = drag.last.x - point.x, dy = drag.last.y - point.y;
+          if (drag.rotate) actions.rotate(dx * .009, dy * .006);
+          else actions.pan(dx, dy);
+          drag.last = point;
+        }
       }
     } else actions.hover(point);
     actions.pointer(point);
   });
 
-  const endDrag = event => {
-    if (drag?.id !== event.pointerId) return;
+  const endPointer = event => {
+    if (!pointers.has(event.pointerId)) return;
+    pointers.delete(event.pointerId);
+    if (pinch) {
+      // Lifting one finger of a pinch keeps panning with the other, without a jump or a tap.
+      pinch = null;
+      const [remaining] = pointers;
+      if (remaining) drag = { id: remaining[0], start: remaining[1], last: remaining[1], moved: true, rotate: false };
+      else canvas.classList.remove("dragging");
+      return;
+    }
     const ended = drag;
     drag = null;
     canvas.classList.remove("dragging");
-    if (event.type === "pointerup" && !ended.moved && !ended.rotate) actions.tap(position(event));
+    if (event.type === "pointerup" && ended && !ended.moved && !ended.rotate) actions.tap(position(event));
   };
-  canvas.addEventListener("pointerup", endDrag);
-  canvas.addEventListener("pointercancel", endDrag);
-  canvas.addEventListener("lostpointercapture", endDrag);
+  canvas.addEventListener("pointerup", endPointer);
+  canvas.addEventListener("pointercancel", endPointer);
+  canvas.addEventListener("lostpointercapture", endPointer);
   canvas.addEventListener("contextmenu", event => {
     if (actions.tilted()) event.preventDefault();
   });
@@ -320,13 +381,30 @@ export function bindCameraInput(canvas, actions) {
   });
 
   canvas.addEventListener("wheel", event => {
-    if (!actions.enabled() || event.ctrlKey || event.metaKey) return;
+    if (!actions.enabled() || event.metaKey) return;
+    // Trackpad pinches arrive as ctrl+wheel with small deltas; zoom the map, not the page.
     event.preventDefault();
     const point = position(event);
     const rect = canvas.getBoundingClientRect();
     const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? rect.height : 1);
-    actions.zoom(Math.exp(Math.max(-1, Math.min(1, -delta * .002))), point.x, point.y);
+    const rate = event.ctrlKey ? pinchWheelZoomRate : wheelZoomRate;
+    actions.zoom(Math.exp(Math.max(-1, Math.min(1, -delta * rate))), point.x, point.y, event.ctrlKey);
   }, { passive: false });
+
+  // Safari reports trackpad pinches as non-standard gesture events with a cumulative scale.
+  // iOS also sends them alongside touch pointers, which the pinch above already handles.
+  canvas.addEventListener("gesturestart", event => {
+    event.preventDefault();
+    gestureScale = 1;
+  });
+  canvas.addEventListener("gesturechange", event => {
+    event.preventDefault();
+    if (!actions.enabled() || pointers.size > 1 || !(event.scale > 0)) return;
+    const point = position(event);
+    actions.zoom(event.scale / gestureScale, point.x, point.y, true);
+    gestureScale = event.scale;
+  });
+  canvas.addEventListener("gestureend", event => event.preventDefault());
 
   canvas.addEventListener("keydown", event => {
     if (!actions.enabled() || event.ctrlKey || event.metaKey || event.altKey) return;

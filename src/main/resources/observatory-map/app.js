@@ -1739,10 +1739,10 @@ function cancelZoom() {
   zoom.cancel();
 }
 
-function zoomAt(factor, x = state.view.width / 2, y = state.view.height / 2) {
+function zoomAt(factor, x = state.view.width / 2, y = state.view.height / 2, immediate = false) {
   if (!currentDimension() || !state.view.width || !state.view.height || !(factor > 0)) return;
   if (!state.followOffset) changeFollowing(false);
-  zoom.zoom(factor, x, y);
+  zoom.zoom(factor, x, y, immediate);
   state.firstFit = false;
   atlasFeed.initialView = null;
   invalidateMap();
