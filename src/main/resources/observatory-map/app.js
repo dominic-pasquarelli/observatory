@@ -4,9 +4,10 @@ import { OverheadTerrainRenderer } from "/overhead.js";
 import { createFeed, createSession } from "/feed.js";
 import {
   ZoomMotion, bindCameraInput, defaultTilt, explorePose, fitCamera, followMarker, followedShipPoint, maximumTilt,
-  minimumTilt, northAngle, overheadTilt, pageProjection, radiansPerDegree, restoreFollowPoint, scaleBar, screenPoint,
+  minimumTilt, northAngle, overheadTilt, pageProjection, radiansPerDegree, restoreFollowPoint, scaleBar,
   tiltPresets, translateCamera, viewportPages, worldPoint
 } from "/camera.js";
+import { Overlay } from "/overlay.js";
 import {
   archiveGrid, archivePageSize, detailPage, detailPageSide, detailRadius, indexedPages, maximumChunkCoordinate,
   maximumDetailTiles, maximumShips, missingHeight, readArchive, readAtlasIndex, readAtlasPage, readDiagnostics,
@@ -48,8 +49,6 @@ const diagnosticsInterval = 1500;
 const diagnosticsMaxAge = 14000;
 const diagnosticsCell = 32;
 const diagnosticsMinScale = .5;
-const mobColor = "#b9a4ff";
-const structureColor = "#85c9ff";
 const maximumArchiveBytes = 2 * 1024 * 1024;
 const archivePagePixels = 96;
 const maximumArchivePages = 16;
@@ -92,6 +91,7 @@ const state = {
   zoomFocus: null, drawnMarkers: new Map(), drawnStructures: new Map()
 };
 const manualView = { azimuth: Math.PI / 4, tilt: defaultTilt };
+const overlay = new Overlay(context, state, { visible: isVisible, hulls: overheadShips });
 const zoom = new ZoomMotion(state, {
   heightAt: (x, z) => terrainHeightAt(x, z),
   relayout: () => updateViewMode(currentDimension(), true),
@@ -1840,216 +1840,6 @@ function invalidateMap(scene = true) {
   if (!state.frame) state.frame = requestAnimationFrame(drawMap);
 }
 
-function drawAtlasPoints(archive) {
-  if (!archive?.previews?.size || archive.previewSize * 16 * state.camera.scale >= 2) return false;
-  const spacing = archive.previewSize * 16 / archiveGrid;
-  const { width, height } = state.view;
-  context.save();
-  context.globalAlpha = .86;
-  for (const tile of archive.previews.values()) {
-    const cell = tile.heights.findIndex(height => height !== missingHeight);
-    if (cell < 0) continue;
-    const x = tile.x * 16 + (cell % archiveGrid + .5) * spacing;
-    const z = tile.z * 16 + (Math.floor(cell / archiveGrid) + .5) * spacing;
-    const point = screenPoint(state, x, z, tile.heights[cell]);
-    if (point.x < 0 || point.x >= width || point.y < 0 || point.y >= height) continue;
-    const offset = cell * 3;
-    context.fillStyle = `rgb(${tile.colors[offset]}, ${tile.colors[offset + 1]}, ${tile.colors[offset + 2]})`;
-    context.fillRect(Math.round(point.x) - 1, Math.round(point.y) - 1, 2, 2);
-  }
-  context.restore();
-  return true;
-}
-
-function projectPosition({ x, y, z }) {
-  return screenPoint(state, x, z, y);
-}
-
-function strokeDiagnostic(color, width) {
-  context.strokeStyle = "#10191f";
-  context.lineWidth = width + 2;
-  context.stroke();
-  context.strokeStyle = color;
-  context.lineWidth = width;
-  context.stroke();
-}
-
-function drawMobRoute(id, mob, faded) {
-  const focus = id === state.selected || id === state.hovered;
-  const end = focus ? mob.path.length : Math.min(mob.path.length, mob.pathIndex + 32);
-  context.globalAlpha = faded ? .45 : focus ? 1 : .62;
-  if (mob.pathIndex < end) {
-    const start = projectPosition(mob);
-    context.beginPath();
-    context.moveTo(start.x, start.y);
-    for (let index = mob.pathIndex; index < end; index++) {
-      const point = projectPosition(mob.path[index]);
-      context.lineTo(point.x, point.y);
-    }
-    strokeDiagnostic(mobColor, focus ? 2.5 : 1.5);
-    const waypoint = projectPosition(mob.path[mob.pathIndex]);
-    context.beginPath();
-    context.arc(waypoint.x, waypoint.y, focus ? 4 : 2.5, 0, Math.PI * 2);
-    context.fillStyle = mobColor;
-    context.fill();
-    context.strokeStyle = "#10191f";
-    context.lineWidth = 1;
-    context.stroke();
-  }
-  if (mob.target && (focus || state.camera.scale >= 2)) {
-    const target = projectPosition(mob.target);
-    const size = focus ? 5 : 3;
-    context.beginPath();
-    context.moveTo(target.x - size, target.y - size);
-    context.lineTo(target.x + size, target.y + size);
-    context.moveTo(target.x + size, target.y - size);
-    context.lineTo(target.x - size, target.y + size);
-    strokeDiagnostic(mobColor, focus ? 2 : 1.5);
-  }
-}
-
-function structureEdges({ minX, minY, minZ, maxX, maxY, maxZ }) {
-  const corners = [
-    [minX, minZ], [maxX + 1, minZ], [maxX + 1, maxZ + 1], [minX, maxZ + 1]
-  ];
-  const ring = y => corners.map(([x, z]) => screenPoint(state, x, z, y));
-  const bottom = ring(minY);
-  const edges = bottom.map((point, index) => [point, bottom[(index + 1) % 4]]);
-  if (state.mode === "3d") {
-    const top = ring(maxY + 1);
-    for (const [index, point] of top.entries()) edges.push([point, top[(index + 1) % 4]], [point, bottom[index]]);
-  }
-  return edges;
-}
-
-function drawStructure(id, edges, faded) {
-  const focus = id === state.selectedStructure || id === state.hovered;
-  context.globalAlpha = faded ? .4 : focus ? 1 : .78;
-  if (focus && state.mode === "2d") {
-    context.beginPath();
-    context.moveTo(edges[0][0].x, edges[0][0].y);
-    for (const [, end] of edges) context.lineTo(end.x, end.y);
-    context.fillStyle = "rgba(133, 201, 255, .15)";
-    context.fill();
-  }
-  context.beginPath();
-  for (const [start, end] of edges) {
-    context.moveTo(start.x, start.y);
-    context.lineTo(end.x, end.y);
-  }
-  strokeDiagnostic(structureColor, focus ? 2.5 : 1.5);
-}
-
-function drawDiagnostics(sample) {
-  state.drawnStructures.clear();
-  if (!sample) return;
-  const faded = !worldReady || Date.now() - sample.sampledAt > diagnosticsMaxAge;
-  context.save();
-  context.lineJoin = context.lineCap = "round";
-  if (elements.structures.checked) {
-    for (const [id, structure] of sample.structures) {
-      const edges = structureEdges(structure.bounds);
-      state.drawnStructures.set(id, edges);
-      if (id !== state.selectedStructure && id !== state.hovered) drawStructure(id, edges, faded);
-    }
-    for (const id of new Set([state.selectedStructure, state.hovered])) {
-      const edges = state.drawnStructures.get(id);
-      if (edges) drawStructure(id, edges, faded);
-    }
-  }
-  if (elements["mob-paths"].checked) {
-    for (const [id, mob] of sample.mobs) {
-      if (id !== state.selected && id !== state.hovered) drawMobRoute(id, mob, faded);
-    }
-    for (const id of new Set([state.selected, state.hovered])) {
-      const mob = sample.mobs.get(id);
-      if (mob) drawMobRoute(id, mob, faded);
-    }
-  }
-  context.restore();
-}
-
-function drawMarker(id, marker, dimension, overheadHulls) {
-  if (!isVisible(marker)) return;
-  const { x, y } = screenPoint(state, marker.x, marker.z, marker.y);
-  if (x < -10 || x > state.view.width + 10 || y < -10 || y > state.view.height + 10) return;
-  const player = marker.kind === "player";
-  const mob = marker.kind === "mob";
-  const color = mob ? mobColor : player ? "#7fefd0" : "#f6c581";
-  const focus = id === state.selected || id === state.hovered;
-  const showHull = state.mode === "3d" ? !player && marker.orientation && dimension.models.has(marker.id)
-    : overheadHulls?.has(marker.id);
-  if (showHull && !focus && state.camera.scale >= 2.5) return;
-  context.save();
-  context.translate(x, y);
-  if (focus) {
-    context.beginPath();
-    context.arc(0, 0, 11, 0, Math.PI * 2);
-    context.strokeStyle = "#0c1519";
-    context.lineWidth = 4;
-    context.stroke();
-    context.strokeStyle = color;
-    context.lineWidth = 1.5;
-    context.stroke();
-  }
-  context.fillStyle = color;
-  context.strokeStyle = "#102026";
-  context.lineWidth = 2;
-  context.beginPath();
-  if (player || mob) {
-    context.arc(0, 0, mob ? 4 : 5, 0, Math.PI * 2);
-  } else {
-    const heading = Number.isFinite(marker.yaw);
-    // Minecraft yaw is zero toward south and ninety degrees toward west.
-    const yaw = marker.yaw * Math.PI / 180;
-    let angle = heading ? yaw + Math.PI : 0;
-    if (heading && state.mode === "3d") {
-      const front = screenPoint(state, marker.x - Math.sin(yaw), marker.z + Math.cos(yaw), marker.y);
-      angle = Math.atan2(front.x - x, y - front.y);
-    }
-    context.save();
-    context.rotate(angle);
-    context.moveTo(0, heading ? -8 : -6);
-    context.lineTo(6, 0);
-    context.lineTo(0, 6);
-    context.lineTo(-6, 0);
-    context.closePath();
-    context.restore();
-  }
-  context.fill();
-  context.stroke();
-  if (focus) {
-    context.font = "600 12px system-ui";
-    const width = Math.min(168, Math.max(24, context.measureText(marker.label).width + 14));
-    const left = x + width + 15 <= state.view.width ? 13 : -width - 13;
-    context.beginPath();
-    context.roundRect(left, -11, width, 22, 5);
-    context.fillStyle = "rgba(14, 24, 29, .96)";
-    context.fill();
-    context.strokeStyle = "rgba(161, 192, 202, .32)";
-    context.lineWidth = 1;
-    context.stroke();
-    context.fillStyle = "#edf5f5";
-    context.textBaseline = "middle";
-    context.fillText(marker.label, left + 7, 0, width - 14);
-  }
-  context.restore();
-}
-
-function drawOverheadTrail(trail) {
-  if (trail.length < 2) return;
-  context.save();
-  context.lineCap = context.lineJoin = "round";
-  context.beginPath();
-  for (const { position, breakBefore } of trail) {
-    const point = projectPosition(position);
-    if (breakBefore) context.moveTo(point.x, point.y);
-    else context.lineTo(point.x, point.y);
-  }
-  strokeDiagnostic("rgba(251, 206, 139, .85)", 1.5);
-  context.restore();
-}
-
 function drawMap(now) {
   state.frame = 0;
   const { width, height, pixelRatio } = state.view;
@@ -2108,7 +1898,7 @@ function drawMap(now) {
         });
       }
       context.clearRect(0, 0, width, height);
-      drawAtlasPoints(archive);
+      overlay.atlasPoints(archive);
     } catch {
       disableRelief();
     }
@@ -2122,19 +1912,15 @@ function drawMap(now) {
     context.globalAlpha = tilted ? 1 - state.exploreMix : 1;
     overheadTerrain.draw(context, { camera: state.camera, view: state.view, tiles, archive,
       materials: materialFeed.table, refine: () => invalidateMap(false) });
-    drawOverheadTrail(trail);
+    overlay.trail(trail);
     overheadHulls = overheadShips.draw(context, ships, materialFeed.table, state.camera, state.view);
     context.restore();
   }
   if (dimension) {
-    drawDiagnostics(diagnostics.visible);
-    for (const [id, marker] of state.drawnMarkers) {
-      if (id !== state.selected && id !== state.hovered) drawMarker(id, marker, dimension, overheadHulls);
-    }
-    for (const id of new Set([state.selected, state.hovered])) {
-      const marker = state.drawnMarkers.get(id);
-      if (marker) drawMarker(id, marker, dimension, overheadHulls);
-    }
+    const sample = diagnostics.visible;
+    overlay.diagnostics(sample, { structures: elements.structures.checked, mobs: elements["mob-paths"].checked,
+      faded: !!sample && (!worldReady || Date.now() - sample.sampledAt > diagnosticsMaxAge) });
+    overlay.markers(dimension.models, overheadHulls);
     updateCoordinates();
     const bar = scaleBar(state.camera.scale);
     setText(elements.scale, number.format(bar.blocks) + " blocks");
@@ -2182,6 +1968,14 @@ function hoverAt(point) {
   invalidateMap(false);
 }
 
+function nearestMarker(point) {
+  return overlay.nearestMarker(point, elements.airships.checked);
+}
+
+function nearestStructure(point) {
+  return elements.structures.checked && currentDiagnostics() ? overlay.nearestStructure(point) : null;
+}
+
 function selectAt(point) {
   const marker = nearestMarker(point);
   if (marker) selectMarker(marker, false);
@@ -2217,45 +2011,6 @@ function rotateCamera(turn, tilt = 0) {
   refreshManualAngle();
   if (followPoint) restoreFollowPoint(state, followPoint);
   invalidateMap();
-}
-
-function nearestMarker(point) {
-  let hit = null;
-  let best = 13 ** 2;
-  for (const [id, marker] of state.drawnMarkers) {
-    if (!isVisible(marker)) continue;
-    const at = screenPoint(state, marker.x, marker.z, marker.y);
-    const distance = (point.x - at.x) ** 2 + (point.y - at.y) ** 2;
-    if (distance <= best) {
-      hit = id;
-      best = distance;
-    }
-  }
-  if (hit || state.mode !== "2d" && !(state.preferredMode === "explore" && state.exploreMix < 1)) return hit;
-  const hull = overheadShips.hit(point.x, point.y);
-  const id = "aeronautics/" + hull;
-  return hull && elements.airships.checked && state.drawnMarkers.has(id) ? id : null;
-}
-
-function nearestStructure(point) {
-  if (!elements.structures.checked || !currentDiagnostics()) return null;
-  let hit = null;
-  let best = 8 ** 2;
-  for (const [id, edges] of state.drawnStructures) {
-    for (const [start, end] of edges) {
-      const dx = end.x - start.x, dy = end.y - start.y;
-      const length = dx ** 2 + dy ** 2;
-      if (!length) continue;
-      const offset = ((point.x - start.x) * dx + (point.y - start.y) * dy) / length;
-      const along = Math.max(0, Math.min(1, offset));
-      const distance = (point.x - start.x - along * dx) ** 2 + (point.y - start.y - along * dy) ** 2;
-      if (distance < best) {
-        hit = id;
-        best = distance;
-      }
-    }
-  }
-  return hit;
 }
 
 new ResizeObserver(() => {
