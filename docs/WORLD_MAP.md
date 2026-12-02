@@ -48,7 +48,7 @@ Keep the tunnel open and use the same link in your local browser. Set `autoStart
 - The map refreshes nearby blocks around players and loaded sub-levels and keeps up to 384 live detailed tiles in memory. The background survey saves detail across the loaded part of each player's render distance. Ceiling dimensions such as the Nether can show markers with no terrain background. [Saved terrain detail](#saved-terrain-detail)
 - An Aeronautics craft uses its real altitude and full orientation in the parent world. Both views show the sampled hull. In 2D, the hull moves and turns over the terrain and can be clicked to select the craft. Distant craft and craft without a captured hull use a marker. In 3D, adjoining exterior faces form a continuous hull and keep openings in the voxel geometry. A selected craft can show its recent observed flight path. The layer also includes other loaded Sable contraptions.
 - The overhead map uses one visible surface per block column. The 3D view samples up to 32 blocks down from each column's top in loaded chunks, so roofs and ledges can show the actual walls and air below. Deeper geometry is outside this preview.
-- The map samples up to one eligible craft model per update and retains up to eight. Each model can include up to 8,192 combined faces from a scan of up to 131,072 candidate cells. Shapes exceeding the capture limits use an orientation-aware symbol.
+- The map samples up to one eligible craft model per update and retains up to eight. Each model can include up to 8,192 combined faces from a scan of up to 131,072 candidate cells. Shapes exceeding the capture limits use an orientation-aware symbol, and the server retries them at doubling intervals. Hull capture pauses when no browser or client has read craft geometry for 30 seconds.
 
 ### Browser settings
 
@@ -101,7 +101,7 @@ Edit the `[browserMap]` section of `config/observatory_debug-server.toml` or the
 | `overviewChunksPerTick` | 10 | 0–32 | Upper limit on new background overview samples each tick. Zero pauses the overview survey. |
 | `detailChunksPerTick` | 5 | 0–16 | Upper limit on new background detail samples each tick. Zero pauses the detail survey. |
 | `liveRefreshTicks` | 100 | 20–1,200 ticks | Minimum interval between live samples of the same chunk. |
-| `airshipModelRefreshTicks` | 100 | 20–1,200 ticks | Minimum interval between geometry captures for the same airship. Position and orientation still update through the live pose stream. |
+| `airshipModelRefreshTicks` | 100 | 20–1,200 ticks | Minimum interval between geometry captures for the same airship. A hull over the capture limits waits up to 32 intervals. Position and orientation still update through the live pose stream. |
 | `detailCacheChunks` | 16,384 | 1,024–32,768 chunks | Maximum detailed chunks stored per save. |
 | `detailCacheMiB` | 256 | 32–1,024 MiB | Maximum saved detail size per save. |
 

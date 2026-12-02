@@ -21,7 +21,6 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
@@ -94,7 +93,8 @@ final class MapSnapshots {
     // A successful capture renews a tile. Looking up scheduled candidates leaves their age alone.
     private final LinkedHashMap<TileKey, CachedTile> tiles = new LinkedHashMap<>(64);
     private final ArrayDeque<Sample> pending = new ArrayDeque<>();
-    private final LinkedHashMap<ModelTarget, CachedModel> models = new LinkedHashMap<>();
+    private final LinkedHashMap<ModelTarget, SableMapGeometry.Model> models = new LinkedHashMap<>();
+    private final HullCapturePlan<ModelTarget> hulls = new HullCapturePlan<>();
     private List<Anchor> activeAnchors = List.of();
     private List<WorldView> worlds = List.of();
     private Integration aeronautics = new Integration("aeronautics", "missing");
@@ -137,11 +137,13 @@ final class MapSnapshots {
     }
 
     HttpPayload frame() {
+        hulls.requested(System.nanoTime());
         Publication publication = published;
         return publication == null ? null : publication.payload.get();
     }
 
     MapHttp.PublishedPart part(MapHttp.FramePart part) {
+        if (part == MapHttp.FramePart.MODELS) hulls.requested(System.nanoTime());
         Publication publication = published;
         if (publication == null) return null;
         return new MapHttp.PublishedPart(publication.frame.sampledAt(), publication.parts.get(part).payload.get());
@@ -257,17 +259,22 @@ final class MapSnapshots {
         detailCoverage.refresh(detailAnchors, tick / FRAME_TICKS);
     }
 
+    /** Meshes at most one due hull per refresh, and only while a client recently read hull geometry. */
     private void refreshOneModel(List<ModelTarget> targets) {
         models.keySet().retainAll(targets);
+        hulls.retain(targets);
+        if (!hulls.wanted(System.nanoTime())) return;
         int interval = ObservatoryConfig.airshipModelRefreshTicks.get();
         // The hull keeps its local coordinates as the separate pose stream moves it.
         for (int attempt = 0; attempt < targets.size(); attempt++) {
             ModelTarget target = targets.get(Math.floorMod(modelCursor++, targets.size()));
+            if (!hulls.due(target, tick)) continue;
+            var capture = SableMapGeometry.capture(target.level(), target.id());
+            hulls.record(target, tick, interval, capture.overLimit());
+            var model = capture.model();
             var previous = models.get(target);
-            if (previous != null && tick - previous.sampled() < interval) continue;
-            var model = SableMapGeometry.read(target.level(), Set.of(target.id())).stream().findFirst().orElse(null);
-            if (previous != null && Objects.equals(model, previous.model())) model = previous.model();
-            models.put(target, new CachedModel(tick, model));
+            if (model == null) models.remove(target);
+            else models.put(target, model.equals(previous) ? previous : model);
             return;
         }
     }
@@ -339,10 +346,8 @@ final class MapSnapshots {
                     .add(entry.getValue().tile());
         }
         var modelsByDimension = new HashMap<ResourceKey<Level>, List<SableMapGeometry.Model>>();
-        models.forEach((target, cached) -> {
-            if (cached.model() != null) modelsByDimension.computeIfAbsent(target.level().dimension(), key -> new ArrayList<>())
-                    .add(cached.model());
-        });
+        models.forEach((target, model) -> modelsByDimension.computeIfAbsent(target.level().dimension(),
+                key -> new ArrayList<>()).add(model));
         var dimensions = new ArrayList<Dimension>(worlds.size());
         for (WorldView world : worlds) {
             var worldTiles = byDimension.getOrDefault(world.dimension(), List.of());
@@ -381,7 +386,6 @@ final class MapSnapshots {
     private record Sample(ServerLevel level, TileKey key, int x, int z) {}
     private record CachedTile(long sampled, MapTerrain.Tile tile) {}
     private record ModelTarget(ServerLevel level, UUID id) {}
-    private record CachedModel(long sampled, SableMapGeometry.Model model) {}
     private record WorldView(ResourceKey<Level> dimension, Center center, List<Marker> markers) {}
     private record Center(double x, double z) {}
     private record Marker(String id, String kind, String label, double x, double y, double z, Double yaw) {}
