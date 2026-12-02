@@ -1891,7 +1891,8 @@ function drawMap(now) {
         invalidateMap(false);
       } });
     overlay.trail(trail);
-    overheadHulls = overheadShips.draw(context, ships, materialFeed.table, state.camera, state.view);
+    overheadHulls = overheadShips.draw(context, ships, materialFeed.table, state.camera, state.view,
+      () => invalidateMap(false));
     context.restore();
   }
   if (dimension) {
