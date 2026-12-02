@@ -62,7 +62,7 @@ The server's `[inspection]` configuration currently declares:
 | `refreshTicks` | `20` | Minimum snapshot interval; configurable 10–200 ticks |
 | `inspectionBudgetMicros` | `2000` | Target server-thread time per tick for scans and snapshots, shared fairly between viewers and Java scan jobs; configurable 500–10,000 microseconds |
 
-The client may request a larger radius than the server allows. The same permission check applies in Survival, Creative, Adventure and Spectator. A missing or mismatched channel or denied server permission switches the panel to **Client view**. [Session capabilities](COMPATIBILITY.md#session-capabilities)
+The client may request a larger radius than the server allows. **Radius** then shows both values, such as **64 → 48**, and its tooltip names the server limit. The same permission check applies in Survival, Creative, Adventure and Spectator. A missing or mismatched channel or denied server permission switches the panel to **Client view**. [Session capabilities](COMPATIBILITY.md#session-capabilities)
 
 Observations become stale after 15 seconds without a usable update. Turning off the overlays clears the live display. See [NEXT](NEXT.md) for the visual smoke test status.
 

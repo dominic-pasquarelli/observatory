@@ -6,6 +6,7 @@ import dev.observatory.client.gui.Availability;
 import dev.observatory.client.gui.PanelStyle;
 import dev.observatory.client.gui.WidgetRowList;
 import dev.observatory.model.InspectionData.Snapshot;
+import dev.observatory.network.ObservatoryNetwork;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -27,6 +28,8 @@ final class OverlaysSection extends AbstractSection {
     private CycleButton<Boolean> scopeButton;
     private CycleButton<Integer> radiusButton;
     private OpacitySlider opacitySlider;
+    /** The server's applied radius last shown on the radius button; 0 when it isn't limiting. */
+    private int shownLimit = -1;
 
     OverlaysSection(PanelHost host, PanelLayout layout) { super(host, layout); }
 
@@ -39,7 +42,7 @@ final class OverlaysSection extends AbstractSection {
                 Component.literal("Selected + pinned")).displayOnlyValue().withInitialValue(ClientState.showAll)
                 .create(0, 0, half, BUTTON_HEIGHT, Component.literal("Overlay scope"),
                         (widget, value) -> ClientState.setOverlayScope(value ? Scope.ALL_NEARBY : Scope.SELECTED_AND_PINNED));
-        radiusButton = CycleButton.builder((Integer value) -> Component.literal(value + " blocks"))
+        radiusButton = CycleButton.builder(OverlaysSection::radiusLabel)
                 .withValues(16, 32, 48, 64).withInitialValue(ClientState.radius)
                 .create(0, 0, half, BUTTON_HEIGHT, Component.literal("Radius"), (widget, value) -> ClientState.setRadius(value));
         overlays.add(scopeButton, radiusButton);
@@ -81,6 +84,17 @@ final class OverlaysSection extends AbstractSection {
         overlays.add(opacitySlider);
     }
 
+    /** The radius the server applied when it is smaller than the request, otherwise 0. */
+    private static int serverLimit(int requested) {
+        int applied = ClientState.serverToolsAvailable() ? ObservatoryNetwork.effectiveRadius() : 0;
+        return applied > 0 && applied < requested ? applied : 0;
+    }
+
+    private static Component radiusLabel(int requested) {
+        int limit = serverLimit(requested);
+        return Component.literal(limit == 0 ? requested + " blocks" : requested + " \u2192 " + limit);
+    }
+
     private void addServerOverlays(AbstractWidget... widgets) {
         for (AbstractWidget widget : widgets) serverOverlays.put(widget, widget.getTooltip());
         overlays.add(widgets);
@@ -101,6 +115,12 @@ final class OverlaysSection extends AbstractSection {
         Component restriction = Reasons.serverTools();
         scopeButton.setValue(ClientState.showAll);
         radiusButton.setValue(ClientState.radius);
+        int limit = serverLimit(ClientState.radius);
+        if (limit != shownLimit) {
+            shownLimit = limit;
+            radiusButton.setTooltip(limit == 0 ? null : Tooltip.create(Component.literal("You asked for "
+                    + ClientState.radius + " blocks; this server limits inspection to " + limit + ".")));
+        }
         opacitySlider.syncValue();
         for (var entry : serverOverlays.entrySet()) Availability.apply(entry.getKey(), restriction, entry.getValue());
 
