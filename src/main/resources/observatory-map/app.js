@@ -57,6 +57,10 @@ const archivePagePixels = 96;
 const maximumArchivePages = 16;
 const maximumSnapshotGap = 12000;
 const maximumSampleAge = 12000;
+// Live sampling reaches a player within seconds, so a longer wait without terrain means none is coming.
+const noSurfaceDelay = 20000;
+const ceilingDimensions = new Set(["minecraft:the_nether"]);
+const occupiedSince = new Map();
 const maximumLiveDelay = 2250;
 const compassNeedle = document.querySelector(".compass i");
 const clock = new Intl.DateTimeFormat(undefined, { timeStyle: "medium" });
@@ -254,6 +258,7 @@ function updateSampleTime(timestamp, age = 0) {
   const stale = sampleAge() > maximumSampleAge;
   setStatus(elements, stale ? "offline" : "live", stale ? "Sample delayed" : "Live");
   refreshStaleness();
+  if (currentDimension()) updateCoverage(currentDimension());
 }
 
 /** Milliseconds since the marker sample time last advanced. */
@@ -313,6 +318,10 @@ function receiveSnapshot(data, run, part = "all", sampledAt = data?.sampledAt, a
   }
   const shownMarkers = state.dimensions.get(state.dimension)?.markers;
   state.dimensions = next;
+  for (const [id, dimension] of next) {
+    if (![...dimension.markers.values()].some(marker => marker.kind === "player")) occupiedSince.delete(id);
+    else if (!occupiedSince.has(id)) occupiedSince.set(id, performance.now());
+  }
   updateSampleTime(sampledAt, age);
   const preferred = next.has("minecraft:overworld") ? "minecraft:overworld" : next.keys().next().value;
   if (!next.has(state.dimension)) {
@@ -1133,6 +1142,7 @@ function loseAccess() {
     // A new link can still authorize this tab.
   }
   state.dimensions.clear();
+  occupiedSince.clear();
   tileView = null;
   atlasFeed.dimensions.clear();
   atlasFeed.source = atlasFeed.etag = atlasFeed.initialView = atlasFeed.index = null;
@@ -1450,12 +1460,32 @@ function craftMarkersChanged(previous, next) {
 /** Refreshes the controls, coverage summary and entity list. `scene` re-renders terrain too. */
 function updatePanels(scene = true) {
   const dimension = currentDimension();
-  const archive = currentArchive();
-  const detail = currentDetail();
   updateViewMode(dimension);
   elements.fit.disabled = !dimension;
   elements["zoom-out"].disabled = !dimension;
   elements["zoom-in"].disabled = !dimension;
+  updateCoverage(dimension);
+  updateEntities(dimension);
+  syncMapLayers();
+  if (scene) invalidateMap();
+  else invalidateOverlay();
+}
+
+/**
+ * Whether the dimension has no overhead terrain to show: a ceiling dimension such as the Nether,
+ * or one where players have been present for a while without any sampled surface.
+ */
+function surfaceUnavailable(id, dimension) {
+  if (dimension.tiles.size || currentArchive() || currentDetail()?.tiles.size) return false;
+  if (ceilingDimensions.has(id)) return true;
+  const since = occupiedSince.get(id);
+  return since !== undefined && performance.now() - since > noSurfaceDelay;
+}
+
+/** Summarizes terrain coverage in the footer and shows the centred message when there is nothing to see. */
+function updateCoverage(dimension) {
+  const archive = currentArchive();
+  const detail = currentDetail();
   const liveCount = dimension?.tiles.size ?? 0;
   const explored = archive?.count;
   let archiveCount = explored ?? (dimension ? archive?.tiles.size ?? 0 : 0);
@@ -1486,14 +1516,17 @@ function updatePanels(scene = true) {
     setText(elements.coverage, "No terrain sampled");
     setMessage(elements, "", "");
   } else {
-    setText(elements.coverage, dimension ? "No sampled chunks" : "Waiting for terrain");
-    setMessage(elements, dimension ? "Waiting for terrain" : "No dimension samples yet",
-      "Terrain appears as Observatory samples loaded chunks.");
+    const noSurface = !!dimension && surfaceUnavailable(state.dimension, dimension);
+    setText(elements.coverage, !dimension ? "Waiting for terrain" : noSurface ? "No surface map for this dimension" : "No sampled chunks");
+    // Leave visible markers uncovered; the footer explains the missing terrain.
+    if (dimension && [...dimension.markers.values()].some(isVisible)) setMessage(elements, "", "");
+    else if (noSurface) {
+      setMessage(elements, "No surface map for this dimension", "Ceiling dimensions such as the Nether show markers without terrain.");
+    } else {
+      setMessage(elements, dimension ? "Waiting for terrain" : "No dimension samples yet",
+        "Terrain appears as Observatory samples loaded chunks.");
+    }
   }
-  updateEntities(dimension);
-  syncMapLayers();
-  if (scene) invalidateMap();
-  else invalidateOverlay();
 }
 
 function selectDimension(id) {
