@@ -394,6 +394,19 @@ class MapHttpTest {
             assertEquals(404, get(client, map, DETAIL + "/%74rajectory", key).statusCode());
             assertEquals(404, get(client, map, TRAJECTORY + "?key=" + key, null).statusCode());
 
+            // since= is the only accepted trajectory query. Its value is validated after authorization.
+            assertEquals(401, get(client, map, TRAJECTORY + "?since=12", null).statusCode());
+            assertEquals(404, get(client, map, TRAJECTORY + "?since=12&limit=4", key).statusCode());
+            assertEquals(404, get(client, map, DETAIL + "?since=12", key).statusCode());
+            assertEquals(404, get(client, map, missing + "/trajectory?since=12", key).statusCode());
+            for (String invalid : List.of("", "-1", "01", "1.5", "abc", "%31", "99999999999999999999", "9223372036854775808")) {
+                assertEquals(400, get(client, map, TRAJECTORY + "?since=" + invalid, key).statusCode(), invalid);
+            }
+            var delta = get(client, map, TRAJECTORY + "?since=9223372036854775807", key);
+            assertEquals(200, delta.statusCode());
+            assertEquals("{\"since\":9223372036854775807}", delta.body());
+            assertEquals("{\"since\":0}", get(client, map, TRAJECTORY + "?since=0", key).body());
+
             var wrongOrigin = HttpRequest.newBuilder(uri(map, CAPABILITIES)).header("Authorization", "Bearer " + key)
                     .header("Origin", "https://untrusted.example").build();
             assertEquals(403, client.send(wrongOrigin, HttpResponse.BodyHandlers.discarding()).statusCode());
@@ -683,6 +696,10 @@ class MapHttpTest {
 
         @Override public HttpPayload airship(UUID id) {
             return SHIP.equals(id) ? payload("{\"airship\":\"" + id + "\"}") : null;
+        }
+
+        @Override public HttpPayload trajectory(UUID id, long since) {
+            return SHIP.equals(id) ? payload("{\"since\":" + since + "}") : null;
         }
 
         @Override public HttpPayload trajectory(UUID id) {

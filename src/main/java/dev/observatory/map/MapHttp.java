@@ -49,6 +49,8 @@ public final class MapHttp implements AutoCloseable {
     private static final Pattern TRAJECTORY_PATH = Pattern.compile(AIRSHIP_ID_PATH + "/trajectory");
     private static final Pattern AIRSHIP_NAME_PATH = Pattern.compile(AIRSHIP_ID_PATH + "/name");
     private static final Set<String> PART_QUERIES = Set.of("part=markers", "part=terrain", "part=models");
+    private static final Pattern SINCE_QUERY = Pattern.compile("since=([^&]*)");
+    private static final Pattern SEQUENCE = Pattern.compile("0|[1-9][0-9]{0,18}");
     private static final Pattern JSON_TYPE = Pattern.compile("application/json(?:;\\s*charset=utf-8)?", Pattern.CASE_INSENSITIVE);
     private static final Pattern RENAME_LENGTH = Pattern.compile("[1-9][0-9]*");
     private static final int MAX_RENAME_BYTES = 1024;
@@ -193,7 +195,8 @@ public final class MapHttp implements AutoCloseable {
             table.get(CAPABILITIES_PATH, Scope.TELEMETRY, Lane.LIVE, HttpRoutes.NO_QUERY, this::serveCapabilities);
             table.get(AIRSHIPS_PATH, Scope.TELEMETRY, Lane.LIVE, HttpRoutes.NO_QUERY, this::serveAirships);
             table.get(AIRSHIP_PATH, Scope.TELEMETRY, Lane.LIVE, HttpRoutes.NO_QUERY, this::serveAirship);
-            table.get(TRAJECTORY_PATH, Scope.TELEMETRY, Lane.LIVE, HttpRoutes.NO_QUERY, this::serveTrajectory);
+            table.get(TRAJECTORY_PATH, Scope.TELEMETRY, Lane.LIVE,
+                    query -> query == null || SINCE_QUERY.matcher(query).matches(), this::serveTrajectory);
         }
         if (sources.editing != null) {
             table.post(AIRSHIP_NAME_PATH, Scope.MANAGE, Lane.HEAVY, HttpRoutes.NO_QUERY, this::serveRename);
@@ -464,7 +467,21 @@ public final class MapHttp implements AutoCloseable {
     }
 
     private void serveTrajectory(HttpExchange exchange, Request request) throws IOException {
-        sendTelemetry(exchange, sources.telemetry.trajectory(UUID.fromString(request.parameter(0))), false);
+        var id = UUID.fromString(request.parameter(0));
+        if (request.query() == null) {
+            sendTelemetry(exchange, sources.telemetry.trajectory(id), false);
+            return;
+        }
+        var since = SINCE_QUERY.matcher(request.query());
+        long sequence;
+        try {
+            if (!since.matches() || !SEQUENCE.matcher(since.group(1)).matches()) throw new NumberFormatException();
+            sequence = Long.parseLong(since.group(1));
+        } catch (NumberFormatException invalid) {
+            sendText(exchange, 400, "Use since= with a non-negative capture sequence.");
+            return;
+        }
+        sendTelemetry(exchange, sources.telemetry.trajectory(id, sequence), false);
     }
 
     private static void sendTelemetry(HttpExchange exchange, HttpPayload payload, boolean pending) throws IOException {
@@ -648,6 +665,9 @@ public final class MapHttp implements AutoCloseable {
         HttpPayload airships();
         HttpPayload airship(UUID id);
         HttpPayload trajectory(UUID id);
+
+        /** Samples newer than {@code since}, or the whole trail with {@code delta=false} when it cannot continue. */
+        HttpPayload trajectory(UUID id, long since);
     }
 
     private record Resource(String contentType, HttpPayload body) {}

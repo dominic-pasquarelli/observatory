@@ -20,6 +20,7 @@ For an unattended integration, set a fixed listener port and supply `OBSERVATORY
 | `/api/v1/airships` | Latest frame with `schemaVersion`, `sampledAt`, `sequence`, `intervalTicks`, `availability`, `truncated`, and `airships` |
 | `/api/v1/airships/{id}` | Version, timestamp and sequence for the frame, plus its `airship` state |
 | `/api/v1/airships/{id}/trajectory` | Version, UUID, dimension, interval, and retained `samples` in oldest-first order |
+| `/api/v1/airships/{id}/trajectory?since={sequence}` | The same fields plus `since` and `delta`, with only the samples a client still needs |
 
 ### Set an Observatory display name
 
@@ -36,6 +37,8 @@ The [Python example](../examples/telemetry/airships.py) reads the list, an indiv
 An airship state has `id`, `dimension`, `name`, `position`, `orientation`, `headingDegrees`, `linearVelocity`, and `angularVelocity`. Each position and velocity is an `{x, y, z}` vector in the parent Minecraft dimension. X points east, Y points up, and Z points south. Position is the physics pivot in blocks. `orientation` is a unit quaternion `{x, y, z, w}` that maps craft-local axes into parent-world axes. `headingDegrees` follows Minecraft yaw. Linear velocity is in blocks per second. Angular velocity is a world-axis vector in radians per second. The orientation, heading and velocity fields can be `null` when the runtime cannot supply a usable value.
 
 The collector samples every four server ticks, about five times a second at 20 TPS. Polling faster can return the same `sequence`. `sampledAt` is capture time in Unix milliseconds. Sequences track captures within one game-server session. A paused world or a slow server delays new samples. A list with missing mods can keep its original sequence.
+
+To follow a trail without resending it, pass the `sequence` of the newest sample you hold as `since`. When `delta` is `true`, `samples` lists only newer samples, possibly none, and they continue your trail. When `delta` is `false`, your sequence is outside the retained trail. This happens after the craft's trail restarted, after more than 300 newer captures, or in a new server session. `samples` then holds the whole retained trail and replaces yours. Start a new trail when `dimension` changes. An invalid `since` value returns `400`, and other queries return `404`. The `capabilities` route lists this form.
 
 Up to 96 reported sub-levels and 300 samples per craft are retained in memory. Each trajectory sample has `sampledAt`, `sequence`, `position`, `orientation`, and `breakBefore`. Begin a new rendered line at a break. The first retained sample, a gap in capture sequence, or a displacement over 32 blocks between samples creates a break. Changing dimensions starts a new trail. A trajectory records observed poses. Removal or loss from the active frame drops the in-memory trail.
 

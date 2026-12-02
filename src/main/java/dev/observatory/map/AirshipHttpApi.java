@@ -3,6 +3,7 @@ package dev.observatory.map;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import dev.observatory.api.AirshipTelemetry;
+import dev.observatory.api.AirshipTelemetry.Sample;
 import dev.observatory.api.AirshipTelemetry.Snapshot;
 import dev.observatory.api.AirshipTelemetry.State;
 import dev.observatory.api.AirshipTelemetry.Trajectory;
@@ -36,7 +37,8 @@ final class AirshipHttpApi implements MapHttp.Telemetry {
             new Endpoint("GET", "/api/v1/atlas-region", "map"),
             new Endpoint("GET", "/api/v1/detail", "map"),
             new Endpoint("GET", "/api/v1/detail-index", "map"),
-            new Endpoint("GET", "/api/v1/diagnostics", "map"));
+            new Endpoint("GET", "/api/v1/diagnostics", "map"),
+            new Endpoint("GET", "/api/v1/airships/{id}/trajectory?since={sequence}", "telemetry"));
 
     private final MinecraftServer server;
     private final Map<String, HttpPayload> capabilities = new ConcurrentHashMap<>();
@@ -83,6 +85,12 @@ final class AirshipHttpApi implements MapHttp.Telemetry {
         return cached.payload().get();
     }
 
+    @Override
+    public HttpPayload trajectory(UUID id, long since) {
+        var trajectory = ObservatoryAirships.trajectory(server, id).orElse(null);
+        return trajectory == null ? null : encode(TrajectoryDelta.of(trajectory, since));
+    }
+
     byte[] rename(UUID id, String name) throws IOException {
         var change = AirshipTelemetryService.rename(server, id, name);
         return change == null ? null : json(change);
@@ -127,6 +135,27 @@ final class AirshipHttpApi implements MapHttp.Telemetry {
     }
 
     private record EncodedTrajectory(Trajectory trajectory, Supplier<HttpPayload> payload) {}
+
+    /**
+     * Samples after a sequence the client already holds. {@code delta} is false when that sequence falls outside
+     * the retained trail, for example after the trail restarted or aged past it. The samples then replace the trail.
+     */
+    record TrajectoryDelta(int schemaVersion, UUID id, String dimension, int intervalTicks, long since, boolean delta,
+            List<Sample> samples) {
+        static TrajectoryDelta of(Trajectory trajectory, long since) {
+            var samples = trajectory.samples();
+            boolean delta = !samples.isEmpty() && since >= samples.getFirst().sequence() - 1
+                    && since <= samples.getLast().sequence();
+            int start = samples.size();
+            if (delta) {
+                while (start > 0 && samples.get(start - 1).sequence() > since) start--;
+            } else {
+                start = 0;
+            }
+            return new TrajectoryDelta(trajectory.schemaVersion(), trajectory.id(), trajectory.dimension(),
+                    trajectory.intervalTicks(), since, delta, samples.subList(start, samples.size()));
+        }
+    }
 
     private record Capabilities(int schemaVersion, int intervalTicks, int maxAirships, int maxTrajectorySamples,
             List<Integration> integrations, List<Endpoint> endpoints) {}
