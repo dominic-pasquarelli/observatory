@@ -35,5 +35,7 @@
   "observatory_debug.reason.no_enclosure": "Pick a fence of a closed enclosure first.",
   "observatory_debug.reason.enclosure_pending": "Waiting for the enclosure scan.",
   "observatory_debug.reason.no_animal": "Select an animal in the list first.",
-  "observatory_debug.reason.no_mates": "No other adult horse is reported nearby."
+  "observatory_debug.reason.no_mates": "No other adult horse is reported nearby.",
+  "observatory_debug.hud.cell": "%s: %s · %s",
+  "observatory_debug.hud.chunk": "%s: %s · chunk %s, %s"
 }

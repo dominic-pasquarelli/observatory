@@ -48,12 +48,14 @@ public final class ClientGameEvents {
             }
         }
         ClientState.tick();
+        AimedTileReadout.tick(Minecraft.getInstance());
     }
 
     @SubscribeEvent
     public static void logout(ClientPlayerNetworkEvent.LoggingOut event) {
         ClientState.reset();
         OverlayRenderer.reset();
+        AimedTileReadout.reset();
     }
 
     @SubscribeEvent
@@ -119,26 +121,12 @@ public final class ClientGameEvents {
                     : Component.translatable("observatory_debug.inspect_hint", key);
             event.getGuiGraphics().drawString(game.font, hint, 8, 8, 0xFFFFFF, true);
         }
-        drawFarmSample(event, game);
-    }
-
-    private static void drawFarmSample(RenderGuiEvent.Post event, Minecraft game) {
-        var snapshot = ClientState.snapshot();
-        var world = snapshot.world();
-        if (game.level == null || ClientState.enclosureFocused()
-                || !snapshot.dimension().equals(game.level.dimension().location().toString())
-                || world == null || world.layer() != ClientState.worldLayer || !world.layer().farmTiles()
-                || !ClientState.isFresh() || ClientState.worldScanPending()
-                || !(game.hitResult instanceof BlockHitResult hit) || hit.getType() != HitResult.Type.BLOCK) return;
-
-        var column = hit.getBlockPos();
-        for (var tile : world.tiles()) {
-            if (tile.x() != column.getX() || tile.z() != column.getZ()) continue;
-            String label = "Sample Y " + tile.y() + " · " + WorldLegendText.farmTileLabel(world.layer(), tile.value());
+        String readout = AimedTileReadout.text();
+        if (readout != null) {
             int available = event.getGuiGraphics().guiWidth() - 16;
-            event.getGuiGraphics().drawString(game.font, game.font.plainSubstrByWidth(label, available),
-                    8, ClientState.inspect ? 20 : 8, 0xFFFFFF, true);
-            return;
+            String shown = game.font.width(readout) <= available ? readout : game.font.plainSubstrByWidth(readout, available);
+            event.getGuiGraphics().drawString(game.font, shown, 8, ClientState.inspect ? 20 : 8, 0xFFFFFF, true);
         }
     }
+
 }

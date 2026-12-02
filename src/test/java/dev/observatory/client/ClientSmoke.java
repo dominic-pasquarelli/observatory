@@ -388,8 +388,23 @@ public final class ClientSmoke {
     public static void worldRendered(RenderGuiEvent.Post event) {
         if (!ENABLED || Minecraft.getInstance().screen != null) return;
         if (stage == Stage.OVERLAY && scanComplete()) {
+            // Look slightly down so the crosshair meets the scanned floor beyond vanilla's 4.5-block reach.
+            var player = Minecraft.getInstance().player;
+            if (Math.abs(player.getXRot() - 8F) > 0.01F) {
+                player.setXRot(8F);
+                player.xRotO = 8F;
+                return;
+            }
+            var tile = AimedTileReadout.tile();
+            String readout = AimedTileReadout.text();
+            if (tile == null || readout == null) return;
+            double distance = Math.hypot(tile.x() + 0.5 - player.getX(), tile.z() + 0.5 - player.getZ());
+            require(readout.startsWith("Hostile spawn: ") && distance > 6,
+                    "Expected a distant hostile spawn readout, saw " + readout + " at " + distance);
             stage = Stage.STRUCTURE_OPEN;
+            LOGGER.info("Observatory smoke AIMED_READOUT {} at {} blocks", readout, Math.round(distance));
             LOGGER.info("Observatory smoke OVERLAY_RENDERED");
+
         } else if (stage == Stage.STRUCTURE_OVERLAY && structureScanComplete()) {
             stage = Stage.SPAWNER_OPEN;
             LOGGER.info("Observatory smoke STRUCTURE_OVERLAY_RENDERED");

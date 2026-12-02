@@ -102,21 +102,13 @@ final class WorldLegendText {
         heading(lines, layerName(legend).getString());
         switch (legend) {
             case HOSTILE_SPAWN -> {
-                legend(lines, legend, 3, "Candidate", counts);
-                legend(lines, legend, 2, "Too bright", counts);
-                legend(lines, legend, 1, "Blocked terrain", counts);
-                legend(lines, legend, 4, "Spawn rules suppressed or unavailable", counts);
-                legend(lines, legend, 0, "Unknown", counts);
+                for (int value : new int[] {3, 2, 1, 4, 0}) legend(lines, legend, value, tileLabel(legend, value), counts);
                 if (world == null) lines.add(muted("Checks placement and light for a standard ground hostile."));
             }
             case GUARDIAN_SPAWN, PILLAGER_SPAWN, PASSIVE_SPAWN -> describeFarmLayer(legend, counts, lines);
             case SPAWNER -> describeSpawner(shown != null ? shown.spawner() : null, counts, lines);
             case GOLEM_SPAWN -> {
-                legend(lines, legend, 4, "Terrain candidate", counts);
-                legend(lines, legend, 3, "Blocked support or clearance", counts);
-                legend(lines, legend, 2, "Higher surface checked first", counts);
-                legend(lines, legend, 1, "No surface at this height", counts);
-                legend(lines, legend, 0, "Unknown", counts);
+                for (int value : new int[] {4, 3, 2, 1, 0}) legend(lines, legend, value, tileLabel(legend, value), counts);
                 colorLegend(lines, OverlayRenderer.GOLEM_BOUNDS_COLOR, "Vanilla attempt bounds");
             }
             case BLOCK_LIGHT, SKY_LIGHT -> {
@@ -132,16 +124,11 @@ final class WorldLegendText {
                 }
             }
             case CHUNKS -> {
-                legend(lines, legend, 3, "Entity ticking", counts);
-                legend(lines, legend, 2, "Block ticking", counts);
-                legend(lines, legend, 1, "Loaded", counts);
-                legend(lines, legend, 0, "Unavailable", counts);
+                for (int value : new int[] {3, 2, 1, 0}) legend(lines, legend, value, tileLabel(legend, value), counts);
                 if (world == null) lines.add(muted("Y offset sets the height of the chunk map."));
             }
             case SLIME_CHUNKS -> {
-                legend(lines, legend, 2, "Slime chunk", counts);
-                legend(lines, legend, 1, "Ordinary chunk", counts);
-                legend(lines, legend, 0, "Unavailable", counts);
+                for (int value : new int[] {2, 1, 0}) legend(lines, legend, value, tileLabel(legend, value), counts);
                 if (world != null && world.origin().y() >= 40) {
                     lines.add(warning("Spawn positions in slime chunks must be below Y 40."));
                 }
@@ -238,7 +225,55 @@ final class WorldLegendText {
         colorLegend(lines, OverlayRenderer.SPAWNER_ACTIVATION_COLOR, "Player activation range");
     }
 
+    /** What one sampled cell or chunk of a layer means, as the legend and the aimed-cell readout name it. */
+    static String tileLabel(WorldLayer layer, int value) {
+        return switch (layer) {
+            case HOSTILE_SPAWN -> switch (value) {
+                case 1 -> "Blocked terrain";
+                case 2 -> "Too bright";
+                case 3 -> "Candidate";
+                case 4 -> "Spawn rules suppressed or unavailable";
+                default -> "Unknown";
+            };
+            case BLOCK_LIGHT, SKY_LIGHT -> value >= 0 && value <= 15 ? "Level " + value : "Unknown";
+            case CHUNKS -> switch (value) {
+                case 1 -> "Loaded";
+                case 2 -> "Block ticking";
+                case 3 -> "Entity ticking";
+                default -> "Unavailable";
+            };
+            case SLIME_CHUNKS -> switch (value) {
+                case 1 -> "Ordinary chunk";
+                case 2 -> "Slime chunk";
+                default -> "Unavailable";
+            };
+            case GOLEM_SPAWN -> switch (value) {
+                case 1 -> "No surface at this height";
+                case 2 -> "Higher surface checked first";
+                case 3 -> "Blocked support or clearance";
+                case 4 -> "Terrain candidate";
+                default -> "Unknown";
+            };
+            case GUARDIAN_SPAWN, PILLAGER_SPAWN, PASSIVE_SPAWN, SPAWNER -> farmTileLabel(layer, value);
+            case NONE, STRUCTURES -> "Unknown";
+        };
+    }
+
+    /**
+     * The aimed-cell readout: layer, meaning and position. Chunk layers name the chunk; other layers
+     * name the sampled block, whose Y is the scan's sample height.
+     */
+    static Component readout(WorldLayer layer, WorldTile tile) {
+        String name = layerName(layer).getString();
+        String label = tileLabel(layer, tile.value());
+        if (layer.chunkTiles()) {
+            return Component.translatable("observatory_debug.hud.chunk", name, label, tile.x() >> 4, tile.z() >> 4);
+        }
+        return Component.translatable("observatory_debug.hud.cell", name, label, tile.x() + ", " + tile.y() + ", " + tile.z());
+    }
+
     static String farmTileLabel(WorldLayer layer, int value) {
+
         if (layer == WorldLayer.SPAWNER) return switch (value) {
             case 1 -> "Blocked by blocks";
             case 2 -> "Light or spawn rules";
