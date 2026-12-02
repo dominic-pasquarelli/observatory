@@ -1,7 +1,12 @@
-import { ReliefRenderer, project3D, unproject3D } from "/relief.js";
+import { ReliefRenderer } from "/relief.js";
 import { TopAirshipRenderer } from "/airship-top.js";
 import { OverheadTerrainRenderer } from "/overhead.js";
 import { createFeed, createSession } from "/feed.js";
+import {
+  ZoomMotion, bindCameraInput, defaultTilt, explorePose, fitCamera, followMarker, followedShipPoint, maximumTilt,
+  minimumTilt, northAngle, overheadTilt, pageProjection, radiansPerDegree, restoreFollowPoint, scaleBar, screenPoint,
+  tiltPresets, translateCamera, viewportPages, worldPoint
+} from "/camera.js";
 import {
   archiveGrid, archivePageSize, detailPage, detailPageSide, detailRadius, indexedPages, maximumChunkCoordinate,
   maximumDetailTiles, maximumShips, missingHeight, readArchive, readAtlasIndex, readAtlasPage, readDiagnostics,
@@ -50,19 +55,8 @@ const archivePagePixels = 96;
 const maximumArchivePages = 16;
 const maximumSnapshotGap = 12000;
 const maximumLiveDelay = 2250;
-const radiansPerDegree = Math.PI / 180;
-const tiltPresets = [18, 35, 54, 72];
-const defaultTilt = 54 * radiansPerDegree;
-const minimumTilt = 12 * radiansPerDegree;
-const maximumTilt = 82 * radiansPerDegree;
-const overheadTilt = Math.PI / 2;
-const exploreCloseTilt = 27 * radiansPerDegree;
-const zoomSettleMillis = 240;
-const zoomFocusMillis = 760;
 const maximumAirshipNameLength = 48;
 const compassNeedle = document.querySelector(".compass i");
-const minimumScale = 0.0000001;
-const maximumScale = 32;
 const number = new Intl.NumberFormat();
 const clock = new Intl.DateTimeFormat(undefined, { timeStyle: "medium" });
 const knownDimensions = new Map([
@@ -93,14 +87,18 @@ const state = {
   dimensions: new Map(), dimension: null, selected: null, selectedStructure: null, following: false, followOffset: null, rows: new Map(),
   camera: { x: 0, y: 0, z: 0, scale: 4, azimuth: Math.PI * .25, tilt: defaultTilt },
   view: { width: 0, height: 0, pixelRatio: 1 },
-  pointer: null, drag: null, hovered: null, frame: 0, sceneDirty: true, firstFit: true,
+  pointer: null, hovered: null, frame: 0, sceneDirty: true, firstFit: true,
   mapSampledAt: null, mode: "2d", preferredMode: readViewMode(), overviewScale: 0, exploreMix: 0,
   zoomFocus: null, drawnMarkers: new Map(), drawnStructures: new Map()
 };
 const manualView = { azimuth: Math.PI / 4, tilt: defaultTilt };
+const zoom = new ZoomMotion(state, {
+  heightAt: (x, z) => terrainHeightAt(x, z),
+  relayout: () => updateViewMode(currentDimension(), true),
+  reducedMotion: () => reducedMotion.matches
+});
 let viewPresentation = "";
 let appliedPreference = null;
-let zoomMotion = null;
 const live = { current: null, previous: null, trail: null, requestedTrail: null, available: true };
 const terrainFeed = { part: "terrain", etag: null };
 const modelFeed = { part: "models", etag: null };
@@ -672,7 +670,7 @@ function visibleAtlasScopes(index, projection) {
     if (Number.isFinite(distance)) candidates.push({ x, z, distance });
   };
   if (index.previewSize === archivePageSize) {
-    const { minX, minZ, maxX, maxZ } = viewportPages(archivePageSize, index.lowest, index.highest, 48);
+    const { minX, minZ, maxX, maxZ } = viewportPages(state, archivePageSize, index.lowest, index.highest, 48);
     const slots = ((maxX - minX) / archivePageSize + 1) * ((maxZ - minZ) / archivePageSize + 1);
     if (slots < index.previews.size) {
       for (let z = minZ; z <= maxZ; z += archivePageSize) for (let x = minX; x <= maxX; x += archivePageSize) {
@@ -695,23 +693,6 @@ function visibleAtlasScopes(index, projection) {
     const { dimension } = index;
     return { id: x + "/" + z, x, z, dimension, query: "?" + new URLSearchParams({ dimension, x, z }) };
   });
-}
-
-function viewportPages(side, lowest, highest, margin) {
-  const { camera, view } = state;
-  const tilted = state.mode === "3d";
-  const cosine = tilted ? Math.abs(Math.cos(camera.azimuth)) : 1;
-  const sine = tilted ? Math.abs(Math.sin(camera.azimuth)) : 0;
-  const halfWidth = (view.width / 2 + margin) / camera.scale;
-  const halfHeight = (view.height / 2 + margin) / camera.scale;
-  const elevation = Math.max(Math.abs(camera.y - lowest), Math.abs(highest - camera.y));
-  const depth = tilted ? (halfHeight + elevation * Math.cos(camera.tilt)) / Math.sin(camera.tilt) : halfHeight;
-  // Include a boundary page even if only one of its corners is within the projected view.
-  const limitX = cosine * halfWidth + sine * depth + side * 16;
-  const limitZ = sine * halfWidth + cosine * depth + side * 16;
-  const page = value => Math.floor(value / (16 * side)) * side;
-  return { minX: page(camera.x - limitX), maxX: page(camera.x + limitX),
-    minZ: page(camera.z - limitZ), maxZ: page(camera.z + limitZ) };
 }
 
 function updateAtlasScope(projection) {
@@ -842,30 +823,7 @@ function updateTerrainView(dimension) {
 }
 
 function detailProjection(focus = terrainFocus()) {
-  const { camera, view } = state;
-  const tilted = state.mode === "3d";
-  const cosine = tilted ? Math.cos(camera.azimuth) : 1;
-  const sine = tilted ? Math.sin(camera.azimuth) : 0;
-  const down = tilted ? Math.sin(camera.tilt) : 1;
-  const vertical = tilted ? Math.cos(camera.tilt) : 0;
-  const focusX = focus ? focus.x - view.width / 2 : 0;
-  const focusY = focus ? focus.y - view.height / 2 : 0;
-  const viewportPenalty = Math.hypot(view.width, view.height);
-  return (x, z, side, lowest, highest, margin) => {
-    const half = side * 8;
-    const dx = x * 16 + half - camera.x, dz = z * 16 + half - camera.z;
-    const dy = (highest + lowest) / 2 - camera.y;
-    const sx = (cosine * dx + sine * dz) * camera.scale;
-    const sy = (down * (cosine * dz - sine * dx) - vertical * dy) * camera.scale;
-    const extent = half * (Math.abs(cosine) + Math.abs(sine));
-    const xRadius = extent * camera.scale;
-    const yRadius = (extent * down + (highest - lowest) / 2 * vertical) * camera.scale;
-    const fringe = Math.max(Math.abs(sx) - view.width / 2 - xRadius, Math.abs(sy) - view.height / 2 - yRadius);
-    if (fringe > margin) return Infinity;
-    const dxToFocus = Math.abs(sx - focusX), dyToFocus = Math.abs(sy - focusY);
-    const distanceToPage = Math.hypot(Math.max(0, dxToFocus - xRadius), Math.max(0, dyToFocus - yRadius));
-    return (fringe > 0 ? viewportPenalty : 0) + distanceToPage + Math.hypot(dxToFocus, dyToFocus) * .1;
-  };
+  return pageProjection(state, focus);
 }
 
 function cancelDistantPage(feed, pages, projection, side, lowest, highest, centered = false) {
@@ -940,7 +898,7 @@ function visibleDetailScopes(projection) {
   if (!detailIndex.available && !indexed) {
     const chunk = value => Math.max(-maximumChunkCoordinate, Math.min(maximumChunkCoordinate, Math.round(value / 64) * 4));
     const focus = terrainFocus();
-    const point = focus ? worldPoint(focus.x, focus.y) : state.camera;
+    const point = focus ? worldPoint(state, focus.x, focus.y) : state.camera;
     const page = detailPage(dimension, chunk(point.x), chunk(point.z), null);
     if (!detailFeed.surfaceAvailable) return [page];
     return surfaceDetail() ? [surfacePage(page)] : [surfacePage(page), page];
@@ -1370,19 +1328,6 @@ function disableRelief() {
   updatePanels();
 }
 
-function smoothLogScale(scale, from, to) {
-  const t = Math.max(0, Math.min(1, Math.log(scale / from) / Math.log(to / from)));
-  return t * t * (3 - 2 * t);
-}
-
-function explorePose(scale) {
-  const start = Math.max(.28, state.overviewScale);
-  const blendEnd = Math.max(.57, start * 1.45);
-  const close = Math.max(3.75, start * 4);
-  const tilt = smoothLogScale(scale, blendEnd, close);
-  return { mix: smoothLogScale(scale, start, blendEnd), tilt: overheadTilt + (exploreCloseTilt - overheadTilt) * tilt };
-}
-
 function updateViewMode(dimension, duringZoom = false) {
   let hasRelief = !reliefUnavailable && (Number.isFinite(dimension?.lowest)
     || Number.isFinite(currentDetail()?.lowest)
@@ -1397,12 +1342,12 @@ function updateViewMode(dimension, duringZoom = false) {
     }
   }
   const explore = state.preferredMode === "explore";
-  const pose = explore ? explorePose(state.camera.scale) : null;
+  const pose = explore ? explorePose(state.camera.scale, state.overviewScale) : null;
   const capable = hasRelief && !!relief;
   state.exploreMix = explore && capable ? pose.mix : 0;
   const mode = capable && (state.preferredMode === "3d" || state.exploreMix > 0) ? "3d" : "2d";
   const changed = mode !== state.mode || appliedPreference !== state.preferredMode;
-  const followPoint = changed && !duringZoom ? followedShipPoint() : null;
+  const followPoint = changed && !duringZoom ? followedShipPoint(state) : null;
   state.mode = mode;
   appliedPreference = state.preferredMode;
   if (explore) {
@@ -1414,7 +1359,7 @@ function updateViewMode(dimension, duringZoom = false) {
   if (changed) {
     state.hovered = null;
     canvas.classList.remove("over-marker");
-    if (followPoint) restoreFollowPoint(followPoint);
+    if (followPoint) restoreFollowPoint(state, followPoint);
     else if (mode === "3d" && !explore && !duringZoom && dimension) state.camera.y = referenceHeight(dimension);
   }
   const tilted = mode === "3d";
@@ -1810,34 +1755,6 @@ function centerOn(position) {
   invalidateMap();
 }
 
-function followMarker(marker) {
-  const { camera, followOffset } = state;
-  camera.x = marker.x + (followOffset?.x ?? 0);
-  camera.y = marker.y;
-  camera.z = marker.z + (followOffset?.z ?? 0);
-}
-
-function translateCamera(dx, dz) {
-  const { camera, followOffset } = state;
-  camera.x += dx;
-  camera.z += dz;
-  if (followOffset) {
-    followOffset.x += dx;
-    followOffset.z += dz;
-  }
-}
-
-function followedShipPoint() {
-  const { camera, followOffset } = state;
-  return followOffset ? screenPoint(camera.x - followOffset.x, camera.z - followOffset.z) : null;
-}
-
-function restoreFollowPoint(point) {
-  const position = worldPoint(point.x, point.y);
-  const { camera, followOffset } = state;
-  translateCamera(camera.x - followOffset.x - position.x, camera.z - followOffset.z - position.z);
-}
-
 function terrainHeightAt(x, z, dimension = currentDimension()) {
   const key = Math.floor(x / 16) + "/" + Math.floor(z / 16);
   const tile = dimension?.tiles.get(key) ?? currentDetail()?.tiles.get(key);
@@ -1880,16 +1797,15 @@ function fitMap() {
   const { width, height } = state.view;
   if (!dimension || !width || !height) return;
   cancelZoom();
-  let x0 = Infinity, y0 = dimension.lowest, z0 = Infinity;
-  let x1 = -Infinity, y1 = dimension.highest, z1 = -Infinity;
+  const bounds = { x0: Infinity, y0: dimension.lowest, z0: Infinity, x1: -Infinity, y1: dimension.highest, z1: -Infinity };
   const include = (x, z, y) => {
-    x0 = Math.min(x0, x);
-    z0 = Math.min(z0, z);
-    x1 = Math.max(x1, x);
-    z1 = Math.max(z1, z);
+    bounds.x0 = Math.min(bounds.x0, x);
+    bounds.z0 = Math.min(bounds.z0, z);
+    bounds.x1 = Math.max(bounds.x1, x);
+    bounds.z1 = Math.max(bounds.z1, z);
     if (Number.isFinite(y)) {
-      y0 = Math.min(y0, y);
-      y1 = Math.max(y1, y);
+      bounds.y0 = Math.min(bounds.y0, y);
+      bounds.y1 = Math.max(bounds.y1, y);
     }
   };
   for (const tile of terrainTiles(dimension, detail).values()) {
@@ -1907,44 +1823,16 @@ function fitMap() {
     }
   }
   changeFollowing(false);
-  if (!Number.isFinite(x0)) {
+  if (!Number.isFinite(bounds.x0)) {
     centerOn(dimension.center);
     return;
   }
-  const center = { x: (x0 + x1) / 2, y: Number.isFinite(y0) ? (y0 + y1) / 2 : state.camera.y, z: (z0 + z1) / 2 };
-  let spanX = x1 - x0, spanY = z1 - z0;
-  const fitScale = (x, z) => Math.max(minimumScale, Math.min(8,
-    (width - 64) / Math.max(16, x), (height - 64) / Math.max(16, z)));
-  state.overviewScale = fitScale(spanX, spanY);
-  if (state.mode === "3d" && state.preferredMode !== "explore") {
-    const unitCamera = { ...state.camera, ...center, scale: 1 };
-    let right = 0, down = 0;
-    for (const x of [x0, x1]) for (const z of [z0, z1]) {
-      for (const y of Number.isFinite(y0) ? [y0, y1] : [center.y]) {
-        const point = project3D(x, y, z, unitCamera, state.view);
-        right = Math.max(right, Math.abs(point.x - width / 2));
-        down = Math.max(down, Math.abs(point.y - height / 2));
-      }
-    }
-    spanX = right * 2;
-    spanY = down * 2;
-  }
-  state.camera.scale = fitScale(spanX, spanY);
+  const fitted = fitCamera(state, bounds);
+  state.overviewScale = fitted.overviewScale;
+  state.camera.scale = fitted.scale;
   state.firstFit = dimension.tiles.size === 0 && !detail?.tiles.size && !archive;
-  centerOn(center);
+  centerOn(fitted.center);
   updateViewMode(dimension);
-}
-
-function screenPoint(x, z, y = state.camera.y) {
-  const { camera, view } = state;
-  if (state.mode === "3d") return project3D(x, y, z, camera, view);
-  return { x: view.width / 2 + (x - camera.x) * camera.scale, y: view.height / 2 + (z - camera.z) * camera.scale };
-}
-
-function worldPoint(x, y, height = state.camera.y) {
-  const { camera, view } = state;
-  if (state.mode === "3d") return unproject3D(x, y, height, camera, view);
-  return { x: camera.x + (x - view.width / 2) / camera.scale, y: height, z: camera.z + (y - view.height / 2) / camera.scale };
 }
 
 function invalidateMap(scene = true) {
@@ -1963,7 +1851,7 @@ function drawAtlasPoints(archive) {
     if (cell < 0) continue;
     const x = tile.x * 16 + (cell % archiveGrid + .5) * spacing;
     const z = tile.z * 16 + (Math.floor(cell / archiveGrid) + .5) * spacing;
-    const point = screenPoint(x, z, tile.heights[cell]);
+    const point = screenPoint(state, x, z, tile.heights[cell]);
     if (point.x < 0 || point.x >= width || point.y < 0 || point.y >= height) continue;
     const offset = cell * 3;
     context.fillStyle = `rgb(${tile.colors[offset]}, ${tile.colors[offset + 1]}, ${tile.colors[offset + 2]})`;
@@ -1974,7 +1862,7 @@ function drawAtlasPoints(archive) {
 }
 
 function projectPosition({ x, y, z }) {
-  return screenPoint(x, z, y);
+  return screenPoint(state, x, z, y);
 }
 
 function strokeDiagnostic(color, width) {
@@ -2024,7 +1912,7 @@ function structureEdges({ minX, minY, minZ, maxX, maxY, maxZ }) {
   const corners = [
     [minX, minZ], [maxX + 1, minZ], [maxX + 1, maxZ + 1], [minX, maxZ + 1]
   ];
-  const ring = y => corners.map(([x, z]) => screenPoint(x, z, y));
+  const ring = y => corners.map(([x, z]) => screenPoint(state, x, z, y));
   const bottom = ring(minY);
   const edges = bottom.map((point, index) => [point, bottom[(index + 1) % 4]]);
   if (state.mode === "3d") {
@@ -2083,7 +1971,7 @@ function drawDiagnostics(sample) {
 
 function drawMarker(id, marker, dimension, overheadHulls) {
   if (!isVisible(marker)) return;
-  const { x, y } = screenPoint(marker.x, marker.z, marker.y);
+  const { x, y } = screenPoint(state, marker.x, marker.z, marker.y);
   if (x < -10 || x > state.view.width + 10 || y < -10 || y > state.view.height + 10) return;
   const player = marker.kind === "player";
   const mob = marker.kind === "mob";
@@ -2116,7 +2004,7 @@ function drawMarker(id, marker, dimension, overheadHulls) {
     const yaw = marker.yaw * Math.PI / 180;
     let angle = heading ? yaw + Math.PI : 0;
     if (heading && state.mode === "3d") {
-      const front = screenPoint(marker.x - Math.sin(yaw), marker.z + Math.cos(yaw), marker.y);
+      const front = screenPoint(state, marker.x - Math.sin(yaw), marker.z + Math.cos(yaw), marker.y);
       angle = Math.atan2(front.x - x, y - front.y);
     }
     context.save();
@@ -2166,7 +2054,7 @@ function drawMap(now) {
   state.frame = 0;
   const { width, height, pixelRatio } = state.view;
   if (!width || !height) return;
-  const sceneDirty = state.sceneDirty || !!zoomMotion;
+  const sceneDirty = state.sceneDirty || zoom.active;
   state.sceneDirty = false;
   context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
   context.imageSmoothingEnabled = false;
@@ -2184,9 +2072,9 @@ function drawMap(now) {
     }
     if (worldReady && state.following && (state.mode === "3d" || state.followOffset)) {
       const marker = state.drawnMarkers.get(state.selected);
-      if (marker) followMarker(marker);
+      if (marker) followMarker(state, marker);
     }
-    advanceZoom(now);
+    if (zoom.advance(now)) invalidateMap();
     updateTerrainView(dimension);
   }
   const withOverheadTextures = state.mode === "2d" && state.camera.scale >= overheadTextureScale;
@@ -2227,9 +2115,7 @@ function drawMap(now) {
   }
   const tilted = state.mode === "3d";
   elements["trajectory-key"].hidden = !trail.some(sample => !sample.breakBefore);
-  const north = tilted ? Math.atan2(-Math.sin(state.camera.azimuth),
-    Math.cos(state.camera.azimuth) * Math.sin(state.camera.tilt)) : 0;
-  compassNeedle.style.transform = "rotate(" + north + "rad)";
+  compassNeedle.style.transform = "rotate(" + northAngle(state) + "rad)";
   let overheadHulls;
   if (!tilted || blendingOverhead) {
     context.save();
@@ -2250,9 +2136,9 @@ function drawMap(now) {
       if (marker) drawMarker(id, marker, dimension, overheadHulls);
     }
     updateCoordinates();
-    const blocks = 2 ** Math.max(0, Math.floor(Math.log2(86 / state.camera.scale)));
-    setText(elements.scale, number.format(blocks) + " blocks");
-    elements.scale.style.width = Math.max(34, blocks * state.camera.scale) + "px";
+    const bar = scaleBar(state.camera.scale);
+    setText(elements.scale, number.format(bar.blocks) + " blocks");
+    elements.scale.style.width = bar.width + "px";
   } else {
     setText(elements.coords, "X —  Z —");
     setText(elements.scale, "");
@@ -2261,61 +2147,21 @@ function drawMap(now) {
 
 function updateCoordinates() {
   if (!currentDimension()) return;
-  const position = state.pointer ? worldPoint(state.pointer.x, state.pointer.y) : state.camera;
+  const position = state.pointer ? worldPoint(state, state.pointer.x, state.pointer.y) : state.camera;
   setText(elements.coords, coordinates(position.x, position.z));
 }
 
 function cancelZoom() {
-  zoomMotion = null;
-  state.zoomFocus = null;
-}
-
-function zoomPivotAt(x, y) {
-  const { camera } = state;
-  const base = worldPoint(x, y);
-  if (state.followOffset) {
-    return { x: base.x - camera.x + state.followOffset.x, y: base.y - camera.y,
-      z: base.z - camera.z + state.followOffset.z };
-  }
-  const height = state.preferredMode === "explore" ? terrainHeightAt(base.x, base.z) : null;
-  return height === null ? base : worldPoint(x, y, height);
+  zoom.cancel();
 }
 
 function zoomAt(factor, x = state.view.width / 2, y = state.view.height / 2) {
   if (!currentDimension() || !state.view.width || !state.view.height || !(factor > 0)) return;
   if (!state.followOffset) changeFollowing(false);
-  const { camera } = state;
-  const now = performance.now();
-  const prior = zoomMotion;
-  const target = Math.max(Math.log(minimumScale), Math.min(Math.log(maximumScale),
-    (prior?.target ?? Math.log(camera.scale)) + Math.log(factor)));
-  const place = prior && Math.hypot(x - prior.x, y - prior.y) < 1
-    ? { x: prior.x, y: prior.y, pivot: prior.pivot } : { x, y, pivot: zoomPivotAt(x, y) };
-  zoomMotion = { ...place, target, at: now, lastFrame: prior?.lastFrame ?? now };
-  state.zoomFocus = { x: place.x, y: place.y, until: now + zoomFocusMillis };
+  zoom.zoom(factor, x, y);
   state.firstFit = false;
   atlasFeed.initialView = null;
-  if (reducedMotion.matches) advanceZoom(now + zoomSettleMillis);
   invalidateMap();
-}
-
-function advanceZoom(now) {
-  const motion = zoomMotion;
-  if (!motion) return;
-  const { camera, followOffset } = state;
-  const current = Math.log(camera.scale);
-  const done = now - motion.at >= zoomSettleMillis || Math.abs(motion.target - current) < .001;
-  const progress = done ? 1 : 1 - Math.exp(-Math.max(0, now - motion.lastFrame) / 52);
-  motion.lastFrame = Math.max(motion.lastFrame, now);
-  const point = followOffset ? { x: camera.x - followOffset.x + motion.pivot.x, y: camera.y + motion.pivot.y,
-    z: camera.z - followOffset.z + motion.pivot.z } : motion.pivot;
-  camera.scale = Math.exp(current + (motion.target - current) * progress);
-  if (!followOffset && state.preferredMode === "explore") camera.y += (point.y - camera.y) * progress;
-  updateViewMode(currentDimension(), true);
-  const adjusted = worldPoint(motion.x, motion.y, point.y);
-  translateCamera(point.x - adjusted.x, point.z - adjusted.z);
-  if (done) zoomMotion = null;
-  else invalidateMap();
 }
 
 function moveCamera(dx, dy) {
@@ -2323,9 +2169,26 @@ function moveCamera(dx, dy) {
   state.firstFit = false;
   atlasFeed.initialView = null;
   if (!state.followOffset) changeFollowing(false);
-  const position = worldPoint(state.view.width / 2 + dx, state.view.height / 2 + dy);
-  translateCamera(position.x - state.camera.x, position.z - state.camera.z);
+  const position = worldPoint(state, state.view.width / 2 + dx, state.view.height / 2 + dy);
+  translateCamera(state, position.x - state.camera.x, position.z - state.camera.z);
   invalidateMap();
+}
+
+function hoverAt(point) {
+  const hovered = point ? nearestMarker(point) ?? nearestStructure(point) : null;
+  if (hovered === state.hovered) return;
+  state.hovered = hovered;
+  canvas.classList.toggle("over-marker", !!hovered);
+  invalidateMap(false);
+}
+
+function selectAt(point) {
+  const marker = nearestMarker(point);
+  if (marker) selectMarker(marker, false);
+  else {
+    const structure = nearestStructure(point);
+    if (structure) selectStructure(structure);
+  }
 }
 
 function refreshManualAngle() {
@@ -2342,7 +2205,7 @@ function rotateCamera(turn, tilt = 0) {
   cancelZoom();
   state.firstFit = false;
   atlasFeed.initialView = null;
-  const followPoint = followedShipPoint();
+  const followPoint = followedShipPoint(state);
   const explore = state.preferredMode === "explore";
   manualView.azimuth = (state.camera.azimuth + turn) % (Math.PI * 2);
   manualView.tilt = Math.max(minimumTilt, Math.min(maximumTilt, state.camera.tilt + tilt));
@@ -2352,7 +2215,7 @@ function rotateCamera(turn, tilt = 0) {
     updateViewMode(currentDimension(), true);
   }
   refreshManualAngle();
-  if (followPoint) restoreFollowPoint(followPoint);
+  if (followPoint) restoreFollowPoint(state, followPoint);
   invalidateMap();
 }
 
@@ -2361,7 +2224,7 @@ function nearestMarker(point) {
   let best = 13 ** 2;
   for (const [id, marker] of state.drawnMarkers) {
     if (!isVisible(marker)) continue;
-    const at = screenPoint(marker.x, marker.z, marker.y);
+    const at = screenPoint(state, marker.x, marker.z, marker.y);
     const distance = (point.x - at.x) ** 2 + (point.y - at.y) ** 2;
     if (distance <= best) {
       hit = id;
@@ -2395,11 +2258,6 @@ function nearestStructure(point) {
   return hit;
 }
 
-function pointerPosition(event) {
-  const rectangle = canvas.getBoundingClientRect();
-  return { x: event.clientX - rectangle.left, y: event.clientY - rectangle.top };
-}
-
 new ResizeObserver(() => {
   const { width, height } = canvas.getBoundingClientRect();
   const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
@@ -2410,99 +2268,23 @@ new ResizeObserver(() => {
   invalidateMap();
 }).observe(elements.viewport);
 
-canvas.addEventListener("pointerdown", event => {
-  const rotate = state.mode === "3d" && (event.shiftKey || event.button === 2);
-  if (!currentDimension() || event.button !== 0 && !rotate || state.drag) return;
-  cancelZoom();
-  const point = pointerPosition(event);
-  state.drag = { id: event.pointerId, start: point, last: point, moved: false, rotate };
-  canvas.setPointerCapture(event.pointerId);
-});
-
-canvas.addEventListener("pointermove", event => {
-  const point = pointerPosition(event);
-  state.pointer = point;
-  const drag = state.drag;
-  if (drag?.id === event.pointerId) {
-    if (!drag.moved && Math.hypot(point.x - drag.start.x, point.y - drag.start.y) >= 4) {
-      drag.moved = true;
-      canvas.classList.add("dragging");
-      state.hovered = null;
-    }
-    if (drag.moved) {
-      const dx = drag.last.x - point.x, dy = drag.last.y - point.y;
-      if (drag.rotate) rotateCamera(dx * .009, dy * .006);
-      else moveCamera(dx, dy);
-      drag.last = point;
-    }
-  } else {
-    const hovered = nearestMarker(point) ?? nearestStructure(point);
-    if (hovered !== state.hovered) {
-      state.hovered = hovered;
-      canvas.classList.toggle("over-marker", !!hovered);
-      invalidateMap(false);
-    }
-  }
-  updateCoordinates();
-});
-
-function endDrag(event) {
-  const drag = state.drag;
-  if (drag?.id !== event.pointerId) return;
-  state.drag = null;
-  canvas.classList.remove("dragging");
-  if (event.type === "pointerup" && !drag.moved && !drag.rotate) {
-    const point = pointerPosition(event);
-    const marker = nearestMarker(point);
-    if (marker) selectMarker(marker, false);
-    else {
-      const structure = nearestStructure(point);
-      if (structure) selectStructure(structure);
-    }
-  }
-}
-
-canvas.addEventListener("pointerup", endDrag);
-canvas.addEventListener("pointercancel", endDrag);
-canvas.addEventListener("lostpointercapture", endDrag);
-canvas.addEventListener("contextmenu", event => {
-  if (state.mode === "3d") event.preventDefault();
+bindCameraInput(canvas, {
+  enabled: () => !!currentDimension(),
+  tilted: () => state.mode === "3d",
+  interrupt: cancelZoom,
+  pan: moveCamera,
+  zoom: zoomAt,
+  rotate: rotateCamera,
+  fit: fitMap,
+  escape: () => changeFollowing(false),
+  pointer: point => {
+    state.pointer = point;
+    updateCoordinates();
+  },
+  hover: hoverAt,
+  tap: selectAt
 });
 elements.relief.addEventListener("webglcontextlost", disableRelief);
-canvas.addEventListener("pointerleave", () => {
-  state.pointer = null;
-  const hadHover = state.hovered !== null;
-  state.hovered = null;
-  canvas.classList.remove("over-marker");
-  updateCoordinates();
-  if (hadHover) invalidateMap(false);
-});
-
-canvas.addEventListener("wheel", event => {
-  if (!currentDimension() || event.ctrlKey || event.metaKey) return;
-  event.preventDefault();
-  const point = pointerPosition(event);
-  const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? state.view.height : 1);
-  zoomAt(Math.exp(Math.max(-1, Math.min(1, -delta * .002))), point.x, point.y);
-}, { passive: false });
-
-canvas.addEventListener("keydown", event => {
-  if (!currentDimension() || event.ctrlKey || event.metaKey || event.altKey) return;
-  switch (event.key) {
-    case "ArrowLeft": moveCamera(-45, 0); break;
-    case "ArrowRight": moveCamera(45, 0); break;
-    case "ArrowUp": moveCamera(0, -45); break;
-    case "ArrowDown": moveCamera(0, 45); break;
-    case "=": case "+": zoomAt(1.45); break;
-    case "-": zoomAt(1 / 1.45); break;
-    case "q": case "Q": rotateCamera(-Math.PI / 4); break;
-    case "e": case "E": rotateCamera(Math.PI / 4); break;
-    case "f": case "F": fitMap(); break;
-    case "Escape": changeFollowing(false); break;
-    default: return;
-  }
-  event.preventDefault();
-});
 
 elements.dimension.addEventListener("change", () => selectDimension(elements.dimension.value));
 elements["view-explore"].addEventListener("click", () => selectViewMode("explore"));
