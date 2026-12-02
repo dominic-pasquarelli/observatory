@@ -102,7 +102,8 @@ final class OverlaysSection extends AbstractSection {
         scopeButton.setValue(ClientState.showAll);
         radiusButton.setValue(ClientState.radius);
         opacitySlider.syncValue();
-        serverOverlays.forEach((widget, help) -> Availability.apply(widget, restriction, help));
+        for (var entry : serverOverlays.entrySet()) Availability.apply(entry.getKey(), restriction, entry.getValue());
+
         for (ToggleBinding toggle : toggles) {
             boolean value = toggle.getter().getAsBoolean();
             if (toggle.button().getValue() != value) toggle.button().setValue(value);

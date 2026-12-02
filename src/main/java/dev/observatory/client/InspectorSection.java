@@ -8,6 +8,7 @@ import static dev.observatory.client.PanelText.typeName;
 
 import dev.observatory.client.gui.Availability;
 import dev.observatory.client.gui.DetailPane;
+import dev.observatory.client.gui.FittedText;
 import dev.observatory.client.gui.PanelStyle;
 import dev.observatory.model.InspectionData.MobView;
 import dev.observatory.model.InspectionData.Snapshot;
@@ -20,6 +21,8 @@ import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.item.ItemStack;
+
 
 /** Inspector: details of the selected mob, its schedule preview and terrain scans. */
 final class InspectorSection extends AbstractSection {
@@ -38,6 +41,8 @@ final class InspectorSection extends AbstractSection {
             Component.translatable("observatory_debug.inspector.pin.full", ClientState.MAX_PINS));
     private static final Tooltip DESELECT_HELP = Tooltip.create(
             Component.translatable("observatory_debug.inspector.deselect.tooltip"));
+    private static final Component PIN_LABEL = Component.literal("Pin mob");
+    private static final Component UNPIN_LABEL = Component.literal("Unpin mob");
     private static final int PIN_WIDTH = 88;
     private static final int DESELECT_WIDTH = 72;
     private Button tradeButton, horseMateButton, terrainButton, gatesButton, pinButton, deselectButton, nowButton;
@@ -47,6 +52,11 @@ final class InspectorSection extends AbstractSection {
     private int shownPreviewTick;
     private UUID shownHorseMate;
     private UUID shownSelection;
+    private MobView headerMob;
+    private int headerRoom = -1;
+    private ItemStack headerIcon;
+    private String headerName = "", headerSubtitle = "";
+    private final FittedText fittedQueued = new FittedText();
 
     InspectorSection(PanelHost host, PanelLayout layout) { super(host, layout); }
 
@@ -95,7 +105,8 @@ final class InspectorSection extends AbstractSection {
         Availability.apply(pinButton, selection == null ? Reasons.NO_SELECTION : null,
                 !pinned && ClientState.pinsFull() ? PIN_FULL_HELP : PIN_HELP);
         Availability.apply(deselectButton, selection == null ? Reasons.NO_SELECTION : null, DESELECT_HELP);
-        pinButton.setMessage(Component.literal(pinned ? "Unpin mob" : "Pin mob"));
+        pinButton.setMessage(pinned ? UNPIN_LABEL : PIN_LABEL);
+        updateHeader(mob);
         Component scanBlocked = Reasons.serverTools();
         if (scanBlocked == null) scanBlocked = Reasons.selection();
         if (scanBlocked == null && !"ground".equals(mob.navigation())) scanBlocked = Reasons.NOT_GROUND;
@@ -152,21 +163,33 @@ final class InspectorSection extends AbstractSection {
         details.scrollToAnchor();
     }
 
-    @Override public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY) {
-        MobView mob = ClientState.selectedView();
-        if (mob == null) return;
-        graphics.renderItem(PanelIcons.mob(mob.type(), categoryFromId(mob.category())), innerLeft(), contentTop() + 2);
+    /** Prepares the header's icon and text when the selected mob's view or the room for it changes. */
+    private void updateHeader(MobView mob) {
         int actionRoom = tradeButton.visible ? tradeButton.getWidth() + GAP
                 : horseMateButton.visible ? horseMateButton.getWidth() + GAP : 0;
-        int available = innerWidth() - 23 - actionRoom;
-        graphics.drawString(font, fit(mob.name(), available), innerLeft() + 22, contentTop(), PanelStyle.WHITE);
+        int room = innerWidth() - 23 - actionRoom;
+        if (mob == headerMob && room == headerRoom) return;
+        if (mob != null && (headerMob == null || !mob.type().equals(headerMob.type()))) {
+            headerIcon = PanelIcons.mob(mob.type(), categoryFromId(mob.category()));
+        }
+        headerMob = mob;
+        headerRoom = room;
+        if (mob == null) return;
+        headerName = fit(mob.name(), room);
         String subtitle = typeName(mob.type()) + (mob.profession().isBlank() ? "" : " · " + titleCase(mob.profession()));
-        graphics.drawString(font, fit(subtitle, available), innerLeft() + 22, contentTop() + 11, PanelStyle.MUTED);
+        headerSubtitle = fit(subtitle, room);
+    }
+
+    @Override public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY) {
+        if (headerMob == null) return;
+        graphics.renderItem(headerIcon, innerLeft(), contentTop() + 2);
+        graphics.drawString(font, headerName, innerLeft() + 22, contentTop(), PanelStyle.WHITE);
+        graphics.drawString(font, headerSubtitle, innerLeft() + 22, contentTop() + 11, PanelStyle.MUTED);
         if (ClientState.scanPending()) {
             String queued = "open_gates".equals(ClientState.scanMode()) ? "Sending comparison…" : "Sending scan…";
             int x = innerLeft() + PIN_WIDTH + GAP + DESELECT_WIDTH + GAP + 4;
-            graphics.drawString(font, fit(queued, innerRight() - 72 - GAP - x), x, footer() + 6, PanelStyle.WARNING);
-
+            graphics.drawString(font, fittedQueued.fit(font, queued, innerRight() - 72 - GAP - x), x, footer() + 6,
+                    PanelStyle.WARNING);
         }
     }
 

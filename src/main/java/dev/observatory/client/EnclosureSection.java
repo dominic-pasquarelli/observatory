@@ -24,6 +24,8 @@ import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.ObjectSelectionList;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.network.chat.Component;
+import net.minecraft.util.FormattedCharSequence;
+
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import org.lwjgl.glfw.GLFW;
@@ -36,7 +38,24 @@ final class EnclosureSection extends AbstractSection {
     private static final Tooltip CLEAR_HELP = Tooltip.create(Component.literal("Hide the enclosure and its markers"));
     private static final Tooltip LOCATE_HELP = Tooltip.create(Component.literal("Show or hide the selected animal's marker"));
     private static final Tooltip INSPECT_HELP = Tooltip.create(Component.literal("Inspect the selected animal"));
+    private static final Component HIGHLIGHT_PAIR = Component.literal("Highlight pair");
+    private static final Component HIDE_PAIR = Component.literal("Hide pair");
+    private static final Component RESCAN = Component.literal("Rescan");
+    private static final Component PICK_FENCE = Component.literal("Pick fence");
+    private static final Component LOCATE = Component.literal("Locate");
     private final List<Tooltip> goalHelp = new ArrayList<>();
+    private Component hideMarker;
+    // Header text, rebuilt only when what it describes changes.
+    private EnclosureView headerEnclosure;
+    private boolean headerPending, headerReady;
+    private HorsePairing.Pair headerPair;
+    private HorsePairing.Goal headerGoal;
+    private String headerRestriction;
+    private boolean hasTwoHorses;
+    private String title = "", choiceHint, pairNames, pairDetail;
+    private int titleColor;
+    private Component noteHint;
+    private List<FormattedCharSequence> noteLines = List.of();
     private final List<IconButton> pairingGoalButtons = new ArrayList<>();
     private EnclosureList enclosureList;
     private Button enclosureClearButton, highlightPairButton, enclosureInspectButton;
@@ -60,7 +79,7 @@ final class EnclosureSection extends AbstractSection {
             pairingGoalButtons.add(host.place(goalButton));
         }
         int highlightWidth = 99;
-        highlightPairButton = host.place(button("Highlight pair", innerRight() - highlightWidth,
+        highlightPairButton = host.place(button(HIGHLIGHT_PAIR, innerRight() - highlightWidth,
                 contentTop() + 40, highlightWidth, this::togglePairHighlight));
         highlightPairButton.setTooltip(HIGHLIGHT_HELP);
 
@@ -79,21 +98,93 @@ final class EnclosureSection extends AbstractSection {
         enclosureInspectButton = host.place(button("Inspect", innerLeft() + 3 * actionStep,
                 footer(), actionWidth, this::inspectEnclosureAnimal));
         enclosureInspectButton.setTooltip(INSPECT_HELP);
+        hideMarker = Component.literal(font.width("Hide marker") + IconButton.LABEL_PADDING <= actionWidth ? "Hide marker" : "Hide");
     }
 
     @Override public void tick(Snapshot snapshot, boolean changed) {
         EnclosureView enclosure = ClientState.snapshot().enclosure();
         boolean pending = ClientState.enclosurePending();
-        if (!Objects.equals(displayedEnclosure, enclosure) || displayedEnclosurePending != pending) {
+        if (enclosure != displayedEnclosure || pending != displayedEnclosurePending) {
+            // Snapshots carry a new but often equal view; only a real change rebuilds the rows.
+            boolean same = pending == displayedEnclosurePending && Objects.equals(displayedEnclosure, enclosure);
             displayedEnclosure = enclosure;
             displayedEnclosurePending = pending;
-            enclosureList.update(enclosure != null && enclosure.status() == EnclosureStatus.CLOSED
-                    ? enclosure.animals() : List.of());
-            updatePairRecommendation();
+            if (!same) {
+                enclosureList.update(enclosure != null && enclosure.status() == EnclosureStatus.CLOSED
+                        ? enclosure.animals() : List.of());
+                updatePairRecommendation();
+            }
         }
         if (shownPairingGoal != ClientPanel.pairingGoal()) updatePairRecommendation();
         enclosureList.updateSelection();
+        updateHeader();
         updateEnclosureActions();
+    }
+
+    private void updateHeader() {
+        String restriction = ClientState.clientOnly() ? ClientState.serverToolsRestriction() : null;
+        HorsePairing.Goal goal = ClientPanel.pairingGoal();
+        if (headerReady && headerEnclosure == displayedEnclosure && headerPending == displayedEnclosurePending
+                && headerPair == recommendedPair && headerGoal == goal && Objects.equals(headerRestriction, restriction)) {
+            return;
+        }
+        headerReady = true;
+        headerEnclosure = displayedEnclosure;
+        headerPending = displayedEnclosurePending;
+        headerPair = recommendedPair;
+        headerGoal = goal;
+        headerRestriction = restriction;
+
+        boolean hasView = displayedEnclosure != null;
+        boolean closed = hasView && displayedEnclosure.status() == EnclosureStatus.CLOSED;
+        int horses = 0;
+        if (closed) for (EnclosureAnimal animal : displayedEnclosure.animals()) if (animal.horse() != null) horses++;
+        hasTwoHorses = horses >= 2;
+        String text;
+        if (displayedEnclosurePending) text = "Scanning enclosure…";
+        else if (closed) {
+            int count = displayedEnclosure.totalAnimals();
+            String countLabel = count > displayedEnclosure.animals().size() ? count + "+" : Integer.toString(count);
+            text = countLabel + (count == 1 ? " animal" : " animals") + " · Closed enclosure";
+        } else if (hasView) {
+            text = switch (displayedEnclosure.status()) {
+                case SCANNING -> "Scanning enclosure…";
+                case OPEN -> "Open enclosure";
+                case UNKNOWN -> "Boundary unavailable";
+                case AMBIGUOUS -> "Multiple enclosed sides";
+                case CLOSED -> "Closed enclosure";
+            };
+        } else text = restriction != null ? restriction : "Pick a fence to inspect an enclosure";
+        title = fit(text, innerWidth());
+        titleColor = closed ? PanelStyle.ACCENT : PanelStyle.WHITE;
+        noteHint = hasView && !displayedEnclosure.note().isBlank() ? Component.literal(displayedEnclosure.note()) : null;
+        choiceHint = null;
+        noteLines = List.of();
+        pairNames = null;
+        pairDetail = null;
+        if (recommendedPair == null) {
+            if (horses > 0) {
+                choiceHint = fit("Choose two healthy, tamed adult horses", innerWidth());
+            } else if (hasView && !closed && !displayedEnclosurePending && noteHint != null) {
+                var lines = font.split(noteHint, innerWidth());
+                noteLines = lines.subList(0, Math.min(3, lines.size()));
+            }
+            return;
+        }
+        HorsePairing.Pair pair = recommendedPair;
+        int room = innerWidth() - highlightPairButton.getWidth() - GAP;
+        pairNames = fit(pair.first().name() + " + " + pair.second().name(), room);
+        String readiness = pair.ready() ? "Ready to breed"
+                : pair.first().horse().loveTicks() > 0 ? "Feed " + pair.second().name()
+                : pair.second().horse().loveTicks() > 0 ? "Feed " + pair.first().name() : "Feed both horses";
+        var prediction = pair.prediction();
+        String expected = switch (goal) {
+            case HEALTH -> String.format(Locale.ROOT, "%.1f HP", prediction.health().expected());
+            case SPEED -> String.format(Locale.ROOT, "%.3f speed", prediction.speed().expected());
+            case JUMP -> String.format(Locale.ROOT, "%.3f jump", prediction.jump().expected());
+            case BALANCED -> "Balanced pair";
+        };
+        pairDetail = fit(readiness + " · " + expected, room);
     }
 
     private void scanEnclosure() {
@@ -131,8 +222,6 @@ final class EnclosureSection extends AbstractSection {
         Component stale = displayedEnclosurePending ? Reasons.ENCLOSURE_PENDING
                 : ClientState.isFresh() ? null : Reasons.NOT_FRESH;
         Component restriction = Reasons.serverTools();
-        boolean hasTwoHorses = closed && displayedEnclosure.animals().stream()
-                .filter(animal -> animal.horse() != null).limit(2).count() == 2;
         for (HorsePairing.Goal goal : HorsePairing.Goal.values()) {
             IconButton button = pairingGoalButtons.get(goal.ordinal());
             button.visible = hasTwoHorses;
@@ -146,11 +235,11 @@ final class EnclosureSection extends AbstractSection {
         Availability.apply(highlightPairButton, restriction != null ? restriction : stale, HIGHLIGHT_HELP);
         boolean highlighted = recommendedPair != null
                 && ClientState.pairHighlighted(recommendedPair.first().id(), recommendedPair.second().id());
-        highlightPairButton.setMessage(Component.literal(highlighted ? "Hide pair" : "Highlight pair"));
+        highlightPairButton.setMessage(highlighted ? HIDE_PAIR : HIGHLIGHT_PAIR);
         Availability.apply(enclosureScanButton, restriction != null ? restriction
                 : displayedEnclosurePending ? Reasons.ENCLOSURE_PENDING : null,
                 ClientState.hasEnclosureAnchor() ? RESCAN_HELP : PICK_HELP);
-        enclosureScanButton.setMessage(Component.literal(ClientState.hasEnclosureAnchor() ? "Rescan" : "Pick fence"));
+        enclosureScanButton.setMessage(ClientState.hasEnclosureAnchor() ? RESCAN : PICK_FENCE);
         Availability.apply(enclosureClearButton, ClientState.hasEnclosureAnchor() ? null : Reasons.NO_ENCLOSURE, CLEAR_HELP);
         Component animalBlocked = !closed ? Reasons.NO_ENCLOSURE
                 : enclosureList.getSelected() == null ? Reasons.NO_ANIMAL : stale;
@@ -159,65 +248,23 @@ final class EnclosureSection extends AbstractSection {
 
         EnclosureRow selected = enclosureList.getSelected();
         boolean located = selected != null && selected.animal.id().equals(ClientState.locatedEnclosureAnimal());
-        String markerLabel = font.width("Hide marker") + IconButton.LABEL_PADDING <= enclosureLocateButton.getWidth()
-                ? "Hide marker" : "Hide";
-        enclosureLocateButton.setMessage(Component.literal(located ? markerLabel : "Locate"));
+        enclosureLocateButton.setMessage(located ? hideMarker : LOCATE);
         enclosureLocateButton.setMarked(located);
     }
 
     @Override public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY) {
-        boolean hasView = displayedEnclosure != null;
-        boolean closed = hasView && displayedEnclosure.status() == EnclosureStatus.CLOSED;
-        String title;
-        if (displayedEnclosurePending) title = "Scanning enclosure…";
-        else if (closed) {
-            int count = displayedEnclosure.totalAnimals();
-            String countLabel = count > displayedEnclosure.animals().size() ? count + "+" : Integer.toString(count);
-            title = countLabel + (count == 1 ? " animal" : " animals") + " · Closed enclosure";
-        } else if (hasView) {
-            title = switch (displayedEnclosure.status()) {
-                case SCANNING -> "Scanning enclosure…";
-                case OPEN -> "Open enclosure";
-                case UNKNOWN -> "Boundary unavailable";
-                case AMBIGUOUS -> "Multiple enclosed sides";
-                case CLOSED -> "Closed enclosure";
-            };
-        } else title = ClientState.clientOnly() ? ClientState.serverToolsRestriction() : "Pick a fence to inspect an enclosure";
-        graphics.drawString(font, fit(title, innerWidth()), innerLeft(), contentTop(), closed ? PanelStyle.ACCENT : PanelStyle.WHITE);
-        if (hasView && !displayedEnclosure.note().isBlank() && mouseX >= innerLeft() && mouseX <= innerRight()
+        graphics.drawString(font, title, innerLeft(), contentTop(), titleColor);
+        if (noteHint != null && mouseX >= innerLeft() && mouseX <= innerRight()
                 && mouseY >= contentTop() && mouseY < contentTop() + 12) {
-            host.showTooltip(Component.literal(displayedEnclosure.note()));
+            host.showTooltip(noteHint);
         }
-        if (recommendedPair == null) {
-            if (closed && displayedEnclosure.animals().stream().anyMatch(animal -> animal.horse() != null)) {
-                graphics.drawString(font, fit("Choose two healthy, tamed adult horses", innerWidth()), innerLeft(),
-                        contentTop() + 44, PanelStyle.MUTED);
-            } else if (hasView && !closed && !displayedEnclosurePending && !displayedEnclosure.note().isBlank()) {
-                drawEnclosureNote(graphics, displayedEnclosure.note());
-            }
-            return;
+        if (choiceHint != null) graphics.drawString(font, choiceHint, innerLeft(), contentTop() + 44, PanelStyle.MUTED);
+        for (int i = 0; i < noteLines.size(); i++) {
+            graphics.drawString(font, noteLines.get(i), innerLeft(), contentTop() + 17 + i * 11, PanelStyle.MUTED, false);
         }
-        HorsePairing.Pair pair = recommendedPair;
-        int room = innerWidth() - highlightPairButton.getWidth() - GAP;
-        graphics.drawString(font, fit(pair.first().name() + " + " + pair.second().name(), room),
-                innerLeft(), contentTop() + 42, PanelStyle.WHITE);
-        String readiness = pair.ready() ? "Ready to breed"
-                : pair.first().horse().loveTicks() > 0 ? "Feed " + pair.second().name()
-                : pair.second().horse().loveTicks() > 0 ? "Feed " + pair.first().name() : "Feed both horses";
-        var prediction = pair.prediction();
-        String expected = switch (ClientPanel.pairingGoal()) {
-            case HEALTH -> String.format(Locale.ROOT, "%.1f HP", prediction.health().expected());
-            case SPEED -> String.format(Locale.ROOT, "%.3f speed", prediction.speed().expected());
-            case JUMP -> String.format(Locale.ROOT, "%.3f jump", prediction.jump().expected());
-            case BALANCED -> "Balanced pair";
-        };
-        graphics.drawString(font, fit(readiness + " · " + expected, room), innerLeft(), contentTop() + 53, PanelStyle.MUTED);
-    }
-
-    private void drawEnclosureNote(GuiGraphics graphics, String text) {
-        var lines = font.split(Component.literal(text), innerWidth());
-        for (int i = 0; i < Math.min(3, lines.size()); i++) {
-            graphics.drawString(font, lines.get(i), innerLeft(), contentTop() + 17 + i * 11, PanelStyle.MUTED, false);
+        if (pairNames != null) {
+            graphics.drawString(font, pairNames, innerLeft(), contentTop() + 42, PanelStyle.WHITE);
+            graphics.drawString(font, pairDetail, innerLeft(), contentTop() + 53, PanelStyle.MUTED);
         }
     }
 
@@ -258,6 +305,10 @@ final class EnclosureSection extends AbstractSection {
         private EnclosureAnimal animal;
         private final ItemStack icon;
         private long lastClick = -1;
+        private EnclosureAnimal textFor;
+        private boolean textPair, textLocated;
+        private int textWidth = -1, labelColor;
+        private String label = "", state = "";
 
         EnclosureRow(EnclosureAnimal animal) {
             this.animal = animal;
@@ -284,17 +335,26 @@ final class EnclosureSection extends AbstractSection {
             graphics.renderItem(icon, x + 1, y + 3);
             boolean pair = ClientState.isPairHighlighted(animal.id());
             boolean located = animal.id().equals(ClientState.locatedEnclosureAnimal());
-            int color = located ? OverlayRenderer.ENCLOSURE_LOCATE_COLOR : pair ? OverlayRenderer.PAIR_HIGHLIGHT_COLOR : PanelStyle.WHITE;
-            String label = animal.name() + (pair ? " · Pair" : "") + (located ? " · Located" : "");
-            graphics.drawString(font, fit(label, width - 24), x + 22, y + 2, color);
-            String state = typeName(animal.type());
-            HorseView horse = animal.horse();
-            if (horse != null) {
-                state += animal.age() < 0 ? " · Foal" : animal.age() > 0 ? " · Cooldown"
-                        : !horse.tamed() ? " · Untamed" : !horse.fullHealth() ? " · Injured" : horse.mounted() ? " · Mounted"
-                        : horse.loveTicks() > 0 ? " · In love" : " · Eligible for breeding";
+            if (animal != textFor || pair != textPair || located != textLocated || width != textWidth) {
+                // Rebuilt when the animal's data or markers change, not every frame.
+                textFor = animal;
+                textPair = pair;
+                textLocated = located;
+                textWidth = width;
+                labelColor = located ? OverlayRenderer.ENCLOSURE_LOCATE_COLOR
+                        : pair ? OverlayRenderer.PAIR_HIGHLIGHT_COLOR : PanelStyle.WHITE;
+                label = fit(animal.name() + (pair ? " · Pair" : "") + (located ? " · Located" : ""), width - 24);
+                String status = typeName(animal.type());
+                HorseView horse = animal.horse();
+                if (horse != null) {
+                    status += animal.age() < 0 ? " · Foal" : animal.age() > 0 ? " · Cooldown"
+                            : !horse.tamed() ? " · Untamed" : !horse.fullHealth() ? " · Injured" : horse.mounted() ? " · Mounted"
+                            : horse.loveTicks() > 0 ? " · In love" : " · Eligible for breeding";
+                }
+                state = fit(status, width - 24);
             }
-            graphics.drawString(font, fit(state, width - 24), x + 22, y + 13, PanelStyle.MUTED);
+            graphics.drawString(font, label, x + 22, y + 2, labelColor);
+            graphics.drawString(font, state, x + 22, y + 13, PanelStyle.MUTED);
         }
     }
 }

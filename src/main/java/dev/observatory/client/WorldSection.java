@@ -22,6 +22,8 @@ final class WorldSection extends AbstractSection {
     private WorldHeightSlider worldHeight;
     private DetailPane worldDetails;
     private static final Tooltip CLEAR_HELP = Tooltip.create(Component.literal("Hide the current World overlay."));
+    private static final Component REFRESH = Component.literal("Refresh");
+    private static final Component SCAN_AREA = Component.literal("Scan area");
     private Button worldScanButton, worldClearButton;
     private Tooltip scanHelp;
     private boolean displayedWorldPending, displayedWorldFresh;
@@ -118,7 +120,8 @@ final class WorldSection extends AbstractSection {
         if (scanBlocked == null && worldDraft == WorldLayer.GOLEM_SPAWN && !hasGolemTarget()) scanBlocked = Reasons.NO_VILLAGER;
         Availability.apply(worldScanButton, scanBlocked, scanHelp);
         boolean sameLayer = ClientState.worldLayer == worldDraft && ClientState.worldOffset == ClientPanel.worldOffset();
-        worldScanButton.setMessage(Component.literal(sameLayer ? "Refresh" : "Scan area"));
+        worldScanButton.setMessage(sameLayer ? REFRESH : SCAN_AREA);
+
         Availability.apply(worldClearButton, ClientState.worldLayer == WorldLayer.NONE ? Reasons.NO_WORLD_LAYER : null,
                 CLEAR_HELP);
     }

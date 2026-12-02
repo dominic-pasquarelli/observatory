@@ -256,9 +256,14 @@ public final class ClientState {
                 .filter(animal -> animal.id().equals(first) || animal.id().equals(second)).count() == 2;
     }
     public static MobView selectedView() {
-        return selected == null ? null : snapshot.mobs().stream()
-                .filter(view -> view.id().equals(selected)).findFirst().orElse(null);
+        if (selected == null) return null;
+        // Called by the panel several times a tick; a plain loop avoids a stream per call.
+        for (MobView view : snapshot.mobs()) {
+            if (view.id().equals(selected)) return view;
+        }
+        return null;
     }
+
     public static boolean isFresh() {
         return receivedNanos != 0 && System.nanoTime() - receivedNanos < STALE_AFTER_NANOS
                 && "ok".equals(snapshot.status());

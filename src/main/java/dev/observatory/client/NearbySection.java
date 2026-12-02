@@ -9,6 +9,8 @@ import static dev.observatory.client.PanelText.typeName;
 
 import dev.observatory.api.ObservatoryPanel.NearbyCategory;
 import dev.observatory.client.gui.Availability;
+import dev.observatory.client.gui.FittedText;
+
 import dev.observatory.client.gui.IconButton;
 import dev.observatory.client.gui.PanelStyle;
 import dev.observatory.client.gui.RowList;
@@ -54,6 +56,9 @@ final class NearbySection extends AbstractSection {
     private Snapshot displayed;
     private NearbyCategory shownCategory;
     private String shownSearch;
+    private String summary = "";
+    private int summaryCount = -1, summaryTotal = -1;
+    private Component messageHint = Component.empty();
 
     NearbySection(PanelHost host, PanelLayout layout) { super(host, layout); }
 
@@ -97,6 +102,7 @@ final class NearbySection extends AbstractSection {
     @Override public void tick(Snapshot snapshot, boolean changed) {
         if (changed) {
             displayed = snapshot;
+            messageHint = Component.literal(snapshot.message());
             updateNearby(false);
         }
         if (sortButton != null && sortButton.getValue() != ClientPanel.nearbySort()) {
@@ -144,12 +150,16 @@ final class NearbySection extends AbstractSection {
     @Override public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY) {
         int count = nearby.children().size();
         int total = displayed.mobs().size();
-        String summary = count == total ? total + " reported" : count + " of " + total + " reported";
+        if (count != summaryCount || total != summaryTotal) {
+            summaryCount = count;
+            summaryTotal = total;
+            summary = count == total ? total + " reported" : count + " of " + total + " reported";
+        }
         int y = contentTop() + 24;
         graphics.drawString(font, summary, innerLeft(), y, PanelStyle.MUTED);
         if (mouseX >= innerLeft() && mouseX <= innerLeft() + font.width(summary) && mouseY >= y && mouseY < y + 10
                 && !displayed.message().isBlank()) {
-            host.showTooltip(Component.literal(displayed.message()));
+            host.showTooltip(messageHint);
         }
     }
 
@@ -211,6 +221,12 @@ final class NearbySection extends AbstractSection {
         private int shownDistance = -1;
         private String distanceText = "";
         private int chipLeft = Integer.MIN_VALUE, chipTop = Integer.MIN_VALUE;
+        private final FittedText fittedName = new FittedText();
+        private final FittedText fittedInfo = new FittedText();
+        private MobView textFor;
+        private boolean textClientOnly;
+        private String info = "";
+        private int infoColor;
 
         MobRow(MobView mob) {
             this.mob = mob;
@@ -272,11 +288,17 @@ final class NearbySection extends AbstractSection {
             int right = chipLeft - 6;
             graphics.drawString(font, distanceText, right - font.width(distanceText), y + 2, PanelStyle.MUTED);
             int nameRoom = right - font.width(distanceText) - 6 - (x + 22);
-            graphics.drawString(font, fit(mob.name(), nameRoom), x + 22, y + 2, PanelStyle.WHITE);
-            String info = typeName(mob.type()) + " · " + status();
-            int color = mob.warden() != null ? angerColor(mob.warden())
-                    : mob.attackTarget() != null ? OverlayRenderer.ATTACK_TARGET_COLOR : PanelStyle.MUTED;
-            graphics.drawString(font, fit(info, right - (x + 22)), x + 22, y + 13, color);
+            graphics.drawString(font, fittedName.fit(font, mob.name(), nameRoom), x + 22, y + 2, PanelStyle.WHITE);
+            boolean clientOnly = ClientState.clientOnly();
+            if (mob != textFor || clientOnly != textClientOnly) {
+                // Rebuilt once per snapshot rather than every frame.
+                textFor = mob;
+                textClientOnly = clientOnly;
+                info = typeName(mob.type()) + " · " + status();
+                infoColor = mob.warden() != null ? angerColor(mob.warden())
+                        : mob.attackTarget() != null ? OverlayRenderer.ATTACK_TARGET_COLOR : PanelStyle.MUTED;
+            }
+            graphics.drawString(font, fittedInfo.fit(font, info, right - (x + 22)), x + 22, y + 13, infoColor);
         }
 
         /** Whole blocks from the viewer to the mob's last observed position. */

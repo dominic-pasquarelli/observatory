@@ -40,6 +40,11 @@ public final class ObservatoryScreen extends Screen implements PanelHost {
     private Snapshot displayed;
     private Button exportButton;
     private FocusKey restoreFocus;
+    private String status = "";
+    private boolean statusLive;
+    private Component statusHelp;
+    private String statusSession, statusSnapshot, statusRestriction;
+    private boolean statusEnabled, statusFresh;
 
     public ObservatoryScreen() {
         this(false);
@@ -128,6 +133,7 @@ public final class ObservatoryScreen extends Screen implements PanelHost {
         boolean changed = snapshot != displayed;
         if (changed) displayed = snapshot;
         section.tick(snapshot, changed);
+        updateStatus();
         if (exportButton != null) {
             boolean saving = ClientSnapshotExport.writing();
             Component reason = Reasons.live();
@@ -136,23 +142,39 @@ public final class ObservatoryScreen extends Screen implements PanelHost {
         }
     }
 
+    /** Rebuilds the title-row status only when one of its inputs changed. */
+    private void updateStatus() {
+        String session = ClientState.sessionLabel();
+        String snapshotStatus = ClientState.snapshot().status();
+        String restriction = ClientState.serverToolsRestriction();
+        boolean enabled = ClientState.enabled, fresh = ClientState.isFresh();
+        if (session.equals(statusSession) && snapshotStatus.equals(statusSnapshot) && restriction.equals(statusRestriction)
+                && enabled == statusEnabled && fresh == statusFresh) return;
+        statusRestriction = restriction;
+        statusSession = session;
+        statusSnapshot = snapshotStatus;
+        statusEnabled = enabled;
+        statusFresh = fresh;
+        statusLive = fresh && enabled;
+        status = session + " · " + (!enabled ? "Paused" : fresh ? "Live" : titleCase(ClientState.statusLabel()));
+        statusHelp = Component.literal("Shows mobs your client is tracking. " + restriction);
+    }
+
     @Override
     public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+
         // Use vanilla in-world texture, with the world and overlays still visible around it.
         int left = layout.left(), top = layout.top(), bottom = layout.bottom();
         graphics.fill(left - 1, top - 1, left + layout.width() + 1, bottom + 1, 0xDD111111);
         renderMenuBackground(graphics, left, top, layout.width(), bottom - top);
         graphics.drawString(font, getTitle(), layout.innerLeft(), top + 9, PanelStyle.WHITE);
-        String status = ClientState.sessionLabel() + " · " + (!ClientState.enabled ? "Paused"
-                : ClientState.isFresh() ? "Live" : titleCase(ClientState.statusLabel()));
         int right = layout.innerRight();
-        graphics.drawString(font, status, right - font.width(status), top + 9,
-                ClientState.isFresh() && ClientState.enabled ? PanelStyle.MUTED : PanelStyle.WARNING);
-        if (ClientState.clientOnly() && mouseY >= top + 7 && mouseY < top + 20
-                && mouseX >= right - font.width(status) && mouseX <= right) {
-            setTooltipForNextRenderPass(Component.literal("Shows mobs your client is tracking. "
-                    + ClientState.serverToolsRestriction()));
+        int statusLeft = right - font.width(status);
+        graphics.drawString(font, status, statusLeft, top + 9, statusLive ? PanelStyle.MUTED : PanelStyle.WARNING);
+        if (ClientState.clientOnly() && mouseY >= top + 7 && mouseY < top + 20 && mouseX >= statusLeft && mouseX <= right) {
+            setTooltipForNextRenderPass(statusHelp);
         }
+
         section.renderBackground(graphics, mouseX, mouseY);
     }
 
