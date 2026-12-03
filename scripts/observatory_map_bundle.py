@@ -18,7 +18,8 @@ BROWSER_ZIP = "browser.zip"
 BROWSER_MANIFEST = "browser.json"
 BROWSER_ASSETS = (
     "index.html", "app.css", "app.js", "protocol.js", "feed.js", "camera.js", "overlay.js", "panels.js",
-    "navigation.js", "relief.js",
+    "navigation.js", "navigation-geometry.js", "navigation-draw.js", "approach-legs.js", "navigation-areas.js",
+    "trail-camera.js", "flight-instruments.js", "relief.js",
     "overhead.js", "airship-top.js", "web-update.js", "terrain-schedule.js",
 )
 MAX_BUNDLE_BYTES = 2 * 1024 * 1024

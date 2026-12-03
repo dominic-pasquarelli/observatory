@@ -423,13 +423,14 @@ export function showFollowing(elements, following) {
 
 /**
  * Shows the follow camera controls while an airship is followed. Orbit and Chase need the 3D view,
- * so they are disabled while it is unavailable.
+ * so they are disabled while it is unavailable; Trail also works overhead.
  */
 export function showFollowCamera(elements, { visible, mode, adaptive, tiltedAvailable }) {
   elements["follow-controls"].hidden = !visible;
   const camera = elements["follow-camera"];
-  for (const option of camera.options) option.disabled = option.value !== "fixed" && !tiltedAvailable;
-  camera.value = tiltedAvailable ? mode : "fixed";
+  const overhead = new Set(["fixed", "trail"]);
+  for (const option of camera.options) option.disabled = !overhead.has(option.value) && !tiltedAvailable;
+  camera.value = tiltedAvailable || overhead.has(mode) ? mode : "fixed";
   elements["follow-adaptive"].checked = adaptive;
 }
 

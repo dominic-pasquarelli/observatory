@@ -3,8 +3,10 @@
  * world data received from the server, wires the polling feeds (feed.js) to the decoders
  * (protocol.js), plans which terrain pages to request, and draws each frame with the terrain
  * renderers, the camera (camera.js), the overlay (overlay.js), shared waypoints and approaches
- * (navigation.js) and the panels (panels.js). Browser map updates are web-update.js. Where the camera is
- * heading and how terrain pages are loaded concurrently is terrain-schedule.js.
+ * (navigation.js) and the panels (panels.js). The Trail camera's flight aids are drawn by
+ * drawFlightAids() below from trail-camera.js, navigation-draw.js and flight-instruments.js.
+ * Browser map updates are web-update.js. Where the camera is heading and how terrain pages are
+ * loaded concurrently is terrain-schedule.js.
  *
  * Imports are relative: the listener serves each browser bundle under its own immutable path.
  */
@@ -18,8 +20,11 @@ import {
   radiansPerDegree, restoreFollowPoint, scaleBar, screenPoint, tiltPresets, translateCamera, viewportPages, worldPoint
 } from "./camera.js";
 import { Overlay } from "./overlay.js";
+import { FlightInstruments, flightReadings } from "./flight-instruments.js";
+import { drawFlightPath } from "./navigation-draw.js";
+import { flightPathPoint, predictTrack } from "./trail-camera.js";
 import {
-  AirshipRenameEditor, EntityList, bindSettings, closeDrawer, coordinates, diagnosticsMessage, formatNumber,
+  AirshipRenameEditor, EntityList, bindSettings, closeDrawer, coordinates, diagnosticsMessage, formatAge, formatNumber,
   readSettings, readViewFragment, readViewMode, restoreLayers, saveLayers, saveUpdateView, setMessage, setStatus,
   setText, showCameraAngle, showDimensions, showFollowCamera, showFollowing, showIntegration, showSelection,
   showSettings, showViewMode, takeUpdateView, terrainQuality, updateRates, viewFragment, writeSettings, writeViewMode
@@ -32,7 +37,7 @@ import {
 } from "./protocol.js";
 import { MapNavigation } from "./navigation.js";
 import { WebUpdate } from "./web-update.js";
-import { PageLanes, TerrainMotion, leadingProjection, nextPage } from "./terrain-schedule.js";
+import { PageLanes, TerrainMotion, leadMillis, leadingProjection, nextPage } from "./terrain-schedule.js";
 
 const elements = Object.fromEntries([
   "map", "viewport", "connection", "updated", "dimension", "fit", "zoom-out", "zoom-in",
@@ -44,7 +49,8 @@ const elements = Object.fromEntries([
   "archive-key", "loading", "map-drawer", "mob-paths", "structures", "diagnostics-status", "selected-diagnostic",
   "rename-airship", "airship-rename", "airship-name", "save-airship-name", "reset-airship-name",
   "cancel-airship-rename", "rename-airship-status", "map-settings", "map-navigation", "map-waypoints",
-  "map-approaches", "quality-preset", "terrain-quality", "render-resolution", "live-updates"
+  "map-approaches", "map-zones", "map-obstructions", "flight-instruments", "quality-preset", "terrain-quality",
+  "render-resolution", "live-updates"
 ].map(id => [id, document.getElementById(id)]));
 const canvas = elements.map;
 const context = canvas.getContext("2d");
@@ -106,7 +112,8 @@ const manualView = { azimuth: Math.PI / 4, tilt: defaultTilt };
 // The camera last used in each dimension, so switching back returns to the same place.
 const cameras = new Map();
 const layerInputs = { players: elements.players, airships: elements.airships, mobs: elements["mob-paths"],
-  structures: elements.structures, waypoints: elements["map-waypoints"], approaches: elements["map-approaches"] };
+  structures: elements.structures, waypoints: elements["map-waypoints"], approaches: elements["map-approaches"],
+  zones: elements["map-zones"], obstructions: elements["map-obstructions"] };
 restoreLayers(layerInputs);
 // The exact view saved before this tab opened an updated browser map, restored on the same listener run.
 let pendingUpdateView = takeUpdateView();
@@ -122,7 +129,8 @@ const overlay = new Overlay(context, state, { visible: isVisible, hulls: overhea
 const followCamera = new FollowCamera(state, {
   heightAt: (x, z) => terrainHeightAt(x, z),
   relayout: () => updateViewMode(currentDimension(), true),
-  reducedMotion: () => reducedMotion.matches
+  reducedMotion: () => reducedMotion.matches,
+  lead: leadFollowedTerrain
 });
 const zoom = new ZoomMotion(state, {
   heightAt: (x, z) => terrainHeightAt(x, z),
@@ -134,6 +142,7 @@ const zoom = new ZoomMotion(state, {
     if (followCamera.animated) invalidateMap();
   }
 });
+const instruments = new FlightInstruments(elements["flight-instruments"]);
 let viewPresentation = "";
 let appliedPreference = null;
 const live = { current: null, previous: null, trail: null, requestedTrail: null, available: true };
@@ -1682,7 +1691,8 @@ function saveViewMode(mode) {
 function selectViewMode(mode) {
   cancelZoom();
   // Orbit and Chase need the 3D view; another view returns the followed craft to a fixed camera.
-  if (mode !== "3d" && followCamera.mode !== "fixed") {
+  // Trail also leads the craft in north-up 2D, but not in Explore.
+  if (mode !== "3d" && followCamera.mode !== "fixed" && !(mode === "2d" && followCamera.mode === "trail")) {
     followCamera.select("fixed");
     refreshFollowCamera();
   }
@@ -1712,12 +1722,13 @@ function refreshFollowCamera() {
 }
 
 function selectFollowCamera(mode) {
-  if (!state.followOffset || !followCameraModes.includes(mode) || mode !== "fixed" && reliefUnavailable) {
+  if (!state.followOffset || !followCameraModes.includes(mode)
+      || mode !== "fixed" && mode !== "trail" && reliefUnavailable) {
     refreshFollowCamera();
     return;
   }
   followCamera.select(mode);
-  if (mode !== "fixed" && state.preferredMode !== "3d") {
+  if (mode !== "fixed" && state.preferredMode !== "3d" && !(mode === "trail" && reliefUnavailable)) {
     manualView.azimuth = state.camera.azimuth;
     manualView.tilt = state.mode === "3d" && state.camera.tilt <= maximumTilt ? state.camera.tilt : defaultTilt;
     selectViewMode("3d");
@@ -2225,12 +2236,16 @@ function drawMap(now) {
       if (marker) {
         const before = { ...state.camera };
         followMarker(state, marker);
-        // The craft's own velocity tells the terrain planner where the view is going.
-        if (marker.velocity) terrainMotion.lead("follow", marker.velocity, now);
-        else terrainMotion.release("follow");
         // Orbit, Chase and Adaptive zoom pause while the user drags or zooms, then resume from there.
         const framing = followCamera.advance(marker, now, cameraInput.dragging || zoom.active || document.hidden);
         if (state.camera.azimuth !== before.azimuth) manualView.azimuth = state.camera.azimuth;
+        // Trail tilts with the climb; the angle picker shows the nearest whole degree.
+        if (state.camera.tilt !== before.tilt) {
+          manualView.tilt = state.camera.tilt;
+          if (Math.round(state.camera.tilt / radiansPerDegree) !== Math.round(before.tilt / radiansPerDegree)) {
+            showCameraAngle(elements, state.camera.tilt);
+          }
+        }
         if (framing.animating) invalidateMap();
         if (["x", "y", "z", "scale", "azimuth", "tilt"].some(axis => state.camera[axis] !== before[axis])) sceneDirty = true;
       }
@@ -2306,7 +2321,11 @@ function drawMap(now) {
     const sample = diagnostics.visible;
     overlay.diagnostics(sample, { structures: elements.structures.checked, mobs: elements["mob-paths"].checked,
       faded: !!sample && diagnosticsStale(sample) });
-    navigation.draw(context, position => screenPoint(state, position.x, position.z, position.y), state.view);
+    const project = position => screenPoint(state, position.x, position.z, position.y);
+    const aided = flightAidsCraft();
+    navigation.draw(context, project, state.view, { threeD: tilted, craft: aided?.marker,
+      tunnel: !!aided && navigation.state.ship === aided.ship });
+    drawFlightAids(context, project, aided);
     overlay.markers(dimension.models, overheadHulls, marker => markerAge(marker) !== null);
     updateCoordinates();
     const bar = scaleBar(state.camera.scale);
@@ -2315,11 +2334,62 @@ function drawMap(now) {
   } else {
     setText(elements.coords, "X —  Z —");
     setText(elements.scale, "");
+    instruments.show(null);
   }
   if (sceneDirty) scheduleViewUrl();
   if (!tilted) reliefBuilding = false;
   if (tilted && !blendingOverhead) overheadBuilding = false;
   updateLoading();
+}
+
+/**
+ * The followed airship while the Trail camera frames it, with its live marker and craft UUID, or
+ * null. The flight aids (docs/WORLD_MAP.md#flight-aids) are shown only then.
+ */
+function flightAidsCraft() {
+  if (!worldReady || !state.following || !state.followOffset || !followCamera.trailing) return null;
+  const marker = state.drawnMarkers.get(state.selected);
+  const ship = selectedShip();
+  return marker && ship ? { marker, ship } : null;
+}
+
+/**
+ * Draws the flight-path vector and predicted track, and updates the instrument readout. Both come
+ * from the Trail camera's smoothed motion estimate, so they move only while following.
+ */
+function drawFlightAids(context, project, aided) {
+  navigation.announceConflicts(!aided);
+  if (!aided) {
+    instruments.show(null);
+    return;
+  }
+  const motion = followCamera.trail.motion;
+  if (motion.valid) {
+    drawFlightPath(context, project, state.view, { position: aided.marker, vector: flightPathPoint(motion, 3),
+      track: predictTrack(motion, 10) });
+  }
+  const { guidance, conflicts, bowOffset } = navigation.flightContext(aided.ship);
+  const age = markerAge(aided.marker);
+  const nearest = conflicts?.list[0];
+  const alert = !nearest ? "" : nearest.inside ? `Inside the buffer of ${nearest.name}` : `Conflict ahead with ${nearest.name}`;
+  instruments.show(flightReadings({ craft: aided.marker, guidance, conflicts, bowOffset }),
+    { stale: age === null ? null : formatAge(age) + " ago", alert });
+}
+
+/**
+ * The follow camera's lead hook: the craft's own velocity tells the terrain planner where the view
+ * is going. Trail frames the view ahead of the craft and also reports the view it expects a few
+ * seconds out, so the prediction is offset to arrive there rather than `leadMillis` along.
+ */
+function leadFollowedTerrain(velocity, now, ahead) {
+  if (!velocity) {
+    terrainMotion.release("follow");
+    return;
+  }
+  const seconds = leadMillis / 1000;
+  const offset = ahead ? { x: ahead.x - state.camera.x - velocity.x * seconds, z: ahead.z - state.camera.z - velocity.z * seconds }
+    : null;
+  terrainMotion.lead("follow", velocity, now, 600, offset);
 }
 
 /** Visible terrain pages that are wanted but have not arrived yet. */
@@ -2411,7 +2481,7 @@ function rotateCamera(turn, tilt = 0) {
   const explore = state.preferredMode === "explore";
   manualView.azimuth = (state.camera.azimuth + turn) % (Math.PI * 2);
   manualView.tilt = Math.max(minimumTilt, Math.min(maximumTilt, state.camera.tilt + tilt));
-  followCamera.turned(turn);
+  followCamera.turned(turn, manualView.tilt - state.camera.tilt);
   Object.assign(state.camera, manualView);
   if (explore) {
     saveViewMode("3d");
