@@ -337,6 +337,14 @@ test("the same data gives the same bytes, whatever order the lists arrive in", (
   assert.doesNotMatch(first, /-0[ "]|NaN|undefined|Infinity/);
 });
 
+test("explicit nulls for absent fields chart the same as omitted ones", () => {
+  const nulls = point => ({ zoneId: null, fixId: null, leg: null, minAltitude: null, maxAltitude: null, maxSpeed: null, ...point });
+  for (const [input, extra] of [[sidInput, { feeds: null }], [starInput, { zone: null }]]) {
+    const geometry = { ...input.geometry, ...extra, points: input.geometry.points.map(nulls) };
+    assert.equal(renderChartSvg({ ...input, geometry }), renderChartSvg(input));
+  }
+});
+
 test("unreadable data is refused, and missing context is noted rather than guessed", () => {
   assert.throws(() => buildChart({ kind: "plan", geometry: sidGeometry }), ChartDataError);
   assert.throws(() => buildChart({ kind: "sid", geometry: { ...sidGeometry, schemaVersion: 2 } }), ChartDataError);

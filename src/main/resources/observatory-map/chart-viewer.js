@@ -22,10 +22,21 @@ const headings = { sid: "SID chart", star: "STAR chart", approach: "Approach cha
 /** A failed load, with the sentence people see. */
 class LoadError extends Error {}
 
+/** A server's plain-text reason as one short sentence, or null. */
+function reasonText(text) {
+  const clean = String(text ?? "").replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").replace(/\s+/g, " ").trim();
+  if (!clean) return null;
+  const short = clean.length > 240 ? clean.slice(0, 239).trimEnd() + "…" : clean;
+  return /[.!?…]$/.test(short) ? short : short + ".";
+}
+
 /** What a rejected response means, for the record the chart can't do without. */
-function failure(status, kind) {
+function failure(status, kind, reason) {
   if (status === 404) return new LoadError(`This ${names[kind]} isn't available. It may have been deleted, `
     + "or this Observatory server doesn't support charts for it.");
+  // A route the save can no longer resolve, such as one naming a deleted waypoint. The server says which.
+  if (status === 409) return new LoadError(`This ${names[kind]} can't be charted. `
+    + (reason ?? "Its saved data refers to a waypoint or landing zone that is missing."));
   if (status === 503) return new LoadError("Waiting for the world to start. Try again once it's running.");
   return new LoadError(`Couldn't load the chart (HTTP ${status}). Try again.`);
 }
@@ -165,7 +176,7 @@ export class ChartViewer {
     }
   }
 
-  /** GET `path` with the map key: `{status, run, data}`. Throws a LoadError for a lost connection. */
+  /** GET `path` with the map key: `{status, run, data, reason}`. Throws a LoadError for a lost connection. */
   async get(path, signal) {
     let response;
     try {
@@ -179,14 +190,13 @@ export class ChartViewer {
       this.onDenied();
       throw new LoadError("This map link no longer has access. Open a new map link from Minecraft.");
     }
-    const result = { status: response.status, run: response.headers.get("X-Observatory-Run"), data: null };
-    if (response.status === 200) {
-      try {
-        result.data = await response.json();
-      } catch (error) {
-        if (signal.aborted) throw error;
-        result.status = 422;
-      }
+    const result = { status: response.status, run: response.headers.get("X-Observatory-Run"), data: null, reason: null };
+    try {
+      if (response.status === 200) result.data = await response.json();
+      else if (/^text\/plain\b/.test(response.headers.get("Content-Type") ?? "")) result.reason = reasonText(await response.text());
+    } catch (error) {
+      if (signal.aborted) throw error;
+      if (response.status === 200) result.status = 422;
     }
     return result;
   }
@@ -219,7 +229,7 @@ export class ChartViewer {
     const path = "/api/v1/procedures/" + encodeURIComponent(id);
     for (let attempt = 0; ; attempt++) {
       const [geometry, record] = await Promise.all([this.get(path + "/geometry", signal), this.get(path, signal)]);
-      if (geometry.status !== 200) throw failure(geometry.status, kind);
+      if (geometry.status !== 200) throw failure(geometry.status, kind, geometry.reason);
       const data = geometry.data;
       if (data?.schemaVersion !== 1 || data.procedureId !== id || typeof data.dimension !== "string") {
         throw new LoadError("The server sent chart data this map can't read. Update Observatory, then try again.");
@@ -237,8 +247,8 @@ export class ChartViewer {
     const path = "/api/v1/approaches/" + encodeURIComponent(id);
     for (let attempt = 0; ; attempt++) {
       const [record, geometry] = await Promise.all([this.get(path, signal), this.get(path + "/geometry", signal)]);
-      if (record.status !== 200) throw failure(record.status, "approach");
-      if (geometry.status !== 200) throw failure(geometry.status, "approach");
+      if (record.status !== 200) throw failure(record.status, "approach", record.reason);
+      if (geometry.status !== 200) throw failure(geometry.status, "approach", geometry.reason);
       const approach = record.data;
       if (approach?.id !== id || typeof approach.dimension !== "string" || geometry.data?.approachId !== id) {
         throw new LoadError("The server sent chart data this map can't read. Update Observatory, then try again.");

@@ -26,8 +26,8 @@ let origin;
 let state;
 
 function resetFixture() {
-  state = { run: "first-run", sampledAt: Date.now(), requests: [], missing: new Set(), drop: false, deny: false,
-    failObstructions: false };
+  state = { run: "first-run", sampledAt: Date.now(), requests: [], missing: new Set(), conflicts: new Map(), drop: false,
+    deny: false, failObstructions: false };
 }
 
 /** Sends JSON; with `req`, answers an unchanged list with 304 as the listener does, so polling doesn't redraw. */
@@ -85,6 +85,11 @@ async function serve(req, res) {
   }
   if (pathname === "/api/v1/markers") return send(res, 200, { ...base, markers: [] }, req);
   if (pathname === "/api/v1/approaches") return send(res, 200, { ...base, approaches: [approach] }, req);
+  if (state.conflicts.has(pathname)) {
+    // The listener answers a route it can't resolve with 409 and a plain-text reason.
+    res.setHeader("X-Observatory-Run", state.run);
+    return res.writeHead(409, { "Content-Type": "text/plain; charset=utf-8" }).end(state.conflicts.get(pathname));
+  }
   const record = chartRecord(pathname);
   if (!record || state.missing.has(pathname)) return send(res, 404);
   return send(res, 200, record);
@@ -236,6 +241,13 @@ test("loading problems are explained in plain language and can be retried", { ti
     await expect(status).toContainText("This SID isn't available. It may have been deleted");
     await expect(page.getByRole("button", { name: "Print" })).toBeDisabled();
     await expect(page.getByRole("button", { name: "Save SVG" })).toBeDisabled();
+
+    // A damaged save: the procedure names a waypoint that no longer exists, and the server says so.
+    const reason = "Procedure broken at revision 3 names a waypoint or landing zone that is missing.";
+    for (const suffix of ["", "/geometry"]) state.conflicts.set("/api/v1/procedures/broken" + suffix, reason);
+    await openChart(page, { kind: "sid", id: "broken" });
+    await expect(status).toHaveText("This SID can't be charted. " + reason);
+    await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
 
     state.drop = true;
     await openChart(page, { kind: "star", id: "east-arrival" });
