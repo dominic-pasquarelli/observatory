@@ -27,9 +27,7 @@ public final class MapMarkers {
             Integer ttlSeconds, UUID airshipId, Double offsetX, Double offsetY, Double offsetZ) {
         public Draft {
             label = validateLabel(label);
-            if (category == null || !CATEGORY.matcher(category).matches()) {
-                throw new IllegalArgumentException("Marker category must be a lowercase identifier of at most 32 characters");
-            }
+            requireCategory(category);
             requireDimension(dimension);
             if (ttlSeconds != null && (ttlSeconds < 1 || ttlSeconds > MAX_TTL_SECONDS)) {
                 throw new IllegalArgumentException("Marker TTL must be between 1 and 86400 seconds");
@@ -70,6 +68,14 @@ public final class MapMarkers {
     public static String requireIdentifier(String text) {
         if (text == null || !IDENTIFIER.matcher(text).matches()) {
             throw new IllegalArgumentException("Marker IDs and sources must be lowercase identifiers of at most 64 characters");
+        }
+        return text;
+    }
+
+    /** Categories are lowercase identifiers of at most 32 characters, shared by markers and landing zones. */
+    public static String requireCategory(String text) {
+        if (text == null || !CATEGORY.matcher(text).matches()) {
+            throw new IllegalArgumentException("Marker category must be a lowercase identifier of at most 32 characters");
         }
         return text;
     }
