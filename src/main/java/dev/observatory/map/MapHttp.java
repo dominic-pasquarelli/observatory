@@ -94,6 +94,7 @@ public final class MapHttp implements AutoCloseable {
     private final Builder sources;
     private final HttpRoutes routes;
     private final NavigationHttp navigation;
+    private final ControlHttp controls;
     private final WebMapAssets assets;
     // Hash and compress each browser file once; a bundle update publishes new asset objects.
     private final Map<WebMapAssets.Asset, HttpPayload> assetPayloads = new ConcurrentHashMap<>();
@@ -110,6 +111,7 @@ public final class MapHttp implements AutoCloseable {
         this.telemetryAuthorization = sources.telemetryToken == null ? null : utf8("Bearer " + sources.telemetryToken);
         this.managementAuthorization = sources.editing == null ? null : utf8("Bearer " + sources.editing.key());
         this.navigation = sources.navigation;
+        this.controls = sources.controls;
         this.assets = sources.browserAssets;
         this.routes = routes();
     }
@@ -161,6 +163,10 @@ public final class MapHttp implements AutoCloseable {
         }
         if (sources.navigation != null) {
             sources.navigation.requireSeparateCredentials(key, telemetryToken, editing == null ? null : editing.key());
+        }
+        if (sources.controls != null) {
+            sources.controls.requireSeparateCredentials(key, telemetryToken, editing == null ? null : editing.key(),
+                    sources.navigation == null ? null : sources.navigation.publishers());
         }
         if (sources.browserAssets == null) sources.browserAssets = WebMapAssets.builtIn();
         var address = new InetSocketAddress(InetAddress.getByAddress(new byte[]{127, 0, 0, 1}), port);
@@ -270,11 +276,13 @@ public final class MapHttp implements AutoCloseable {
             String path = Objects.toString(target.getRawPath(), "");
             var match = routes.match(path, target.getRawQuery());
             var route = match == null ? null : match.route();
-            // Navigation routes check their own credentials and accept PUT and DELETE.
+            // Navigation and ship control routes check their own credentials and accept PUT and DELETE.
             var navRoute = navigation == null ? null : NavigationHttp.Route.match(path);
+            var controlRoute = controls == null ? null : ControlHttp.Route.match(path);
             boolean writable = route != null && "POST".equals(route.method());
             boolean post = "POST".equals(method);
-            boolean acceptsBody = writable && post || navRoute != null && navRoute.acceptsBody(method);
+            boolean acceptsBody = writable && post || navRoute != null && navRoute.acceptsBody(method)
+                    || controlRoute != null && controlRoute.acceptsBody(method);
             // Closing before a response prevents the JDK server from draining an unneeded body.
             if (!acceptsBody && hasRequestBody(headers)) return;
             // Reads keep the connection for the next poll. The JDK server parks idle connections on its
@@ -283,14 +291,20 @@ public final class MapHttp implements AutoCloseable {
             if (target.isAbsolute() || target.getRawAuthority() != null || !isLocalRequest(headers)) {
                 if (hasRequestBody(headers)) exchange.sendResponseHeaders(403, -1);
                 else sendText(exchange, 403, "Forbidden");
-            } else if (navRoute != null) {
+            } else if (navRoute != null || controlRoute != null) {
                 response.set("X-Observatory-Run", run);
-                navigation.serve(exchange, navRoute, expectedAuthorization, telemetryAuthorization,
-                        managementAuthorization, (body, revalidate) -> {
-                            // Reads revalidate like other keyed data; writes and guidance are never stored.
-                            if (revalidate) sendPayload(exchange, HttpPayload.of(body));
-                            else send(exchange, 200, JSON, body);
-                        });
+                JsonRequests.Response json = (body, revalidate) -> {
+                    // Reads revalidate like other keyed data; writes and guidance are never stored.
+                    if (revalidate) sendPayload(exchange, HttpPayload.of(body));
+                    else send(exchange, 200, JSON, body);
+                };
+                if (navRoute != null) {
+                    navigation.serve(exchange, navRoute, expectedAuthorization, telemetryAuthorization,
+                            managementAuthorization, json);
+                } else {
+                    controls.serve(exchange, controlRoute, expectedAuthorization, telemetryAuthorization,
+                            managementAuthorization, json);
+                }
             } else if (assets.canUpdate() && WEB_UPDATE_PATH.equals(path)) {
                 serveWebUpdate(exchange, target.getRawQuery());
             } else if (writable && route.accepts(target.getRawQuery())) {
@@ -742,6 +756,7 @@ public final class MapHttp implements AutoCloseable {
         private String key;
         private AirshipEditing editing;
         private NavigationHttp navigation;
+        private ControlHttp controls;
         private WebMapAssets browserAssets;
 
         private Builder(Supplier<HttpPayload> frames) { this.frames = Objects.requireNonNull(frames, "frames"); }
@@ -768,6 +783,8 @@ public final class MapHttp implements AutoCloseable {
         Builder editing(AirshipEditing editing) { this.editing = editing; return this; }
         /** Shared pins and approaches. They use the map, telemetry and management credentials. */
         Builder navigation(NavigationHttp navigation) { this.navigation = navigation; return this; }
+        /** The ship control relay. Controllers use their own tokens; reads and commands use the listener's keys. */
+        Builder controls(ControlHttp controls) { this.controls = controls; return this; }
         /** Browser files, including staged bundle updates. The JAR's built-in files are used when omitted. */
         Builder browserAssets(WebMapAssets assets) { this.browserAssets = assets; return this; }
 
