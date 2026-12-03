@@ -185,6 +185,28 @@ test("the prefetch hook predicts the Trail view a few seconds ahead", () => {
   assert.equal(camera.upcomingView(3), null, "only Trail reports an upcoming view");
 });
 
+test("the follow camera leads terrain loading with the craft's velocity, and Trail with its upcoming view", () => {
+  const view = scene();
+  const leads = [];
+  const camera = new FollowCamera(view, { heightAt: () => null, relayout: () => {}, reducedMotion: () => false,
+    lead: (velocity, now, ahead) => leads.push({ velocity, now, ahead }) });
+  const craft = { x: 0, y: 90, z: 0, yaw: 0, velocity: { x: 10, y: 0, z: 0 } };
+  camera.follow(craft);
+  fly(camera, view, craft, 3);
+  assert.deepEqual(leads.at(-1), { velocity: craft.velocity, now: 48, ahead: null }, "Fixed passes the velocity alone");
+  camera.select("trail");
+  fly(camera, view, craft, 1000, { start: 48 });
+  const { ahead } = leads.at(-1);
+  const expected = camera.upcomingView(3);
+  assert.equal(ahead.seconds, 3);
+  assert.ok(Math.abs(ahead.x - expected.x) < .2 && Math.abs(ahead.z - expected.z) < .2, "Trail reports its view three seconds out");
+  assert.ok(Math.abs(ahead.x - view.camera.x - 30) < .5, "which is 30 blocks along the course at 10 blocks per second");
+  craft.velocity = null;
+  followMarker(view, craft);
+  camera.advance(craft, 20000, true);
+  assert.deepEqual(leads.at(-1), { velocity: null, now: 20000, ahead: null }, "an unknown velocity releases the lead, even while held");
+});
+
 test("the motion estimate predicts a steady turn as an arc and points the flight-path vector along the velocity", () => {
   const motion = new MotionEstimate();
   const rate = 10 * radiansPerDegree;

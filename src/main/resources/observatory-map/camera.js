@@ -295,6 +295,8 @@ export class ZoomMotion {
 
 export const followCameraModes = ["fixed", "chase", "orbit", "trail"];
 const orbitDegreesPerMillisecond = .0045;
+// Trail asks terrain loading for the view this far ahead, in seconds.
+const trailLeadSeconds = 3;
 const chaseMillis = 420;
 const adaptiveZoomMillis = 520;
 
@@ -319,10 +321,14 @@ export class FollowCamera {
    * @param {(x: number, z: number) => number|null} hooks.heightAt terrain height under the craft
    * @param {() => void} hooks.relayout re-evaluates the projection after the scale changes
    * @param {() => boolean} hooks.reducedMotion whether to apply changes without easing
+   * @param {(velocity: {x: number, y: number, z: number}|null, now: number, ahead: {x: number, z: number, seconds: number}|null)
+   *   => void} [hooks.lead] where the followed view is going, each frame: the craft's velocity in blocks per second
+   *   (null when unknown), and for Trail the view centre it expects `seconds` ahead. Terrain loading uses it to
+   *   request what the view is about to show.
    */
-  constructor(scene, { heightAt, relayout, reducedMotion }) {
+  constructor(scene, { heightAt, relayout, reducedMotion, lead = () => {} }) {
     this.scene = scene;
-    this.hooks = { heightAt, relayout, reducedMotion };
+    this.hooks = { heightAt, relayout, reducedMotion, lead };
     this.mode = "fixed";
     this.adaptive = false;
     this.session = null;
@@ -397,7 +403,12 @@ export class FollowCamera {
     if (!session) return idle;
     const elapsed = session.frameAt === null ? 16 : Math.max(0, Math.min(75, now - session.frameAt));
     session.frameAt = now;
-    if (this.mode === "trail") return this.advanceTrail(marker, elapsed, held);
+    if (this.mode === "trail") {
+      const framing = this.advanceTrail(marker, elapsed, held);
+      this.declareLead(marker, now);
+      return framing;
+    }
+    this.declareLead(marker, now);
     if (held) return idle;
     const { camera } = scene;
     const reduced = this.hooks.reducedMotion();
@@ -461,6 +472,17 @@ export class FollowCamera {
     followMarker(scene, marker);
     const moved = ["x", "z", "scale", "azimuth", "tilt"].some(axis => Math.abs(camera[axis] - before[axis]) > 1e-9);
     return { moved, animating: result.animating };
+  }
+
+  /**
+   * Tells the `lead` hook where the view is going: the craft's velocity, and for Trail the view it
+   * expects `trailLeadSeconds` ahead, which reaches further than the craft's own motion.
+   */
+  declareLead(marker, now) {
+    const velocity = marker.velocity && Number.isFinite(marker.velocity.x) && Number.isFinite(marker.velocity.z)
+      ? marker.velocity : null;
+    const upcoming = velocity && this.mode === "trail" ? this.upcomingView(trailLeadSeconds) : null;
+    this.hooks.lead(velocity, now, upcoming && { x: upcoming.x, z: upcoming.z, seconds: trailLeadSeconds });
   }
 
   /**

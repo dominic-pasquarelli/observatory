@@ -72,7 +72,7 @@ Trail looks along the ship's course once it moves faster than 1 block per second
 
 Telemetry is smoothed before it moves the camera. Turns are limited to 60° per second, so a noisy course doesn't swing the view. Drag, zoom or orbit to adjust the view: a manual turn or tilt is kept as an offset from the course, and a pan eases back to the framing. With the browser's reduced-motion preference, Trail holds its tilt and re-aims only in single steps, when the course has turned by 25° or more, the zoom needs to change by half or more, or the flight steadies after a turn.
 
-Once a parked ship has settled, the camera stops changing and the 3D scene stops re-rendering. The camera can also report the view centre and scale it expects a few seconds ahead. The terrain loader doesn't use that prediction yet.
+Once a parked ship has settled, the camera stops changing and the 3D scene stops re-rendering. While the ship moves, the map requests terrain for the view Trail expects about 3 seconds ahead, which reaches further than the ship's own motion.
 
 #### Flight aids
 

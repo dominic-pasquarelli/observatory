@@ -37,7 +37,7 @@ import {
 } from "./protocol.js";
 import { MapNavigation } from "./navigation.js";
 import { WebUpdate } from "./web-update.js";
-import { PageLanes, TerrainMotion, leadingProjection, nextPage } from "./terrain-schedule.js";
+import { PageLanes, TerrainMotion, leadMillis, leadingProjection, nextPage } from "./terrain-schedule.js";
 
 const elements = Object.fromEntries([
   "map", "viewport", "connection", "updated", "dimension", "fit", "zoom-out", "zoom-in",
@@ -129,7 +129,8 @@ const overlay = new Overlay(context, state, { visible: isVisible, hulls: overhea
 const followCamera = new FollowCamera(state, {
   heightAt: (x, z) => terrainHeightAt(x, z),
   relayout: () => updateViewMode(currentDimension(), true),
-  reducedMotion: () => reducedMotion.matches
+  reducedMotion: () => reducedMotion.matches,
+  lead: leadFollowedTerrain
 });
 const zoom = new ZoomMotion(state, {
   heightAt: (x, z) => terrainHeightAt(x, z),
@@ -2235,9 +2236,6 @@ function drawMap(now) {
       if (marker) {
         const before = { ...state.camera };
         followMarker(state, marker);
-        // The craft's own velocity tells the terrain planner where the view is going.
-        if (marker.velocity) terrainMotion.lead("follow", marker.velocity, now);
-        else terrainMotion.release("follow");
         // Orbit, Chase and Adaptive zoom pause while the user drags or zooms, then resume from there.
         const framing = followCamera.advance(marker, now, cameraInput.dragging || zoom.active || document.hidden);
         if (state.camera.azimuth !== before.azimuth) manualView.azimuth = state.camera.azimuth;
@@ -2379,12 +2377,19 @@ function drawFlightAids(context, project, aided) {
 }
 
 /**
- * Prefetch hook for terrain loading: where the Trail view will be `seconds` from now (centre,
- * scale, azimuth and tilt), or null outside Trail or without a known velocity. Not yet wired to
- * the terrain planner; a loader can call it to request what the view is about to show.
+ * The follow camera's lead hook: the craft's own velocity tells the terrain planner where the view
+ * is going. Trail frames the view ahead of the craft and also reports the view it expects a few
+ * seconds out, so the prediction is offset to arrive there rather than `leadMillis` along.
  */
-function upcomingFollowView(seconds = 3) {
-  return followCamera.upcomingView(seconds);
+function leadFollowedTerrain(velocity, now, ahead) {
+  if (!velocity) {
+    terrainMotion.release("follow");
+    return;
+  }
+  const seconds = leadMillis / 1000;
+  const offset = ahead ? { x: ahead.x - state.camera.x - velocity.x * seconds, z: ahead.z - state.camera.z - velocity.z * seconds }
+    : null;
+  terrainMotion.lead("follow", velocity, now, 600, offset);
 }
 
 /** Visible terrain pages that are wanted but have not arrived yet. */
