@@ -13,8 +13,9 @@ import dev.observatory.api.AirshipTelemetry;
 import dev.observatory.api.ApproachNavigation;
 import dev.observatory.api.MapMarkers;
 import dev.observatory.api.ObservatoryNavigation;
-import dev.observatory.navigation.ApproachStore;
 import dev.observatory.navigation.MarkerStore;
+import dev.observatory.navigation.NavigationJson;
+import dev.observatory.navigation.RevisionedStore;
 import java.io.IOException;
 import java.io.StringReader;
 import java.math.BigDecimal;
@@ -164,7 +165,7 @@ final class NavigationHttp {
         } catch (Failure failure) {
             exchange.sendResponseHeaders(failure.status, -1);
             return;
-        } catch (ApproachStore.RevisionConflict conflict) {
+        } catch (RevisionedStore.RevisionConflict conflict) {
             MapHttp.sendText(exchange, 409, "Approach changed. Reload its current revision.");
             return;
         } catch (IllegalArgumentException malformed) {
@@ -186,7 +187,7 @@ final class NavigationHttp {
         var decoded = new ArrayList<ApproachNavigation.Gate>();
         for (JsonElement gate : gates.getAsJsonArray()) {
             if (!gate.isJsonObject()) throw new IllegalArgumentException("Expected a gate");
-            decoded.add(ApproachStore.decodeGate(gate.getAsJsonObject()));
+            decoded.add(NavigationJson.decodeGate(gate.getAsJsonObject()));
         }
         JsonElement revision = body.get("expectedRevision");
         if (!revision.isJsonPrimitive() || !revision.getAsJsonPrimitive().isNumber()) {

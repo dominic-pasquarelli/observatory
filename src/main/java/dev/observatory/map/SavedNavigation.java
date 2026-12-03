@@ -5,8 +5,8 @@ import dev.observatory.api.ApproachNavigation;
 import dev.observatory.api.MapMarkers;
 import dev.observatory.api.ObservatoryAirships;
 import dev.observatory.api.ObservatoryNavigation;
-import dev.observatory.navigation.ApproachStore;
 import dev.observatory.navigation.MarkerStore;
+import dev.observatory.navigation.NavigationLibrary;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
@@ -20,7 +20,7 @@ import net.minecraft.server.MinecraftServer;
 final class SavedNavigation implements ObservatoryNavigation, AutoCloseable {
     private final UUID worldId;
     private final MarkerStore markers;
-    private final ApproachStore approaches;
+    private final NavigationLibrary library;
     private final Supplier<Optional<AirshipTelemetry.Snapshot>> telemetry;
     private final Function<UUID, Optional<AirshipTelemetry.Trajectory>> trajectories;
 
@@ -32,7 +32,7 @@ final class SavedNavigation implements ObservatoryNavigation, AutoCloseable {
             Function<UUID, Optional<AirshipTelemetry.Trajectory>> trajectories) throws IOException {
         worldId = MapAccess.identity(world);
         markers = new MarkerStore(world);
-        approaches = new ApproachStore(world);
+        library = new NavigationLibrary(world);
         this.telemetry = telemetry;
         this.trajectories = trajectories;
     }
@@ -56,20 +56,20 @@ final class SavedNavigation implements ObservatoryNavigation, AutoCloseable {
     }
 
     @Override
-    public List<ApproachNavigation.Route> approaches(String dimension) { return approaches.list(dimension); }
+    public List<ApproachNavigation.Route> approaches(String dimension) { return library.approaches(dimension); }
 
     @Override
-    public Optional<ApproachNavigation.Route> approach(String id) { return approaches.get(id); }
+    public Optional<ApproachNavigation.Route> approach(String id) { return library.approach(id); }
 
     @Override
     public ApproachNavigation.Route putApproach(String id, String name, String dimension,
             List<ApproachNavigation.Gate> gates, long expectedRevision) throws IOException {
-        return approaches.put(id, name, dimension, gates, expectedRevision);
+        return library.putApproach(id, name, dimension, gates, null, expectedRevision);
     }
 
     @Override
     public boolean deleteApproach(String id, long expectedRevision) throws IOException {
-        return approaches.delete(id, expectedRevision);
+        return library.deleteApproach(id, expectedRevision);
     }
 
     @Override
@@ -92,7 +92,7 @@ final class SavedNavigation implements ObservatoryNavigation, AutoCloseable {
     @Override
     public void close() {
         try {
-            approaches.close();
+            library.close();
         } finally {
             markers.close();
         }
