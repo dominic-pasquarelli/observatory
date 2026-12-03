@@ -1,4 +1,4 @@
-import { Arrivals, seamChunks } from "./terrain-detail.js";
+import { Reveals, seamChunks } from "./terrain-detail.js";
 
 const chunkSide = 16;
 const pageSide = 8;
@@ -309,9 +309,11 @@ export class OverheadTerrainRenderer {
     this.previews = null;
     this.previewCells = new Map();
     this.previewAtlas = null;
-    // When each detail page and overview region arrived, so new terrain fades in over the level below.
-    this.pageArrivals = new Arrivals();
-    this.regionArrivals = new Arrivals();
+    // When each detail page and overview region was first drawn over the level below, so it fades in.
+    // `box` is the area the previous paint showed, in blocks.
+    this.pageReveals = new Reveals();
+    this.regionReveals = new Reveals();
+    this.box = null;
   }
 
   rasterFor(key, images, make, work, page = null, factor = 1) {
@@ -387,8 +389,10 @@ export class OverheadTerrainRenderer {
       this.pages = buildPages(tiles, this.pages, this.rasters);
       this.source = tiles;
     }
-    this.pageArrivals.update(this.pages.keys(), now, this.pages);
-    this.regionArrivals.update(archive?.regions?.keys() ?? [], now, archive?.regions ?? null);
+    const shown = this.box;
+    const wasVisible = (x, z, width, height) => () => !!shown && visibleRect(shown, x, z, width, height);
+    this.pageReveals.begin();
+    this.regionReveals.begin();
     if (!tiles && !archive) {
       this.rasters.clear();
       this.previewCells.clear();
@@ -411,7 +415,7 @@ export class OverheadTerrainRenderer {
       right: (view.width - origin.x) / scale, bottom: (view.height - origin.y) / scale };
     const work = { deadline: performance.now() + rasterBuildMillis, built: false, pending: false };
     drawBackdrop(ctx, view, camera, origin);
-    if (archive) this.paintArchive(ctx, box, origin, scale, archive, work, now, fadeMillis);
+    if (archive) this.paintArchive(ctx, box, origin, scale, archive, work, now, fadeMillis, wasVisible);
     const side = pageSide * chunkSide;
     const pages = [...visibleCells(this.pages, side, box)].filter(page =>
       visibleRect(box, page.x * chunkSide, page.z * chunkSide, side, side));
@@ -443,15 +447,19 @@ export class OverheadTerrainRenderer {
         edge => !!savedPages?.has(keyOf(page.x + sides[edge][0] * pageSide, page.z + sides[edge][1] * pageSide))
           && this.coarseAt(archive, ...beyond(edge, page.x, page.z, page.x + pageSide - 1, page.z + pageSide - 1)),
         seamChunks * chunkSide * raster.width / side, work, page);
-      ctx.globalAlpha = this.pageArrivals.alpha(page.id, now, fadeMillis);
+      this.pageReveals.show(page.id, wasVisible(x, z, side, side), now);
+      ctx.globalAlpha = this.pageReveals.alpha(page.id, now, fadeMillis);
       paintAt(ctx, raster, x, z, side, side, origin, scale);
       ctx.globalAlpha = 1;
     }
+    this.pageReveals.end();
+    this.regionReveals.end();
+    this.box = box;
     return { pending: work.pending,
-      fading: this.pageArrivals.fading(now, fadeMillis) || this.regionArrivals.fading(now, fadeMillis) };
+      fading: this.pageReveals.fading(now, fadeMillis) || this.regionReveals.fading(now, fadeMillis) };
   }
 
-  paintArchive(ctx, box, origin, scale, archive, work, now = 0, fadeMillis = 0) {
+  paintArchive(ctx, box, origin, scale, archive, work, now = 0, fadeMillis = 0, wasVisible = () => () => false) {
     const side = archive.previewSize * chunkSide;
     if (archive.previews?.size) {
       const previewSource = archive.index?.previews ?? archive.previews;
@@ -496,7 +504,8 @@ export class OverheadTerrainRenderer {
       raster = this.seamed("region/" + id, raster, (dx, dz) => archive.regions.has(keyOf(column + dx, row + dz)),
         edge => previewAt(...beyond(edge, region.minX, region.minZ, region.maxX, region.maxZ)),
         seamChunks * overviewGrid, work, region);
-      ctx.globalAlpha = this.regionArrivals.alpha(id, now, fadeMillis);
+      this.regionReveals.show(id, wasVisible(x, z, width, height), now);
+      ctx.globalAlpha = this.regionReveals.alpha(id, now, fadeMillis);
       paintAt(ctx, raster, x, z, width, height, origin, scale);
       ctx.globalAlpha = 1;
     }

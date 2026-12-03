@@ -4,7 +4,7 @@ import test from "node:test";
 import { pageProjection } from "../../main/resources/observatory-map/camera.js";
 import { terrainQuality } from "../../main/resources/observatory-map/panels.js";
 import {
-  Arrivals, atlasPageBudget, atlasPageBlocks, atlasSpacing, fadeAlpha, fadeMillis, seamOpacity, terrainTier, texelPixels
+  Reveals, atlasPageBudget, atlasPageBlocks, atlasSpacing, fadeAlpha, fadeMillis, seamOpacity, terrainTier, texelPixels
 } from "../../main/resources/observatory-map/terrain-detail.js";
 
 const standard = terrainQuality.standard;
@@ -96,25 +96,31 @@ test("new detail fades in over the coarser terrain, and reduced motion shows it 
   assert.equal(fadeAlpha(-Infinity, 0), 1);
 });
 
-test("arrivals fade only detail that is new, not detail that was already there", () => {
-  const arrivals = new Arrivals();
-  arrivals.update(["0/0", "1/0"], 0);
-  arrivals.settle();
-  assert.equal(arrivals.alpha("0/0", 1), 1, "settled detail does not fade");
-  const next = ["0/0", "1/0", "2/0"];
-  arrivals.update(next, 100);
-  assert.equal(arrivals.alpha("2/0", 100), 0);
-  assert.equal(arrivals.alpha("1/0", 100), 1);
-  assert.ok(arrivals.fading(150));
-  // The same collection again changes nothing; a refresh that keeps an id keeps its arrival time.
-  arrivals.update(next, 500);
-  arrivals.update(["0/0", "1/0", "2/0"], 600);
-  assert.equal(arrivals.since("2/0"), 100);
-  assert.equal(arrivals.fading(600), false);
-  // Detail that leaves and comes back, such as after zooming out to the overview, fades in again.
-  arrivals.update(["0/0"], 700);
-  arrivals.update(["0/0", "2/0"], 800);
-  assert.equal(arrivals.alpha("2/0", 800), 0);
+test("detail fades in when it replaces coarser terrain on screen, not when it scrolls in or is rebuilt", () => {
+  const reveals = new Reveals();
+  const onScreen = new Set(["0/0", "1/0", "2/0"]);
+  const wasVisible = id => onScreen.has(id);
+  // The first frame of a view has nothing to compare with: the terrain already on screen stays put.
+  reveals.update(["0/0"], () => false, 0);
+  assert.equal(reveals.alpha("0/0", 1), 1);
+  // A mesh ready frames after its data is first drawn now, where the overview was on screen.
+  reveals.update(["0/0", "1/0"], wasVisible, 100);
+  assert.equal(reveals.alpha("1/0", 100), 0);
+  assert.equal(reveals.alpha("0/0", 100), 1, "terrain drawn in the previous frame does not fade again");
+  assert.ok(reveals.fading(150));
+  assert.ok(reveals.alpha("1/0", 175) > .5 && reveals.alpha("1/0", 175) < 1);
+  // Terrain scrolling in, already built, was not on screen in the previous frame.
+  reveals.update(["0/0", "1/0", "9/0"], wasVisible, 200);
+  assert.equal(reveals.alpha("9/0", 200), 1);
+  // A rebuilt mesh replacing one drawn in the previous frame keeps its place without a fade.
+  reveals.update(["0/0", "1/0", "9/0"], wasVisible, 300);
+  assert.equal(reveals.fading(300), false, "the fade has ended and needs no more frames");
+  // Detail that left and comes back while its area is on screen, as after zooming out and in, fades again.
+  reveals.update(["0/0"], wasVisible, 400);
+  reveals.update(["0/0", "2/0"], wasVisible, 500);
+  assert.equal(reveals.alpha("2/0", 500), 0);
+  assert.equal(reveals.alpha("2/0", 500, 0), 1, "reduced motion shows it at once");
+  assert.equal(reveals.fading(500, 0), false);
 });
 
 test("a finer level blends into the coarser one over two chunks at the edge of its coverage", () => {

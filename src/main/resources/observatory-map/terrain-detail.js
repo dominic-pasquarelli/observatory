@@ -74,43 +74,57 @@ export function fadeAlpha(since, now, duration = fadeMillis) {
 }
 
 /**
- * Tracks when each item first became available, so new detail fades in while detail that was
- * already there, or only scrolled into view, does not. `update(ids, now)` records ids that are new
- * since the last update and forgets ids that are gone; `alpha(id, now)` is the fade opacity.
+ * Tracks when terrain at a finer level replaced a coarser level on screen, so it fades in rather
+ * than popping. Meshes can be ready several frames after their data arrives, so the fade starts
+ * when a finer item is first drawn. Only items whose area was on screen in the previous frame
+ * fade: terrain that scrolls into view already drawn does not, and neither does a rebuilt mesh
+ * that replaces one drawn in the previous frame.
  */
-export class Arrivals {
+export class Reveals {
   constructor() {
-    this.seen = new Map();
-    this.source = null;
+    this.drawn = new Set();
+    this.current = new Set();
+    this.since = new Map();
   }
 
-  /** Records the current ids. `source` identifies the collection, so an unchanged one is skipped. */
-  update(ids, now, source = ids) {
-    if (source !== null && source === this.source) return;
-    this.source = source;
-    const next = new Map();
-    for (const id of ids) next.set(id, this.seen.get(id) ?? now);
-    this.seen = next;
+  /**
+   * Records the ids drawn at the finer level this frame. `wasVisible(id)` says whether an id's area
+   * was on screen in the previous frame; newly drawn ids where it was start fading at `now`.
+   */
+  update(drawn, wasVisible, now) {
+    this.begin();
+    for (const id of drawn) this.show(id, wasVisible, now);
+    this.end();
   }
 
-  /** Forgets every arrival, so nothing fades, for example when the first view loads. */
-  settle() {
-    for (const id of this.seen.keys()) this.seen.set(id, -Infinity);
+  /** Starts a frame drawn item by item with show(), ended by end(). */
+  begin() {
+    this.current = new Set();
   }
 
-  since(id) {
-    return this.seen.get(id) ?? -Infinity;
+  show(id, wasVisible, now) {
+    this.current.add(id);
+    if (!this.drawn.has(id) && !this.since.has(id) && wasVisible(id)) this.since.set(id, now);
+  }
+
+  end() {
+    for (const id of this.since.keys()) if (!this.current.has(id)) this.since.delete(id);
+    this.drawn = this.current;
   }
 
   alpha(id, now, duration = fadeMillis) {
-    return fadeAlpha(this.since(id), now, duration);
+    const since = this.since.get(id);
+    return since === undefined ? 1 : fadeAlpha(since, now, duration);
   }
 
-  /** Whether any id is still fading at `now`. */
+  /** Whether any item is still fading at `now`. Items whose fade has ended are forgotten. */
   fading(now, duration = fadeMillis) {
-    if (!(duration > 0)) return false;
-    for (const since of this.seen.values()) if (now - since < duration) return true;
-    return false;
+    let fading = false;
+    for (const [id, since] of this.since) {
+      if (duration > 0 && now - since < duration) fading = true;
+      else this.since.delete(id);
+    }
+    return fading;
   }
 }
 
