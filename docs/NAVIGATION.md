@@ -37,6 +37,23 @@ Predicted obstruction conflicts appear as a warning above the guidance with the 
 
 **Bow offset** calibrates the nose from the craft's local positive Z axis. Headings run clockwise from north. East is 90°, south 180°, and west 270°. If Observatory shows the nose 90° counterclockwise from the actual bow, enter +90°. The browser uses the craft's physics pivot as its reference point. The API also supports a point offset from that pivot.
 
+### Print or save a chart
+
+Select an approach in **Navigation → Approaches** and choose **Chart**. SID and STAR charts open in the same viewer. Both map links can open charts. If the server can't provide a chart for a route, the viewer says so. [Design record](decisions/0016-airfields-sids-stars-and-charts.md)
+
+A chart is one landscape page with:
+
+- A north-up plan view with a scale bar, a north arrow and grid values in blocks. Each leg shows its course and length. Courses are degrees clockwise from north, and north is written 360°. An arc is marked **R** or **L** with its course at the start and end.
+- Each fix or gate with its limits. `≥ 120` means at or above 120, `≤ 150` at or below, `100–150` between, and `120` at exactly that altitude. `≤ 20 b/s` is a speed limit.
+- A SID's departure zone, or an approach's landing zone and each gate's nose heading. The airfield's other landing zones are drawn too. A STAR lists the approaches it continues to.
+- Obstructions in view, hatched, with their warning buffers dashed.
+- A vertical profile of altitude against distance along the route. An approach shows each gate's altitude ± its vertical tolerance.
+- A route table, notes and a legend. If the airfield, zones or obstructions can't be loaded, a note says so.
+
+The limits on a chart are reference data. Observatory doesn't check a craft against them in flight.
+
+Choose **Print** to print only the chart. It fits one landscape A4 or Letter page. Choose **Save SVG** to download it as a standalone file named from the airfield, route and revision, for example `sky1-sid-north-one-r3.svg`. Press Esc or **×** to return to the map.
+
 ## Read the chart in Minecraft
 
 Open **Navigation** from the Observatory panel or enter `/observatory navigation`. **Approaches** lists charts for the current dimension. Select one and use **Previous** or **Next gate** to change the active gate. **Pins** lists up to the 128 closest shared waypoints and temporary contacts. **Zones** lists up to the 64 closest landing zones, with their centre, radius, category and preferred heading. You can also bind **Open navigation** and **Select next approach gate** in Minecraft's Controls menu.
