@@ -266,7 +266,8 @@ test("labels on a crowded route keep clear of each other", () => {
 });
 
 test("a SID starts at its departure zone, emphasized among the airfield's zones", () => {
-  const model = buildChart(sidInput);
+  // Cargo Ring moved fully into the plan view, so the departure zone can be compared with another drawn zone.
+  const model = buildChart({ ...sidInput, zones: zones.map(zone => zone.id === "cargo-ring" ? { ...zone, x: 150, z: -60 } : zone) });
   assert.equal(model.points[0].role, "zone");
   assert.equal(model.points[0].name, "North Pad");
   assert.deepEqual(model.zones.map(zone => [zone.id, zone.role]),
@@ -293,6 +294,22 @@ test("a SID starts at its departure zone, emphasized among the airfield's zones"
     "Observatory chart", "SID north-one · revision 3"]) assert.ok(page.includes(text), text);
   assert.match(svg, /^<svg xmlns="http:\/\/www.w3.org\/2000\/svg" version="1.1" viewBox="0 0 1123 794" width="297mm" height="210mm"/);
   assert.equal(chartWidth / chartHeight > 1.41 && chartWidth / chartHeight < 1.42, true, "A4 landscape");
+});
+
+test("the airfield's other zones are drawn only when they fit in the plan view, and are always listed", () => {
+  const model = buildChart(sidInput);
+  const { plan } = layoutChart(model);
+  const { box } = plan;
+  // Cargo Ring's centre lies just inside the bottom edge of this plan view; its circle does not.
+  const cargo = model.zones.find(zone => zone.id === "cargo-ring");
+  assert.ok(cargo, "the model keeps every airfield zone");
+  assert.ok(!plan.zones.some(zone => zone.id === "cargo-ring"), "a zone cut by the frame is not drawn");
+  for (const zone of plan.zones.filter(entry => entry.role === "airfield")) {
+    assert.ok(zone.cx - zone.r >= box.x && zone.cx + zone.r <= box.x + box.w
+      && zone.cy - zone.r >= box.y && zone.cy + zone.r <= box.y + box.h, zone.id + " fits");
+  }
+  assert.ok(plan.zones.some(zone => zone.role === "departure"), "the route's own zone is always drawn");
+  assert.ok(pageText(chartSvg(model)).includes("Cargo Ring (r 10, Y 64)"), "the notes still list it");
 });
 
 test("a STAR says which approaches it continues to", () => {

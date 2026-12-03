@@ -638,7 +638,10 @@ function planLayout(model) {
   const zones = model.zones.map(zone => {
     const at = project(zone.x, zone.z);
     return { ...zone, cx: at.x, cy: at.y, r: Math.max(zone.radius * scale, 2.5) };
-  }).filter(zone => zone.cx + zone.r > box.x && zone.cx - zone.r < box.x + box.w && zone.cy + zone.r > box.y && zone.cy - zone.r < box.y + box.h);
+  }).filter(zone => zone.role === "airfield"
+    // The airfield's other zones are context, listed in the notes: draw them only when they fit, not as fragments at the edge.
+    ? zone.cx - zone.r >= box.x && zone.cx + zone.r <= box.x + box.w && zone.cy - zone.r >= box.y && zone.cy + zone.r <= box.y + box.h
+    : zone.cx + zone.r > box.x && zone.cx - zone.r < box.x + box.w && zone.cy + zone.r > box.y && zone.cy - zone.r < box.y + box.h);
 
   const obstructions = [];
   for (const item of model.obstructions) {
