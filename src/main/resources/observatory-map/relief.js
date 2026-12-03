@@ -4,13 +4,16 @@ import {
     modelVertices, shapeVertices, surfaceJob, surfaceRegionVertices, surfaceSample, terrainJob, terrainVertices, tileId
 } from "./relief-mesh.js";
 import { MeshJobs } from "./relief-jobs.js";
+import { Reveals, seamOpacity, seamWidth } from "./terrain-detail.js";
 
+// Blocks by which the overview is drawn farther from the camera, so detail blending over it wins.
+const ARCHIVE_DEPTH_BIAS = 16;
 const ARCHIVE_REGION_CHUNKS = 8;
 const ARCHIVE_MARGIN = 32;
-const MAX_ARCHIVE_TILES = 12288;
+const MAX_ARCHIVE_TILES = 32768;
 const MAX_ARCHIVE_CELLS = 16384;
-const MAX_ARCHIVE_BATCHES = 256;
-const MAX_ARCHIVE_BYTES = 32 * 1024 * 1024;
+const MAX_ARCHIVE_BATCHES = 512;
+const MAX_ARCHIVE_BYTES = 56 * 1024 * 1024;
 const SURFACE_REGION_CHUNKS = 4;
 const MAX_SURFACE_BATCHES = 160;
 const MAX_SURFACE_BYTES = 48 * 1024 * 1024;
@@ -65,6 +68,7 @@ const FRAGMENT_SHADER = `#version 300 es
 precision mediump float;
 uniform highp sampler2DArray u_textures;
 uniform bool u_useTextures;
+uniform float u_alpha;
 in vec4 v_color;
 in highp vec2 v_uv;
 in float v_shade;
@@ -72,11 +76,11 @@ flat in highp int v_layer;
 out vec4 outColor;
 void main() {
     if (!u_useTextures || v_layer < 0) {
-        outColor = v_color;
+        outColor = vec4(v_color.rgb, v_color.a * u_alpha);
     } else {
         vec4 material = texture(u_textures, vec3(v_uv, float(v_layer)));
         if (material.a < 0.5) discard;
-        outColor = vec4(material.rgb * v_shade, v_color.a);
+        outColor = vec4(material.rgb * v_shade, v_color.a * u_alpha);
     }
 }`;
 
@@ -328,9 +332,10 @@ function hasProfile(tile) {
     return "reliefSource" in tile ? !!tile.reliefSource : !!tile.relief;
 }
 
+// Each draw records its region and region indices (or tile ids), so blendTerrain can fade it per chunk.
 function drawSurfaceChunks(opaque, covered, mesh, region, translation, indices = null, useTextures = true) {
     if (indices === null) {
-        opaque.push({ mesh, translation, useTextures });
+        opaque.push({ mesh, translation, useTextures, region, indices: null });
         for (const id of region.ids) covered.add(id);
         return;
     }
@@ -340,12 +345,65 @@ function drawSurfaceChunks(opaque, covered, mesh, region, translation, indices =
         covered.add(region.ids[index]);
         const [first, count] = mesh.ranges[index];
         if (!count) continue;
-        if (run && run.first + run.count === first) run.count += count;
-        else {
-            run = { mesh, translation, first, count, useTextures };
+        if (run && run.first + run.count === first) {
+            run.count += count;
+            run.indices.push(index);
+        } else {
+            run = { mesh, translation, first, count, useTextures, region, indices: [index] };
             opaque.push(run);
         }
     }
+}
+
+/**
+ * Splits terrain draws into opaque ones and ones still blending with the coarser terrain below:
+ * chunks that arrived within the fade, and chunks at the edge of detailed coverage (`seams`,
+ * terrain-detail.js). Returns the opaque and translucent draws, and the covered chunks that hide
+ * the overview: those drawn opaque.
+ */
+function blendTerrain(terrain, alphaOf) {
+    const solid = [];
+    const translucent = [];
+    const hidden = new Set(terrain.covered);
+    const blend = (entry, alpha, ids) => {
+        if (alpha >= 1) solid.push(entry);
+        else {
+            translucent.push({ ...entry, alpha });
+            for (const id of ids) hidden.delete(id);
+        }
+    };
+    for (const entry of terrain.opaque) {
+        if (entry.ids) {
+            blend(entry, Math.min(...entry.ids.map(alphaOf)), entry.ids);
+            continue;
+        }
+        const { mesh, region } = entry;
+        const indices = entry.indices ?? region.ids.map((_, index) => index);
+        if (indices.every(index => alphaOf(region.ids[index]) >= 1)) {
+            solid.push(entry);
+            continue;
+        }
+        if (!mesh.ranges) {
+            const ids = indices.map(index => region.ids[index]);
+            blend(entry, Math.min(...ids.map(alphaOf)), ids);
+            continue;
+        }
+        // Per chunk, merging neighbours that share an opacity into one draw.
+        let run = null;
+        for (const index of indices) {
+            const id = region.ids[index];
+            const alpha = alphaOf(id);
+            if (alpha < 1) hidden.delete(id);
+            const [first, count] = mesh.ranges[index];
+            if (!count) continue;
+            if (run?.alpha === alpha && run.first + run.count === first) run.count += count;
+            else {
+                run = { mesh, translation: entry.translation, first, count, useTextures: entry.useTextures, alpha };
+                (alpha < 1 ? translucent : solid).push(run);
+            }
+        }
+    }
+    return { solid, translucent, hidden };
 }
 
 /** WebGL2 orthographic renderer. Public points use the same projection as the depth-tested scene. */
@@ -356,8 +414,16 @@ export class ReliefRenderer {
         this.canvas = canvas;
         this.gl = gl;
         this.program = reliefProgram(gl);
-        this.uniforms = Object.fromEntries(["right", "up", "depth", "translation", "orientation", "textures", "useTextures"]
-            .map(name => [name, gl.getUniformLocation(this.program, "u_" + name)]));
+        this.uniforms = Object.fromEntries(["right", "up", "depth", "translation", "orientation", "textures", "useTextures",
+            "alpha"].map(name => [name, gl.getUniformLocation(this.program, "u_" + name)]));
+        // When each detailed chunk replaced the overview on screen, and the blend at the edge of
+        // detailed coverage. The previous frame's view tells what was on screen.
+        this.reveals = new Reveals();
+        this.previousFrame = null;
+        this.seams = { tiles: null, archive: null, preview: null, opacity: new Map() };
+        // Per frame: the fade clock, and an offset that draws the overview slightly farther away.
+        this.fade = { now: 0, millis: 0 };
+        this.depthBias = null;
         this.translucent = gl.createBuffer();
         if (!this.translucent) throw new Error("Could not allocate map relief buffers");
         this.translucentVao = this.createVertexArray(this.translucent);
@@ -461,14 +527,21 @@ export class ReliefRenderer {
         return vao;
     }
 
-    draw(mesh, translation, orientation = IDENTITY, first = 0, count = mesh.count, useTextures = true) {
+    /** Draws `mesh`. An `alpha` below 1 blends it over what is already drawn; the caller enables blending. */
+    draw(mesh, translation, orientation = IDENTITY, first = 0, count = mesh.count, useTextures = true, alpha = 1) {
         if (!count && !mesh.batches?.length) return;
         const gl = this.gl;
         if (this.drawWithTextures !== useTextures) {
             gl.uniform1i(this.uniforms.useTextures, useTextures ? 1 : 0);
             this.drawWithTextures = useTextures;
         }
-        gl.uniform3fv(this.uniforms.translation, translation);
+        if (this.drawAlpha !== alpha) {
+            gl.uniform1f(this.uniforms.alpha, alpha);
+            this.drawAlpha = alpha;
+        }
+        const bias = this.depthBias;
+        gl.uniform3fv(this.uniforms.translation, bias
+            ? [translation[0] + bias[0], translation[1] + bias[1], translation[2] + bias[2]] : translation);
         if (orientation !== this.drawOrientation) {
             gl.uniform4fv(this.uniforms.orientation, orientation);
             this.drawOrientation = orientation;
@@ -655,9 +728,14 @@ export class ReliefRenderer {
         return this.ranges.get(tile);
     }
 
+    /**
+     * Renders a frame. `refine` is called while terrain is still being built. New detail fades in
+     * over `fadeMillis` milliseconds (0 shows it at once), calling `animate` for the next frame. Detail
+     * blends into the overview where `savedDetail`, the chunk ids with saved detail, goes on beyond it.
+     */
     render({ tiles, archiveTiles, archivePreview, archivePreviewSize = 1, ships = [], trail = [],
         camera, view, materials = null, surfaceStep = 1, fullRelief = surfaceStep === 1, refine = null, focus = null,
-        settled = false }) {
+        settled = false, fadeMillis = 0, animate = null, savedDetail = null }) {
         if (view.width <= 0 || view.height <= 0 || camera.scale <= 0) return;
         const gl = this.gl;
         if (gl.isContextLost()) throw new Error("WebGL2 context was lost");
@@ -670,10 +748,14 @@ export class ReliefRenderer {
         gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
         gl.enable(gl.DEPTH_TEST);
         gl.depthFunc(gl.LEQUAL);
+        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
         gl.useProgram(this.program);
         this.drawOrientation = null;
         this.drawWithTextures = null;
+        this.drawAlpha = null;
         this.drawGeneration++;
+        const now = performance.now();
+        this.fade = { now, millis: fadeMillis };
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.texture);
         if (materials !== this.materialTable) this.uploadMaterials(materials);
@@ -692,15 +774,25 @@ export class ReliefRenderer {
         const byLocation = this.indexTerrain(tiles);
         const terrain = this.prepareTerrain(byLocation, orientation, camera, view, surfaceStep, fullRelief, refine, focus,
             settled ? SETTLED_BUILD_MILLIS : TERRAIN_BUILD_MILLIS);
+        // A worker mesh can be ready frames after its data, so a chunk fades from when it is first drawn.
+        this.reveals.update(terrain.covered, id => this.wasVisible(id, byLocation), now);
+        // Detail still fading in, or at the edge of its coverage, blends over the overview kept under it.
+        const seams = this.seamOpacity(byLocation, archiveTiles, archivePreview, archivePreviewSize, savedDetail,
+            seamWidth(camera.scale));
+        const blended = blendTerrain(terrain, id => Math.min(this.reveals.alpha(id, now, fadeMillis), seams.get(id) ?? 1));
         const archiveWork = refine ? { deadline: performance.now() + ARCHIVE_BUILD_MILLIS, deferred: false } : null;
         if (this.drawArchive(this.archivePreview, archivePreview, NO_LIVE_TILES, orientation, camera, view,
             archivePreviewSize, archiveWork)) {
             // A coarse preview estimates the height of a wide area. Closer terrain owns its depth.
             gl.clear(gl.DEPTH_BUFFER_BIT);
         }
-        this.drawArchive(this.archive, archiveTiles, terrain.covered, orientation, camera, view, 1, archiveWork, focus);
+        // The overview's cells average their columns' heights. Drawn a few blocks farther from the
+        // camera, without moving on screen, they stay behind detail that blends over them.
+        this.depthBias = orientation.near.map(value => -value * ARCHIVE_DEPTH_BIAS);
+        this.drawArchive(this.archive, archiveTiles, blended.hidden, orientation, camera, view, 1, archiveWork, focus);
+        this.depthBias = null;
         if (this.background) this.jobs.end();
-        for (const { mesh, translation, first, count, useTextures } of terrain.opaque) {
+        for (const { mesh, translation, first, count, useTextures } of blended.solid) {
             mesh.drawGeneration = this.drawGeneration;
             this.draw(mesh, translation, IDENTITY, first, count, useTextures);
         }
@@ -708,8 +800,14 @@ export class ReliefRenderer {
 
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+        for (const { mesh, translation, first, count, useTextures, alpha } of blended.translucent) {
+            mesh.drawGeneration = this.drawGeneration;
+            this.draw(mesh, translation, IDENTITY, first, count, useTextures, alpha);
+        }
         gl.depthMask(false);
-        for (const { mesh, translation } of terrain.water) this.draw(mesh, translation);
+        for (const { mesh, translation, ids } of terrain.water) {
+            this.draw(mesh, translation, IDENTITY, 0, mesh.count, true, this.reveals.alpha(ids[0], now, fadeMillis));
+        }
         const shadows = new VertexWriter();
         for (const ship of ships) {
             if (finitePoint(ship.position)) shipShadow(shadows, ship.position, byLocation, camera);
@@ -724,6 +822,35 @@ export class ReliefRenderer {
         // Page meshing continues in the next frame. Workers call refine() again as their meshes
         // arrive, so waiting for them needs no frames: refine(false) only reports that terrain is building.
         if (terrain.deferred || archiveWork?.deferred) refine?.(!(this.background && this.jobs.pending));
+        // A fade needs frames of its own while it runs, and none once it has finished.
+        const archiveFading = this.archive.reveals?.fading(now, fadeMillis);
+        if (this.reveals.fading(now, fadeMillis) || archiveFading) animate?.();
+        this.previousFrame = { orientation, camera: { ...camera }, view: { ...view } };
+    }
+
+    /** Whether chunk `id` was on screen in the previous frame. */
+    wasVisible(id, tiles) {
+        const previous = this.previousFrame;
+        if (!previous) return false;
+        const slash = id.indexOf("/");
+        const x = Number(id.slice(0, slash)) * TILE_SIZE, z = Number(id.slice(slash + 1)) * TILE_SIZE;
+        const tile = tiles.get(id);
+        const range = tile ? this.range(tile, true) : null;
+        const minimum = Number.isFinite(range?.minimum) ? range.minimum : previous.camera.y - 32;
+        const maximum = Number.isFinite(range?.maximum) ? range.maximum : previous.camera.y + 32;
+        return visibleTile(x, z, minimum, maximum, previous.orientation, previous.camera, previous.view);
+    }
+
+    /** Blend weights at the edge of detailed coverage, recomputed when the terrain or overview changes. */
+    seamOpacity(tiles, archiveTiles, preview, previewSize, saved, width) {
+        const cached = this.seams;
+        if (cached.tiles === tiles && cached.archive === archiveTiles && cached.preview === preview
+            && cached.saved === saved && cached.width === width) return cached.opacity;
+        // Only where saved detail goes on beyond what is drawn: the edge of the drawn detail, not of the data.
+        const coarse = (x, z) => !!saved?.has(tileId(x, z)) && (!!archiveTiles?.has(tileId(x, z))
+            || !!preview?.has(tileId(Math.floor(x / previewSize) * previewSize, Math.floor(z / previewSize) * previewSize)));
+        this.seams = { tiles, archive: archiveTiles, preview, saved, width, opacity: seamOpacity(tiles, coarse, width) };
+        return this.seams.opacity;
     }
 
     indexTerrain(source) {
@@ -821,6 +948,10 @@ export class ReliefRenderer {
     }
 
     drawArchiveBatches(layer, regions, live, grid, camera, regionSize, work) {
+        // Overview regions fade in over the coarse preview when they are first drawn in view.
+        layer.reveals ??= new Reveals();
+        layer.reveals.begin();
+        layer.regionSize = regionSize;
         if (!layer.batches) {
             layer.batches = new Map();
             layer.bytes = 0;
@@ -844,12 +975,12 @@ export class ReliefRenderer {
                 if (this.background || work && performance.now() >= work.deadline) {
                     if (work) work.deferred = true;
                     if (this.background) this.requestArchiveBatch(layer, index, live, x, z, signature);
-                    // Keep an already-drawn region until its next resolution is ready, provided it
-                    // still avoids all chunks drawn by the finer terrain layer.
-                    if (entry?.region === region && sameSet(hidden[0], entry.hidden[0])) {
+                    // Keep an already-drawn region until its next resolution is ready. Drawn behind the
+                    // finer terrain (ARCHIVE_DEPTH_BIAS), its cells under detail chunks stay hidden.
+                    if (entry?.region === region) {
                         batches.delete(region.id);
                         batches.set(region.id, entry);
-                        this.draw(entry.mesh, [x - camera.x, -camera.y, z - camera.z]);
+                        this.drawArchiveRegion(layer, region, entry.mesh, [x - camera.x, -camera.y, z - camera.z]);
                     }
                     continue;
                 }
@@ -858,14 +989,28 @@ export class ReliefRenderer {
             }
             batches.delete(region.id);
             batches.set(region.id, entry);
-            this.draw(entry.mesh, [x - camera.x, -camera.y, z - camera.z]);
+            this.drawArchiveRegion(layer, region, entry.mesh, [x - camera.x, -camera.y, z - camera.z]);
         }
+        layer.reveals.end();
         while (batches.size > MAX_ARCHIVE_BATCHES || layer.bytes > MAX_ARCHIVE_BYTES) {
             const [id, entry] = batches.entries().next().value;
             layer.bytes -= entry.mesh.count * STRIDE;
             this.deleteMesh(entry.mesh);
             batches.delete(id);
         }
+    }
+
+    /** Draws one overview region, blended over the coarser preview while it fades in. */
+    drawArchiveRegion(layer, region, mesh, translation) {
+        const { now, millis } = this.fade;
+        const size = layer.regionSize, previous = this.previousFrame;
+        layer.reveals.show(region.id, () => !!previous && visibleTile(region.x * size, region.z * size, region.minimum,
+            region.maximum, previous.orientation, previous.camera, previous.view, 0, size), now);
+        const alpha = layer.reveals.alpha(region.id, now, millis);
+        const gl = this.gl;
+        if (alpha < 1) gl.enable(gl.BLEND);
+        this.draw(mesh, translation, IDENTITY, 0, mesh.count, true, alpha);
+        if (alpha < 1) gl.disable(gl.BLEND);
     }
 
     requestArchiveBatch(layer, index, live, x, z, signature) {
@@ -1073,8 +1218,8 @@ export class ReliefRenderer {
                     const cached = this.terrain.get(tile);
                     if (!cached || !this.canUseTextureLayers(cached.table)) continue;
                     const offset = [tile.x * TILE_SIZE - camera.x, -camera.y, tile.z * TILE_SIZE - camera.z];
-                    opaque.push({ mesh: cached.mesh, translation: offset });
-                    if (cached.mesh.water) water.push({ mesh: cached.mesh.water, translation: offset });
+                    opaque.push({ mesh: cached.mesh, translation: offset, ids: [region.ids[index]] });
+                    if (cached.mesh.water) water.push({ mesh: cached.mesh.water, translation: offset, ids: [region.ids[index]] });
                     covered.add(region.ids[index]);
                 }
                 continue;
@@ -1144,8 +1289,8 @@ export class ReliefRenderer {
                     continue;
                 }
                 const offset = [x - camera.x, -camera.y, z - camera.z];
-                opaque.push({ mesh, translation: offset });
-                if (mesh.water) water.push({ mesh: mesh.water, translation: offset });
+                opaque.push({ mesh, translation: offset, ids: [region.ids[index]] });
+                if (mesh.water) water.push({ mesh: mesh.water, translation: offset, ids: [region.ids[index]] });
                 covered.add(region.ids[index]);
             }
             if (proxy && (surfaceOnly.length || pending.length || undecoded.length)) {

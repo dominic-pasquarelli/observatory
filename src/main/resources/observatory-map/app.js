@@ -15,9 +15,10 @@ import { TopAirshipRenderer } from "./airship-top.js";
 import { OverheadTerrainRenderer } from "./overhead.js";
 import { createFeed, createSession } from "./feed.js";
 import {
-  FollowCamera, ZoomMotion, bindCameraInput, defaultTilt, explorePose, fitCamera, followCameraModes, followMarker,
-  followedShipPoint, maximumScale, maximumTilt, minimumScale, minimumTilt, northAngle, overheadTilt, pageProjection,
-  radiansPerDegree, restoreFollowPoint, scaleBar, screenPoint, tiltPresets, translateCamera, viewportPages, worldPoint
+  FollowCamera, PanMomentum, ZoomMotion, bindCameraInput, defaultTilt, explorePose, fitCamera, followCameraModes,
+  followMarker, followedShipPoint, maximumScale, maximumTilt, minimumScale, minimumTilt, northAngle, overheadTilt,
+  pageProjection, radiansPerDegree, restoreFollowPoint, scaleBar, screenPoint, tiltPresets, translateCamera,
+  viewportPages, worldPoint
 } from "./camera.js";
 import { Overlay } from "./overlay.js";
 import { FlightInstruments, flightReadings } from "./flight-instruments.js";
@@ -39,6 +40,8 @@ import { MapNavigation } from "./navigation.js";
 import { ShipControls } from "./ship-controls.js";
 import { WebUpdate } from "./web-update.js";
 import { PageLanes, TerrainMotion, leadMillis, leadingProjection, nextPage } from "./terrain-schedule.js";
+import { atlasPageBudget, fadeMillis, terrainTier } from "./terrain-detail.js";
+import { TerrainStore } from "./terrain-store.js";
 
 const elements = Object.fromEntries([
   "map", "viewport", "connection", "updated", "dimension", "fit", "zoom-out", "zoom-in",
@@ -51,7 +54,8 @@ const elements = Object.fromEntries([
   "rename-airship", "airship-rename", "airship-name", "save-airship-name", "reset-airship-name",
   "cancel-airship-rename", "rename-airship-status", "map-settings", "map-navigation", "map-waypoints",
   "map-approaches", "map-zones", "map-obstructions", "flight-instruments", "quality-preset", "terrain-quality",
-  "render-resolution", "live-updates"
+  "render-resolution", "live-updates", "terrain-store", "terrain-store-usage", "terrain-store-clear",
+  "terrain-store-status"
 ].map(id => [id, document.getElementById(id)]));
 const canvas = elements.map;
 const context = canvas.getContext("2d");
@@ -84,9 +88,18 @@ const diagnosticsCell = 32;
 const diagnosticsMinScale = .5;
 const maximumArchiveBytes = 2 * 1024 * 1024;
 const archivePagePixels = 96;
-const maximumArchivePages = 16;
+// Overview pages kept beyond the view's budget (terrain-detail.js `atlasPageBudget`), for panning back.
+const spareArchivePages = 16;
+// The 3D view draws at most this many overview pages, the nearest to the camera.
+const reliefArchivePages = 32;
 // Saved detail pages load through this many concurrent requests; the server builds two at once.
 const detailLanes = 2;
+// Overview pages load through this many. A zoomed-out view can need a few dozen, while detail waits.
+const atlasLaneCount = 2;
+// The first terrain reads of a visit wait this long for the browser's terrain store to open.
+const storeOpenWait = 400;
+// Planned pages looked up in the terrain store are remembered up to this many per visit.
+const maximumKeptReads = 4096;
 const maximumSnapshotGap = 12000;
 const maximumSampleAge = 12000;
 // Live sampling reaches a player within seconds, so a longer wait without terrain means none is coming.
@@ -143,6 +156,8 @@ const zoom = new ZoomMotion(state, {
     if (followCamera.animated) invalidateMap();
   }
 });
+// A released pan glides briefly (camera.js), except under a follow camera or with reduced motion.
+const momentum = new PanMomentum();
 const instruments = new FlightInstruments(elements["flight-instruments"]);
 let viewPresentation = "";
 let appliedPreference = null;
@@ -154,12 +169,16 @@ const modelFeed = { part: "models", etag: null };
 const materialFeed = { table: null, banks: new Map(), attempted: new Map(), liveAt: 0, scoped: true, available: true };
 const atlasFeed = { dimensions: new Map(), etag: null, source: null,
   available: true, paged: true, dimension: null, index: null, loaded: false, initialView: null };
-const atlasPages = { scopes: [], pages: new Map(), visible: null, revision: 0 };
+// `kept` tracks planned pages waiting for, being read from or already looked up in the terrain kept
+// in the browser (showKeptPages), and how many are read at once: overview pages decode quickly.
+const atlasPages = { scopes: [], pages: new Map(), visible: null, relief: null, revision: 0,
+  kept: { queue: new Map(), reading: new Set(), tried: new Set(), concurrency: 24 } };
 const detailIndex = { sample: null, dimension: null, retryAt: 0, available: true };
 // `pressured` holds wanted pages evicted under the cache budget, with when each may be fetched again.
 const detailFeed = { scopes: [], pages: new Map(), pressured: new Map(), recent: new Map(), visible: null,
   coverage: null, revision: 0, handoff: null,
-  available: true, surfaceAvailable: true, tier: "overview", tierDimension: null };
+  available: true, surfaceAvailable: true, tier: "overview", tierDimension: null,
+  kept: { queue: new Map(), reading: new Set(), tried: new Set(), concurrency: 6 } };
 const diagnostics = { scope: null, sample: null, visible: null, unavailable: false, delayed: false };
 let relief = null;
 let reliefUnavailable = false;
@@ -184,6 +203,9 @@ const access = readAccessKeys();
 const key = access.key;
 let worldReady = false;
 const session = createSession({ key, onDenied: loseAccess });
+// Saved terrain kept in this browser between visits, for the world identified by `keptWorld`.
+const terrainStore = new TerrainStore();
+const keptWorld = { run: undefined, id: null, waiting: [] };
 const entityList = new EntityList(elements, id => selectMarker(id, true));
 const rename = new AirshipRenameEditor(elements, {
   key: access.manage, ready: () => worldReady, selectedShip, selectedCraft, onKeyLost: clearManageKey,
@@ -226,9 +248,12 @@ const feeds = {
   detailIndex: createFeed(session, { name: "detailIndex", cycle: pollDetailIndex, interval: detailIndexInterval,
     timeout: 5000, priority: "low", checkRun: true, backoff: 4,
     wanted: () => !!detailIndex.dimension && detailIndex.available }),
+  // Once per listener run: which world this is, so terrain kept in the browser belongs to it.
+  world: createFeed(session, { name: "world", cycle: pollWorld, interval: 30000, timeout: 5000, checkRun: true,
+    backoff: 4, wanted: () => worldReady && terrainStore.supported && keptWorld.run !== session.run }),
 };
-const atlasLanes = new PageLanes(1, () => createFeed(session, { name: "atlasPages",
-  cycle: request => pollAtlasPage(request, atlasLanes.lanes[0]), interval: pollInterval, timeout: 5000,
+const atlasLanes = new PageLanes(atlasLaneCount, index => createFeed(session, { name: "atlasPages" + index,
+  cycle: request => pollAtlasPage(request, atlasLanes.lanes[index]), interval: pollInterval, timeout: 5000,
   priority: "low", checkRun: true, backoff: 8, wanted: () => wantsAtlas() && atlasFeed.paged }));
 const detailRequests = new PageLanes(detailLanes, index => createFeed(session, { name: "details" + index,
   cycle: request => pollDetails(request, detailRequests.lanes[index]), interval: pollInterval, priority: "low",
@@ -441,8 +466,73 @@ function receiveSnapshot(data, run, part = "all", sampledAt = data?.sampledAt, a
   if (state.firstFit && !atlasFeed.loaded && !atlasFeed.initialView && currentDimension() && !state.cameraRestored) {
     atlasFeed.initialView = { ...state.camera, dimension: state.dimension };
   }
+  feeds.world.sync();
   syncAtlas();
   syncMapLayers();
+}
+
+/**
+ * Learns the world's ID for this listener run (navigation responses carry it) and opens the
+ * terrain kept in the browser for that world. A different world clears what was kept.
+ */
+async function pollWorld(request) {
+  const run = session.run;
+  const dimension = state.dimension ?? "minecraft:overworld";
+  try {
+    const response = await request.fetch("/api/v1/markers?" + new URLSearchParams({ dimension }));
+    if (response.status === 503) return pollInterval;
+    if (!response.ok) {
+      // Without navigation routes there is no world identity, so nothing is kept.
+      if (response.status === 404) keptWorld.run = run;
+      return response.status === 404 ? null : undefined;
+    }
+    const data = await request.json(response);
+    keptWorld.run = run;
+    keptWorld.id = typeof data?.worldId === "string" && uuid.test(data.worldId) ? data.worldId : null;
+    if (keptWorld.id && await terrainStore.open(keptWorld.id) && keptWorld.run === session.run) {
+      // Show kept pages for the current plan.
+      terrainPlan = null;
+      invalidateMap();
+    }
+    showKeptTerrain();
+    return null;
+  } finally {
+    for (const resolve of keptWorld.waiting.splice(0)) resolve();
+  }
+}
+
+/** Shows Settings → Terrain in this browser while the store is open, with how much it holds. */
+async function showKeptTerrain() {
+  const section = elements["terrain-store"];
+  section.hidden = !terrainStore.ready;
+  if (section.hidden || !elements["map-settings"].open) return;
+  const usage = await terrainStore.usage();
+  if (!usage) return;
+  const megabytes = usage.bytes / (1024 * 1024);
+  setText(elements["terrain-store-usage"], usage.entries
+    ? (megabytes < .1 ? "< 0.1" : megabytes.toFixed(1)) + " MB · " + formatNumber(usage.entries)
+      + (usage.entries === 1 ? " page" : " pages") : "Empty");
+}
+
+async function clearKeptTerrain() {
+  const button = elements["terrain-store-clear"];
+  button.disabled = true;
+  const cleared = await terrainStore.clear();
+  // Pages read this visit may be kept again once the server sends them anew.
+  for (const pages of [atlasPages, detailFeed]) pages.kept.tried.clear();
+  button.disabled = false;
+  setText(elements["terrain-store-status"], cleared ? "Cleared. Terrain on screen stays until you leave the map."
+    : "This browser did not allow the terrain to be cleared.");
+  showKeptTerrain();
+}
+
+/** Resolves once this listener run's world is known, or after `millis`, so kept terrain can be read. */
+function worldIdentified(millis) {
+  if (!terrainStore.supported || keptWorld.run === session.run) return Promise.resolve();
+  return new Promise(resolve => {
+    keptWorld.waiting.push(resolve);
+    setTimeout(resolve, millis);
+  });
 }
 
 function receiveMapLayer(data, part) {
@@ -698,10 +788,19 @@ function syncAtlas(delay = 0) {
 
 async function pollAtlas(request) {
   const dimension = atlasFeed.dimension;
-  const index = atlasFeed.index?.dimension === dimension ? atlasFeed.index : null;
+  let index = atlasFeed.index?.dimension === dimension ? atlasFeed.index : null;
   const paged = atlasFeed.paged;
   request.settle(syncAtlas);
   const target = paged ? "/api/v1/atlas-index?" + new URLSearchParams({ dimension }) : "/api/v1/atlas";
+  // A reopened map shows the explored overview kept in the browser at once, then asks whether it changed.
+  if (paged && !index) {
+    const kept = await keptTerrain(request, dimension, target);
+    const next = kept && readAtlasIndex(kept.data, dimension, null, kept.etag);
+    if (next && wantsAtlas()) {
+      atlasFeed.index = index = next;
+      atlasIndexReceived();
+    }
+  }
   const response = await request.fetch(target, paged ? index?.etag : atlasFeed.etag);
   let delay = atlasInterval;
   if (response.status === 404) {
@@ -711,6 +810,7 @@ async function pollAtlas(request) {
     } else atlasFeed.available = false;
   }
   if (response.status === 503) delay = pollInterval;
+  if (response.status === 304 && paged) terrainStore.touch(target);
   if (!response.ok) return delay; // Includes an unchanged 304 response and a temporary 503 while loading.
   const source = await request.text(response, maximumArchiveBytes);
   if (source === null || !wantsAtlas()) return delay;
@@ -719,6 +819,7 @@ async function pollAtlas(request) {
     const next = readAtlasIndex(JSON.parse(source), dimension, index, etag);
     if (!next) return delay;
     atlasFeed.index = next;
+    terrainStore.write(dimension, target, etag, source);
   } else {
     if (source === atlasFeed.source) {
       atlasFeed.etag = etag;
@@ -728,6 +829,12 @@ async function pollAtlas(request) {
     if (!dimensions) return delay;
     Object.assign(atlasFeed, { dimensions, source, etag });
   }
+  atlasIndexReceived();
+  return delay;
+}
+
+/** Applies a new explored-overview index: the first one fits the view unless the camera was placed. */
+function atlasIndexReceived() {
   const initialView = atlasFeed.initialView;
   const fit = !state.following && (initialView ? initialView.dimension === state.dimension
     && Object.entries(state.camera).every(([axis, value]) => value === initialView[axis]) : state.firstFit);
@@ -743,7 +850,24 @@ async function pollAtlas(request) {
     state.overviewScale = overviewScaleOf(currentDimension()) || state.overviewScale;
     updateViewMode(currentDimension());
   }
-  return delay;
+}
+
+/**
+ * The response kept in the browser for `path` (terrain-store.js), with its parsed `data`, or null.
+ * Waits briefly for the store to open on the first read of a visit, and returns null if `request`
+ * was superseded or the kept body no longer parses.
+ */
+async function keptTerrain(request, dimension, path) {
+  if (!terrainStore.supported) return null;
+  await worldIdentified(storeOpenWait);
+  await terrainStore.settled(storeOpenWait);
+  const kept = await terrainStore.read(dimension, path);
+  if (!kept || !request.current()) return null;
+  try {
+    return { ...kept, data: JSON.parse(kept.body) };
+  } catch {
+    return null;
+  }
 }
 
 function visibleAtlasScopes(index, projection, scene = state) {
@@ -773,7 +897,9 @@ function visibleAtlasScopes(index, projection, scene = state) {
       if (preview) append(pageX, pageZ, preview);
     }
   }
-  return candidates.sort((a, b) => a.distance - b.distance).slice(0, terrainQuality[settings.terrain].archivePages).map(({ x, z }) => {
+  // Enough pages to cover the view, so a zoomed-out view has no coarse ring beyond a fixed count.
+  const budget = atlasPageBudget(state.view, terrainQuality[settings.terrain]);
+  return candidates.sort((a, b) => a.distance - b.distance).slice(0, budget).map(({ x, z }) => {
     const { dimension } = index;
     return { id: x + "/" + z, x, z, dimension, query: "?" + new URLSearchParams({ dimension, x, z }) };
   });
@@ -786,7 +912,11 @@ function updateAtlasScope(projection, plan) {
   // A page in flight finishes and stays cached while it leaves the plan, unless it is far off screen.
   if (!wantsAtlas() || atlasLanes.scopes().some(page => page.dimension !== state.dimension)) atlasLanes.stop();
   if (scopes.length && wantsAtlas()) {
-    if (!zoom.active) cancelDistantPages(atlasLanes, plan.projection, () => [archivePageSize, index.lowest, index.highest]);
+    showKeptPages(atlasPages, scopes, scope => "/api/v1/atlas-region" + scope.query, installKeptAtlasPage,
+      scheduleAtlasPages);
+    if (!zoom.active) {
+      cancelDistantPages(atlasLanes, plan.projection, () => [archivePageSize, index.lowest, index.highest], scopes);
+    }
     scheduleAtlasPages();
   }
   const pages = index && state.camera.scale * archivePageSize * 16 >= archivePagePixels * .7
@@ -811,10 +941,35 @@ function updateAtlasScope(projection, plan) {
   atlasPages.visible = { ...index, index, pages, tiles, regions };
 }
 
+/**
+ * The overview tiles the 3D view draws: every visible page, or for a view wider than the 3D
+ * budget the pages nearest the camera, so the far edge falls back to the coarse preview.
+ */
+function reliefArchiveTiles(archive) {
+  const pages = archive?.pages;
+  if (!pages || pages.length <= reliefArchivePages) return archive?.tiles;
+  const side = archivePageSize * 16;
+  const centerX = Math.floor(state.camera.x / side), centerZ = Math.floor(state.camera.z / side);
+  const cached = atlasPages.relief;
+  if (cached?.source === archive && cached.x === centerX && cached.z === centerZ) return cached.tiles;
+  const distance = page => Math.hypot((page.x + archivePageSize / 2) * 16 - state.camera.x,
+    (page.z + archivePageSize / 2) * 16 - state.camera.z);
+  const nearest = [...pages].sort((a, b) => distance(a) - distance(b)).slice(0, reliefArchivePages)
+    .sort((a, b) => a.z - b.z || a.x - b.x);
+  let tiles = cached?.pages && sameList(cached.pages, nearest) ? cached.tiles : null;
+  if (!tiles) {
+    tiles = new Map();
+    for (const page of nearest) for (const [id, tile] of page.tiles) tiles.set(id, tile);
+  }
+  atlasPages.relief = { source: archive, x: centerX, z: centerZ, pages: nearest, tiles };
+  return tiles;
+}
+
 function scheduleAtlasPages() {
   if (!atlasPages.scopes.length || !wantsAtlas()) return;
-  const next = Math.min(...atlasPages.scopes.map(scope => atlasPages.pages.get(scope.query)?.retryAt ?? 0));
-  atlasLanes.expedite(Math.max(0, next - performance.now()));
+  const next = Math.min(...atlasPages.scopes.filter(scope => !atlasLanes.has(scope.query))
+    .map(scope => atlasPages.pages.get(scope.query)?.retryAt ?? 0));
+  if (Number.isFinite(next)) atlasLanes.expedite(Math.max(0, next - performance.now()));
 }
 
 async function pollAtlasPage(request, lane) {
@@ -829,13 +984,7 @@ async function pollAtlasPage(request, lane) {
   request.settle(delay => {
     atlasLanes.release(lane, scope);
     page.retryAt = performance.now() + delay;
-    atlasPages.pages.delete(scope.query);
-    atlasPages.pages.set(scope.query, page);
-    while (atlasPages.pages.size > maximumArchivePages) {
-      const active = new Set(atlasPages.scopes.map(candidate => candidate.query));
-      const discarded = [...atlasPages.pages.keys()].find(query => !active.has(query));
-      atlasPages.pages.delete(discarded);
-    }
+    retainAtlasPage(page);
     scheduleAtlasPages();
     if (page !== previous) {
       atlasPages.revision++;
@@ -843,36 +992,131 @@ async function pollAtlasPage(request, lane) {
     }
     updateLoading();
   });
-  const response = await request.fetch("/api/v1/atlas-region" + scope.query, previous?.etag);
+  const path = "/api/v1/atlas-region" + scope.query;
+  const response = await request.fetch(path, previous?.etag);
+  if (response.status === 304) terrainStore.touch(path);
   if (response.status === 304 || response.status === 404) return atlasInterval;
   if (!response.ok) return;
   const source = await request.text(response, maximumArchiveBytes);
   if (source === null) return;
-  page = readAtlasPage(JSON.parse(source), scope, previous, response.headers.get("ETag")) ?? page;
+  const etag = response.headers.get("ETag");
+  const received = readAtlasPage(JSON.parse(source), scope, previous, etag);
+  if (received) {
+    page = received;
+    terrainStore.write(scope.dimension, path, etag, source);
+  }
   return atlasInterval;
+}
+
+/** Caches an overview page, evicting the least recently refreshed pages outside the plan. */
+function retainAtlasPage(page) {
+  atlasPages.pages.delete(page.query);
+  atlasPages.pages.set(page.query, page);
+  const capacity = atlasPageBudget(state.view, terrainQuality[settings.terrain]) + spareArchivePages;
+  const active = new Set(atlasPages.scopes.map(candidate => candidate.query));
+  for (const query of [...atlasPages.pages.keys()]) {
+    if (atlasPages.pages.size <= capacity) break;
+    if (!active.has(query)) atlasPages.pages.delete(query);
+  }
 }
 
 /** The next page of `pages`' plan for a lane of `lanes` to load, or undefined when none is due. */
 function nextTerrainPage(pages, lanes, retryAt) {
-  return nextPage(pages.scopes, { retryAt, now: performance.now(), loading: scope => lanes.has(scope.query),
+  return nextPage(pages.scopes, { retryAt, now: performance.now(),
+    loading: scope => lanes.has(scope.query) || pages.kept.queue.has(scope.query),
     loaded: scope => !!pages.pages.get(scope.query)?.tiles });
 }
 
-/** Whether saved detail is shown in `scene`: the view on screen, or one the planner looks ahead to. */
-function detailEnabled(scene = state) {
-  const retaining = detailFeed.tierDimension === state.dimension && detailFeed.tier !== "overview";
-  return terrainPixelScale(scene) >= terrainQuality[settings.terrain].detailScale * (retaining ? .76 : .9);
+/**
+ * Shows the pages of a plan that the browser kept from an earlier visit (terrain-store.js) while
+ * the lanes revalidate them with the server. Each planned page that is not in memory is read from
+ * the store once per visit; `install(scope, kept)` decodes and caches it. `alternate(scope)` may
+ * name another page that also serves it, read when the planned one was not kept. A lane does not
+ * request a page while it is being read.
+ */
+function showKeptPages(pages, scopes, path, install, reschedule, alternate = () => null) {
+  if (!terrainStore.ready) return;
+  const { queue, reading, tried } = pages.kept;
+  const shown = scope => !!pages.pages.get(scope.query)?.tiles;
+  const planned = new Set(scopes.map(scope => scope.query));
+  for (const [query, target] of queue) if (!planned.has(query) && !reading.has(target.query)) queue.delete(query);
+  // Only pages the store holds wait for it; the lanes fetch the rest straight away. Like the
+  // lanes, the store gives light surfaces first, then full relief. A surface page that was not
+  // kept waits for its kept full form, which covers it.
+  for (const scope of scopes) {
+    if (shown(scope) || queue.has(scope.query) || tried.has(scope.query)) continue;
+    const other = alternate(scope);
+    const target = terrainStore.has(path(scope)) ? scope
+      : other && !shown(other) && terrainStore.has(path(other)) ? other : null;
+    if (target) queue.set(scope.query, target);
+  }
+  // A few reads at a time in the plan's order, so the nearest pages decode and show first.
+  for (const scope of scopes) {
+    if (reading.size >= pages.kept.concurrency) break;
+    const target = queue.get(scope.query);
+    if (!target || reading.has(target.query)) continue;
+    if (tried.size >= maximumKeptReads) tried.clear();
+    tried.add(scope.query);
+    tried.add(target.query);
+    reading.add(target.query);
+    terrainStore.read(target.dimension, path(target)).then(kept => {
+      reading.delete(target.query);
+      for (const [query, waiting] of queue) if (waiting.query === target.query) queue.delete(query);
+      if (kept && target.dimension === state.dimension && !shown(target) && !session.denied) {
+        try {
+          if (install(target, kept)) invalidateMap();
+        } catch {
+          // A kept page that no longer decodes is fetched again like any missing page.
+        }
+      }
+      showKeptPages(pages, pages.scopes, path, install, reschedule, alternate);
+      reschedule();
+      updateLoading();
+    });
+  }
 }
 
+/**
+ * The saved-detail tier of `scene`, the view on screen or one the planner looks ahead to, from its
+ * on-screen block size (terrain-detail.js). The current tier is kept a little past its threshold.
+ */
+function detailTier(scene = state) {
+  const previous = detailFeed.tierDimension === state.dimension ? detailFeed.tier : "overview";
+  return terrainTier({ pixels: terrainPixelScale(scene), threeD: scene.mode === "3d",
+    quality: terrainQuality[settings.terrain], previous });
+}
+
+/** Whether saved detail is shown in `scene`. */
+function detailEnabled(scene = state) {
+  return detailTier(scene) !== "overview";
+}
+
+/** Whether `scene` uses block surfaces without full relief. */
 function surfaceDetail(scene = state) {
-  const retaining = detailFeed.tierDimension === state.dimension && detailFeed.tier === "relief";
-  return scene.mode === "2d" || terrainPixelScale(scene) < terrainQuality[settings.terrain].reliefScale * (retaining ? .82 : 1);
+  return detailTier(scene) !== "relief";
 }
 
 /** Device pixels per block on the terrain canvas, including the 3D render resolution. */
 function terrainPixelScale(scene = state) {
   const resolution = scene.mode === "3d" ? Number(settings.resolution) / 100 : 1;
   return scene.camera.scale * state.view.pixelRatio * resolution;
+}
+
+/**
+ * Saved detail in the current dimension from the detail index: chunk ids and page origins. Drawn
+ * detail blends into the overview only toward these, where more detail lies beyond what is drawn.
+ */
+function savedDetail() {
+  const sample = detailIndex.sample;
+  if (!sample || sample.dimension !== state.dimension) return null;
+  sample.saved ??= { chunks: new Set(sample.pages.flatMap(page => page.chunks)),
+    pages: new Set(sample.pages.map(page => page.x + "/" + page.z)) };
+  return sample.saved;
+}
+
+/** How long new terrain fades in over the coarser level: not at all with the reduced-motion preference. */
+function terrainFadeMillis() {
+  return reducedMotion.matches ? 0 : fadeMillis;
 }
 
 /** The surface mesh step, in blocks, for the current terrain pixel scale. */
@@ -961,11 +1205,15 @@ function detailProjection(focus = terrainFocus()) {
 }
 
 /**
- * Aborts pages in flight that left the plan's view by a wide margin, so a large move loads the
- * newly visible area first. `extent(page)` returns [side, lowest, highest, centred].
+ * Aborts pages in flight that left the plan and its view by a wide margin, so a large move loads
+ * the newly visible area first. `extent(page)` returns [side, lowest, highest, centred]. A page
+ * still in `planned` keeps loading: the plan ranks pages with their own height estimates, and
+ * cancelling one it still wants only asks for it again on the next frame.
  */
-function cancelDistantPages(lanes, projection, extent) {
+function cancelDistantPages(lanes, projection, extent, planned) {
+  const wanted = new Set(planned.map(scope => scope.query));
   for (const page of lanes.scopes()) {
+    if (page.dimension === state.dimension && wanted.has(page.query)) continue;
     const [side, lowest, highest, centered = false] = extent(page);
     const offset = centered ? side / 2 : 0;
     if (page.dimension !== state.dimension
@@ -996,7 +1244,18 @@ async function pollDetailIndex(request) {
     feeds.detailIndex.sync(delay);
   });
   const url = "/api/v1/detail-index?" + new URLSearchParams({ dimension });
-  const response = await request.fetch(url, previous?.dimension === dimension ? previous.etag : null);
+  let current = previous?.dimension === dimension ? previous : null;
+  // The saved-detail index kept in the browser lets kept pages show at once while it revalidates.
+  if (!current) {
+    const kept = await keptTerrain(request, dimension, url);
+    const data = kept?.data;
+    if (data && validDetailIndex(data, dimension) && detailIndex.dimension === dimension) {
+      current = detailIndex.sample = { dimension, pages: indexedPages(dimension, data.tiles), source: kept.body,
+        etag: kept.etag };
+      invalidateMap();
+    }
+  }
+  const response = await request.fetch(url, current?.etag ?? null);
   if (response.status === 404) {
     detailIndex.available = false;
     detailIndex.sample = null;
@@ -1004,12 +1263,14 @@ async function pollDetailIndex(request) {
     return null;
   }
   if (response.status === 503) return pollInterval;
+  if (response.status === 304) terrainStore.touch(url);
   if (!response.ok) return;
   const source = await request.text(response, maximumDetailIndexBytes);
   if (source === null) return;
   const etag = response.headers.get("ETag");
-  if (previous?.dimension === dimension && previous.source === source) {
-    previous.etag = etag;
+  terrainStore.write(dimension, url, etag, source);
+  if (current?.source === source) {
+    current.etag = etag;
     return;
   }
   const data = JSON.parse(source);
@@ -1083,11 +1344,19 @@ function updateDetailScope(plan = terrainPlanning(terrainFocus())) {
   const dimension = active && plan.enabled ? state.dimension : null;
   updateDetailIndex(dimension);
   detailFeed.scopes = dimension ? visibleDetailScopes(plan) : [];
+  // Cache eviction prefers pages the plan stopped asking for longest ago.
+  const now = performance.now();
+  for (const scope of detailFeed.scopes) {
+    const page = detailFeed.pages.get(scope.query);
+    if (page) page.wantedAt = now;
+  }
   // A page in flight finishes and stays cached while it leaves the plan, unless it is far off screen.
   if (!active || detailRequests.scopes().some(page => page.dimension !== state.dimension)) detailRequests.stop();
   if (detailFeed.scopes.length) {
+    showKeptPages(detailFeed, detailFeed.scopes, scope => "/api/v1/detail" + scope.query, installKeptDetailPage,
+      scheduleDetails, fullScope);
     if (!zoom.active) cancelDistantPages(detailRequests, plan.projection, page => [page.size ?? detailRadius * 2 + 1,
-      state.camera.y - 48, state.camera.y + 64, !page.size]);
+      state.camera.y - 48, state.camera.y + 64, !page.size], detailFeed.scopes);
     scheduleDetails();
   }
 }
@@ -1105,9 +1374,14 @@ function detailRetryAt(scope) {
 }
 
 /**
- * Caches a received page within the page and byte budgets. Pages outside the plan and not drawn
- * go first; if the plan alone exceeds the budget, distant refinements are dropped and not asked
- * for again until a later refresh, so the cache does not churn every frame.
+ * Caches a received page within the page and byte budgets. Pages outside the plan go first: those
+ * not drawn before those on screen, each least recently wanted first. If the plan alone exceeds
+ * the budget, distant refinements are dropped and not asked for again until a later refresh, so
+ * the cache does not churn every frame.
+ *
+ * A page that has just arrived was wanted when it was requested. A zoom or pan can move the plan
+ * past it while it loads; it stays behind every page wanted longer ago, so it is not evicted on
+ * arrival and fetched again when the plan returns to it.
  */
 function retainPage(page) {
   detailFeed.pages.delete(page.query);
@@ -1116,14 +1390,16 @@ function retainPage(page) {
     const preview = detailFeed.pages.get(page.query + "&profile=surface");
     if (preview?.tiles && [...preview.tiles.keys()].every(id => page.tiles.has(id))) detailFeed.pages.delete(preview.query);
   }
+  page.wantedAt = performance.now();
   detailFeed.pages.set(page.query, page);
   let bytes = 0;
   for (const candidate of detailFeed.pages.values()) bytes += candidate.wireBytes ?? 0;
   if (detailFeed.pages.size <= maximumDetailPages && bytes <= maximumDetailCacheBytes) return;
   const wanted = new Set(detailFeed.scopes.map(scope => scope.query));
-  const outside = [...detailFeed.pages.values()].filter(candidate => !wanted.has(candidate.query));
   const display = detailFeed.visible;
-  outside.sort((a, b) => Number(pageInDisplay(a, display)) - Number(pageInDisplay(b, display)));
+  const outside = [...detailFeed.pages.values()].filter(candidate => !wanted.has(candidate.query))
+    .map(candidate => ({ query: candidate.query, drawn: pageInDisplay(candidate, display), wantedAt: candidate.wantedAt ?? 0 }))
+    .sort((a, b) => Number(a.drawn) - Number(b.drawn) || a.wantedAt - b.wantedAt);
   const active = [...detailFeed.scopes].reverse();
   const evict = [...outside, ...active.filter(scope => !scope.surface), ...active.filter(scope => scope.surface)];
   for (const candidate of evict) {
@@ -1165,7 +1441,8 @@ async function pollDetails(request, lane) {
     }
     updateLoading();
   });
-  const response = await request.fetch("/api/v1/detail" + scope.query, previous?.etag);
+  const path = "/api/v1/detail" + scope.query;
+  const response = await request.fetch(path, previous?.etag);
   if (scope.surface && (response.status === 400 || response.status === 404)) {
     detailFeed.surfaceAvailable = false;
     detailFeed.scopes = [];
@@ -1173,12 +1450,16 @@ async function pollDetails(request, lane) {
     return;
   }
   if (response.status === 404) detailFeed.available = false;
-  if (response.status === 304) return detailInterval;
+  if (response.status === 304) {
+    terrainStore.touch(path);
+    return detailInterval;
+  }
   if (!response.ok) return;
   const source = await request.text(response, maximumDetailBytes);
   if (source === null) return;
   const data = JSON.parse(source);
   if (!validDetailPage(data, scope)) return;
+  terrainStore.write(scope.dimension, path, response.headers.get("ETag"), source);
   const counterpart = detailFeed.pages.get(scope.fullQuery ?? scope.query + "&profile=surface");
   const remembered = new Map(previous?.tiles ?? counterpart?.tiles);
   for (const { dimension, id, tile } of detailFeed.recent.values()) {
@@ -1199,6 +1480,39 @@ async function pollDetails(request, lane) {
     : { ...scope, etag: response.headers.get("ETag"), tiles, ...terrainMetadata(tiles),
       capturedAt: performance.now(), wireBytes: source.length };
   return detailInterval;
+}
+
+/**
+ * Caches a saved-detail page kept in the browser from an earlier visit. It counts as older than
+ * any page fetched in this visit, and is due for revalidation at once.
+ */
+function installKeptDetailPage(scope, kept) {
+  const data = JSON.parse(kept.body);
+  if (!validDetailPage(data, scope)) return false;
+  const counterpart = detailFeed.pages.get(scope.fullQuery ?? scope.query + "&profile=surface");
+  const tiles = readTiles(data.tiles, maximumDetailTiles, new Map(counterpart?.tiles), scope);
+  if (!tiles.size) return false;
+  retainPage({ ...scope, etag: kept.etag, tiles, ...terrainMetadata(tiles), capturedAt: -1,
+    wireBytes: kept.body.length, retryAt: 0 });
+  detailFeed.revision++;
+  return true;
+}
+
+/** Caches an overview page kept in the browser from an earlier visit, due for revalidation at once. */
+function installKeptAtlasPage(scope, kept) {
+  const page = readAtlasPage(JSON.parse(kept.body), scope, null, kept.etag);
+  if (!page?.tiles?.size) return false;
+  page.retryAt = 0;
+  retainAtlasPage(page);
+  atlasPages.revision++;
+  return true;
+}
+
+/** The full-relief form of a planned surface page, which also covers the surface. */
+function fullScope(scope) {
+  if (!scope.surface) return null;
+  const { surface, fullQuery, ...rest } = scope;
+  return { ...rest, query: fullQuery };
 }
 
 function scheduleDetailHandoff() {
@@ -1459,6 +1773,9 @@ function loseAccess() {
   materialFeed.table = null;
   materialFeed.banks.clear();
   materialFeed.attempted.clear();
+  // Revoked access also removes the terrain this browser kept for the map.
+  keptWorld.id = null;
+  terrainStore.clear(true).then(showKeptTerrain);
   elements.updated.hidden = true;
   selectDimension(null);
   updateDimensions();
@@ -1942,6 +2259,7 @@ function updateCoverage(dimension) {
 }
 
 function selectDimension(id) {
+  momentum.stop();
   if (state.dimension && state.dimension !== id && currentDimension()) {
     const { x, y, z, scale, azimuth, tilt } = state.camera;
     cameras.set(state.dimension, { x, y, z, scale, azimuth, tilt, overviewScale: state.overviewScale });
@@ -2039,6 +2357,7 @@ function selectStructure(id) {
 }
 
 function centerOn(position) {
+  momentum.stop();
   state.camera.x = position.x;
   if (Number.isFinite(position.y)) state.camera.y = position.y;
   state.camera.z = position.z;
@@ -2209,6 +2528,15 @@ function drawMap(now) {
   state.frame = 0;
   const { width, height, pixelRatio } = state.view;
   if (!width || !height) return;
+  // A released pan keeps gliding until it slows to a stop; following a craft ends it.
+  if (momentum.active) {
+    const step = state.followOffset ? null : momentum.advance(now);
+    if (step) {
+      panBy(step.dx, step.dy);
+      state.sceneDirty = true;
+      if (momentum.active) invalidateMap();
+    } else momentum.stop();
+  }
   // Terrain and 3D content re-render only for a scene change. Markers, diagnostics and craft
   // poses refresh the 2D overlay unless a followed or visible 3D craft moves.
   let sceneDirty = state.sceneDirty || zoom.active;
@@ -2293,9 +2621,11 @@ function drawMap(now) {
             // Mesh workers call refine() again when a mesh is ready; until then no frame is needed.
             if (redraw) invalidateMap();
           },
-          archiveTiles: archive?.tiles, archivePreview: archive?.index?.previews ?? archive?.previews,
+          archiveTiles: reliefArchiveTiles(archive), archivePreview: archive?.index?.previews ?? archive?.previews,
           archivePreviewSize: archive?.previewSize, focus: state.zoomFocus?.until >= now ? state.zoomFocus : null,
-          surfaceStep: terrainSurfaceStep(), fullRelief: !surfaceDetail(),
+          surfaceStep: terrainSurfaceStep(), fullRelief: !surfaceDetail(), fadeMillis: terrainFadeMillis(),
+          savedDetail: savedDetail()?.chunks ?? null,
+          animate: () => invalidateMap(),
           camera: state.camera, view: { width, height, pixelRatio: pixelRatio * Number(settings.resolution) / 100 }
         });
       }
@@ -2317,7 +2647,8 @@ function drawMap(now) {
       materials: overheadTextures() ? materialFeed.table : null, refine: () => {
         overheadBuilding = true;
         invalidateMap(false);
-      } });
+      }, fadeMillis: terrainFadeMillis(), animate: () => invalidateMap(false),
+      savedPages: savedDetail()?.pages ?? null });
     overlay.trail(trail);
     overheadHulls = overheadShips.draw(context, ships, materialFeed.table, state.camera, state.view,
       () => invalidateMap(false));
@@ -2424,12 +2755,15 @@ function updateCoordinates() {
   setText(elements.coords, coordinates(position.x, position.z));
 }
 
+/** Stops eased camera motion: a zoom in progress and a gliding pan. */
 function cancelZoom() {
   zoom.cancel();
+  momentum.stop();
 }
 
 function zoomAt(factor, x = state.view.width / 2, y = state.view.height / 2, immediate = false) {
   if (!currentDimension() || !state.view.width || !state.view.height || !(factor > 0)) return;
+  momentum.stop();
   if (!state.followOffset) changeFollowing(false);
   zoom.zoom(factor, x, y, immediate);
   state.firstFit = false;
@@ -2442,9 +2776,20 @@ function moveCamera(dx, dy) {
   state.firstFit = false;
   atlasFeed.initialView = null;
   if (!state.followOffset) changeFollowing(false);
+  panBy(dx, dy);
+  invalidateMap();
+}
+
+/** Moves the view by `dx`, `dy` viewport pixels. */
+function panBy(dx, dy) {
   const position = worldPoint(state, state.view.width / 2 + dx, state.view.height / 2 + dy);
   translateCamera(state, position.x - state.camera.x, position.z - state.camera.z);
-  invalidateMap();
+}
+
+/** A pan released while moving glides on, unless a follow camera frames the view or motion is reduced. */
+function glide(velocity) {
+  if (state.followOffset || reducedMotion.matches || !currentDimension()) return;
+  if (momentum.start(velocity, performance.now())) invalidateMap();
 }
 
 function hoverAt(point) {
@@ -2536,7 +2881,8 @@ const cameraInput = bindCameraInput(canvas, {
   // A follow camera held during the gesture resumes.
   release: () => {
     if (followCamera.animated) invalidateMap();
-  }
+  },
+  fling: glide
 });
 elements.relief.addEventListener("webglcontextlost", event => {
   // Let the browser restore the context after a GPU reset; the overhead map stands in meanwhile.
@@ -2564,6 +2910,13 @@ elements["camera-angle"].addEventListener("change", event => {
 elements["zoom-out"].addEventListener("click", () => zoomAt(1 / 1.45));
 elements["zoom-in"].addEventListener("click", () => zoomAt(1.45));
 bindSettings(elements, () => settings, applySettings);
+elements["terrain-store-clear"].addEventListener("click", clearKeptTerrain);
+elements["map-settings"].addEventListener("toggle", () => {
+  if (elements["map-settings"].open) {
+    setText(elements["terrain-store-status"], "");
+    showKeptTerrain();
+  }
+});
 for (const input of Object.values(layerInputs)) input.addEventListener("change", () => saveLayers(layerInputs));
 elements.players.addEventListener("change", () => updatePanels());
 elements.airships.addEventListener("change", () => updatePanels());

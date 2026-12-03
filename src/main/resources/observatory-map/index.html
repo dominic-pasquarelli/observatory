@@ -408,6 +408,17 @@
               <option value="reduced">Reduced</option>
             </select>
           </section>
+          <section class="side-section map-update-section" id="terrain-store" aria-label="Terrain kept in this browser" hidden>
+            <div class="map-update-heading">
+              <strong>Terrain in this browser</strong>
+              <span id="terrain-store-usage" class="map-update-version"></span>
+            </div>
+            <p>Saved terrain you have viewed stays on this computer, so the map opens faster. The map checks it with the server before relying on it.</p>
+            <div class="map-update-actions">
+              <button class="button" id="terrain-store-clear" type="button">Clear cached terrain</button>
+            </div>
+            <p id="terrain-store-status" role="status"></p>
+          </section>
           <section class="side-section map-update-section" id="map-update" aria-label="Browser map updates" hidden>
             <div class="map-update-heading">
               <strong>Browser map</strong>

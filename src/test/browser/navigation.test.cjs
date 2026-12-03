@@ -377,6 +377,24 @@ test("airship orbit and chase hold the ship in view while adaptive zoom responds
     await page.locator("#view-2d").click();
     await expect(camera).toHaveValue("fixed");
     await expect(page.getByRole("button", { name: "Stop follow" })).toBeVisible();
+    // A pan released while following adjusts the framing and stops there: the follow camera holds it.
+    // Adaptive zoom is off, so its own easing (which keeps the ship in place on screen) does not move the view.
+    await page.getByLabel("Adaptive zoom").uncheck();
+    await page.waitForTimeout(800);
+    const cameraX = () => page.evaluate(() => Number(new URLSearchParams(location.hash.slice(1)).get("x")));
+    await page.mouse.move(700, 400);
+    await page.mouse.down();
+    for (let step = 1; step <= 6; step++) {
+      await page.mouse.move(700 - step * 40, 400);
+      await page.waitForTimeout(12);
+    }
+    await page.mouse.up();
+    await page.waitForTimeout(700);
+    const released = await cameraX();
+    await page.waitForTimeout(1100);
+    const later = await cameraX();
+    assert.equal(later, released, "a followed view should not glide after release");
+    await expect(page.getByRole("button", { name: "Stop follow" })).toBeVisible();
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
 });
