@@ -833,7 +833,10 @@ function profileLayout(model) {
     const label = { type: "window", index: window.index, lines: [{ text: window.text, size: 8.5, bold: true, height: 10 }], w: width, h: 10 };
     const candidates = [[window.x + 9, level - 5, "start"], [window.x - 9 - width, level - 5, "end"],
       [window.x - width / 2, Math.min(window.top ?? level, level) - 22, "middle"],
-      [window.x - width / 2, Math.max(window.bottom ?? level, level) + 12, "middle"]]
+      [window.x - width / 2, Math.max(window.bottom ?? level, level) + 12, "middle"],
+      // Beside the glyph's top or bottom, clear of a path that passes through its middle.
+      [window.x + 9, Math.min(window.top ?? level, level) - 12, "start"],
+      [window.x + 9, Math.max(window.bottom ?? level, level) + 2, "start"]]
       .map(([left, top, align]) => ({ rect: { x: left, y: top, w: width, h: 10 }, align }));
     window.label = placer.place(label, candidates);
   }
