@@ -17,5 +17,6 @@ Decisions record why the implementation should take a particular shape. Their ac
 | [0011](0011-published-airship-telemetry.md) | Accepted | Share bounded airship telemetry between the map, SDK and scoped HTTP routes |
 | [0012](0012-save-scoped-navigation.md) | Accepted | Share saved waypoints and revisioned approaches between readers and editors |
 | [0013](0013-live-browser-assets.md) | Accepted | Activate verified browser bundles on the running map listener |
+| [0014](0014-landing-zones-curved-legs-and-obstructions.md) | Accepted | Add landing zones, curved legs, drawn obstructions and published reference geometry |
 
 Number new decisions sequentially. Preserve their history when superseded and link to the replacement. Proposed decisions name a revisit trigger in [NEXT](../NEXT.md).
