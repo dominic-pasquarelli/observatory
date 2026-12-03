@@ -786,7 +786,9 @@ function updateAtlasScope(projection, plan) {
   // A page in flight finishes and stays cached while it leaves the plan, unless it is far off screen.
   if (!wantsAtlas() || atlasLanes.scopes().some(page => page.dimension !== state.dimension)) atlasLanes.stop();
   if (scopes.length && wantsAtlas()) {
-    if (!zoom.active) cancelDistantPages(atlasLanes, plan.projection, () => [archivePageSize, index.lowest, index.highest]);
+    if (!zoom.active) {
+      cancelDistantPages(atlasLanes, plan.projection, () => [archivePageSize, index.lowest, index.highest], scopes);
+    }
     scheduleAtlasPages();
   }
   const pages = index && state.camera.scale * archivePageSize * 16 >= archivePagePixels * .7
@@ -961,11 +963,15 @@ function detailProjection(focus = terrainFocus()) {
 }
 
 /**
- * Aborts pages in flight that left the plan's view by a wide margin, so a large move loads the
- * newly visible area first. `extent(page)` returns [side, lowest, highest, centred].
+ * Aborts pages in flight that left the plan and its view by a wide margin, so a large move loads
+ * the newly visible area first. `extent(page)` returns [side, lowest, highest, centred]. A page
+ * still in `planned` keeps loading: the plan ranks pages with their own height estimates, and
+ * cancelling one it still wants only asks for it again on the next frame.
  */
-function cancelDistantPages(lanes, projection, extent) {
+function cancelDistantPages(lanes, projection, extent, planned) {
+  const wanted = new Set(planned.map(scope => scope.query));
   for (const page of lanes.scopes()) {
+    if (page.dimension === state.dimension && wanted.has(page.query)) continue;
     const [side, lowest, highest, centered = false] = extent(page);
     const offset = centered ? side / 2 : 0;
     if (page.dimension !== state.dimension
@@ -1083,11 +1089,17 @@ function updateDetailScope(plan = terrainPlanning(terrainFocus())) {
   const dimension = active && plan.enabled ? state.dimension : null;
   updateDetailIndex(dimension);
   detailFeed.scopes = dimension ? visibleDetailScopes(plan) : [];
+  // Cache eviction prefers pages the plan stopped asking for longest ago.
+  const now = performance.now();
+  for (const scope of detailFeed.scopes) {
+    const page = detailFeed.pages.get(scope.query);
+    if (page) page.wantedAt = now;
+  }
   // A page in flight finishes and stays cached while it leaves the plan, unless it is far off screen.
   if (!active || detailRequests.scopes().some(page => page.dimension !== state.dimension)) detailRequests.stop();
   if (detailFeed.scopes.length) {
     if (!zoom.active) cancelDistantPages(detailRequests, plan.projection, page => [page.size ?? detailRadius * 2 + 1,
-      state.camera.y - 48, state.camera.y + 64, !page.size]);
+      state.camera.y - 48, state.camera.y + 64, !page.size], detailFeed.scopes);
     scheduleDetails();
   }
 }
@@ -1105,9 +1117,14 @@ function detailRetryAt(scope) {
 }
 
 /**
- * Caches a received page within the page and byte budgets. Pages outside the plan and not drawn
- * go first; if the plan alone exceeds the budget, distant refinements are dropped and not asked
- * for again until a later refresh, so the cache does not churn every frame.
+ * Caches a received page within the page and byte budgets. Pages outside the plan go first: those
+ * not drawn before those on screen, each least recently wanted first. If the plan alone exceeds
+ * the budget, distant refinements are dropped and not asked for again until a later refresh, so
+ * the cache does not churn every frame.
+ *
+ * A page that has just arrived was wanted when it was requested. A zoom or pan can move the plan
+ * past it while it loads; it stays behind every page wanted longer ago, so it is not evicted on
+ * arrival and fetched again when the plan returns to it.
  */
 function retainPage(page) {
   detailFeed.pages.delete(page.query);
@@ -1116,14 +1133,16 @@ function retainPage(page) {
     const preview = detailFeed.pages.get(page.query + "&profile=surface");
     if (preview?.tiles && [...preview.tiles.keys()].every(id => page.tiles.has(id))) detailFeed.pages.delete(preview.query);
   }
+  page.wantedAt = performance.now();
   detailFeed.pages.set(page.query, page);
   let bytes = 0;
   for (const candidate of detailFeed.pages.values()) bytes += candidate.wireBytes ?? 0;
   if (detailFeed.pages.size <= maximumDetailPages && bytes <= maximumDetailCacheBytes) return;
   const wanted = new Set(detailFeed.scopes.map(scope => scope.query));
-  const outside = [...detailFeed.pages.values()].filter(candidate => !wanted.has(candidate.query));
   const display = detailFeed.visible;
-  outside.sort((a, b) => Number(pageInDisplay(a, display)) - Number(pageInDisplay(b, display)));
+  const outside = [...detailFeed.pages.values()].filter(candidate => !wanted.has(candidate.query))
+    .map(candidate => ({ query: candidate.query, drawn: pageInDisplay(candidate, display), wantedAt: candidate.wantedAt ?? 0 }))
+    .sort((a, b) => Number(a.drawn) - Number(b.drawn) || a.wantedAt - b.wantedAt);
   const active = [...detailFeed.scopes].reverse();
   const evict = [...outside, ...active.filter(scope => !scope.surface), ...active.filter(scope => scope.surface)];
   for (const candidate of evict) {
