@@ -161,39 +161,99 @@ function clamp(value, minimum, maximum) {
 }
 
 function color(red, green, blue, shade = 1) {
-    return [red, green, blue].map(channel => clamp(channel * shade / 255, 0, 1));
+    return [clamp(red * shade / 255, 0, 1), clamp(green * shade / 255, 0, 1), clamp(blue * shade / 255, 0, 1)];
 }
 
-function quad(vertices, corners, light, alpha = 1, dark = light, surface) {
-    for (const index of QUAD_INDICES) {
-        const [x, y, z] = corners[index];
-        const [r, g, b] = index < 2 ? dark : light;
-        vertices.push(x, y, z, r, g, b, alpha);
-        if (!surface) {
-            vertices.push(0, 0, -1, 1);
-            continue;
+/**
+ * A growable Float32Array of interleaved vertices. Meshing writes straight into it, and the GPU
+ * upload takes a view of it, so building a mesh allocates no per-vertex arrays or objects.
+ * `length` counts floats, like the plain arrays it replaces.
+ */
+class VertexWriter {
+    constructor(capacity = 256 * VERTEX_SIZE) {
+        this.data = new Float32Array(capacity);
+        this.size = 0;
+    }
+
+    get length() {
+        return this.size;
+    }
+
+    /** Truncation only: discards vertices written after `length`. */
+    set length(length) {
+        this.size = Math.max(0, Math.min(this.size, length));
+    }
+
+    reserve(count) {
+        if (this.size + count <= this.data.length) return;
+        let capacity = this.data.length * 2;
+        while (capacity < this.size + count) capacity *= 2;
+        const data = new Float32Array(capacity);
+        data.set(this.data.subarray(0, this.size));
+        this.data = data;
+    }
+
+    vertex(x, y, z, r, g, b, a, u, v, layer, shade) {
+        if (this.size + VERTEX_SIZE > this.data.length) this.reserve(VERTEX_SIZE);
+        const data = this.data;
+        let i = this.size;
+        data[i++] = x; data[i++] = y; data[i++] = z;
+        data[i++] = r; data[i++] = g; data[i++] = b; data[i++] = a;
+        data[i++] = u; data[i++] = v; data[i++] = layer; data[i++] = shade;
+        this.size = i;
+    }
+
+    /** The written floats, as a view for upload. */
+    array() {
+        return this.data.subarray(0, this.size);
+    }
+}
+
+function vertexArray(vertices) {
+    return vertices instanceof VertexWriter ? vertices.array() : new Float32Array(vertices);
+}
+
+function quad(vertices, corners, light, alpha = 1, dark = light) {
+    for (let k = 0; k < QUAD_INDICES.length; k++) {
+        const index = QUAD_INDICES[k];
+        const corner = corners[index];
+        const tint = index < 2 ? dark : light;
+        vertices.vertex(corner[0], corner[1], corner[2], tint[0], tint[1], tint[2], alpha, 0, 0, -1, 1);
+    }
+}
+
+// For each side, the four corners as indices into [x0, y0, z0, x1, y1, z1].
+const FACE_CORNERS = Int8Array.from([
+    0, 4, 2, 0, 4, 5, 3, 4, 5, 3, 4, 2,
+    0, 1, 2, 3, 1, 2, 3, 1, 5, 0, 1, 5,
+    0, 1, 2, 0, 1, 5, 0, 4, 5, 0, 4, 2,
+    3, 1, 5, 3, 1, 2, 3, 4, 2, 3, 4, 5,
+    3, 1, 2, 0, 1, 2, 0, 4, 2, 3, 4, 2,
+    0, 1, 5, 3, 1, 5, 3, 4, 5, 0, 4, 5
+]);
+const faceBounds = new Float64Array(6);
+
+function face(vertices, x0, y0, z0, x1, y1, z1, side, light, dark = light, layer = -1, shade = 1,
+    shadeBottom = shade, alpha = 1) {
+    faceBounds[0] = x0; faceBounds[1] = y0; faceBounds[2] = z0;
+    faceBounds[3] = x1; faceBounds[4] = y1; faceBounds[5] = z1;
+    const base = side * 12;
+    const across = side === 2 || side === 3;
+    for (let k = 0; k < QUAD_INDICES.length; k++) {
+        const index = QUAD_INDICES[k];
+        const corner = base + index * 3;
+        const x = faceBounds[FACE_CORNERS[corner]];
+        const y = faceBounds[FACE_CORNERS[corner + 1]];
+        const z = faceBounds[FACE_CORNERS[corner + 2]];
+        const tint = index < 2 ? dark : light;
+        if (layer < 0) {
+            vertices.vertex(x, y, z, tint[0], tint[1], tint[2], alpha, 0, 0, -1, 1);
+        } else {
+            // Texture coordinates stay in block units from the face's starting corner.
+            vertices.vertex(x, y, z, tint[0], tint[1], tint[2], alpha, across ? z - z0 : x - x0,
+                side < 2 ? z - z0 : y1 - y, layer, index < 2 ? shadeBottom : shade);
         }
-        const u = surface.side === 2 || surface.side === 3 ? z - surface.z : x - surface.x;
-        const v = surface.side < 2 ? z - surface.z : surface.y - y;
-        vertices.push(u, v, surface.layer, index < 2 ? surface.shadeBottom : surface.shade);
     }
-}
-
-function faceCorners(x0, y0, z0, x1, y1, z1, side) {
-    switch (side) {
-        case 0: return [[x0, y1, z0], [x0, y1, z1], [x1, y1, z1], [x1, y1, z0]];
-        case 1: return [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]];
-        case 2: return [[x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]];
-        case 3: return [[x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1]];
-        case 4: return [[x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0]];
-        default: return [[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]];
-    }
-}
-
-function face(vertices, x0, y0, z0, x1, y1, z1, side, light, dark, layer = -1, shade = 1, shadeBottom = shade,
-    alpha = 1) {
-    const surface = layer < 0 ? undefined : { side, x: x0, y: y1, z: z0, layer, shade, shadeBottom };
-    quad(vertices, faceCorners(x0, y0, z0, x1, y1, z1, side), light, alpha, dark, surface);
 }
 
 function tileId(x, z) {
@@ -318,7 +378,7 @@ function archiveGrid(count, scale, span, previous = null) {
 }
 
 function archiveVertices(regions, index, live, grid, originX, originZ, span) {
-    const vertices = [];
+    const vertices = new VertexWriter();
     const size = TILE_SIZE * span / grid;
     for (const region of regions) for (const entry of region.tiles) {
         if (live.has(entry.id)) continue;
@@ -386,7 +446,7 @@ function surfaceSample(tile, step) {
     return { heights, colors, materialIndices };
 }
 
-function surfaceVertices(tile, neighbors, layers, step = 1, vertices = [], offsetX = 0, offsetZ = 0) {
+function surfaceVertices(tile, neighbors, layers, step = 1, vertices = new VertexWriter(), offsetX = 0, offsetZ = 0) {
     const cells = TILE_SIZE / step;
     const { heights, colors, materialIndices } = tile;
     mergeTops(cells, i => heights[i] !== VOID_HEIGHT,
@@ -439,7 +499,7 @@ function appendModel(vertices, model, x, y, z, rgb) {
         const shade = model[start + 16];
         const [r, g, b] = layer < 0 ? color(rgb[0], rgb[1], rgb[2], shade) : TEXTURED_MODEL_COLOR;
         for (let offset = start; offset < start + 15; offset += MODEL_VERTEX_SIZE) {
-            vertices.push(x + model[offset], y + model[offset + 1], z + model[offset + 2], r, g, b, 1,
+            vertices.vertex(x + model[offset], y + model[offset + 1], z + model[offset + 2], r, g, b, 1,
                 model[offset + 3], model[offset + 4], layer, shade);
         }
     }
@@ -497,8 +557,9 @@ class ModelInstances {
 
 function profileVertices(tile, neighbors, layers, models = NO_MODELS, neighborModels = NO_MODELS, instances,
     stillWaterLayer = -1) {
-    const vertices = [];
-    const water = [];
+    // A relief chunk commonly needs one to three thousand faces; start near that to avoid regrowth.
+    const vertices = new VertexWriter(1024 * QUAD_INDICES.length * VERTEX_SIZE);
+    const water = new VertexWriter(16 * QUAD_INDICES.length * VERTEX_SIZE);
     const limit = MAX_TERRAIN_FACES * QUAD_INDICES.length * VERTEX_SIZE;
     const { columns, tops, colors, palette } = tile.relief;
     const wet = waterPalette(palette, models);
@@ -602,7 +663,7 @@ function terrainVertices(tile, neighbors, layers, models, neighborModels, stillW
 }
 
 function shapeVertices(rows) {
-    const vertices = [];
+    const vertices = new VertexWriter();
     const blocks = rows.slice(0, MAX_SHAPE_BLOCKS).filter(row => Array.isArray(row)
         && row.length >= 6 && row.slice(0, 6).every(Number.isFinite));
     if (!blocks.length) return vertices;
@@ -619,7 +680,7 @@ function shapeVertices(rows) {
 }
 
 function modelVertices(rows, layers, details, models, palette) {
-    const vertices = [];
+    const vertices = new VertexWriter();
     const replaced = new Set();
     const instances = new ModelInstances(palette);
     let instancesFit = true;
@@ -664,7 +725,7 @@ function modelVertices(rows, layers, details, models, palette) {
 }
 
 function fallbackVertices() {
-    const vertices = [];
+    const vertices = new VertexWriter();
     const pieces = [
         [-.92, -.78, -2.52, .92, -.28, 2.02, 56, 43, 48],
         [-1.36, -.28, -2.74, 1.36, .18, 2.14, 146, 89, 58],
@@ -850,7 +911,7 @@ export class ReliefRenderer {
                 mesh.buffer = gl.createBuffer();
                 if (!mesh.buffer) throw new Error("Could not allocate map relief geometry");
                 gl.bindBuffer(gl.ARRAY_BUFFER, mesh.buffer);
-                gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(vertices), gl.STATIC_DRAW);
+                gl.bufferData(gl.ARRAY_BUFFER, vertexArray(vertices), gl.STATIC_DRAW);
                 mesh.vao = this.createVertexArray(mesh.buffer, positions);
             }
             if (data.water?.length) {
@@ -864,7 +925,7 @@ export class ReliefRenderer {
                 mesh.batches.push(batch);
                 gl.bindBuffer(gl.ARRAY_BUFFER, positions);
                 gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(offsets), gl.STATIC_DRAW);
-                const modelVertices = [];
+                const modelVertices = new VertexWriter();
                 appendModel(modelVertices, model, 0, 0, 0, rgb);
                 batch.mesh = this.createMesh(modelVertices, positions);
                 mesh.bytes += batch.mesh.bytes + offsets.length * Float32Array.BYTES_PER_ELEMENT;
@@ -939,7 +1000,7 @@ export class ReliefRenderer {
         if (!vertices.length) return;
         const gl = this.gl;
         gl.bindBuffer(gl.ARRAY_BUFFER, this.translucent);
-        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(vertices), gl.STREAM_DRAW);
+        gl.bufferData(gl.ARRAY_BUFFER, vertexArray(vertices), gl.STREAM_DRAW);
         this.draw({ vao: this.translucentVao, count: vertices.length / VERTEX_SIZE }, [0, 0, 0]);
     }
 
@@ -1120,12 +1181,12 @@ export class ReliefRenderer {
         gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
         gl.depthMask(false);
         for (const { mesh, translation } of terrain.water) this.draw(mesh, translation);
-        const shadows = [];
+        const shadows = new VertexWriter();
         for (const ship of ships) {
             if (finitePoint(ship.position)) shipShadow(shadows, ship.position, byLocation, camera);
         }
         this.drawTranslucent(shadows);
-        const tracks = [];
+        const tracks = new VertexWriter();
         strokeTrail(tracks, trail, orientation, camera, view);
         this.drawTranslucent(tracks);
         gl.depthMask(true);
@@ -1360,7 +1421,7 @@ export class ReliefRenderer {
             this.removeSurfaceBatch(previous);
             this.surfaceBatches.delete(key);
         }
-        const vertices = [];
+        const vertices = new VertexWriter(4096 * VERTEX_SIZE);
         const ranges = [];
         for (let index = 0; index < region.tiles.length; index++) {
             const tile = region.tiles[index];
