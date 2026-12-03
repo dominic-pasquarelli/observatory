@@ -81,6 +81,10 @@ public final class MapHttp implements AutoCloseable {
     // Builds that read disk or resources queue separately, so a cold page cannot delay a live poll.
     private static final int BUILD_WORKERS = 2;
     private static final int BUILD_QUEUE = 32;
+    // The JDK listener writes response headers and body separately. With Nagle's algorithm a body
+    // shorter than one segment then waits for the client's delayed ACK of the headers, about 40 ms
+    // per response on a kept-alive connection. The JDK reads this once, before its first listener.
+    private static final String NO_DELAY = "sun.net.httpserver.nodelay";
 
     private final HttpServer server;
     private final ThreadPoolExecutor workers;
@@ -164,6 +168,7 @@ public final class MapHttp implements AutoCloseable {
         }
         if (sources.browserAssets == null) sources.browserAssets = WebMapAssets.builtIn();
         var address = new InetSocketAddress(InetAddress.getByAddress(new byte[]{127, 0, 0, 1}), port);
+        if (System.getProperty(NO_DELAY) == null) System.setProperty(NO_DELAY, "true");
         var server = HttpServer.create(address, BACKLOG);
         var workers = pool(LIVE_WORKERS, LIVE_QUEUE, "Observatory map ");
         var builds = pool(BUILD_WORKERS, BUILD_QUEUE, "Observatory map build ");

@@ -312,10 +312,18 @@ test("a close tilted view fills its surfaces and refines beyond the central eigh
     await zoom.click();
     await zoom.click();
     await expect.poll(() => requests().some(record => !record.params.profile && !record.cancelled)).toBe(true);
+    // Pages load through concurrent lanes: let surfaces requested before the first relief page finish.
+    const startedBeforeRelief = () => {
+      const records = requests();
+      return records.slice(0, records.findIndex(record => !record.params.profile));
+    };
+    await expect.poll(() => startedBeforeRelief().every(record => record.status || record.cancelled)).toBe(true);
     const all = requests();
     const beforeRelief = covered(all.slice(0, all.findIndex(record => !record.params.profile))
       .filter(record => record.params.profile === "surface"));
-    assert.ok(beforeRelief.size > 8, "visible surface coverage should precede expensive relief");
+    assert.ok(beforeRelief.size > 8, "visible surface coverage should precede expensive relief: "
+      + all.map(record => record.params.x + "/" + record.params.z + ":" + (record.params.profile ?? "full") + ":"
+        + (record.status ?? (record.cancelled ? "cancelled" : "open"))).join(" "));
     assert.ok(sides.every(side => beforeRelief.has(side)),
       "the viewport edges should already have surface coverage: " + [...beforeRelief].join(" "));
     fixture.hold.resolve();

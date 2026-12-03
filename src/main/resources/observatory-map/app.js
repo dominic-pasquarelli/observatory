@@ -3,7 +3,8 @@
  * world data received from the server, wires the polling feeds (feed.js) to the decoders
  * (protocol.js), plans which terrain pages to request, and draws each frame with the terrain
  * renderers, the camera (camera.js), the overlay (overlay.js), shared waypoints and approaches
- * (navigation.js) and the panels (panels.js). Browser map updates are web-update.js.
+ * (navigation.js) and the panels (panels.js). Browser map updates are web-update.js. Where the camera is
+ * heading and how terrain pages are loaded concurrently is terrain-schedule.js.
  *
  * Imports are relative: the listener serves each browser bundle under its own immutable path.
  */
@@ -31,6 +32,7 @@ import {
 } from "./protocol.js";
 import { MapNavigation } from "./navigation.js";
 import { WebUpdate } from "./web-update.js";
+import { PageLanes, TerrainMotion, leadingProjection, nextPage } from "./terrain-schedule.js";
 
 const elements = Object.fromEntries([
   "map", "viewport", "connection", "updated", "dimension", "fit", "zoom-out", "zoom-in",
@@ -76,6 +78,8 @@ const diagnosticsMinScale = .5;
 const maximumArchiveBytes = 2 * 1024 * 1024;
 const archivePagePixels = 96;
 const maximumArchivePages = 16;
+// Saved detail pages load through this many concurrent requests; the server builds two at once.
+const detailLanes = 2;
 const maximumSnapshotGap = 12000;
 const maximumSampleAge = 12000;
 // Live sampling reaches a player within seconds, so a longer wait without terrain means none is coming.
@@ -140,11 +144,11 @@ const modelFeed = { part: "models", etag: null };
 const materialFeed = { table: null, banks: new Map(), attempted: new Map(), liveAt: 0, scoped: true, available: true };
 const atlasFeed = { dimensions: new Map(), etag: null, source: null,
   available: true, paged: true, dimension: null, index: null, loaded: false, initialView: null };
-const atlasPages = { scopes: [], pages: new Map(), visible: null, revision: 0, loading: null };
+const atlasPages = { scopes: [], pages: new Map(), visible: null, revision: 0 };
 const detailIndex = { sample: null, dimension: null, retryAt: 0, available: true };
 // `pressured` holds wanted pages evicted under the cache budget, with when each may be fetched again.
 const detailFeed = { scopes: [], pages: new Map(), pressured: new Map(), recent: new Map(), visible: null,
-  coverage: null, revision: 0, loading: null, handoff: null,
+  coverage: null, revision: 0, handoff: null,
   available: true, surfaceAvailable: true, tier: "overview", tierDimension: null };
 const diagnostics = { scope: null, sample: null, visible: null, unavailable: false, delayed: false };
 let relief = null;
@@ -157,6 +161,12 @@ let overheadTextureActive = false;
 let reliefBuilding = false;
 let overheadBuilding = false;
 let terrainPlan = null;
+// The camera of the last 3D render, so a frame that repeats it can spend longer building terrain.
+let renderedCamera = null;
+// Whether the 3D view can be shown, so a zoom destination can be planned in its projection.
+let reliefCapable = false;
+// The camera's motion, so terrain is requested for where the view is heading.
+const terrainMotion = new TerrainMotion();
 let splitMap = true;
 let mapEtag = null;
 
@@ -200,14 +210,16 @@ const feeds = {
     timeout: 5000, priority: "low", checkRun: true, backoff: 4, wanted: wantsMaterials }),
   atlas: createFeed(session, { name: "atlas", cycle: pollAtlas, interval: atlasInterval, priority: "low",
     checkRun: true, backoff: 4, wanted: wantsAtlas }),
-  atlasPages: createFeed(session, { name: "atlasPages", cycle: pollAtlasPage, interval: pollInterval,
-    timeout: 5000, priority: "low", checkRun: true, backoff: 8, wanted: () => wantsAtlas() && atlasFeed.paged }),
   detailIndex: createFeed(session, { name: "detailIndex", cycle: pollDetailIndex, interval: detailIndexInterval,
     timeout: 5000, priority: "low", checkRun: true, backoff: 4,
     wanted: () => !!detailIndex.dimension && detailIndex.available }),
-  details: createFeed(session, { name: "details", cycle: pollDetails, interval: pollInterval, priority: "low",
-    checkRun: true, backoff: 8, wanted: () => detailFeed.available })
 };
+const atlasLanes = new PageLanes(1, () => createFeed(session, { name: "atlasPages",
+  cycle: request => pollAtlasPage(request, atlasLanes.lanes[0]), interval: pollInterval, timeout: 5000,
+  priority: "low", checkRun: true, backoff: 8, wanted: () => wantsAtlas() && atlasFeed.paged }));
+const detailRequests = new PageLanes(detailLanes, index => createFeed(session, { name: "details" + index,
+  cycle: request => pollDetails(request, detailRequests.lanes[index]), interval: pollInterval, priority: "low",
+  checkRun: true, backoff: 8, wanted: () => detailFeed.available }));
 
 function applySettings(next) {
   const changedRates = settings.updates !== next.updates;
@@ -473,8 +485,8 @@ function resetWorldFeeds() {
   cancelZoom();
   for (const feed of [feeds.telemetry, feeds.materials, feeds.atlas, feeds.detailIndex]) feed.stop();
   for (const source of [live, materialFeed, atlasFeed, detailIndex]) source.available = true;
-  stopTerrainPages(feeds.atlasPages, atlasPages);
-  stopTerrainPages(feeds.details, detailFeed);
+  atlasLanes.stop();
+  detailRequests.stop();
   detailFeed.available = true;
   feeds.terrain.stop();
   feeds.models.stop();
@@ -520,7 +532,7 @@ function waitForWorld(starting) {
     syncTelemetry();
     syncMaterials();
     syncAtlas();
-    stopTerrainPages(feeds.atlasPages, atlasPages);
+    atlasLanes.stop();
     updateDetailScope();
     updateDiagnosticsScope();
     syncNavigation();
@@ -595,11 +607,6 @@ function updateDiagnosticsStatus() {
   }
   status.hidden = !message;
   setText(status, message);
-}
-
-function stopTerrainPages(feed, pages) {
-  feed.stop();
-  pages.loading = null;
 }
 
 function updateDiagnosticsScope() {
@@ -726,15 +733,15 @@ async function pollAtlas(request) {
   return delay;
 }
 
-function visibleAtlasScopes(index, projection) {
-  if (state.camera.scale * archivePageSize * 16 < archivePagePixels) return [];
+function visibleAtlasScopes(index, projection, scene = state) {
+  if (scene.camera.scale * archivePageSize * 16 < archivePagePixels) return [];
   const candidates = [];
   const append = (x, z, tile) => {
     const distance = projection(x, z, archivePageSize, tile.lowest, tile.highest, 48);
     if (Number.isFinite(distance)) candidates.push({ x, z, distance });
   };
   if (index.previewSize === archivePageSize) {
-    const { minX, minZ, maxX, maxZ } = viewportPages(state, archivePageSize, index.lowest, index.highest, 48);
+    const { minX, minZ, maxX, maxZ } = viewportPages(scene, archivePageSize, index.lowest, index.highest, 48);
     const slots = ((maxX - minX) / archivePageSize + 1) * ((maxZ - minZ) / archivePageSize + 1);
     if (slots < index.previews.size) {
       for (let z = minZ; z <= maxZ; z += archivePageSize) for (let x = minX; x <= maxX; x += archivePageSize) {
@@ -744,7 +751,7 @@ function visibleAtlasScopes(index, projection) {
     } else for (const tile of index.previews.values()) append(tile.x, tile.z, tile);
   } else {
     const origin = (position, size) => Math.floor(position / size) * size;
-    const x = origin(state.camera.x / 16, archivePageSize), z = origin(state.camera.z / 16, archivePageSize);
+    const x = origin(scene.camera.x / 16, archivePageSize), z = origin(scene.camera.z / 16, archivePageSize);
     for (let dz = -4; dz <= 4; dz++) for (let dx = -4; dx <= 4; dx++) {
       const pageX = x + dx * archivePageSize, pageZ = z + dz * archivePageSize;
       if (pageX > index.maxX || pageZ > index.maxZ || pageX + archivePageSize <= index.minX
@@ -759,16 +766,14 @@ function visibleAtlasScopes(index, projection) {
   });
 }
 
-function updateAtlasScope(projection) {
+function updateAtlasScope(projection, plan) {
   const index = atlasFeed.paged && atlasFeed.index?.dimension === state.dimension ? atlasFeed.index : null;
-  const scopes = index?.count ? visibleAtlasScopes(index, projection) : [];
+  const scopes = index?.count ? visibleAtlasScopes(index, plan.projection, plan.scene) : [];
   atlasPages.scopes = scopes;
   // A page in flight finishes and stays cached while it leaves the plan, unless it is far off screen.
-  if (!wantsAtlas() || atlasPages.loading && atlasPages.loading.dimension !== state.dimension) {
-    stopTerrainPages(feeds.atlasPages, atlasPages);
-  }
+  if (!wantsAtlas() || atlasLanes.scopes().some(page => page.dimension !== state.dimension)) atlasLanes.stop();
   if (scopes.length && wantsAtlas()) {
-    if (!zoom.active) cancelDistantPage(feeds.atlasPages, atlasPages, projection, archivePageSize, index.lowest, index.highest);
+    if (!zoom.active) cancelDistantPages(atlasLanes, plan.projection, () => [archivePageSize, index.lowest, index.highest]);
     scheduleAtlasPages();
   }
   const pages = index && state.camera.scale * archivePageSize * 16 >= archivePagePixels * .7
@@ -796,20 +801,20 @@ function updateAtlasScope(projection) {
 function scheduleAtlasPages() {
   if (!atlasPages.scopes.length || !wantsAtlas()) return;
   const next = Math.min(...atlasPages.scopes.map(scope => atlasPages.pages.get(scope.query)?.retryAt ?? 0));
-  feeds.atlasPages.expedite(Math.max(20, next - performance.now()));
+  atlasLanes.expedite(Math.max(0, next - performance.now()));
 }
 
-async function pollAtlasPage(request) {
-  const scope = nextTerrainPage(atlasPages, candidate => atlasPages.pages.get(candidate.query)?.retryAt ?? 0, performance.now());
+async function pollAtlasPage(request, lane) {
+  const scope = nextTerrainPage(atlasPages, atlasLanes, candidate => atlasPages.pages.get(candidate.query)?.retryAt ?? 0);
   if (!scope) {
     request.settle(scheduleAtlasPages);
     return null;
   }
   const previous = atlasPages.pages.get(scope.query);
-  atlasPages.loading = scope;
+  atlasLanes.claim(lane, scope);
   let page = previous ?? scope;
   request.settle(delay => {
-    atlasPages.loading = null;
+    atlasLanes.release(lane, scope);
     page.retryAt = performance.now() + delay;
     atlasPages.pages.delete(scope.query);
     atlasPages.pages.set(scope.query, page);
@@ -834,30 +839,27 @@ async function pollAtlasPage(request) {
   return atlasInterval;
 }
 
-function nextTerrainPage(feed, retryAt, now) {
-  let refresh;
-  for (const scope of feed.scopes) {
-    if (retryAt(scope) > now) continue;
-    if (!feed.pages.get(scope.query)?.tiles) return scope;
-    refresh ??= scope;
-  }
-  return refresh;
+/** The next page of `pages`' plan for a lane of `lanes` to load, or undefined when none is due. */
+function nextTerrainPage(pages, lanes, retryAt) {
+  return nextPage(pages.scopes, { retryAt, now: performance.now(), loading: scope => lanes.has(scope.query),
+    loaded: scope => !!pages.pages.get(scope.query)?.tiles });
 }
 
-function detailEnabled() {
+/** Whether saved detail is shown in `scene`: the view on screen, or one the planner looks ahead to. */
+function detailEnabled(scene = state) {
   const retaining = detailFeed.tierDimension === state.dimension && detailFeed.tier !== "overview";
-  return terrainPixelScale() >= terrainQuality[settings.terrain].detailScale * (retaining ? .76 : .9);
+  return terrainPixelScale(scene) >= terrainQuality[settings.terrain].detailScale * (retaining ? .76 : .9);
 }
 
-function surfaceDetail() {
+function surfaceDetail(scene = state) {
   const retaining = detailFeed.tierDimension === state.dimension && detailFeed.tier === "relief";
-  return state.mode === "2d" || terrainPixelScale() < terrainQuality[settings.terrain].reliefScale * (retaining ? .82 : 1);
+  return scene.mode === "2d" || terrainPixelScale(scene) < terrainQuality[settings.terrain].reliefScale * (retaining ? .82 : 1);
 }
 
 /** Device pixels per block on the terrain canvas, including the 3D render resolution. */
-function terrainPixelScale() {
-  const resolution = state.mode === "3d" ? Number(settings.resolution) / 100 : 1;
-  return state.camera.scale * state.view.pixelRatio * resolution;
+function terrainPixelScale(scene = state) {
+  const resolution = scene.mode === "3d" ? Number(settings.resolution) / 100 : 1;
+  return scene.camera.scale * state.view.pixelRatio * resolution;
 }
 
 /** The surface mesh step, in blocks, for the current terrain pixel scale. */
@@ -886,16 +888,41 @@ function terrainFocus() {
   return focus?.until > performance.now() ? focus : null;
 }
 
+/** The projection a zoom destination uses: Explore tilts and leaves the overhead map as it zooms. */
+function poseAt(scale) {
+  if (state.preferredMode !== "explore") return null;
+  const pose = explorePose(scale, state.overviewScale);
+  return { mode: reliefCapable && pose.mix > 0 ? "3d" : "2d", tilt: reliefCapable ? pose.tilt : overheadTilt, azimuth: 0 };
+}
+
+/**
+ * Where terrain is requested for: the view a zoom in progress settles at, or the view on screen,
+ * with pages the camera's motion is about to reveal ranked next (terrain-schedule.js). `scene` is
+ * that view, `projection` ranks pages for it, and `enabled` and `surface` are its detail tier.
+ */
+function terrainPlanning(focus, now = performance.now()) {
+  const scene = zoom.destination(poseAt) ?? state;
+  const target = scene === state ? detailProjection(focus) : pageProjection(scene, focus);
+  const ahead = terrainMotion.predict(scene.camera, state.view, now);
+  const projection = ahead ? leadingProjection(target, pageProjection({ ...scene, camera: ahead }, null),
+    Math.hypot(state.view.width, state.view.height)) : target;
+  // Planning changes with the destination and the direction of travel, not only the camera.
+  const key = [scene === state ? 0 : Math.round(Math.log(scene.camera.scale) * 20), scene.mode,
+    ahead ? Math.round(Math.atan2(ahead.z - scene.camera.z, ahead.x - scene.camera.x) * 4) : null];
+  return { scene, projection, enabled: detailEnabled(scene), surface: surfaceDetail(scene), key: key.join() };
+}
+
 function updateTerrainView(dimension) {
   const { camera, view, mode } = state;
   const enabled = detailEnabled();
   const surface = surfaceDetail();
   const focus = terrainFocus();
+  const plan = terrainPlanning(focus);
   const inputs = [state.dimension, dimension?.tiles, mode, view.width, view.height, view.pixelRatio,
     settings.terrain, settings.resolution,
     atlasFeed.index, atlasFeed.dimensions, atlasPages.revision, detailIndex.sample,
     detailIndex.available, detailFeed.revision, detailFeed.surfaceAvailable, detailFeed.available,
-    worldReady, session.denied, document.hidden, surface, enabled, focus?.x, focus?.y];
+    worldReady, session.denied, document.hidden, surface, enabled, focus?.x, focus?.y, plan.key];
   if (terrainPlan && sameList(terrainPlan.inputs, inputs)) {
     const previous = terrainPlan.camera;
     const vertical = mode === "3d" ? camera.y - previous.y : 0;
@@ -907,8 +934,8 @@ function updateTerrainView(dimension) {
   detailFeed.tierDimension = state.dimension;
   terrainPlan = { inputs, camera: { ...camera } };
   const projection = detailProjection(focus);
-  updateAtlasScope(projection);
-  updateDetailScope(projection);
+  updateAtlasScope(projection, plan);
+  updateDetailScope(plan);
   const visible = visibleDetail(projection, dimension, detailFeed.visible);
   if (detailFeed.visible !== visible) {
     detailFeed.visible = visible;
@@ -920,12 +947,18 @@ function detailProjection(focus = terrainFocus()) {
   return pageProjection(state, focus);
 }
 
-function cancelDistantPage(feed, pages, projection, side, lowest, highest, centered = false) {
-  const page = pages.loading;
-  const offset = centered ? side / 2 : 0;
-  if (feed.busy && page && (page.dimension !== state.dimension
-      || !Number.isFinite(projection(page.x - offset, page.z - offset, side, lowest, highest, 160)))) {
-    stopTerrainPages(feed, pages);
+/**
+ * Aborts pages in flight that left the plan's view by a wide margin, so a large move loads the
+ * newly visible area first. `extent(page)` returns [side, lowest, highest, centred].
+ */
+function cancelDistantPages(lanes, projection, extent) {
+  for (const page of lanes.scopes()) {
+    const [side, lowest, highest, centered = false] = extent(page);
+    const offset = centered ? side / 2 : 0;
+    if (page.dimension !== state.dimension
+        || !Number.isFinite(projection(page.x - offset, page.z - offset, side, lowest, highest, 160))) {
+      lanes.cancel(page.query);
+    }
   }
 }
 
@@ -995,7 +1028,7 @@ function detailCoverage(indexed, archive, live) {
   return candidates;
 }
 
-function visibleDetailScopes(projection) {
+function visibleDetailScopes({ projection, surface }) {
   const dimension = state.dimension;
   const indexed = detailIndex.sample?.dimension === dimension ? detailIndex.sample.pages : null;
   if (!detailIndex.available && !indexed) {
@@ -1004,7 +1037,7 @@ function visibleDetailScopes(projection) {
     const point = focus ? worldPoint(state, focus.x, focus.y) : state.camera;
     const page = detailPage(dimension, chunk(point.x), chunk(point.z), null);
     const preview = surfacePage(page);
-    return surfaceDetail() || preview === page ? [preview] : [preview, page];
+    return surface || preview === page ? [preview] : [preview, page];
   }
   if (!indexed?.length) return [];
   const coverage = detailCoverage(indexed, currentArchive()?.tiles, currentDimension()?.tiles);
@@ -1026,31 +1059,31 @@ function visibleDetailScopes(projection) {
   const visible = ordered.filter(page => page.inView).slice(0, quality.pages).map(({ page }) => page);
   const ahead = ordered.filter(page => !page.inView).slice(0, Math.min(3, quality.pages - visible.length))
     .map(({ page }) => surfacePage(page));
-  if (surfaceDetail()) return [...visible.map(surfacePage), ...ahead];
+  if (surface) return [...visible.map(surfacePage), ...ahead];
   // Fill the viewport quickly with surfaces, then refine every visible page inside the budget.
   // Off-screen prefetch never takes a relief slot needed on screen.
   return [...visible.map(surfacePage).filter(page => page.surface), ...visible, ...ahead];
 }
 
-function updateDetailScope(projection = detailProjection()) {
+function updateDetailScope(plan = terrainPlanning(terrainFocus())) {
   const active = worldReady && !session.paused() && !!state.dimension && detailFeed.available;
-  const dimension = active && detailEnabled() ? state.dimension : null;
+  const dimension = active && plan.enabled ? state.dimension : null;
   updateDetailIndex(dimension);
-  detailFeed.scopes = dimension ? visibleDetailScopes(projection) : [];
+  detailFeed.scopes = dimension ? visibleDetailScopes(plan) : [];
   // A page in flight finishes and stays cached while it leaves the plan, unless it is far off screen.
-  const page = detailFeed.loading;
-  if (!active || page && page.dimension !== state.dimension) stopTerrainPages(feeds.details, detailFeed);
+  if (!active || detailRequests.scopes().some(page => page.dimension !== state.dimension)) detailRequests.stop();
   if (detailFeed.scopes.length) {
-    if (page && !zoom.active) cancelDistantPage(feeds.details, detailFeed, projection, page.size ?? detailRadius * 2 + 1,
-      state.camera.y - 48, state.camera.y + 64, !page.size);
+    if (!zoom.active) cancelDistantPages(detailRequests, plan.projection, page => [page.size ?? detailRadius * 2 + 1,
+      state.camera.y - 48, state.camera.y + 64, !page.size]);
     scheduleDetails();
   }
 }
 
+/** Starts idle detail lanes when a planned page is due, without waiting on a page another lane loads. */
 function scheduleDetails() {
   if (!detailFeed.scopes.length) return;
-  const next = Math.min(...detailFeed.scopes.map(detailRetryAt));
-  if (Number.isFinite(next)) feeds.details.expedite(Math.max(20, next - performance.now()));
+  const next = Math.min(...detailFeed.scopes.filter(scope => !detailRequests.has(scope.query)).map(detailRetryAt));
+  if (Number.isFinite(next)) detailRequests.expedite(Math.max(0, next - performance.now()));
 }
 
 function detailRetryAt(scope) {
@@ -1098,18 +1131,18 @@ function pageInDisplay(page, display) {
     && [...page.tiles.keys()].some(id => display.tiles.has(id));
 }
 
-async function pollDetails(request) {
-  const scope = nextTerrainPage(detailFeed, detailRetryAt, performance.now());
+async function pollDetails(request, lane) {
+  const scope = nextTerrainPage(detailFeed, detailRequests, detailRetryAt);
   if (!scope) {
     request.settle(scheduleDetails);
     return null;
   }
   const previous = detailFeed.pages.get(scope.query);
-  detailFeed.loading = scope;
+  detailRequests.claim(lane, scope);
   let page = { ...previous, ...scope };
   let handoff = false;
   request.settle(delay => {
-    detailFeed.loading = null;
+    detailRequests.release(lane, scope);
     retainPage({ ...page, retryAt: performance.now() + delay });
     if (detailFeed.available) scheduleDetails();
     if (handoff) scheduleDetailHandoff();
@@ -1397,7 +1430,7 @@ function loseAccess() {
   tileView = null;
   atlasFeed.dimensions.clear();
   atlasFeed.source = atlasFeed.etag = atlasFeed.initialView = atlasFeed.index = null;
-  atlasPages.loading = null;
+  atlasLanes.stop();
   atlasPages.scopes = [];
   atlasPages.pages.clear();
   atlasPages.visible = null;
@@ -1408,7 +1441,7 @@ function loseAccess() {
   scheduleDetailHandoff();
   detailFeed.visible = null;
   detailFeed.coverage = null;
-  detailFeed.loading = null;
+  detailRequests.stop();
   detailIndex.sample = detailIndex.dimension = null;
   materialFeed.table = null;
   materialFeed.banks.clear();
@@ -1604,6 +1637,7 @@ function updateViewMode(dimension, duringZoom = false) {
   const explore = state.preferredMode === "explore";
   const pose = explore ? explorePose(state.camera.scale, state.overviewScale) : null;
   const capable = hasRelief && !!relief;
+  reliefCapable = capable;
   state.exploreMix = explore && capable ? pose.mix : 0;
   const mode = capable && (state.preferredMode === "3d" || state.exploreMix > 0) ? "3d" : "2d";
   const changed = mode !== state.mode || appliedPreference !== state.preferredMode;
@@ -1660,6 +1694,7 @@ function selectViewMode(mode) {
 
 function changeFollowing(follow, marker) {
   if (state.following !== follow) cancelZoom();
+  if (!follow) terrainMotion.release("follow");
   state.following = follow;
   state.followOffset = follow && marker?.kind === "aeronautics" ? { x: 0, z: 0 } : null;
   followCamera.follow(state.followOffset ? marker : null);
@@ -2070,6 +2105,11 @@ function fitMap() {
   state.cameraRestored = false;
   centerOn(fitted.center);
   updateViewMode(dimension);
+  // A Fit made before any terrain is known, around markers alone, gives way to the explored
+  // coverage when it arrives. Remember the camera it left, so that later Fit recognises it.
+  if (state.firstFit && !atlasFeed.loaded && atlasFeed.initialView) {
+    atlasFeed.initialView = { ...state.camera, dimension: state.dimension };
+  }
 }
 
 /** World bounds of the dimension's terrain, explored overview and visible markers, or null when empty. */
@@ -2185,6 +2225,9 @@ function drawMap(now) {
       if (marker) {
         const before = { ...state.camera };
         followMarker(state, marker);
+        // The craft's own velocity tells the terrain planner where the view is going.
+        if (marker.velocity) terrainMotion.lead("follow", marker.velocity, now);
+        else terrainMotion.release("follow");
         // Orbit, Chase and Adaptive zoom pause while the user drags or zooms, then resume from there.
         const framing = followCamera.advance(marker, now, cameraInput.dragging || zoom.active || document.hidden);
         if (state.camera.azimuth !== before.azimuth) manualView.azimuth = state.camera.azimuth;
@@ -2195,6 +2238,9 @@ function drawMap(now) {
   }
   if (sceneDirty) {
     if (zoom.advance(now)) invalidateMap();
+    // A zoom moves the camera to keep its anchor still; that is not travel to look ahead along.
+    if (zoom.active) terrainMotion.reset();
+    else terrainMotion.observe(state.camera, now);
     updateTerrainView(dimension);
   }
   const withOverheadTextures = state.mode === "2d" && overheadTextures();
@@ -2219,7 +2265,9 @@ function drawMap(now) {
     try {
       if (sceneDirty) {
         reliefBuilding = false;
-        relief.render({
+        const settled = !!renderedCamera && Object.keys(renderedCamera).every(axis => renderedCamera[axis] === state.camera[axis]);
+        renderedCamera = { ...state.camera };
+        relief.render({ settled,
           tiles, ships, trail, materials: materialFeed.table, refine: () => {
             reliefBuilding = true;
             invalidateMap();
@@ -2470,7 +2518,8 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
     cancelZoom();
     session.stop();
-    atlasPages.loading = null;
+    atlasLanes.stop();
+    detailRequests.stop();
   } else feeds.markers.schedule(0);
   syncMapLayers();
   syncTelemetry();

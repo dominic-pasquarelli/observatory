@@ -6,7 +6,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'ObservatoryDistribution.psm1') -Force
 
-$assets = @('index.html', 'app.css', 'app.js', 'protocol.js', 'feed.js', 'camera.js', 'overlay.js', 'panels.js', 'navigation.js', 'relief.js', 'overhead.js', 'airship-top.js', 'web-update.js')
+$assets = @('index.html', 'app.css', 'app.js', 'protocol.js', 'feed.js', 'camera.js', 'overlay.js', 'panels.js', 'navigation.js', 'relief.js', 'overhead.js', 'airship-top.js', 'web-update.js', 'terrain-schedule.js')
 $maxBytes = 2MB
 $archivePath = Join-Path $PSScriptRoot 'browser.zip'
 $checksumPath = Join-Path $PSScriptRoot 'SHA256SUMS'
