@@ -1523,6 +1523,16 @@ export class ReliefRenderer {
                 if (!Number.isFinite(range.maximum)) continue;
                 if (!visibleTile(x, z, range.minimum - (ready ? 0 : RELIEF_CULL_PADDING), range.maximum,
                     orientation, camera, view, MODEL_MARGIN)) continue;
+                // The padded surface range only rejects cheaply. Build by the same exact range the mesh is
+                // drawn by; otherwise a mesh at the view's edge goes undrawn, is trimmed over the memory
+                // budget and is built again on the next frame, without end.
+                if (!ready && hasProfile(tile)) {
+                    const exact = this.range(tile, false);
+                    if (Number.isFinite(exact.maximum)) {
+                        range = exact;
+                        if (!visibleTile(x, z, range.minimum, range.maximum, orientation, camera, view, MODEL_MARGIN)) continue;
+                    }
+                }
                 if (!hasProfile(tile)) {
                     surfaceOnly.push(index);
                     continue;
