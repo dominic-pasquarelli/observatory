@@ -190,7 +190,8 @@ public final class NavigationJson {
         return value.getAsJsonObject();
     }
 
-    static String string(JsonObject document, String field) {
+    /** A JSON string field. Other types fail. */
+    public static String string(JsonObject document, String field) {
         JsonElement value = document.get(field);
         if (value == null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString()) {
             throw new IllegalArgumentException(field + " must be a string");
@@ -198,16 +199,19 @@ public final class NavigationJson {
         return value.getAsString();
     }
 
-    private static String optionalString(JsonObject document, String field) {
+    /** A JSON string field, or null when it is absent or null. */
+    public static String optionalString(JsonObject document, String field) {
         JsonElement value = document.get(field);
         return value == null || value.isJsonNull() ? null : string(document, field);
     }
 
-    static double number(JsonObject document, String field) {
+    /** A JSON number field. Strings and other types fail. */
+    public static double number(JsonObject document, String field) {
         return numericField(document, field).getAsDouble();
     }
 
-    private static Double optionalNumber(JsonObject document, String field) {
+    /** A JSON number field, or null when it is absent or null. */
+    public static Double optionalNumber(JsonObject document, String field) {
         JsonElement value = document.get(field);
         return value == null || value.isJsonNull() ? null : number(document, field);
     }
