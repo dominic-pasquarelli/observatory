@@ -33,11 +33,15 @@ public final class NavigationJson {
             .create();
     private static final Set<String> GATE_REQUIRED = Set.of("name", "x", "y", "z", "headingDegrees",
             "horizontalTolerance", "verticalTolerance", "headingToleranceDegrees");
-    private static final Set<String> GATE_OPTIONAL = Set.of("maxSpeed", "leg");
+    private static final Set<String> GATE_OPTIONAL = Set.of("maxSpeed", "leg", "fixId");
+    // A request may omit a fix gate's X and Z, because the fix's position replaces them.
+    private static final Set<String> FIX_GATE_REQUIRED = Set.of("name", "y", "headingDegrees",
+            "horizontalTolerance", "verticalTolerance", "headingToleranceDegrees", "fixId");
+    private static final Set<String> FIX_GATE_OPTIONAL = Set.of("x", "z", "maxSpeed", "leg");
     private static final Set<String> STRAIGHT_LEG = Set.of("type");
     private static final Set<String> ARC_LEG = Set.of("type", "turn", "centerX", "centerZ");
     private static final Set<String> ROUTE_REQUIRED = Set.of("name", "dimension", "gates");
-    private static final Set<String> ROUTE_OPTIONAL = Set.of("landingZoneId");
+    private static final Set<String> ROUTE_OPTIONAL = Set.of("landingZoneId", "airfieldId");
     private static final Set<String> ZONE_REQUIRED = Set.of("name", "category", "dimension", "x", "y", "z", "radius");
     private static final Set<String> ZONE_OPTIONAL = Set.of("headingDegrees", "maxTouchdownSpeed");
     private static final Set<String> OBSTRUCTION_REQUIRED = Set.of("name", "dimension", "shape");
@@ -58,12 +62,31 @@ public final class NavigationJson {
         }
     }
 
+    /** A saved gate, with its own X and Z even when it names a fix. */
     public static Gate decodeGate(JsonObject value) {
         Objects.requireNonNull(value, "gate");
         requireKeys(value, GATE_REQUIRED, GATE_OPTIONAL);
-        return new Gate(string(value, "name"), number(value, "x"), number(value, "y"), number(value, "z"),
-                number(value, "headingDegrees"), number(value, "horizontalTolerance"), number(value, "verticalTolerance"),
-                number(value, "headingToleranceDegrees"), optionalNumber(value, "maxSpeed"), decodeLeg(value.get("leg")));
+        return gate(value, number(value, "x"), number(value, "z"));
+    }
+
+    /**
+     * A gate from a request. A gate that names a fix may omit X and Z or send any numbers. They are set to zero here
+     * and replaced by the fix's position when the approach is saved.
+     */
+    public static Gate decodeRequestGate(JsonObject value) {
+        Objects.requireNonNull(value, "gate");
+        if (optionalString(value, "fixId") == null) return decodeGate(value);
+        requireKeys(value, FIX_GATE_REQUIRED, FIX_GATE_OPTIONAL);
+        optionalNumber(value, "x");
+        optionalNumber(value, "z");
+        return gate(value, 0, 0);
+    }
+
+    private static Gate gate(JsonObject value, double x, double z) {
+        return new Gate(string(value, "name"), x, number(value, "y"), z, number(value, "headingDegrees"),
+                number(value, "horizontalTolerance"), number(value, "verticalTolerance"),
+                number(value, "headingToleranceDegrees"), optionalNumber(value, "maxSpeed"), decodeLeg(value.get("leg")),
+                optionalString(value, "fixId"));
     }
 
     /** Null or absent means straight. */
@@ -80,25 +103,33 @@ public final class NavigationJson {
     }
 
     /** An approach body's authored fields, without its ID or revision. */
-    public record RouteFields(String name, String dimension, java.util.List<Gate> gates, String landingZoneId) {}
+    public record RouteFields(String name, String dimension, java.util.List<Gate> gates, String landingZoneId,
+            String airfieldId) {}
 
-    public static RouteFields decodeRouteFields(JsonObject value) {
+    /** An approach request body's fields. Fix gates may omit X and Z. */
+    public static RouteFields decodeRouteFields(JsonObject value) { return routeFields(value, true); }
+
+    private static RouteFields routeFields(JsonObject value, boolean request) {
         requireKeys(value, ROUTE_REQUIRED, ROUTE_OPTIONAL);
         JsonElement encoded = value.get("gates");
         if (!encoded.isJsonArray() || encoded.getAsJsonArray().size() > ApproachNavigation.MAX_GATES) {
             throw new IllegalArgumentException("Expected at most " + ApproachNavigation.MAX_GATES + " gates");
         }
         var gates = new ArrayList<Gate>(encoded.getAsJsonArray().size());
-        for (JsonElement gate : encoded.getAsJsonArray()) gates.add(decodeGate(object(gate, "gate")));
+        for (JsonElement gate : encoded.getAsJsonArray()) {
+            JsonObject fields = object(gate, "gate");
+            gates.add(request ? decodeRequestGate(fields) : decodeGate(fields));
+        }
         return new RouteFields(string(value, "name"), string(value, "dimension"), gates,
-                optionalString(value, "landingZoneId"));
+                optionalString(value, "landingZoneId"), optionalString(value, "airfieldId"));
     }
 
+    /** A saved approach. A fix gate keeps the position it had when last saved. */
     public static Route decodeRoute(JsonObject saved) {
         var fields = withoutIdentity(saved);
-        var route = decodeRouteFields(fields);
+        var route = routeFields(fields, false);
         return new Route(string(saved, "id"), route.name(), route.dimension(), integer(saved, "revision"),
-                route.gates(), route.landingZoneId());
+                route.gates(), route.landingZoneId(), route.airfieldId());
     }
 
     public static LandingZoneDefinition decodeZoneDefinition(JsonObject value) {
@@ -174,7 +205,7 @@ public final class NavigationJson {
         return revision;
     }
 
-    private static JsonObject withoutIdentity(JsonObject saved) {
+    static JsonObject withoutIdentity(JsonObject saved) {
         var fields = new JsonObject();
         for (var entry : saved.entrySet()) {
             if (!SAVED.contains(entry.getKey())) fields.add(entry.getKey(), entry.getValue());
@@ -185,7 +216,7 @@ public final class NavigationJson {
         return fields;
     }
 
-    private static JsonObject object(JsonElement value, String field) {
+    static JsonObject object(JsonElement value, String field) {
         if (value == null || !value.isJsonObject()) throw new IllegalArgumentException(field + " must be an object");
         return value.getAsJsonObject();
     }
