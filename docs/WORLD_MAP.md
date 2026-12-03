@@ -96,6 +96,8 @@ Open **Settings** in the top toolbar to choose a preset or adjust any of its con
 
 **Terrain detail** controls how much saved geometry the browser requests and at what zoom it shifts from an overview to block surfaces and full 3D relief. **Economy** uses fewer pages and simpler distant surfaces, and shows relief once blocks span three device pixels. **Full** shows relief from one and a half, and loads more overview pages. [Saved terrain detail](#saved-terrain-detail) **3D resolution** scales the scene at 50%, 75%, or 100%. Map labels and menus stay at their normal resolution. **Reduced** live updates polls player positions, airship telemetry, terrain and hulls less often to reduce work while viewing the map. Browser choices leave Minecraft's capture and disk limits independent. [Server capture settings](#server-capture-settings)
 
+**Terrain in this browser** appears once the map knows the world. It shows how much saved terrain the browser keeps between visits, and **Clear cached terrain** removes it. [Terrain kept in the browser](#terrain-kept-in-the-browser)
+
 With a live map update staged on the host, the management link shows **Settings → Apply update**. The browser returns to the same running map and restores the camera and tracked airship. Viewers can refresh once the operator has switched the bundle. [Install or roll back a browser update](TESTING_AND_UPDATES.md#update-only-the-browser-map)
 
 ### Rename an airship
@@ -164,6 +166,12 @@ The level of detail follows how large a block is on screen. The overview's sampl
 The browser keeps recently viewed terrain pages, textures, and rendered geometry in bounded caches. Panning and orbiting reuse nearby data. Zooming out can reuse a cached full-detail page as a surface, while zooming in requests missing relief. Texture downloads follow newly visible block materials. Live terrain still refreshes on its normal schedule.
 
 Existing saved detail is reused. Revisit previously explored areas that have only an overview so the background survey can capture their block geometry.
+
+### Terrain kept in the browser
+
+The browser also keeps saved terrain it has shown in its own storage (IndexedDB) for the map address, so a reopened map draws terrain seen on an earlier visit straight away. It keeps overview pages, saved-detail pages and their two indexes, each with the server's validator (`ETag`). It never keeps the map key or live terrain. A kept page is shown at once and then checked with the server, which answers `304 Not Modified` while it is unchanged or sends the new terrain.
+
+The browser keeps up to 128 MB and removes the least recently used pages first. It keeps terrain for one world at a time: opening the map for a different world, or losing access because the key was stopped or replaced, clears it. **Settings → Terrain in this browser** shows how much is kept and **Clear cached terrain** removes it. In private browsing, or when the browser blocks or fills its storage, the map works as before and keeps nothing. The kept terrain stays on the computer that runs the browser and is not uploaded anywhere.
 
 ### Server capture settings
 
