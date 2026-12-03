@@ -4,7 +4,8 @@ import test from "node:test";
 import { pageProjection } from "../../main/resources/observatory-map/camera.js";
 import { terrainQuality } from "../../main/resources/observatory-map/panels.js";
 import {
-  Reveals, atlasPageBudget, atlasPageBlocks, atlasSpacing, fadeAlpha, fadeMillis, seamOpacity, terrainTier, texelPixels
+  Reveals, atlasPageBudget, atlasPageBlocks, atlasSpacing, fadeAlpha, fadeMillis, seamBlocks, seamOpacity, seamWidth,
+  terrainTier, texelPixels
 } from "../../main/resources/observatory-map/terrain-detail.js";
 
 const standard = terrainQuality.standard;
@@ -121,6 +122,19 @@ test("detail fades in when it replaces coarser terrain on screen, not when it sc
   assert.equal(reveals.alpha("2/0", 500), 0);
   assert.equal(reveals.alpha("2/0", 500, 0), 1, "reduced motion shows it at once");
   assert.equal(reveals.fading(500, 0), false);
+});
+
+test("the blend is two chunks wide when zoomed out and narrows to a sharp edge up close", () => {
+  assert.equal(seamBlocks(.3), 32);
+  assert.equal(seamWidth(.3), 2);
+  assert.equal(seamWidth(1), 2);
+  assert.equal(seamWidth(2), 1);
+  // At 4 px per block a chunk is 64 px wide: blending even one would wash out the view's edge.
+  assert.equal(seamWidth(4), 0);
+  assert.ok(seamBlocks(4) * 4 <= 32, "the 2D feather stays within about 32 px");
+  assert.equal(seamBlocks(32), 0);
+  // Widths change in steps, so a blended raster survives small zoom changes.
+  assert.equal(seamBlocks(2.1), seamBlocks(2.9));
 });
 
 test("a finer level blends into the coarser one over two chunks at the edge of its coverage", () => {

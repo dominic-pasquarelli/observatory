@@ -4,7 +4,7 @@ import {
     modelVertices, shapeVertices, surfaceJob, surfaceRegionVertices, surfaceSample, terrainJob, terrainVertices, tileId
 } from "./relief-mesh.js";
 import { MeshJobs } from "./relief-jobs.js";
-import { Reveals, seamOpacity } from "./terrain-detail.js";
+import { Reveals, seamOpacity, seamWidth } from "./terrain-detail.js";
 
 // Blocks by which the overview is drawn farther from the camera, so detail blending over it wins.
 const ARCHIVE_DEPTH_BIAS = 16;
@@ -777,7 +777,8 @@ export class ReliefRenderer {
         // A worker mesh can be ready frames after its data, so a chunk fades from when it is first drawn.
         this.reveals.update(terrain.covered, id => this.wasVisible(id, byLocation), now);
         // Detail still fading in, or at the edge of its coverage, blends over the overview kept under it.
-        const seams = this.seamOpacity(byLocation, archiveTiles, archivePreview, archivePreviewSize, savedDetail);
+        const seams = this.seamOpacity(byLocation, archiveTiles, archivePreview, archivePreviewSize, savedDetail,
+            seamWidth(camera.scale));
         const blended = blendTerrain(terrain, id => Math.min(this.reveals.alpha(id, now, fadeMillis), seams.get(id) ?? 1));
         const archiveWork = refine ? { deadline: performance.now() + ARCHIVE_BUILD_MILLIS, deferred: false } : null;
         if (this.drawArchive(this.archivePreview, archivePreview, NO_LIVE_TILES, orientation, camera, view,
@@ -841,14 +842,14 @@ export class ReliefRenderer {
     }
 
     /** Blend weights at the edge of detailed coverage, recomputed when the terrain or overview changes. */
-    seamOpacity(tiles, archiveTiles, preview, previewSize, saved) {
+    seamOpacity(tiles, archiveTiles, preview, previewSize, saved, width) {
         const cached = this.seams;
         if (cached.tiles === tiles && cached.archive === archiveTiles && cached.preview === preview
-            && cached.saved === saved) return cached.opacity;
+            && cached.saved === saved && cached.width === width) return cached.opacity;
         // Only where saved detail goes on beyond what is drawn: the edge of the drawn detail, not of the data.
         const coarse = (x, z) => !!saved?.has(tileId(x, z)) && (!!archiveTiles?.has(tileId(x, z))
             || !!preview?.has(tileId(Math.floor(x / previewSize) * previewSize, Math.floor(z / previewSize) * previewSize)));
-        this.seams = { tiles, archive: archiveTiles, preview, saved, opacity: seamOpacity(tiles, coarse) };
+        this.seams = { tiles, archive: archiveTiles, preview, saved, width, opacity: seamOpacity(tiles, coarse, width) };
         return this.seams.opacity;
     }
 

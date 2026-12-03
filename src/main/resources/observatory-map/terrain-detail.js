@@ -23,8 +23,27 @@ export const fadeMillis = 150;
 export const atlasSpacing = 4;
 /** Side of an atlas overview page in blocks: 32 chunks. */
 export const atlasPageBlocks = 512;
-/** Chunks over which a finer level blends into a coarser one at the edge of its coverage. */
+/** Chunks over which a finer level blends into a coarser one at the edge of its coverage, at most. */
 export const seamChunks = 2;
+// A blend is at most about this wide on screen, in CSS pixels. Up close a chunk is tens of pixels
+// wide, and blending two of them would wash out detail at the edge of the view.
+const seamPixels = 32;
+
+/**
+ * How far, in blocks, a finer level blends into a coarser one at `scale` CSS pixels per block:
+ * two chunks when zoomed out, halving in steps up close, and 0 (a sharp edge) once a block is
+ * large. The steps let renderers reuse a blended raster while the zoom changes a little.
+ */
+export function seamBlocks(scale) {
+  if (!(scale > 0)) return 0;
+  const blocks = Math.min(seamChunks * 16, 2 ** Math.floor(Math.log2(seamPixels / scale)));
+  return blocks >= 2 ? blocks : 0;
+}
+
+/** The same blend in whole chunks, for the 3D view, which blends chunk by chunk. */
+export function seamWidth(scale) {
+  return Math.min(seamChunks, Math.floor(seamBlocks(scale) / 16));
+}
 // The view the atlas page budgets in panels.js are sized for, in CSS pixels.
 const referenceArea = 960 * 720;
 // No view plans more atlas pages than this, whatever its size: each page holds up to 1,024 chunks.

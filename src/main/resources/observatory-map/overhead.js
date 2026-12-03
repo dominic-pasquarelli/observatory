@@ -1,4 +1,4 @@
-import { Reveals, seamChunks } from "./terrain-detail.js";
+import { Reveals, seamBlocks } from "./terrain-detail.js";
 
 const chunkSide = 16;
 const pageSide = 8;
@@ -379,8 +379,9 @@ export class OverheadTerrainRenderer {
     for (let side = 0; side < sides.length; side++) {
       if (!has(...sides[side]) && coarse(side)) mask |= 1 << side;
     }
-    if (!mask) return raster;
-    return this.rasterFor("seam/" + key, raster, () => featheredImage(raster, mask, width), work, owner, mask) ?? raster;
+    if (!mask || !(width >= 1)) return raster;
+    return this.rasterFor("seam/" + key, raster, () => featheredImage(raster, mask, width), work, owner,
+      mask + "/" + width) ?? raster;
   }
 
   paint({ camera, view, tiles, archive, table, fadeMillis = 0, savedPages = null }) {
@@ -446,7 +447,7 @@ export class OverheadTerrainRenderer {
       raster = this.seamed(page.id, raster, (dx, dz) => this.pages.has(keyOf(column + dx, row + dz)),
         edge => !!savedPages?.has(keyOf(page.x + sides[edge][0] * pageSide, page.z + sides[edge][1] * pageSide))
           && this.coarseAt(archive, ...beyond(edge, page.x, page.z, page.x + pageSide - 1, page.z + pageSide - 1)),
-        seamChunks * chunkSide * raster.width / side, work, page);
+        seamBlocks(scale) * raster.width / side, work, page);
       this.pageReveals.show(page.id, wasVisible(x, z, side, side), now);
       ctx.globalAlpha = this.pageReveals.alpha(page.id, now, fadeMillis);
       paintAt(ctx, raster, x, z, side, side, origin, scale);
@@ -503,7 +504,7 @@ export class OverheadTerrainRenderer {
       const id = keyOf(column, row);
       raster = this.seamed("region/" + id, raster, (dx, dz) => archive.regions.has(keyOf(column + dx, row + dz)),
         edge => previewAt(...beyond(edge, region.minX, region.minZ, region.maxX, region.maxZ)),
-        seamChunks * overviewGrid, work, region);
+        seamBlocks(scale) * overviewGrid / chunkSide, work, region);
       this.regionReveals.show(id, wasVisible(x, z, width, height), now);
       ctx.globalAlpha = this.regionReveals.alpha(id, now, fadeMillis);
       paintAt(ctx, raster, x, z, width, height, origin, scale);
