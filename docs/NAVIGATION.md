@@ -1,12 +1,12 @@
 ---
 title: Waypoints and airship approaches
 status: living
-updated: 2026-11-30
+updated: 2026-12-03
 ---
 
 # Waypoints and airship approaches
 
-Observatory saves waypoints and airship approach charts with each Minecraft world. A chart is an ordered list of gates that describes how to reach a dock, landing pad, or other destination. The browser shows the route in 2D and 3D. When Create Aeronautics and Sable provide a loaded craft's pose, Observatory can compare that pose with the selected gate and the approach's altitude profile.
+Observatory saves waypoints, airship approach charts, landing zones and obstructions with each Minecraft world. A chart is an ordered list of gates that describes how to reach a dock, landing pad, or other destination. Legs between gates are straight or curved. The browser shows the route in 2D and 3D. When Create Aeronautics and Sable provide a loaded craft's pose, Observatory can compare that pose with the selected gate, the approach's altitude profile, its landing zone, and nearby obstructions. [Design record](decisions/0014-landing-zones-curved-legs-and-obstructions.md)
 
 ## Use the browser chart
 
@@ -14,22 +14,31 @@ Open the map with `/observatory_map manage` to edit waypoints and approaches. Th
 
 - In **Navigation → Waypoints**, choose **＋ Waypoint** and pick a point on the map, or enter its X, Y and Z directly. Name the waypoint, choose a category, and save. Select a saved entry to center the map on it. Use the category filter to find docks, landing pads, entrances, or bases.
 - In **Navigation → Approaches**, choose **＋ Approach** and give the route a name. Set each gate's position and desired nose direction. Use **Pick on map** and then adjust the Y field when the gate is above the terrain surface. Add and reorder gates for the entry, lineup, final, and dock. A route needs 2 to 32 gates.
-- To start with an observed arrival, select an **Airship** and choose **Draft from flight**. The draft uses two to four positions from the latest uninterrupted part of the craft's retained trajectory, which covers about a minute at 20 TPS. It uses observed orientation where available and the recorded direction of travel otherwise. Review and edit the gates before saving.
+- To start with an observed arrival, select an **Airship** and choose **Draft from flight**. The draft uses two to four positions from the latest uninterrupted part of the craft's retained trajectory, which covers about a minute at 20 TPS. It uses observed orientation where available and the recorded direction of travel otherwise. Drafts always use straight legs. Review and edit the gates before saving.
 - Select an approach and an airship to see **Live guidance**. Choose the active gate as the craft moves along the chart. **Inside gate** means the latest observation meets that gate's position and nose tolerances and any speed cap. The altitude profile shows gate heights along the approach.
+
+The browser doesn't show or edit curved legs, landing zones or obstructions yet. Create them with the [HTTP API](#http-api) or the [Java SDK](#use-the-java-sdk). Saving an approach from the browser editor makes its legs straight and removes its landing zone.
 
 **Bow offset** calibrates the nose from the craft's local positive Z axis. Headings run clockwise from north. East is 90°, south 180°, and west 270°. If Observatory shows the nose 90° counterclockwise from the actual bow, enter +90°. The browser uses the craft's physics pivot as its reference point. The API also supports a point offset from that pivot.
 
 ## Read the chart in Minecraft
 
-Open **Navigation** from the Observatory panel or enter `/observatory navigation`. **Approaches** lists charts for the current dimension. Select one and use **Previous** or **Next gate** to change the active gate. **Pins** lists up to the 128 closest shared waypoints and temporary contacts. You can also bind **Open navigation** and **Select next approach gate** in Minecraft's Controls menu.
+Open **Navigation** from the Observatory panel or enter `/observatory navigation`. **Approaches** lists charts for the current dimension. Select one and use **Previous** or **Next gate** to change the active gate. **Pins** lists up to the 128 closest shared waypoints and temporary contacts. **Zones** lists up to the 64 closest landing zones, with their centre, radius, category and preferred heading. You can also bind **Open navigation** and **Select next approach gate** in Minecraft's Controls menu.
 
-Change **HUD off** to **Radar** for the built-in north-up view. It shows nearby pins, the active gate and the final approach leg within 128 blocks of your position in each direction. The gate card shows its planned altitude and nose heading, along with horizontal distance from your character. The browser displays measured deviation for a selected craft.
+Change **HUD off** to **Radar** for the built-in north-up view. It covers 128 blocks from your position in each direction and shows:
 
-With a JourneyMap build that includes its 2.0.0 API, choose **JourneyMap** to see these overlays on its maps. Long final legs display the last 512 blocks there. Singleplayer uses the integrated server. On a dedicated server, navigation uses Observatory's existing inspection permissions. The singleplayer owner, operators with permission level 2 or higher, and players granted access through `inspection.allowNonOperators` can view charts and pins. You can use the in-game display while the browser map is stopped.
+- Nearby pins and the active gate.
+- Every leg of the selected approach, with the active gate's incoming leg brighter. Curved legs are drawn in 3° steps.
+- Landing zone circles. The selected approach's zone uses the gate colour.
+- Footprints of up to 128 nearby obstructions, with a fainter outline at their warning buffer.
+
+The gate card shows its planned altitude and nose heading, along with horizontal distance from your character. The browser displays measured deviation for a selected craft.
+
+With a JourneyMap build that includes its 2.0.0 API, choose **JourneyMap** to see these overlays on its maps. JourneyMap shows the active gate's incoming leg and the final leg, each limited to its last 512 blocks, along with landing zones and obstruction footprints. Singleplayer uses the integrated server. On a dedicated server, navigation uses Observatory's existing inspection permissions. The singleplayer owner, operators with permission level 2 or higher, and players granted access through `inspection.allowNonOperators` can view charts and pins. You can use the in-game display while the browser map is stopped. The client and server need the same navigation protocol, so install the same Observatory build on both.
 
 ## HTTP API
 
-Use the same loopback address as the [browser map](WORLD_MAP.md#connect-to-a-dedicated-server-remotely). Send credentials in the `Authorization: Bearer …` header. Successful JSON responses include `schemaVersion: 1` and a save-local `worldId`. Use the `X-Observatory-Run` response header to distinguish listener sessions and `ETag` on the list endpoints for conditional polling.
+Use the same loopback address as the [browser map](WORLD_MAP.md#connect-to-a-dedicated-server-remotely). Send credentials in the `Authorization: Bearer …` header. Successful JSON responses include `schemaVersion: 1` and a save-local `worldId`. Use the `X-Observatory-Run` response header to distinguish listener sessions. Use `ETag` on the list and geometry endpoints for conditional polling.
 
 | Request | Scope | Parameters or result |
 | --- | --- | --- |
@@ -38,14 +47,20 @@ Use the same loopback address as the [browser map](WORLD_MAP.md#connect-to-a-ded
 | `DELETE /api/v1/markers/{id}` | Manage or publisher | Removes the entry owned by the credential. Management can use `?source=<id>` to remove a publisher's marker. |
 | `GET /api/v1/approaches` | Read | Required `dimension`, saved `approaches` with gates |
 | `GET /api/v1/approaches/{id}` | Read | A saved approach and its revision |
-| `PUT /api/v1/approaches/{id}` | Manage | `name`, `dimension`, `gates`, `expectedRevision` |
+| `PUT /api/v1/approaches/{id}` | Manage | `name`, `dimension`, `gates`, `expectedRevision`, optional `landingZoneId` |
 | `DELETE /api/v1/approaches/{id}` | Manage | Required `expectedRevision` query parameter |
 | `GET /api/v1/approaches/draft` | Read | Required `airshipId`, optional `bowOffsetDegrees` |
-| `GET /api/v1/approaches/{id}/guidance` | Read | Required `airshipId`, optional `gate`, `bowOffsetDegrees`, and reference offset |
+| `GET /api/v1/approaches/{id}/guidance` | Read | Required `airshipId`, optional `gate`, `bowOffsetDegrees`, reference offset and `lookaheadSeconds` |
+| `GET /api/v1/approaches/{id}/geometry` | Read | Optional `spacing`. Leg parameters and a densified `path`. |
+| `GET /api/v1/zones` | Read | Required `dimension`, saved `zones` |
+| `GET`, `PUT`, `DELETE /api/v1/zones/{id}` | Read for GET, Manage otherwise | One landing zone. PUT and DELETE follow the approach revision rules. |
+| `GET /api/v1/obstructions` | Read | Required `dimension`, saved `obstructions` |
+| `GET`, `PUT`, `DELETE /api/v1/obstructions/{id}` | Read for GET, Manage otherwise | One obstruction. PUT and DELETE follow the approach revision rules. |
+| `GET /api/v1/airships/{id}/hazards` | Read | Optional `lookaheadSeconds` and reference offset. Predicted conflicts without an approach. |
 
 **Read** accepts the regular map key, the [telemetry token](AIRSHIP_TELEMETRY.md#connect-a-desktop-or-web-integration), or the management key. **Manage** uses the private bearer from the `manage` fragment parameter of the management link. It can write markers under the `manual` source. **Publisher** credentials can write only their own source's markers. Configure publishers on the Minecraft host by setting `OBSERVATORY_MARKER_PUBLISHERS` to a JSON object mapping lowercase source IDs to distinct random 32–128 character Base64URL tokens. Keep these tokens separate from the map, telemetry, and management credentials. Use `Content-Type: application/json` for writes and a namespaced resource ID such as `minecraft:overworld` for `dimension`.
 
-PUT bodies use a fixed length of up to 32 KiB. Successful DELETE requests return `204`. The [CC: Tweaked example](../examples/computercraft/README.md) reads guidance and publishes an expiring contact with separate keys.
+PUT bodies use a fixed length of up to 32 KiB. They must contain exactly the documented fields. Optional fields may be omitted or `null`. Numbers must be JSON numbers, not strings. Successful DELETE requests return `204`. The [CC: Tweaked example](../examples/computercraft/README.md) reads guidance and publishes an expiring contact with separate keys.
 
 ### Publish a marker
 
@@ -57,7 +72,9 @@ The save holds up to 512 permanent and 256 temporary markers. Each source can ho
 
 ### Save an approach and request guidance
 
-Approach IDs start with an alphanumeric character and use up to 64 alphanumerics, underscores, or hyphens. The ID `draft` is reserved. Send `expectedRevision: 0` to create, and send the returned revision to edit or delete. A conflicting edit receives `409`. Saved approaches and their revisions live in `observatory-map/approaches-v1.json`.
+Approach IDs start with an alphanumeric character and use up to 64 alphanumerics, underscores, or hyphens. The ID `draft` is reserved. Send `expectedRevision: 0` to create, and send the returned revision to edit or delete. Repeating an identical PUT keeps the revision. A save holds up to 128 approaches.
+
+`409` responses carry a plain-text reason. `Approach changed. Reload its current revision.` means another write came first. Landing zones and obstructions use the same wording with their own names. The remaining reasons concern [landing zone references](#landing-zones).
 
 | Gate field | Value |
 | --- | --- |
@@ -67,6 +84,7 @@ Approach IDs start with an alphanumeric character and use up to 64 alphanumerics
 | `horizontalTolerance`, `verticalTolerance` | X/Z radius and absolute Y tolerance in blocks, from 0.125 to 1,024 |
 | `headingToleranceDegrees` | Absolute heading tolerance from 0° to 180° |
 | `maxSpeed` | Optional 3D speed cap from 0 to 1,024 blocks per second |
+| `leg` | Optional incoming leg from the previous gate. See [Curved legs](#curved-legs). |
 
 `gate` is the zero-based gate index and defaults to 0. To use a calibrated position on the craft, supply all three query parameters `offsetX`, `offsetY`, `offsetZ`. They describe a craft-local offset vector up to 1,024 blocks long. Guidance returns the rotated reference `position` and the original `pivotPosition`. With a reference offset, speed and ground track reflect motion of the calibrated point when both velocity observations are available.
 
@@ -74,16 +92,94 @@ Approach IDs start with an alphanumeric character and use up to 64 alphanumerics
 | --- | --- |
 | `crossTrack` | Horizontal displacement from the incoming course. Positive means right of course. |
 | `altitudeError` | Observed Y minus the active gate's Y. Positive means high. |
-| `pathAltitude`, `verticalPathError` | Chart Y at the observed horizontal position projected onto the incoming segment, and observed Y minus that chart Y. The segment endpoints bound the interpolation. Entry and vertical-only legs use the active gate's Y. |
-| `courseDegrees` | Compass direction of the incoming leg. Entry uses the gate heading. Vertical-only legs have no horizontal course. |
+| `pathAltitude`, `verticalPathError` | Chart Y at the observed horizontal position projected onto the incoming leg, and observed Y minus that chart Y. The leg's endpoints bound the interpolation. Entry and vertical-only legs use the active gate's Y. |
+| `courseDegrees` | Compass direction of the incoming leg. Entry uses the gate heading. Vertical-only legs have no horizontal course. On an arc, the course on arrival at the gate. |
+| `legType` | `entry` for gate 0, which has no incoming leg. Otherwise `straight` or `arc`. |
+| `desiredTrackDegrees` | The track to make good at the projected point: the course on straight legs and entry, the tangent on an arc. |
+| `alongTrackRemaining` | Horizontal distance along the incoming leg from the projected point to the gate. Absent for entry. |
+| `arc` | On an arc leg: `turn`, `centerX`, `centerZ`, `radius`, `startBearingDegrees`, `sweepDegrees`, and the reference point's `distanceFromCenter` and `progressDegrees` from the start. |
+| `landingZone` | When the approach names a zone: `id`, `horizontalDistance` from its centre, `inside`, `heightAboveSurface`, and `withinTouchdownSpeed` when a cap and a speed are both known. |
+| `lookaheadSeconds`, `conflicts`, `conflictsTruncated` | Predicted [obstruction conflicts](#obstructions) in the approach's dimension. |
 | `noseHeadingDegrees`, `headingErrorDegrees` | Observed bow direction and shortest turn to the gate's desired heading. Positive correction is clockwise. |
 | `groundTrackDegrees` | Direction of observed horizontal movement, available above 0.05 blocks per second. |
 | `distanceToGate`, `horizontalDistance` | 3D and horizontal distances from the reference point to the gate. |
 | `gateIndex`, `gateCount`, `nextGate` | Selected zero-based gate, total count, and the active gate's definition. |
 | `status`, `withinGate` | `ready` means guidance has a current pose. `withinGate` also requires known observations that satisfy all configured tolerances. |
 
-Bind a consumer to the configured origin, `X-Observatory-Run`, `worldId`, `dimension`, `approachId`, `revision`, and `airshipId`. A copy of a save retains its original `worldId`. Sample age and ordering come from `sampledAt` and `sequence`. Missing pose data returns `telemetry_unavailable`, `airship_unavailable`, or `reference_unavailable`. Older samples return `stale` after two seconds. A craft reported in another dimension returns `wrong_dimension`. Guidance reads leave game state, flight controls and gate selection alone.
+Bind a consumer to the configured origin, `X-Observatory-Run`, `worldId`, `dimension`, `approachId`, `revision`, and `airshipId`. A copy of a save retains its original `worldId`. Sample age and ordering come from `sampledAt` and `sequence`. Missing pose data returns `telemetry_unavailable`, `airship_unavailable`, or `reference_unavailable`. Older samples return `stale` after two seconds. A craft reported in another dimension returns `wrong_dimension`. Without a `ready` status, position-dependent fields, `landingZone` and `conflicts` are absent. Guidance reads leave game state, flight controls and gate selection alone.
+
+### Curved legs
+
+A gate's optional `leg` describes how the craft reaches it from the previous gate. Gate 0 has no incoming leg. An absent leg, `null`, or `{"type": "straight"}` is a straight leg. The API returns straight legs without a `leg` field.
+
+```json
+{"type": "arc", "turn": "right", "centerX": 0, "centerZ": 0}
+```
+
+- **Turn:** seen from above. `right` is clockwise, which increases the compass heading. `left` is counterclockwise.
+- **Centre:** stored explicitly, so an arc can share a landing zone's centre.
+- **Radius:** the previous gate and this gate must each be 1 to 4,096 blocks from the centre horizontally. Their distances may differ by at most the larger of 0.5 blocks and 1% of the previous gate's distance. The arc's radius is their mean.
+- **Sweep:** from the previous gate's bearing to this gate's bearing in the turn direction. It must be more than 0° and less than 360°, so an arc can wrap more than halfway around.
+- **Altitude:** changes linearly with horizontal distance along the arc.
+
+Guidance projects the reference point onto the arc and clamps the projection to the nearer end. `desiredTrackDegrees` is the tangent there. `crossTrack` is positive right of track: radius minus distance from the centre on a right turn, and distance minus radius on a left turn. Within 1 block of the centre, `crossTrack` and `desiredTrackDegrees` are absent.
+
+### Landing zones
+
+A landing zone is a circle on a touchdown surface. Its ID uses the approach ID syntax, and `draft` is allowed. A save holds up to 256 zones in `observatory-map/zones-v1.json`.
+
+| Zone field | Value |
+| --- | --- |
+| `name` | Single-line label of 1–48 Unicode code points |
+| `category` | Lowercase identifier of up to 32 characters, as for markers |
+| `dimension` | Namespaced dimension ID |
+| `x`, `y`, `z` | Centre, with `y` as the touchdown surface |
+| `radius` | 0.5 to 1,024 blocks |
+| `headingDegrees` | Optional preferred final heading |
+| `maxTouchdownSpeed` | Optional 3D speed cap from 0 to 1,024 blocks per second |
+
+An approach's `landingZoneId` must name a zone in the approach's dimension. Otherwise the PUT returns `409` with `The landing zone does not exist in this dimension.` A zone that an approach names can't be deleted or moved to another dimension. Those requests return `409` with `An approach uses this landing zone.` Other edits to the zone are allowed, and guidance uses the current zone.
+
+### Obstructions
+
+An obstruction is a pilot-drawn, axis-aligned reference volume. It isn't terrain detection, and a clear prediction doesn't prove the space is empty. Its ID uses the approach ID syntax. A save holds up to 512 obstructions in `observatory-map/obstructions-v1.json`.
+
+| Obstruction field | Value |
+| --- | --- |
+| `name` | Single-line label of 1–48 Unicode code points |
+| `dimension` | Namespaced dimension ID |
+| `buffer` | Optional warning margin of 0 to 256 blocks. Defaults to 4. |
+| `shape` | `{"type": "cylinder", "x", "z", "radius", "minY", "maxY"}` with a radius of 0.5 to 4,096 blocks, or `{"type": "box", "minX", "minY", "minZ", "maxX", "maxY", "maxZ"}` |
+
+Each axis spans at most 8,192 blocks, and each minimum must not exceed its maximum.
+
+Conflict prediction inflates each shape by its buffer on every side. It extrapolates the reference point along its observed velocity for `lookaheadSeconds`, from 1 to 120 and 15 by default. The extrapolation is linear, so turns and accelerations aren't modelled. Each conflict reports:
+
+- `obstructionId` and `name`.
+- `inside`: whether the reference point is already within the buffered volume.
+- `secondsToEntry`: time until the reference point enters that volume. It's 0 when already inside.
+- `entry`: the predicted entry point. It's the current position when already inside.
+
+Without a velocity, only obstructions the craft is already inside are reported. Conflicts are sorted by entry time, then ID. At most 16 are returned, and `conflictsTruncated` reports whether more were found.
+
+`GET /api/v1/airships/{id}/hazards` uses the lowercase craft UUID from telemetry. It checks obstructions in the craft's current dimension without an approach. Its response has `status` with the guidance values except `wrong_dimension`, the craft's `dimension`, `sampledAt`, `sequence`, the reference `position`, `pivotPosition` and `velocity`, `lookaheadSeconds`, `conflicts` and `conflictsTruncated`.
+
+### Reference geometry
+
+`GET /api/v1/approaches/{id}/geometry` returns the exact shape that guidance uses, for the browser tunnel and external tools. `spacing` is the horizontal distance between path points, from 0.5 to 64 blocks and 4 by default. The path holds at most 4,096 points. For a longer route, the response's `spacing` is coarser than `requestedSpacing`. The response also carries `approachId`, `revision`, `dimension` and the route's total horizontal `length`.
+
+Each entry in `legs` describes the leg that reaches gate `gate`:
+
+- `type`, `start` and `end` as `x`, `y`, `z`, and its horizontal `length`.
+- `startCourseDegrees` and `endCourseDegrees`, absent for a vertical-only leg.
+- For an arc: `turn`, `centerX`, `centerZ`, `radius`, `startBearingDegrees` from the centre, and `sweepDegrees`.
+
+Each `path` point has `x`, `y`, `z`, cumulative horizontal `distance` from gate 0, `courseDegrees`, and `leg`, the gate that its leg reaches. Points are evenly spaced along each leg, and each gate appears once. An arc's interior points lie on its radius, and its end points are the gates. A vertical-only leg adds only its end point.
+
+### Storage and upgrades
+
+Approaches live in `observatory-map/approaches-v2.json`. When a save has only `approaches-v1.json`, the first load copies its approaches and revisions to version 2. Later writes go only to version 2, and the version 1 file is left untouched. An older Observatory build therefore keeps reading its own file and never rewrites curved legs as straight ones, but it doesn't see changes made by this build. A navigation file that can't be read is left as it is. Its records are unavailable, and writes to them fail until the file is repaired or removed.
 
 ## Use the Java SDK
 
-On the logical server, retrieve `ObservatoryNavigation.forServer(server)` after startup. The returned API can list and edit approaches, publish source-owned markers, derive drafts, and calculate guidance against the active save. Reads use immutable data. Writes to saved waypoints and approaches include disk I/O. The Java API and in-game display work with the browser listener stopped. [Java SDK setup](API.md#use-the-java-sdk)
+On the logical server, retrieve `ObservatoryNavigation.forServer(server)` after startup. The returned API can list and edit approaches, landing zones and obstructions, publish source-owned markers, derive drafts, and calculate guidance, hazards and reference geometry against the active save. `ApproachNavigation` holds the same records and calculations for use without a server. Reads use immutable data. Writes to saved waypoints, approaches, zones and obstructions include disk I/O. The Java API and in-game display work with the browser listener stopped. [Java SDK setup](API.md#use-the-java-sdk)

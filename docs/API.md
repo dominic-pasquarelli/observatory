@@ -1,7 +1,7 @@
 ---
 title: Observatory integration API
 status: living
-updated: 2026-11-28
+updated: 2026-12-03
 ---
 
 # Observatory integration API
@@ -27,6 +27,7 @@ dependencies {
 | `ObservatoryServer.latest(viewer)` | The authorized viewer's recent subscription snapshot, including any available terrain, World and enclosure scans. Call from the viewer's server thread. |
 | `ObservatoryServer.inspectNearby(viewer, radius, selectedMob)` | Fresh nearby mobs and points of interest for a connected player. Call from the server thread. The optional UUID requests selected-mob detail. |
 | `ObservatoryIntegrations` | Discover capabilities and register optional read-only block diagnostics. See [optional integrations](COMPATIBILITY.md#optional-integrations). |
+| `ObservatoryNavigation.forServer(server)` | Saved waypoints, approaches, landing zones and obstructions, with guidance, obstruction hazards and reference geometry. See [navigation](#read-navigation-charts). |
 
 Use `latest` to read a panel-driven inspection. It returns an empty `Optional` when fresh authorized data is unavailable, such as after a disconnect, permission revocation, or dimension change. The scan job API below has its own result handles and works with the panel closed.
 
@@ -45,6 +46,30 @@ result.observation().ifPresent(observation ->
 ```
 
 Once acquired, `Observation` and the records it holds may be passed to a worker thread. The SDK exposes `dev.observatory.api` and its integration package, the `InspectionData` records, and the `HorseBreeding` and `HorsePairing` result types. The game-facing methods require the matching NeoForge environment. The observation records can be used in plain Java 21.
+
+## Read navigation charts
+
+`ObservatoryNavigation` reads and edits the active save's [navigation data](NAVIGATION.md). Its writes take an expected revision, as the HTTP API does. Zero creates a record. A stale revision, an unresolved landing zone reference or a full save throws `IllegalStateException`. `ApproachNavigation` holds the records and the calculations, so a tool can evaluate a route without a server.
+
+- `putApproach` accepts an optional `landingZoneId`. A `Gate` takes an optional `Leg`, such as `Leg.arc(Leg.RIGHT, centerX, centerZ)`.
+- `putZone` and `putObstruction` take a `LandingZoneDefinition` or an `ObstructionDefinition` with a `Cylinder` or `Box` shape.
+- `guide` accepts a lookahead in seconds and reports the landing zone and obstruction conflicts.
+- `hazards(airshipId, lookaheadSeconds, localOffset)` predicts conflicts without an approach.
+- `geometry(id, spacing)` returns the leg parameters and densified path. `ApproachNavigation.geometry(route, spacing)` does the same for an unsaved route.
+
+```java
+import dev.observatory.api.ObservatoryNavigation;
+
+ObservatoryNavigation.forServer(server).ifPresent(navigation -> {
+    var hazards = navigation.hazards(shipId, 20, null);
+    if (hazards.status().equals("ready")) {
+        hazards.conflicts().forEach(conflict ->
+                System.out.println(conflict.name() + " in " + conflict.secondsToEntry() + " s"));
+    }
+});
+```
+
+Without a `ready` status, `conflicts()` is null rather than empty. The methods read published telemetry and saved data, so any thread can call them. Writes perform disk I/O.
 
 ## Start and manage scan jobs
 
