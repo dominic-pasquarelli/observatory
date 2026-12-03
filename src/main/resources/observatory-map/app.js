@@ -42,7 +42,8 @@ const elements = Object.fromEntries([
   "archive-key", "loading", "map-drawer", "mob-paths", "structures", "diagnostics-status", "selected-diagnostic",
   "rename-airship", "airship-rename", "airship-name", "save-airship-name", "reset-airship-name",
   "cancel-airship-rename", "rename-airship-status", "map-settings", "map-navigation", "map-waypoints",
-  "map-approaches", "quality-preset", "terrain-quality", "render-resolution", "live-updates"
+  "map-approaches", "map-zones", "map-obstructions", "quality-preset", "terrain-quality", "render-resolution",
+  "live-updates"
 ].map(id => [id, document.getElementById(id)]));
 const canvas = elements.map;
 const context = canvas.getContext("2d");
@@ -102,7 +103,8 @@ const manualView = { azimuth: Math.PI / 4, tilt: defaultTilt };
 // The camera last used in each dimension, so switching back returns to the same place.
 const cameras = new Map();
 const layerInputs = { players: elements.players, airships: elements.airships, mobs: elements["mob-paths"],
-  structures: elements.structures, waypoints: elements["map-waypoints"], approaches: elements["map-approaches"] };
+  structures: elements.structures, waypoints: elements["map-waypoints"], approaches: elements["map-approaches"],
+  zones: elements["map-zones"], obstructions: elements["map-obstructions"] };
 restoreLayers(layerInputs);
 // The exact view saved before this tab opened an updated browser map, restored on the same listener run.
 let pendingUpdateView = takeUpdateView();
@@ -2258,7 +2260,8 @@ function drawMap(now) {
     const sample = diagnostics.visible;
     overlay.diagnostics(sample, { structures: elements.structures.checked, mobs: elements["mob-paths"].checked,
       faded: !!sample && diagnosticsStale(sample) });
-    navigation.draw(context, position => screenPoint(state, position.x, position.z, position.y), state.view);
+    navigation.draw(context, position => screenPoint(state, position.x, position.z, position.y), state.view,
+      { threeD: tilted });
     overlay.markers(dimension.models, overheadHulls, marker => markerAge(marker) !== null);
     updateCoordinates();
     const bar = scaleBar(state.camera.scale);

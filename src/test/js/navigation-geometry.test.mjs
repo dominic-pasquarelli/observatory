@@ -6,6 +6,7 @@ import {
   LegError, arcCenterFromRadius, compass, legGeometry, normalizeHeading, pointAt, projectOntoLeg, routeLegs, routePath,
   snapToCircle, tolerantLegs, tunnelFrames
 } from "../../main/resources/observatory-map/navigation-geometry.js";
+import { legDraft, resolveLeg, snapGateToZone } from "../../main/resources/observatory-map/approach-legs.js";
 
 const close = (actual, expected, message, tolerance = 1e-9) =>
   assert.ok(Math.abs(actual - expected) <= tolerance, `${message ?? ""} expected ${expected}, got ${actual}`);
@@ -93,14 +94,35 @@ test("a radius builds the minor arc in the chosen direction unless the major arc
   assert.equal(arcCenterFromRadius(start, { x: 0, y: 70, z: 0 }, 5, "right"), null);
 });
 
-test("snapping moves a point onto the circle through the previous gate", () => {
-  const snapped = snapToCircle(100, 100, { x: 100, y: 80, z: 60 }, { x: 170, y: 70, z: 100 });
+test("snapping keeps a concentric arc within the radius tolerance", () => {
+  const zone = { x: 100, y: 64, z: 100 };
+  const previous = { x: 100, y: 80, z: 60 };
+  const snapped = snapGateToZone(zone, previous, { x: 170, y: 70, z: 100 });
   close(snapped.x, 140);
   close(snapped.z, 100);
-  assert.equal(snapped.y, 70);
-  assert.equal(snapToCircle(100, 100, { x: 100, y: 80, z: 60 }, { x: 100, y: 70, z: 100 }), null);
+  assert.equal(snapped.y, 70, "the gate keeps its altitude");
+  assert.equal(snapToCircle(100, 100, previous, { x: 100, y: 70, z: 100 }), null);
+  const result = resolveLeg({ shape: "right", centre: "zone" }, previous, snapped, zone);
+  assert.equal(result.error, null);
+  assert.deepEqual(result.leg, { type: "arc", turn: "right", centerX: 100, centerZ: 100 });
+  assert.equal(result.geometry.sweepDegrees, 90);
+});
+
+test("the leg editor keeps saved arcs exactly and explains arcs it can't build", () => {
+  const previous = { x: 3.25, y: 70, z: -40.125 };
+  const saved = { x: 43.375, y: 66, z: .5, leg: { type: "arc", turn: "right", centerX: 3.125, centerZ: .4375 } };
+  const draft = legDraft(saved, previous, null);
+  assert.equal(draft.centre, "custom", "an arc not centred on the zone keeps its explicit centre");
+  assert.deepEqual(resolveLeg(draft, previous, saved, null).leg, saved.leg, "an unchanged arc saves unchanged");
+  const zone = { id: "pad", x: 3.125, z: .4375, y: 64 };
+  assert.equal(legDraft(saved, previous, zone).centre, "zone", "an arc around the zone edits as concentric");
+  assert.equal(legDraft({ x: 1, y: 2, z: 3 }, previous, null).shape, "straight");
+  assert.match(resolveLeg({ shape: "left", centre: "radius", radius: 5 }, { x: 0, y: 0, z: 0 }, { x: 20, y: 0, z: 0 }).error,
+    /at least 10 blocks/);
+  assert.match(resolveLeg({ shape: "left", centre: "zone" }, previous, saved, null).error, /landing zone/);
+  assert.match(resolveLeg({ shape: "left", centre: "custom", centerX: null, centerZ: 1 }, previous, saved, null).error, /centre/);
   const legs = tolerantLegs([gate("A", 0, 64, 0), gate("B", 20, 64, 0, { leg: { type: "arc", turn: "left", centerX: 0, centerZ: 30 } })]);
-  assert.equal(legs[0].invalid, true, "an arc that can't be built becomes a straight stand-in");
+  assert.equal(legs[0].invalid, true, "an arc that can't be built is drawn as a straight stand-in");
   assert.match(legs[0].error, /same distance/);
 });
 

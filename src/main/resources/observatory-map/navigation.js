@@ -1,12 +1,20 @@
 /**
- * Shared waypoints and airship approaches (docs/NAVIGATION.md): the Navigation drawer, editing
- * with a management link, live approach guidance, and their drawing and hit testing on the map.
+ * Shared waypoints, airship approaches, landing zones and obstructions (docs/NAVIGATION.md): the
+ * Navigation drawer, editing with a management link, live approach guidance and predicted
+ * conflicts, and their drawing and hit testing on the map.
  *
- * The waypoint and approach lists and the guidance readout are feeds on the map's session
- * (feed.js): they share its key and listener run, pause while the page is hidden, and stop when
- * access is lost. Edits are single requests with the management key.
+ * The lists, the guidance readout and the hazard check are feeds on the map's session (feed.js):
+ * they share its key and listener run, pause while the page is hidden, and stop when access is
+ * lost. Edits are single requests with the management key. Leg geometry is navigation-geometry.js,
+ * leg editing approach-legs.js, the Zones and Obstructions tabs navigation-areas.js, and the
+ * drawing navigation-draw.js.
  */
 import { createFeed } from "./feed.js";
+import { LegFields, legDraft, resolveLeg, snapGateToZone } from "./approach-legs.js";
+import { AreaPanel, obstructionSpec, readObstructions, readZones, zoneSpec } from "./navigation-areas.js";
+import { drawConflicts, drawObstructions, drawRouteLegs, drawZones, mapLabel, strokePath, visible } from "./navigation-draw.js";
+import { distanceAlongRoute, legStarts, tolerantLegs } from "./navigation-geometry.js";
+import { conflictReading, formatSeconds } from "./flight-instruments.js";
 
 const categories = new Map([
   ["waypoint", ["Waypoint", "#e0e7ec"]], ["base", ["Base", "#85c9ff"]], ["dock", ["Dock", "#f2bd75"]],
@@ -24,6 +32,8 @@ const statusLabels = {
   telemetry_unavailable: "Flight telemetry unavailable", reference_unavailable: "Ship orientation unavailable",
   wrong_dimension: "Airship is in another dimension"
 };
+const tabs = ["waypoints", "approaches", "zones", "obstructions"];
+const gateFields = ["name", "x", "y", "z", "headingDegrees", "horizontalTolerance", "verticalTolerance", "headingToleranceDegrees"];
 
 function categoryName(category) {
   if (categories.has(category)) return categories.get(category)[0];
@@ -119,9 +129,22 @@ async function requestJson(path, token, signal, etag, method = "GET", body) {
     cache: "no-store", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer" });
   const result = { status: response.status, etag: response.headers.get("ETag"), run: response.headers.get("X-Observatory-Run") };
   if (response.status !== 204 && response.status !== 304) {
-    try { result.data = await response.json(); } catch { /* Older builds can return plain text. */ }
+    // Successful writes return JSON; rejections carry a plain-text reason (docs/NAVIGATION.md#http-api).
+    const text = await response.text().catch(() => "");
+    try { result.data = JSON.parse(text); } catch { result.text = text.length <= 240 ? text.trim() : ""; }
   }
   return result;
+}
+
+/** The API form of a gate: its documented fields, the speed cap when set, and an arc leg after gate 1. */
+export function gateBody(gate, index) {
+  const body = Object.fromEntries(gateFields.map(field => [field, gate[field]]));
+  if (gate.maxSpeed != null) body.maxSpeed = gate.maxSpeed;
+  if (index > 0 && gate.leg?.type === "arc") {
+    const { turn, centerX, centerZ } = gate.leg;
+    body.leg = { type: "arc", turn, centerX, centerZ };
+  }
+  return body;
 }
 
 export class MapNavigation {
@@ -137,8 +160,10 @@ export class MapNavigation {
    */
   constructor({ session, center, placementPoint, invalidated, onReadDenied, onWriteDenied }) {
     Object.assign(this, { session, center, placementPoint, invalidated, onReadDenied, onWriteDenied });
-    const ids = ["map", "map-navigation", "map-waypoints", "map-approaches", "waypoints-tab", "approaches-tab",
-      "waypoints-panel", "approaches-panel", "waypoint-new", "waypoint-edit", "waypoint-remove-external", "waypoint-form", "waypoint-cancel",
+    const ids = ["map", "map-navigation", "map-waypoints", "map-approaches", "map-zones", "map-obstructions",
+      "waypoints-tab", "approaches-tab", "zones-tab", "obstructions-tab", "waypoints-panel", "approaches-panel",
+      "zones-panel", "obstructions-panel", "approach-zone", "gate-leg", "gate-leg-summary", "gate-leg-snap", "gate-leg-first",
+      "conflict-warning", "conflict-alert", "waypoint-new", "waypoint-edit", "waypoint-remove-external", "waypoint-form", "waypoint-cancel",
       "waypoint-delete", "waypoint-pick", "waypoint-detail", "waypoint-title", "waypoint-description", "waypoints-list",
       "waypoints-empty", "waypoint-category-filter", "waypoint-coordinates", "approach-select", "approach-new", "approaches-empty",
       "approach-ship", "bow-offset", "approach-draft", "approach-tools", "approach-detail", "approach-title", "approach-edit",
@@ -149,9 +174,13 @@ export class MapNavigation {
       "navigation-delete-dialog", "navigation-delete-title"];
     this.ui = Object.fromEntries(ids.map(id => [id, document.getElementById(id)]));
     this.scope = {};
-    this.state = { tab: "waypoints", markers: [], approaches: [], marker: null, approach: "", ship: "", activeGate: 0,
-      filter: "", placement: null, waypointEditor: null, approachEditor: null, guidance: null };
-    this.lists = { markers: { path: "/api/v1/markers" }, approaches: { path: "/api/v1/approaches" } };
+    this.state = { tab: "waypoints", markers: [], approaches: [], zones: [], obstructions: [], marker: null, approach: "",
+      ship: "", activeGate: 0, filter: "", placement: null, waypointEditor: null, approachEditor: null, guidance: null,
+      hazards: null };
+    this.lists = { markers: { path: "/api/v1/markers" }, approaches: { path: "/api/v1/approaches" },
+      zones: { path: "/api/v1/zones" }, obstructions: { path: "/api/v1/obstructions" } };
+    this.placement = null;
+    this.placedAt = -Infinity;
     this.scopeAbort = new AbortController();
     this.hitPoints = [];
     this.markerRows = new Map();
@@ -163,6 +192,13 @@ export class MapNavigation {
       name: "guidance", cycle: request => this.pollGuidance(request), timeout: 3500, priority: "high", checkRun: true,
       backoff: 4, interval: () => this.scope.reduced ? 1000 : 500, wanted: () => this.guidanceWanted()
     });
+    this.hazardFeed = createFeed(session, {
+      name: "hazards", cycle: request => this.pollHazards(request), timeout: 3500, priority: "high", checkRun: true,
+      backoff: 4, interval: () => this.scope.reduced ? 1000 : 500, wanted: () => this.hazardsWanted()
+    });
+    this.legFields = new LegFields(this.ui["approach-form"], { fieldset: this.ui["gate-leg"], summary: this.ui["gate-leg-summary"],
+      snap: this.ui["gate-leg-snap"], first: this.ui["gate-leg-first"] });
+    this.areas = { zone: new AreaPanel(zoneSpec, this, "zone"), obstruction: new AreaPanel(obstructionSpec, this, "obstruction") };
     this.bind();
     this.refresh();
   }
@@ -172,14 +208,14 @@ export class MapNavigation {
     const click = (id, action) => ui[id].addEventListener("click", action);
     coordinateInputs(ui["waypoint-coordinates"], "");
     coordinateInputs(ui["gate-coordinates"], "gate-");
-    click("waypoints-tab", () => this.setTab("waypoints"));
-    click("approaches-tab", () => this.setTab("approaches"));
-    for (const tab of [ui["waypoints-tab"], ui["approaches-tab"]]) {
-      tab.addEventListener("keydown", event => {
+    for (const name of tabs) {
+      click(name + "-tab", () => this.setTab(name));
+      ui[name + "-tab"].addEventListener("keydown", event => {
         if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
         event.preventDefault();
-        const next = event.key === "Home" ? "waypoints" : event.key === "End" ? "approaches"
-          : state.tab === "waypoints" ? "approaches" : "waypoints";
+        const index = tabs.indexOf(state.tab);
+        const next = event.key === "Home" ? tabs[0] : event.key === "End" ? tabs.at(-1)
+          : tabs[(index + (event.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length];
         this.setTab(next);
         ui[next + "-tab"].focus();
       });
@@ -196,7 +232,7 @@ export class MapNavigation {
         ui["map-navigation"].querySelector("summary").focus();
       }
     });
-    for (const id of ["map-waypoints", "map-approaches"]) {
+    for (const id of ["map-waypoints", "map-approaches", "map-zones", "map-obstructions"]) {
       ui[id].addEventListener("change", () => {
         this.scheduleLists(0);
         this.invalidated();
@@ -246,11 +282,21 @@ export class MapNavigation {
     click("approach-cancel", () => this.closeEditor("approach", true));
     for (const [id, action] of [["gate-add", () => this.addGate()], ["gate-remove", () => this.removeGate()],
       ["gate-earlier", () => this.moveGate(-1)], ["gate-later", () => this.moveGate(1)],
-      ["gate-pick", () => this.togglePlacement("gate")]]) click(id, action);
-    ui["approach-form"].addEventListener("input", () => {
+      ["gate-pick", () => this.togglePlacement("gate")], ["gate-leg-snap", () => this.snapGate()]]) click(id, action);
+    ui["approach-form"].addEventListener("input", event => {
       this.readGateFields();
+      // Choosing a concentric arc moves the gate onto the zone's circle through the previous gate.
+      if (event.target.name === "legCentre" && event.target.value === "zone") this.snapGate(false);
       this.renderGateList();
+      this.renderLegSummary();
       this.renderProfile();
+      this.invalidated();
+    });
+    ui["approach-zone"].addEventListener("change", event => {
+      if (state.approachEditor) state.approachEditor.landingZoneId = event.target.value || null;
+      this.readGateFields();
+      this.renderLegSummary();
+      this.renderGateList();
       this.invalidated();
     });
     ui["approach-form"].addEventListener("submit", event => {
@@ -263,10 +309,17 @@ export class MapNavigation {
       if (approach && state.activeGate < approach.gates.length - 1) this.chooseGate(state.activeGate + 1);
     });
     click("navigation-placement-cancel", () => this.stopPlacement(true));
+    // A tap that places a point must not also click the drawer that reappears under the finger.
+    ui.map.addEventListener("touchend", event => {
+      if (performance.now() - this.placedAt < 400) event.preventDefault();
+    }, { passive: false });
     ui["navigation-delete-dialog"].addEventListener("close", event => {
       const action = this.deleteAction;
       this.deleteAction = null;
-      if (action && event.target.returnValue === "delete") this.deleteSaved(action.kind, action.record);
+      if (action && event.target.returnValue === "delete") {
+        if (this.areas[action.kind]) this.areas[action.kind].remove(action.record);
+        else this.deleteSaved(action.kind, action.record);
+      }
     });
   }
 
@@ -284,6 +337,7 @@ export class MapNavigation {
       this.listFeed.stop();
       this.operation = null;
       this.resetGuidance();
+      this.resetHazards();
     }
     if (newScope) {
       const { state } = this;
@@ -291,8 +345,9 @@ export class MapNavigation {
       this.resume = differentRun && !newDimension && former.key === next.key && former.worldId
         ? { worldId: former.worldId, marker: state.marker, approach: previousApproach?.id,
           revision: previousApproach?.revision, ship: state.ship, gate: state.activeGate } : null;
-      Object.assign(state, { markers: [], approaches: [], marker: null, approach: "", ship: "", activeGate: 0,
-        filter: "", waypointEditor: null, approachEditor: null, guidance: null });
+      Object.assign(state, { markers: [], approaches: [], zones: [], obstructions: [], marker: null, approach: "", ship: "",
+        activeGate: 0, filter: "", waypointEditor: null, approachEditor: null, guidance: null, hazards: null });
+      for (const panel of Object.values(this.areas)) panel.reset();
       for (const list of Object.values(this.lists)) Object.assign(list, { etag: null, status: null });
       this.hitPoints = [];
       this.deleteAction = null;
@@ -308,6 +363,7 @@ export class MapNavigation {
         this.state.ship = liveShip;
         this.restoreOffset();
         this.resetGuidance();
+        this.resetHazards();
       }
     }
     if (newScope || newDimension || former.active !== next.active || former.manage !== next.manage
@@ -315,6 +371,7 @@ export class MapNavigation {
           !== next.ships.map(ship => ship.id + "\0" + ship.label).join("\n")) this.refresh();
     this.scheduleLists(newScope || !former.active ? 0 : undefined);
     this.scheduleGuidance(0);
+    this.scheduleHazards(0);
   }
 
   setTab(tab) {
@@ -322,7 +379,7 @@ export class MapNavigation {
     this.state.tab = tab;
     this.stopPlacement();
     this.setFeedback("");
-    for (const id of ["waypoints", "approaches"]) {
+    for (const id of tabs) {
       const selected = id === tab;
       this.ui[id + "-tab"].setAttribute("aria-selected", String(selected));
       this.ui[id + "-tab"].tabIndex = selected ? 0 : -1;
@@ -333,7 +390,8 @@ export class MapNavigation {
 
   isWritable() { return !!(this.scope.active && this.scope.manage && !this.operation); }
   hasOpenEdit() {
-    return Boolean(this.state.waypointEditor || this.state.approachEditor || this.operation || this.deleteAction);
+    return Boolean(this.state.waypointEditor || this.state.approachEditor || this.operation || this.deleteAction
+      || Object.values(this.areas).some(panel => panel.editor));
   }
   selectedWaypoint() { return this.state.markers.find(marker => markerKey(marker) === this.state.marker); }
   selectedApproach() { return this.state.approaches.find(approach => approach.id === this.state.approach); }
@@ -392,7 +450,9 @@ export class MapNavigation {
     this.renderWaypoints();
     this.renderApproaches();
     this.renderGuidance();
+    this.renderConflicts();
     this.renderProfile();
+    for (const panel of Object.values(this.areas)) panel.render();
   }
 
   renderWaypoints() {
@@ -479,6 +539,23 @@ export class MapNavigation {
     ui["approach-delete"].hidden = !deployedDraft(editor);
     ui["approach-form"].querySelector('button[type="submit"]').disabled = !writable || (editor?.gates.length ?? 0) < 2;
     ui["gate-add"].disabled = !writable || (editor?.gates.length ?? 0) >= gatesLimit;
+    if (editor) {
+      const zones = state.zones.map(zone => [zone.id, zone.name]);
+      const chosen = editor.landingZoneId ?? "";
+      if (chosen && !zones.some(([id]) => id === chosen)) zones.push([chosen, "Unavailable zone"]);
+      setOptions(ui["approach-zone"], zones, "No landing zone", chosen);
+    }
+  }
+
+  /** The landing zone the approach editor or the selected approach names, if it is in the list. */
+  approachZone(approach = this.state.approachEditor ?? this.selectedApproach()) {
+    const id = approach?.landingZoneId;
+    return id ? this.state.zones.find(zone => zone.id === id) ?? null : null;
+  }
+
+  /** Names of saved approaches that end at landing zone `id`. */
+  approachesUsing(id) {
+    return this.state.approaches.filter(approach => approach.landingZoneId === id).map(approach => approach.name);
   }
 
   listMessage(name, empty) {
@@ -498,7 +575,8 @@ export class MapNavigation {
   /** Lists refresh while they are shown: the drawer is open, waypoints are drawn, or an approach is selected. */
   listsWanted() {
     return !this.operation && !!this.scope.active && !!this.scope.dimension
-      && (this.ui["map-navigation"].open || this.ui["map-waypoints"].checked || !!this.state.approach);
+      && (this.ui["map-navigation"].open || this.ui["map-waypoints"].checked || !!this.state.approach
+        || this.ui["map-zones"].checked || this.ui["map-obstructions"].checked || !!this.state.ship);
   }
 
   scheduleLists(delay = this.listInterval()) {
@@ -584,13 +662,20 @@ export class MapNavigation {
     if (!resume.marker && !resume.approach) this.resume = null;
   }
 
+  /** Validated saved zones or obstructions, for the area panels. */
+  readArea(name, values, dimension) {
+    return name === "zones" ? readZones(values, dimension) : readObstructions(values, dimension);
+  }
+
   readList(name, values, dimension) {
+    if (name === "zones" || name === "obstructions") return this.readArea(name, values, dimension);
     const rows = values.filter(item => item?.dimension === dimension && typeof item.id === "string" && idPattern.test(item.id));
     if (name === "markers") return rows.filter(item => pointIsValid(item) && typeof item.source === "string"
       && typeof item.label === "string" && typeof item.category === "string")
       .sort((a, b) => a.label.localeCompare(b.label));
     return rows.filter(item => typeof item.name === "string" && Number.isSafeInteger(item.revision) && item.revision > 0
-      && this.validGates(item.gates)).sort((a, b) => a.name.localeCompare(b.name));
+      && this.validGates(item.gates) && (item.landingZoneId == null || typeof item.landingZoneId === "string"))
+      .sort((a, b) => a.name.localeCompare(b.name));
   }
 
   validGates(gates) {
@@ -608,6 +693,96 @@ export class MapNavigation {
     return !!this.scope.active && !!this.selectedApproach() && !this.state.approachEditor && this.canUseShip();
   }
 
+  resetHazards() {
+    this.hazardFeed.stop();
+    this.state.hazards = null;
+    this.scheduleHazards(0);
+  }
+
+  /**
+   * Without live guidance, conflicts come from the hazards route: while an airship is chosen and
+   * the dimension has obstructions to check against.
+   */
+  hazardsWanted() {
+    return !!this.scope.active && !this.guidanceWanted() && this.canUseShip() && this.lists.obstructions.status === 200
+      && this.state.obstructions.length > 0;
+  }
+
+  scheduleHazards(delay = this.scope.reduced ? 1000 : 500) {
+    this.hazardFeed.sync(delay);
+    if (!this.hazardsWanted() && this.state.hazards) {
+      this.state.hazards = null;
+      this.renderConflicts();
+      this.invalidated();
+    }
+  }
+
+  async pollHazards(request) {
+    const { run, dimension } = this.scope;
+    const { ship } = this.state;
+    let hazards = null;
+    // As with guidance, a failed reading clears the warning rather than leaving a stale one.
+    request.settle(delay => {
+      const changed = readingSignature(this.state.hazards) !== readingSignature(hazards);
+      this.state.hazards = hazards;
+      // An unchanged reading of a parked craft leaves the map idle.
+      if (changed) {
+        this.renderConflicts();
+        this.invalidated();
+      }
+      if (delay !== null) this.scheduleHazards(delay);
+    });
+    const response = await request.fetch(`/api/v1/airships/${ship}/hazards`);
+    if (response.status !== 200) return;
+    const data = await request.json(response);
+    const responseRun = response.headers.get("X-Observatory-Run");
+    hazards = (!responseRun || !run || responseRun === run) && data?.airshipId === ship && data.dimension === dimension
+      ? data : null;
+  }
+
+  /**
+   * The predicted conflicts for the chosen airship: from ready guidance when an approach is
+   * selected, otherwise from the hazards check. Null when there is no current prediction.
+   */
+  conflicts() {
+    const source = this.guidanceWanted() ? this.state.guidance : this.hazardsWanted() ? this.state.hazards : null;
+    if (source?.status !== "ready" || !Array.isArray(source.conflicts)) return null;
+    const list = source.conflicts.filter(conflict => typeof conflict?.name === "string" && Number.isFinite(conflict.secondsToEntry));
+    return { list, truncated: source.conflictsTruncated === true, lookaheadSeconds: source.lookaheadSeconds,
+      airshipId: this.state.ship };
+  }
+
+  renderConflicts() {
+    const warning = this.ui["conflict-warning"];
+    const conflicts = this.conflicts();
+    const reading = conflictReading(conflicts);
+    const show = !!conflicts?.list.length;
+    warning.hidden = !show;
+    if (show) {
+      const lines = conflicts.list.slice(0, 4).map(conflict => conflict.inside ? `Inside ${conflict.name}`
+        : `${conflict.name} in ${formatSeconds(conflict.secondsToEntry)}`);
+      if (conflicts.list.length > 4 || conflicts.truncated) lines.push("More conflicts predicted");
+      const text = lines.join("\n");
+      if (warning.dataset.text !== text) {
+        warning.dataset.text = text;
+        const title = document.createElement("strong");
+        title.textContent = conflicts.list[0].inside ? "Inside an obstruction buffer" : "Obstruction ahead";
+        const list = document.createElement("ul");
+        for (const line of lines) {
+          const item = document.createElement("li");
+          item.textContent = line;
+          list.append(item);
+        }
+        warning.replaceChildren(title, list);
+      }
+      warning.dataset.state = reading.state;
+    }
+    // Announce only a change in which obstructions conflict, not every countdown step.
+    const alert = show ? (conflicts.list[0].inside ? "Inside the buffer of " : "Predicted conflict with ")
+      + [...new Set(conflicts.list.map(conflict => conflict.name))].join(", ") : "";
+    if (this.ui["conflict-alert"].textContent !== alert) this.ui["conflict-alert"].textContent = alert;
+  }
+
   scheduleGuidance(delay = this.scope.reduced ? 1000 : 500) {
     this.guidanceFeed.sync(delay);
   }
@@ -619,10 +794,14 @@ export class MapNavigation {
     let guidance = null;
     // A failed or rejected reading clears the readout rather than leaving a stale one.
     request.settle(delay => {
+      const changed = readingSignature(this.state.guidance) !== readingSignature(guidance);
       this.state.guidance = guidance;
-      this.renderGuidance();
-      this.renderProfile();
-      this.invalidated();
+      if (changed) {
+        this.renderGuidance();
+        this.renderConflicts();
+        this.renderProfile();
+        this.invalidated();
+      }
       if (delay !== null) this.scheduleGuidance(delay);
     });
     const query = new URLSearchParams({ airshipId: ship, gate: String(activeGate), bowOffsetDegrees: String(this.bowOffset()) });
@@ -654,25 +833,21 @@ export class MapNavigation {
     const metrics = ui["guidance-metrics"];
     metrics.hidden = !ready;
     if (!ready) return;
-    const rows = [["Centerline", signed(guidance.crossTrack, " b", "right", "left")],
-      ["Gate altitude", signed(guidance.altitudeError, " b", "high", "low")],
-      ["Nose correction", signed(guidance.headingErrorDegrees, "°", "right", "left")],
-      ["Glide path", signed(guidance.verticalPathError, " b", "high", "low")],
-      ["Distance to gate", measured(guidance.distanceToGate, " b")], ["Course", measured(guidance.courseDegrees, "°")],
-      ["Nose", measured(guidance.noseHeadingDegrees, "°")], ["Ground track", measured(guidance.groundTrackDegrees, "°")],
-      ["Speed", measured(guidance.currentSpeed, " b/s")]];
-    const signature = JSON.stringify(rows);
+    const metricsRows = guidanceRows(guidance, this.approachZone(approach));
+    const signature = JSON.stringify(metricsRows);
     if (metrics.dataset.values === signature) return;
-    for (const [index, [name, value]] of rows.entries()) {
+    while (metrics.children.length > metricsRows.length) metrics.lastElementChild.remove();
+    for (const [index, [name, value, state]] of metricsRows.entries()) {
       let row = metrics.children[index];
       if (!row) {
         row = document.createElement("div");
-        const title = document.createElement("dt");
-        title.textContent = name;
-        row.append(title, document.createElement("dd"));
+        row.append(document.createElement("dt"), document.createElement("dd"));
         metrics.append(row);
       }
+      if (row.firstElementChild.textContent !== name) row.firstElementChild.textContent = name;
       if (row.lastElementChild.textContent !== value) row.lastElementChild.textContent = value;
+      if (state) row.dataset.state = state;
+      else delete row.dataset.state;
     }
     metrics.dataset.values = signature;
   }
@@ -709,8 +884,11 @@ export class MapNavigation {
     const { state, ui } = this;
     const isNew = !approach;
     const center = this.placementPoint(null) ?? plain;
+    const gates = approach?.gates.map(gate => ({ ...gate })) ?? [defaultGate(0, center)];
     state.approachEditor = { id: approach?.id, revision: approach?.revision ?? 0, name: approach?.name ?? "",
-      gates: approach?.gates.map(gate => ({ ...gate })) ?? [defaultGate(0, center)], gateIndex: 0 };
+      landingZoneId: approach?.landingZoneId ?? null, gates, gateIndex: 0 };
+    const zone = this.approachZone(state.approachEditor);
+    for (const [index, gate] of gates.entries()) gate.legDraft = legDraft(gate, gates[index - 1], zone);
     ui["approach-form"].elements.name.value = state.approachEditor.name;
     this.setFeedback("");
     this.resetGuidance();
@@ -732,6 +910,61 @@ export class MapNavigation {
     for (const field of ["headingDegrees", "horizontalTolerance", "verticalTolerance", "headingToleranceDegrees", "maxSpeed"]) {
       gate[field] = readNumber(elements[field]);
     }
+    if (editor.gateIndex > 0) gate.legDraft = this.legFields.read(gate.legDraft);
+    this.resolveLegs();
+  }
+
+  /**
+   * Rebuilds every gate's incoming leg from its draft, so moving a gate or changing the landing
+   * zone keeps radius and concentric arcs attached. Each gate keeps the reason its arc can't be
+   * built in `legError`.
+   */
+  resolveLegs() {
+    const editor = this.state.approachEditor;
+    if (!editor) return;
+    const zone = this.approachZone(editor);
+    for (const [index, gate] of editor.gates.entries()) {
+      if (index === 0) {
+        gate.leg = undefined;
+        gate.legError = null;
+        gate.legGeometry = null;
+        continue;
+      }
+      const result = pointIsValid(gate) && pointIsValid(editor.gates[index - 1])
+        ? resolveLeg(gate.legDraft, editor.gates[index - 1], gate, zone, index)
+        : { leg: null, geometry: null, error: null };
+      gate.leg = result.leg ?? (gate.legDraft?.shape && gate.legDraft.shape !== "straight"
+        ? { type: "arc", turn: gate.legDraft.shape, centerX: NaN, centerZ: NaN } : undefined);
+      gate.legError = result.error;
+      gate.legGeometry = result.geometry;
+    }
+  }
+
+  renderLegSummary() {
+    const editor = this.state.approachEditor;
+    const gate = editor?.gates[editor.gateIndex];
+    if (gate && editor.gateIndex > 0) this.legFields.showResult({ geometry: gate.legGeometry, error: gate.legError });
+  }
+
+  /** Moves the edited gate onto the landing zone's circle through the previous gate. */
+  snapGate(announce = true) {
+    const editor = this.state.approachEditor;
+    const gate = editor?.gates[editor.gateIndex];
+    if (!gate || editor.gateIndex < 1) return;
+    const snapped = snapGateToZone(this.approachZone(editor), editor.gates[editor.gateIndex - 1], gate);
+    if (!snapped) {
+      if (announce) this.setFeedback("Choose a landing zone and place both gates away from its centre", "error");
+      return;
+    }
+    gate.x = Math.round(snapped.x * 1000) / 1000;
+    gate.z = Math.round(snapped.z * 1000) / 1000;
+    writeCoordinates(this.ui["approach-form"], "gate-", gate);
+    this.resolveLegs();
+    this.renderLegSummary();
+    this.renderGateList();
+    this.renderProfile();
+    this.invalidated();
+    if (announce) this.setFeedback("Gate moved onto the landing zone's circle");
   }
 
   renderGateEditor() {
@@ -746,6 +979,9 @@ export class MapNavigation {
       for (const field of ["headingDegrees", "horizontalTolerance", "verticalTolerance", "headingToleranceDegrees", "maxSpeed"]) {
         form.elements[field].value = gate[field] ?? "";
       }
+      this.resolveLegs();
+      this.legFields.write(gate.legDraft, editor.gateIndex);
+      this.renderLegSummary();
     }
     if (editor) {
       ui["gate-earlier"].disabled = !gate || editor.gateIndex < 1;
@@ -773,7 +1009,9 @@ export class MapNavigation {
       const name = gate.name || "New gate";
       if (label.textContent !== name) label.textContent = label.title = name;
       step.textContent = String(index + 1);
-      position.textContent = Number.isFinite(gate.y) ? "Y " + metric.format(gate.y) : "";
+      const shape = index > 0 && gate.leg?.type === "arc" ? (gate.leg.turn === "left" ? " · ↶ arc" : " · ↷ arc") : "";
+      position.textContent = (gate.legError ? "⚠ " : "") + (Number.isFinite(gate.y) ? "Y " + metric.format(gate.y) : "") + shape;
+      position.title = gate.legError ?? "";
       row.firstElementChild.setAttribute("aria-pressed", String(index === editor.gateIndex));
     }
   }
@@ -840,14 +1078,21 @@ export class MapNavigation {
     if (returnFocus) this.ui[kind + "-new"].focus();
   }
 
-  startPlacement(type) {
+  /**
+   * Starts picking a point on the map: for "waypoint" and "gate", or a `{type, button, label,
+   * place}` request from a Zones or Obstructions editor, whose `place(position)` applies the pick.
+   */
+  startPlacement(request) {
     const { ui, state } = this;
     if (!this.isWritable()) return;
     this.stopPlacement();
-    state.placement = type;
-    ui[type + "-pick"].setAttribute("aria-pressed", "true");
+    const placement = typeof request === "string" ? { type: request, button: ui[request + "-pick"],
+      label: request === "gate" ? "Click the map to place this gate" : "Click the map to place this waypoint" } : request;
+    this.placement = placement;
+    state.placement = placement.type;
+    placement.button.setAttribute("aria-pressed", "true");
     ui["navigation-placement"].hidden = false;
-    ui["navigation-placement-label"].textContent = type === "gate" ? "Click the map to place this gate" : "Click the map to place this waypoint";
+    ui["navigation-placement-label"].textContent = placement.label;
     ui.map.classList.add("placing-navigation");
     ui["map-navigation"].classList.add("placing-navigation");
     ui.map.focus({ preventScroll: true });
@@ -855,14 +1100,15 @@ export class MapNavigation {
 
   stopPlacement(returnFocus = false) {
     const { ui, state } = this;
-    const type = state.placement;
-    if (!type) return false;
+    const placement = this.placement;
+    if (!placement) return false;
+    this.placement = null;
     state.placement = null;
-    ui[type + "-pick"].setAttribute("aria-pressed", "false");
+    placement.button.setAttribute("aria-pressed", "false");
     ui["navigation-placement"].hidden = true;
     ui.map.classList.remove("placing-navigation");
     ui["map-navigation"].classList.remove("placing-navigation");
-    if (returnFocus && ui["map-navigation"].open) ui[type + "-pick"].focus();
+    if (returnFocus && ui["map-navigation"].open) placement.button.focus();
     return true;
   }
 
@@ -872,10 +1118,18 @@ export class MapNavigation {
   }
 
   placeAt(click) {
-    const type = this.state.placement;
+    const placement = this.placement;
+    const type = placement?.type;
     if (!type) return false;
     const position = this.placementPoint(click);
     if (!pointIsValid(position)) return true;
+    this.placedAt = performance.now();
+    if (placement.place) {
+      this.stopPlacement();
+      placement.place(position);
+      this.invalidated();
+      return true;
+    }
     if (type === "waypoint") {
       const form = this.ui["waypoint-form"];
       const existing = !!this.state.waypointEditor?.id;
@@ -886,7 +1140,13 @@ export class MapNavigation {
       else form.elements.label.focus();
     } else {
       const editor = this.state.approachEditor;
-      Object.assign(editor.gates[editor.gateIndex], position);
+      const gate = editor.gates[editor.gateIndex];
+      Object.assign(gate, position);
+      // A gate on an arc around the landing zone stays on the zone's circle.
+      if (editor.gateIndex > 0 && gate.legDraft?.shape !== "straight" && gate.legDraft?.centre === "zone") {
+        const snapped = snapGateToZone(this.approachZone(editor), editor.gates[editor.gateIndex - 1], gate);
+        if (snapped) Object.assign(gate, { x: Math.round(snapped.x * 1000) / 1000, z: Math.round(snapped.z * 1000) / 1000 });
+      }
       this.renderGateEditor();
       this.renderProfile();
       this.stopPlacement();
@@ -899,7 +1159,8 @@ export class MapNavigation {
   confirmDelete(kind, record = this.state[kind + "Editor"]) {
     if (!record?.id || !this.isWritable()) return;
     this.deleteAction = { kind, record };
-    this.ui["navigation-delete-title"].textContent = `Delete ${kind} “${record.name ?? record.label}”?`;
+    const noun = { zone: "landing zone" }[kind] ?? kind;
+    this.ui["navigation-delete-title"].textContent = `Delete ${noun} “${record.name ?? record.label}”?`;
     this.ui["navigation-delete-dialog"].returnValue = "cancel";
     this.ui["navigation-delete-dialog"].showModal();
   }
@@ -963,9 +1224,24 @@ export class MapNavigation {
       this.setFeedback("Enter a name and add at least two gates", "error");
       return;
     }
+    this.resolveLegs();
+    const badLeg = editor.gates.findIndex((gate, index) => index > 0 && gate.legError);
+    if (badLeg !== -1) {
+      this.editGate(badLeg);
+      this.setFeedback(`Gate ${badLeg + 1}: ${editor.gates[badLeg].legError}`, "error");
+      return;
+    }
+    const repeated = editor.gates.findIndex((gate, index) => index > 0
+      && ["x", "y", "z"].every(axis => gate[axis] === editor.gates[index - 1][axis]));
+    if (repeated !== -1) {
+      this.editGate(repeated);
+      this.setFeedback(`Gate ${repeated + 1} is at the same position as the gate before it`, "error");
+      return;
+    }
     const id = editor.id ?? crypto.randomUUID();
     const body = { name: editor.name, dimension: this.scope.dimension, expectedRevision: editor.revision,
-      gates: editor.gates.map(({ maxSpeed, ...gate }) => maxSpeed == null ? gate : { ...gate, maxSpeed }) };
+      gates: editor.gates.map(gateBody) };
+    if (editor.landingZoneId) body.landingZoneId = editor.landingZoneId;
     const response = await this.submit("/api/v1/approaches/" + id, "PUT", body);
     if (!response || response.status < 200 || response.status >= 300) return;
     const saved = response.data;
@@ -1005,11 +1281,8 @@ export class MapNavigation {
     if (!this.isWritable()) return null;
     const result = await this.execute(path, { token: this.scope.manage, method, body, loading: method === "DELETE" ? "Deleting…" : "Saving…" });
     if (!result || result.status >= 200 && result.status < 300) return result;
-    const { status } = result;
-    const messages = { 401: "Open a new map management link", 403: "Open a new map management link", 404: "This item is no longer available",
-      409: "This item changed. Cancel and reopen it to load the latest version", 503: "Waiting for world" };
-    this.setFeedback(messages[status] ?? "Couldn’t save these changes. Check the fields and try again", "error");
-    return null;
+    this.setFeedback(failureMessage(result), "error");
+    return result;
   }
 
   async execute(path, { token, method, body, loading }) {
@@ -1059,10 +1332,9 @@ export class MapNavigation {
     if (figure.hidden) return;
     const active = editor?.gateIndex ?? state.activeGate;
     const ship = !editor && state.guidance?.status === "ready" && pointIsValid(state.guidance.position) ? state.guidance.position : null;
-    const ranges = [0];
-    for (let index = 1; index < gates.length; index++) {
-      ranges.push(ranges[index - 1] + Math.hypot(gates[index].x - gates[index - 1].x, gates[index].z - gates[index - 1].z));
-    }
+    // Distances follow each leg's shape, so an arc counts its length around the curve.
+    const legs = tolerantLegs(gates);
+    const ranges = legStarts(legs);
     const total = ranges.at(-1);
     ui["approach-length"].textContent = measured(total, " b");
     const canvas = ui["profile-chart"];
@@ -1107,15 +1379,7 @@ export class MapNavigation {
       }
     }
     if (ship) {
-      const gate = gates[active];
-      const entry = gates[active - 1];
-      let distance = ranges[active];
-      if (entry && ranges[active] > ranges[active - 1]) {
-        const fraction = ((ship.x - entry.x) * (gate.x - entry.x) + (ship.z - entry.z) * (gate.z - entry.z))
-          / (ranges[active] - ranges[active - 1]) ** 2;
-        distance = ranges[active - 1] + Math.max(0, Math.min(1, fraction)) * (ranges[active] - ranges[active - 1]);
-      }
-      const x = transformX(distance), y = transformY(ship.y);
+      const x = transformX(distanceAlongRoute(legs, active, ship.x, ship.z)), y = transformY(ship.y);
       context.strokeStyle = "#eef3f4";
       context.strokeRect(x - 4.5, y - 4.5, 9, 9);
     }
@@ -1123,11 +1387,32 @@ export class MapNavigation {
     canvas.setAttribute("aria-label", "Approach altitude profile. " + summary + (ship ? `. Airship Y ${metric.format(ship.y)}` : ""));
   }
 
-  draw(context, project, view) {
+  /** Draws the navigation layers. `options.threeD` marks a projection that uses height. */
+  draw(context, project, view, { threeD = false } = {}) {
     this.hitPoints.length = 0;
     context.save();
+    const conflicts = this.conflicts();
+    if (this.ui["map-obstructions"].checked) {
+      const panel = this.areas.obstruction;
+      const hits = [];
+      drawObstructions(context, project, view, panel.drawable(), { selectedId: panel.highlighted(), threeD, hits,
+        hoveredId: this.hovered?.type === "obstruction" ? this.hovered.id : null,
+        conflictIds: new Set(conflicts?.list.map(conflict => conflict.obstructionId)) });
+      this.hitPoints.push(...hits.filter(hit => hit.id));
+    }
+    if (this.ui["map-zones"].checked) {
+      const panel = this.areas.zone;
+      const hits = [];
+      const approach = this.state.approachEditor ?? this.selectedApproach();
+      drawZones(context, project, view, panel.drawable(), { selectedId: panel.highlighted(), hits,
+        hoveredId: this.hovered?.type === "zone" ? this.hovered.id : null, routeZoneId: approach?.landingZoneId ?? null });
+      this.hitPoints.push(...hits.filter(hit => hit.id));
+    }
     if (this.ui["map-waypoints"].checked) this.drawWaypoints(context, project, view);
     if (this.ui["map-approaches"].checked) this.drawApproach(context, project, view);
+    if (conflicts?.list.length && this.ui["map-obstructions"].checked) {
+      drawConflicts(context, project, view, conflicts.list, formatSeconds);
+    }
     context.restore();
   }
 
@@ -1173,13 +1458,7 @@ export class MapNavigation {
     const active = editor?.gateIndex ?? this.state.activeGate;
     const points = approach.gates.map(gate => pointIsValid(gate) ? project(gate) : null);
     context.lineCap = context.lineJoin = "round";
-    context.beginPath();
-    for (const [index, point] of points.entries()) {
-      if (!point) continue;
-      if (points[index - 1]) context.lineTo(point.x, point.y);
-      else context.moveTo(point.x, point.y);
-    }
-    strokePath(context, "#80e6cc", 1.8);
+    if (points.every(Boolean)) drawRouteLegs(context, project, tolerantLegs(approach.gates), { activeGate: active });
     const guidance = this.state.guidance;
     if (!editor && guidance?.status === "ready" && pointIsValid(guidance.position) && points[active]) {
       const ship = project(guidance.position);
@@ -1243,32 +1522,65 @@ export class MapNavigation {
     if (hit.type === "waypoint") return this.trackWaypoint(hit.id);
     if (hit.type === "gate") return this.chooseGate(Number(hit.id), true);
     if (hit.type === "draft-gate") return this.editGate(Number(hit.id));
+    if (hit.type === "zone" || hit.type === "obstruction") {
+      const tab = hit.type === "zone" ? "zones" : "obstructions";
+      if (this.areas[hit.type].editor) return false;
+      this.ui["map-navigation"].open = true;
+      this.setTab(tab);
+      return this.areas[hit.type].select(hit.id);
+    }
     return false;
   }
 }
 
-function visible(point, { width, height }) {
-  return point.x >= -18 && point.x <= width + 18 && point.y >= -18 && point.y <= height + 18;
+/** A reading's content without its sample time and sequence, to tell whether anything shown changed. */
+function readingSignature(reading) {
+  if (!reading) return "";
+  const { sampledAt, sequence, ...shown } = reading;
+  return JSON.stringify(shown);
 }
 
-function strokePath(context, color, width) {
-  context.strokeStyle = "#10191f";
-  context.lineWidth = width + 2.5;
-  context.stroke();
-  context.strokeStyle = color;
-  context.lineWidth = width;
-  context.stroke();
+/** The reason a write failed, using the server's own wording when it gave one. */
+function failureMessage({ status, text }) {
+  if (status === 401 || status === 403) return "Open a new map management link";
+  if (status === 404) return "This item is no longer available";
+  if (status === 503) return "Waiting for world";
+  if (status === 409) return text || "This item changed. Cancel and reopen it to load the latest version";
+  if (status === 400 && text) return `The server rejected these values: ${text}. Check the fields and try again`;
+  return "Couldn’t save these changes. Check the fields and try again";
 }
 
-function mapLabel(context, screenWidth, x, y, label, color) {
-  context.font = "600 11px system-ui";
-  const width = Math.min(160, context.measureText(label).width + 13);
-  const left = x + width + 12 <= screenWidth ? x + 11 : x - width - 11;
-  context.beginPath();
-  context.roundRect(left, y - 9, width, 18, 4);
-  context.fillStyle = "rgba(14, 24, 29, .94)";
-  context.fill();
-  context.fillStyle = color;
-  context.textBaseline = "middle";
-  context.fillText(label, left + 6, y, width - 12);
+/** The live guidance rows: `[name, value, state]`, with arc and landing zone rows when they apply. */
+export function guidanceRows(guidance, zone) {
+  const rows = [["Centerline", signed(guidance.crossTrack, " b", "right", "left")],
+    ["Gate altitude", signed(guidance.altitudeError, " b", "high", "low")],
+    ["Nose correction", signed(guidance.headingErrorDegrees, "°", "right", "left")],
+    ["Glide path", signed(guidance.verticalPathError, " b", "high", "low")],
+    ["Distance to gate", measured(guidance.distanceToGate, " b")]];
+  const arc = guidance.legType === "arc" ? guidance.arc : null;
+  if (arc) {
+    const left = Number.isFinite(arc.progressDegrees) ? arc.sweepDegrees - arc.progressDegrees : null;
+    rows.push(["Turn", `Arc ${arc.turn} · r ${metric.format(arc.radius)} b`],
+      ["Track to hold", measured(guidance.desiredTrackDegrees, "°")],
+      ["Arc remaining", measured(guidance.alongTrackRemaining, " b") + (left === null ? "" : ` · ${metric.format(left)}°`)]);
+  } else {
+    rows.push(["Course", measured(guidance.courseDegrees, "°")]);
+    if (Number.isFinite(guidance.alongTrackRemaining)) rows.push(["Leg remaining", measured(guidance.alongTrackRemaining, " b")]);
+  }
+  rows.push(["Nose", measured(guidance.noseHeadingDegrees, "°")], ["Ground track", measured(guidance.groundTrackDegrees, "°")],
+    ["Speed", measured(guidance.currentSpeed, " b/s")]);
+  const landing = guidance.landingZone;
+  if (landing) {
+    const name = zone?.id === landing.id ? zone.name : "Landing zone";
+    rows.push([name, landing.inside ? "Inside" : measured(landing.horizontalDistance, " b") + " from centre",
+      landing.inside ? "live" : ""],
+      ["Above surface", signed(landing.heightAboveSurface, " b", "above", "below")]);
+    if (landing.withinTouchdownSpeed != null) {
+      rows.push(["Touchdown speed", landing.withinTouchdownSpeed ? "Within limit" : "Too fast",
+        landing.withinTouchdownSpeed ? "live" : "error"]);
+    } else if (zone && Number.isFinite(zone.maxTouchdownSpeed)) {
+      rows.push(["Touchdown speed", "Limit " + measured(zone.maxTouchdownSpeed, " b/s")]);
+    }
+  }
+  return rows;
 }

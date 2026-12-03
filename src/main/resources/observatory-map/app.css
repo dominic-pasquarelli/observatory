@@ -543,6 +543,29 @@ button:disabled, select:disabled { opacity: .55; }
 .navigation-delete-dialog::backdrop { background: rgb(9 17 21 / .62); }
 .navigation-delete-dialog form { display: grid; gap: 14px; }
 .navigation-delete-dialog strong { font-size: .9rem; overflow-wrap: anywhere; }
+.navigation-tabs button { padding-inline: 4px; font-size: .74rem; }
+.navigation-end { margin-inline-start: auto; }
+.navigation-actions > .navigation-message { flex: 1; }
+.zone-key { width: 11px; height: 11px; border: 1.5px solid var(--blue); border-radius: 50%; justify-self: center; }
+.obstruction-key { width: 11px; height: 9px; border: 1.5px solid #ff9a86; border-radius: 2px; background: rgb(255 154 134 / .25); justify-self: center; }
+.zone-swatch { width: 9px; height: 9px; border: 1.5px solid var(--blue); border-radius: 50%; }
+.obstruction-swatch { width: 9px; height: 8px; border: 1.5px solid #ff9a86; border-radius: 2px; background: rgb(255 154 134 / .3); }
+.area-fields { display: grid; gap: 8px; }
+.area-fields > label { display: grid; min-width: 0; gap: 4px; color: var(--muted); font-size: .74rem; }
+.obstruction-corners { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.gate-leg { display: grid; gap: 7px; min-width: 0; margin: 0; padding: 8px; border: 1px solid var(--divider); border-radius: 6px; }
+.gate-leg legend { padding-inline: 4px; color: var(--muted); font-size: .72rem; font-weight: 650; }
+.gate-leg-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.navigation-form .gate-leg-major { display: flex; align-items: center; gap: 6px; align-self: end; min-height: 32px; }
+.navigation-section .gate-leg-major input { width: auto; min-height: 0; accent-color: var(--teal); }
+#gate-leg-snap { justify-self: start; }
+.guidance-metrics div[data-state="live"] dd { color: var(--teal); }
+.guidance-metrics div[data-state="error"] dd { color: #ffb4a8; }
+.conflict-warning { display: grid; gap: 4px; padding: 8px 10px; border: 1px solid #a8483f; border-left-width: 4px; border-radius: 6px; background: #3a1d1b; color: #ffd8d2; font-size: .78rem; }
+.conflict-warning[data-state="danger"] { border-color: #ff5c50; background: #4a1d1a; }
+.conflict-warning strong { color: #ffb4a8; font-size: .8rem; }
+.conflict-warning strong::before { content: "⚠ "; }
+.conflict-warning ul { margin: 0; padding-left: 18px; font-family: var(--mono); font-size: .74rem; }
 
 .map-update-heading, .map-update-actions { display: flex; align-items: center; gap: 7px; }
 .map-update-heading { justify-content: space-between; }

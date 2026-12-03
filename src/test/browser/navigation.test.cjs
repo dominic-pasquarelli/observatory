@@ -14,6 +14,15 @@ const initialApproach = { id: "harbor", name: "Harbor Arrival", dimension, revis
   { name: "Entry", x: -10, y: 71, z: 8, headingDegrees: 90, horizontalTolerance: 4, verticalTolerance: 2, headingToleranceDegrees: 15 },
   { name: "Dock", x: 10, y: 65, z: 8, headingDegrees: 90, horizontalTolerance: 2, verticalTolerance: 1, headingToleranceDegrees: 10, maxSpeed: 1 }
 ] };
+// An approach created through the API with an arc around its landing zone, which the editor must keep.
+const hookApproach = { id: "hook", name: "Hook Arrival", dimension, revision: 4, landingZoneId: "dock-zone", gates: [
+  { name: "North", x: -10, y: 70, z: -10, headingDegrees: 90, horizontalTolerance: 3, verticalTolerance: 2, headingToleranceDegrees: 15 },
+  { name: "Wrap", x: 10, y: 66, z: 10, headingDegrees: 0, horizontalTolerance: 2, verticalTolerance: 1, headingToleranceDegrees: 10,
+    leg: { type: "arc", turn: "left", centerX: -10, centerZ: 10 } }
+] };
+const dockZone = { id: "dock-zone", name: "Dock Ring", category: "dock", dimension, revision: 2, x: -10, y: 64, z: 10, radius: 4 };
+const tower = { id: "tower", name: "Tower", dimension, revision: 1, buffer: 3,
+  shape: { type: "cylinder", x: 6, z: -8, radius: 2, minY: 60, maxY: 100 } };
 const rgb = Buffer.alloc(16 * 16 * 3);
 const height = Buffer.alloc(16 * 16 * 2);
 for (let cell = 0; cell < 256; cell++) {
@@ -30,7 +39,46 @@ function resetFixture() {
   state = { run: "first-run", worldId: "demo-save", active: true,
     markers: [{ id: "north", source: "manual", label: "North Pier", category: "dock", dimension, x: 7, y: 65, z: -7 },
       { id: "ferry", source: "fixture", label: "Beacon", category: "contact", dimension, x: 8, y: 65, z: -6, expiresAt: Date.now() + 60_000 }],
-    approaches: [initialApproach], writes: [], guideQueries: [], listMatches: 0 };
+    approaches: [initialApproach], zones: [], obstructions: [], conflicts: null, flight: null,
+    writes: [], guideQueries: [], hazardQueries: 0, listMatches: 0 };
+}
+
+/**
+ * A synthetic airship circling clockwise around the origin while it climbs, computed from the
+ * time of each request: a right turn of `rate` radians per second at `radius` blocks. Parking
+ * freezes it where it is with no velocity.
+ */
+function flightState(now = Date.now()) {
+  const { start, radius, rate, climb, parkedAt } = state.flight;
+  const t = ((parkedAt ?? now) - start) / 1000;
+  const angle = rate * t;
+  const position = { x: radius * Math.sin(angle), y: 70 + climb * t, z: -radius * Math.cos(angle) };
+  const parked = parkedAt != null;
+  const velocity = parked ? { x: 0, y: 0, z: 0 }
+    : { x: radius * rate * Math.cos(angle), y: climb, z: radius * rate * Math.sin(angle) };
+  // The bow points along the course; Minecraft yaw is the compass heading minus 180°.
+  const heading = (angle + Math.PI / 2) * 180 / Math.PI;
+  return { position, linearVelocity: velocity, headingDegrees: heading - 180 };
+}
+
+/** The fixture's predicted conflicts; a moving craft enters each one along its current velocity. */
+function conflicts() {
+  const telemetry = liveTelemetry();
+  return (state.conflicts ?? []).map(conflict => {
+    if (conflict.inside || !telemetry?.position || !telemetry.linearVelocity) return conflict;
+    const { position: p, linearVelocity: v } = telemetry;
+    const t = conflict.secondsToEntry;
+    return { ...conflict, entry: { x: p.x + v.x * t, y: p.y + v.y * t, z: p.z + v.z * t } };
+  });
+}
+
+function liveTelemetry() {
+  return state.flight ? flightState() : state.airshipTelemetry;
+}
+
+function sendText(res, status, text) {
+  res.setHeader("X-Observatory-Run", state.run);
+  res.writeHead(status, { "Content-Type": "text/plain; charset=utf-8" }).end(text);
 }
 
 function send(res, status, value, req, conditional = false) {
@@ -63,42 +111,61 @@ async function serve(req, res) {
   const base = { schemaVersion: 1, worldId: state.worldId, dimension };
   if (pathname === "/api/v1/map") {
     const part = searchParams.get("part");
-    const moving = state.airshipTelemetry ? { ...ship, ...state.airshipTelemetry.position } : ship;
+    const telemetry = liveTelemetry();
+    const moving = telemetry ? { ...ship, ...telemetry.position } : ship;
     return send(res, 200, { schemaVersion: 1, sampledAt: Date.now(), dimensions: [{ id: dimension,
       center: { x: 0, z: 0 }, tiles: part === "terrain" ? tiles : [], markers: part === "markers" ? [moving] : [] }] });
   }
-  if (pathname === "/api/v1/airships" && state.airshipTelemetry) return send(res, 200, {
+  if (pathname === "/api/v1/airships" && liveTelemetry()) return send(res, 200, {
     schemaVersion: 1, availability: "available", sampledAt: Date.now(),
-    airships: [{ id: shipId, dimension, ...state.airshipTelemetry }]
+    airships: [{ id: shipId, dimension, ...liveTelemetry() }]
   });
+  const hazards = pathname.match(/^\/api\/v1\/airships\/([\w-]+)\/hazards$/);
+  if (hazards) {
+    state.hazardQueries++;
+    return send(res, 200, { ...base, status: "ready", airshipId: hazards[1], lookaheadSeconds: 15,
+      position: liveTelemetry()?.position ?? ship, conflicts: conflicts(), conflictsTruncated: false });
+  }
+  if (pathname === "/api/v1/zones") return send(res, 200, { ...base, zones: state.zones }, req, true);
+  if (pathname === "/api/v1/obstructions") return send(res, 200, { ...base, obstructions: state.obstructions }, req, true);
   if (pathname === "/api/v1/markers") return send(res, 200, { ...base, markers: state.markers }, req, true);
   if (pathname === "/api/v1/approaches") return send(res, 200, { ...base, approaches: state.approaches }, req, true);
   if (pathname === "/api/v1/approaches/draft") {
     return send(res, 200, { ...base, name: "Recent arrival", gates: initialApproach.gates, inferredHeadings: true });
   }
-  const match = pathname.match(/^\/api\/v1\/(markers|approaches)\/([\w-]+)(\/guidance)?$/);
+  const match = pathname.match(/^\/api\/v1\/(markers|approaches|zones|obstructions)\/([\w-]+)(\/guidance)?$/);
   if (!match) return send(res, 404);
   const [, collection, id, guidance] = match;
   if (guidance) {
     const route = state.approaches.find(approach => approach.id === id);
     const gateIndex = Number(searchParams.get("gate"));
     state.guideQueries.push(Object.fromEntries(searchParams));
+    const position = liveTelemetry()?.position ?? { x: ship.x, y: ship.y, z: ship.z };
     return send(res, 200, { ...base, approachId: id, revision: route.revision, gateIndex, airshipId: shipId, status: "ready",
       crossTrack: 4, altitudeError: 3, verticalPathError: -2, headingErrorDegrees: 12, courseDegrees: 90, noseHeadingDegrees: 78,
-      groundTrackDegrees: 83, currentSpeed: 3.5, distanceToGate: 14, position: { x: ship.x, y: ship.y, z: ship.z } });
+      groundTrackDegrees: 83, currentSpeed: 3.5, distanceToGate: 14, position, legType: gateIndex ? "straight" : "entry",
+      desiredTrackDegrees: 90, lookaheadSeconds: 15, conflicts: conflicts(), conflictsTruncated: false });
   }
   const chunks = [];
   for await (const chunk of req) chunks.push(chunk);
   const body = chunks.length ? JSON.parse(Buffer.concat(chunks)) : null;
   state.writes.push({ method: req.method, collection, id, body, query: Object.fromEntries(searchParams) });
   if (req.method === "DELETE") {
+    if (collection === "zones" && state.approaches.some(approach => approach.landingZoneId === id)) {
+      return sendText(res, 409, "An approach uses this landing zone.");
+    }
     const source = searchParams.get("source") ?? "manual";
     state[collection] = state[collection].filter(item => item.id !== id || collection === "markers" && item.source !== source);
     return send(res, 204);
   }
   if (req.method !== "PUT") return send(res, 405);
   const { expectedRevision, ...fields } = body;
-  const row = collection === "markers" ? { id, source: "manual", ...fields } : { id, revision: expectedRevision + 1, ...fields };
+  if (collection === "approaches" && fields.landingZoneId && !state.zones.some(zone => zone.id === fields.landingZoneId)) {
+    return sendText(res, 409, "The landing zone does not exist in this dimension.");
+  }
+  const defaults = collection === "obstructions" ? { buffer: 4 } : {};
+  const row = collection === "markers" ? { id, source: "manual", ...fields }
+    : { id, revision: expectedRevision + 1, ...defaults, ...fields };
   state[collection] = [...state[collection].filter(item => item.id !== id), row];
   return send(res, 200, row);
 }
@@ -310,6 +377,159 @@ test("airship orbit and chase hold the ship in view while adaptive zoom responds
     await page.locator("#view-2d").click();
     await expect(camera).toHaveValue("fixed");
     await expect(page.getByRole("button", { name: "Stop follow" })).toBeVisible();
+    assert.deepEqual(errors, []);
+  } finally { await page.close(); }
+});
+
+/** Counts opaque overlay pixels of one RGB colour, as drawn by a navigation stroke. */
+async function countPixels(page, [red, green, blue]) {
+  return page.locator("#map").evaluate((canvas, colour) => {
+    const { data } = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);
+    let count = 0;
+    for (let index = 0; index < data.length; index += 4) {
+      if (data[index] === colour[0] && data[index + 1] === colour[1] && data[index + 2] === colour[2] && data[index + 3] === 255) count++;
+    }
+    return count;
+  }, [red, green, blue]);
+}
+
+const zoneBlue = [133, 201, 255];
+const obstructionRed = [255, 154, 134];
+
+test("managed map edits zones, obstructions and an arc approach that ends at a zone", { timeout: 60000 }, async () => {
+  resetFixture();
+  state.zones = [dockZone];
+  state.approaches = [initialApproach, hookApproach];
+  const { page, errors } = await openMap({ viewport: { width: 1280, height: 860 } }, true);
+  // The map fits 32 blocks around the origin at 8 pixels per block, so world X/Z map to these pixels.
+  const at = (x, z) => page.mouse.click(640 + x * 8, 430 + z * 8);
+  try {
+    await page.locator("#view-2d").click();
+    await page.getByRole("tab", { name: "Zones" }).click();
+    await expect(page.locator("#zone-list")).toContainText("Dock Ring");
+    await page.locator("#zone-new").click();
+    await expect(page.locator("#navigation-placement-label")).toHaveText("Click the map to place the zone's centre");
+    await at(0, 4);
+    const zoneForm = page.locator("#zone-form");
+    await zoneForm.getByLabel("Name").fill("Harbor Pad");
+    await zoneForm.getByLabel("Radius (b)").fill("6");
+    await zoneForm.getByLabel("Heading (°)").fill("90");
+    await zoneForm.getByLabel("Touchdown ≤ (b/s)").fill("1.5");
+    await zoneForm.getByRole("button", { name: "Save zone" }).click();
+    await expect(page.locator("#navigation-feedback")).toHaveText("Landing zone saved");
+    const zoneWrite = state.writes.at(-1);
+    assert.deepEqual({ ...zoneWrite.body }, { name: "Harbor Pad", category: "landing_pad", dimension, x: 0, y: 64, z: 4, radius: 6,
+      headingDegrees: 90, maxTouchdownSpeed: 1.5, expectedRevision: 0 });
+    const zoneId = zoneWrite.id;
+
+    await page.getByRole("tab", { name: "Obstructions" }).click();
+    await page.locator("#obstruction-new").click();
+    await at(-8, -8);
+    const obstructionForm = page.locator("#obstruction-form");
+    await obstructionForm.getByLabel("Name").fill("Tower");
+    await obstructionForm.getByLabel("Radius (b)").fill("3");
+    await obstructionForm.getByLabel("Ceiling Y").fill("96");
+    await obstructionForm.getByLabel("Buffer (b)").fill("2");
+    await obstructionForm.getByRole("button", { name: "Save obstruction" }).click();
+    await expect(page.locator("#navigation-feedback")).toHaveText("Obstruction saved");
+    assert.deepEqual(state.writes.at(-1).body, { name: "Tower", dimension, buffer: 2, expectedRevision: 0,
+      shape: { type: "cylinder", x: -8, z: -8, radius: 3, minY: 64, maxY: 96 } });
+    await page.locator("#obstruction-new").click();
+    await obstructionForm.getByLabel("Shape").selectOption("box");
+    await obstructionForm.getByRole("button", { name: "Pick corner 1" }).click();
+    await at(8, -12);
+    await expect(page.locator("#navigation-placement-label")).toHaveText("Click the map to place the opposite corner");
+    await at(12, -6);
+    await obstructionForm.getByLabel("Name").fill("Crane");
+    await obstructionForm.getByRole("button", { name: "Save obstruction" }).click();
+    await expect(page.locator("#obstruction-list")).toContainText("Crane");
+    assert.deepEqual(state.writes.at(-1).body.shape, { type: "box", minX: 8, minY: 64, minZ: -12, maxX: 12, maxY: 80, maxZ: -6 });
+
+    // A new approach: a gate north of the pad, an arc right concentric with the pad, then the pad itself.
+    await approachTab(page);
+    await page.locator("#approach-new").click();
+    await at(0, -10);
+    const form = page.locator("#approach-form");
+    await form.getByLabel("Approach name").fill("Ring Arrival");
+    await page.locator("#approach-zone").selectOption(zoneId);
+    await expect(page.locator("#gate-leg-first")).toBeVisible();
+    await page.locator("#gate-add").click();
+    await at(14, 4);
+    await form.locator("select[name=legShape]").selectOption("right");
+    await form.locator("select[name=legCentre]").selectOption("zone");
+    await expect(page.locator("#gate-leg-summary")).toHaveText("Arc right · radius 14 · turns 90° · 22 blocks");
+    await page.locator("#gate-add").click();
+    await at(0, 4);
+    // A radius too short to join the gates is explained and blocks the save.
+    await form.locator("select[name=legShape]").selectOption("left");
+    await form.locator("select[name=legCentre]").selectOption("radius");
+    await form.getByLabel("Radius (b)").fill("2");
+    await expect(page.locator("#gate-leg-summary")).toContainText("at least 7 blocks");
+    const writes = state.writes.length;
+    await form.getByRole("button", { name: "Save approach" }).click();
+    await expect(page.locator("#navigation-feedback")).toContainText("Gate 3: Use a radius of at least 7 blocks");
+    assert.equal(state.writes.length, writes);
+    await form.locator("select[name=legShape]").selectOption("straight");
+    await form.getByRole("button", { name: "Save approach" }).click();
+    await expect(page.locator("#approach-title")).toHaveText("Ring Arrival · v1");
+    const saved = state.writes.at(-1).body;
+    assert.equal(saved.landingZoneId, zoneId);
+    assert.equal(saved.gates[0].leg, undefined);
+    assert.deepEqual(saved.gates[1].leg, { type: "arc", turn: "right", centerX: 0, centerZ: 4 });
+    assert.ok(Math.abs(Math.hypot(saved.gates[1].x, saved.gates[1].z - 4) - 14) < .01, "the gate was snapped onto the pad's circle");
+    assert.equal(saved.gates[2].leg, undefined);
+
+    // Saving again without changes keeps the leg and the landing zone exactly.
+    await page.locator("#approach-edit").click();
+    await form.getByRole("button", { name: "Save approach" }).click();
+    await expect(page.locator("#approach-title")).toHaveText("Ring Arrival · v2");
+    const resaved = state.writes.at(-1).body;
+    assert.deepEqual(resaved.gates, saved.gates);
+    assert.equal(resaved.landingZoneId, zoneId);
+    assert.equal(resaved.expectedRevision, 1);
+
+    // An arc created through the API keeps its explicit centre and zone when renamed in the browser.
+    await page.locator("#approach-select").selectOption("hook");
+    await page.locator("#approach-edit").click();
+    await form.getByLabel("Approach name").fill("Hook Arrival II");
+    await form.getByRole("button", { name: "Save approach" }).click();
+    await expect(page.locator("#approach-title")).toHaveText("Hook Arrival II · v5");
+    const hook = state.writes.at(-1).body;
+    assert.deepEqual(hook.gates[1].leg, hookApproach.gates[1].leg);
+    assert.equal(hook.landingZoneId, "dock-zone");
+    assert.deepEqual(hook.gates.map(({ leg, ...gate }) => gate), hookApproach.gates.map(({ leg, ...gate }) => gate));
+
+    // The server's reasons are shown as they are.
+    state.zones = state.zones.filter(zone => zone.id !== "dock-zone");
+    await page.locator("#approach-edit").click();
+    await form.getByRole("button", { name: "Save approach" }).click();
+    await expect(page.locator("#navigation-feedback")).toHaveText("The landing zone does not exist in this dimension.");
+    await page.locator("#approach-cancel").click();
+    await page.getByRole("tab", { name: "Zones" }).click();
+    await page.locator("#zone-list").getByRole("button", { name: /Harbor Pad/ }).click();
+    await page.locator("#zone-edit").click();
+    await expect(page.locator("#zone-usage")).toHaveText("Used by Ring Arrival");
+    await page.locator("#zone-delete").click();
+    await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+    await expect(page.locator("#navigation-feedback")).toHaveText("An approach uses this landing zone. Used by Ring Arrival.");
+    await expect(page.locator("#zone-list")).toContainText("Harbor Pad");
+    await page.locator("#zone-cancel").click();
+
+    for (const view of ["2d", "3d"]) {
+      await page.locator("#view-" + view).click();
+      await expect(page.locator("#viewport")).toHaveAttribute("data-mode", view);
+      await expect.poll(() => countPixels(page, zoneBlue), { message: view + " zone rings" }).toBeGreaterThan(20);
+      await expect.poll(() => countPixels(page, obstructionRed), { message: view + " obstructions" }).toBeGreaterThan(20);
+      await expect.poll(() => countRoutePixels(page), { message: view + " curved route" }).toBeGreaterThan(20);
+    }
+    // Both layers hide with their toggles and stay hidden after a reload.
+    await page.locator("#map-drawer summary").click();
+    await page.getByRole("checkbox", { name: "Landing zones" }).uncheck();
+    await page.getByRole("checkbox", { name: "Obstructions" }).uncheck();
+    await expect.poll(() => countPixels(page, obstructionRed)).toBe(0);
+    await page.reload();
+    await expect(page.locator("#map-obstructions")).not.toBeChecked();
+    await expect(page.locator("#map-zones")).not.toBeChecked();
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
 });
