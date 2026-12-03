@@ -28,6 +28,8 @@ Add **airfields** and **procedures** (SIDs and STARs) to the save-scoped navigat
   - A waypoint used as a fix can't be deleted. A delete returns `409` and names a procedure or approach that uses it.
   - Its dimension can't change while it's in use.
   - A move must leave every procedure and approach that uses it buildable, including the arc radius rules. Otherwise it returns `409` and names the first that would break.
+  - A waypoint in use can't be turned into a temporary or airship-attached marker. Its name, category and Y can always change.
+  - A move changes no procedure or approach revision. Their content and ETags change.
 - **Reverse index:** `GET /api/v1/fixes?dimension=` lists the dimension's saved waypoints. Each has `usedBy`: the `kind` (`sid`, `star` or `approach`), `id` and `name` of every procedure that uses it.
 
 ### Airfields
@@ -43,6 +45,7 @@ Integrity:
 
 - An airfield that a procedure or approach names can't be deleted (`409`).
 - A zone that an airfield lists, or that a SID departs from, can't be deleted (`409`).
+- A zone that a SID departs from can move only if the SID stays buildable (`409` otherwise).
 - At most 64 airfields per save.
 
 ### Procedures
@@ -59,6 +62,8 @@ A procedure is a SID or a STAR. Fields:
   - A STAR has 2–32 points.
 
 At most 256 procedures per save.
+
+A damaged or hand-edited save can hold a procedure that names a missing waypoint or zone. Lists leave such a procedure out, and its GET and geometry return `409` with the reason. A PUT or DELETE at its revision still replaces or removes it.
 
 Each point has:
 
