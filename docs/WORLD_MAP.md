@@ -1,7 +1,7 @@
 ---
 title: Browser world map
 status: living
-updated: 2026-12-02
+updated: 2026-12-03
 ---
 
 # Browser world map
@@ -62,8 +62,27 @@ Select an airship from **Layers** and choose **Follow**. The camera controls app
 | **Fixed** | Tracks the ship at the current angle. Pan or orbit manually to adjust the framing. |
 | **Chase** | Looks along the direction of travel in 3D. At low speed it uses the available ship heading. |
 | **Orbit** | Slowly circles the ship in 3D. Automatic rotation pauses while you adjust the camera and respects the browser's reduced-motion preference. |
+| **Trail** | Sits low behind the direction of travel with the ship in the lower third of the view, and shows the [flight aids](#flight-aids). In 2D the map stays north-up and leads along the course. |
 
-Enable **Adaptive zoom** with any follow camera to pull back as the ship flies faster or climbs higher above sampled terrain. When the surface is unavailable, altitude is measured from where follow began. Zoom manually to change the base framing. **2D** and **Explore** use the fixed follow camera. Stop following from **Layers** or press **Esc**.
+Enable **Adaptive zoom** with any follow camera to pull back as the ship flies faster or climbs higher above sampled terrain. When the surface is unavailable, altitude is measured from where follow began. Zoom manually to change the base framing. **Explore** uses the fixed follow camera, and **2D** supports **Fixed** and **Trail**. Stop following from **Layers** or press **Esc**.
+
+#### Trail camera
+
+Trail looks along the ship's course once it moves faster than 1 block per second, and along its nose below that. The tilt starts at 24° and follows the flight path between 12° and 60°: climbing lowers the camera, and descending raises it to look down at the approach. The zoom widens with ground speed so that about 12 seconds of flight, plus a small margin, fit between the ship and the far edge of the view. It never zooms in closer than the framing you chose, and **Adaptive zoom** adds its height response.
+
+Telemetry is smoothed before it moves the camera. Turns are limited to 60° per second, so a noisy course doesn't swing the view. Drag, zoom or orbit to adjust the view: a manual turn or tilt is kept as an offset from the course, and a pan eases back to the framing. With the browser's reduced-motion preference, Trail holds its tilt and re-aims only in single steps, when the course has turned by 25° or more, the zoom needs to change by half or more, or the flight steadies after a turn.
+
+Once a parked ship has settled, the camera stops changing and the 3D scene stops re-rendering. The camera can also report the view centre and scale it expects a few seconds ahead. The terrain loader doesn't use that prediction yet.
+
+#### Flight aids
+
+While Trail follows an airship, the map adds:
+
+- **Flight-path vector:** a circled marker with wings where the ship's current velocity leads in 3 seconds. A dashed line shows its predicted track for the next 10 seconds, with a dot each second. The prediction holds the observed speed, climb and turn rate, so it curves through a steady turn.
+- **Approach tunnel:** with an approach and this airship selected under **Navigation → Approaches**, the route ahead of the ship is drawn as a corridor of frames. Each frame's width and height come from the gates' horizontal and vertical tolerances, interpolated along each leg. Arcs follow their curve. In 2D the tunnel is a ribbon as wide as the horizontal tolerance. The interpolation is a visual aid; only the gates define their tolerances.
+- **Instruments:** a small panel on the left, below the toolbar, with the nose heading (**HDG**), ground track (**TRK**), altitude (**ALT**), vertical speed (**V/S**) and speed (**SPD**). With live approach guidance, it adds cross-track (**XTK**) and vertical path error (**VPE**). **OBS** shows the nearest predicted [obstruction conflict](NAVIGATION.md#obstructions) and the time until entry. Values come from the latest telemetry. They dim and show **Last seen** when map samples stop, as markers do. Use **−** to collapse the panel. A screen reader hears a short announcement only when the nearest conflict changes. The panel stays clear of the toolbar at every window width.
+
+The heading uses the **Bow offset** saved for this airship. Without live guidance, the nose comes from the ship's orientation. The aids show observed motion and a straight-line conflict check against drawn obstructions; they don't detect terrain.
 
 ### Browser settings
 
@@ -85,7 +104,9 @@ As the singleplayer owner or a level-four operator, run `/observatory_map manage
 
 ### Waypoints and flight charts
 
-Use **Navigation** to show shared waypoints and select an airship approach. The private management link can place pins, edit ordered gates and draft a route from a recent flight. The same chart is available on the in-game HUD. [Waypoints and approaches](NAVIGATION.md)
+Use **Navigation** to show shared waypoints, approaches, landing zones and obstructions. The private management link can place pins, edit ordered gates and curved legs, draw landing zones and obstructions, and draft a route from a recent flight. The same chart is available on the in-game HUD. [Waypoints and approaches](NAVIGATION.md)
+
+The **Landing zones** and **Obstructions** layers in **Layers** show or hide those items, like the other layers, and the browser remembers them. In 2D a landing zone is a ring with its touchdown cross, plus an arrow toward its preferred heading when it has one. In 3D the ring lies on the touchdown surface. The selected approach's zone uses the route colour. An obstruction is a translucent footprint in 2D and a translucent volume between its floor and ceiling in 3D. Its warning buffer is a fainter dashed outline. An obstruction with a predicted conflict turns red, and its entry point is marked with the time until entry. Curved legs are drawn as smooth arcs from the same geometry the server uses. Select a zone or obstruction on the map to open its details. In 3D these shapes are drawn over the terrain, so terrain never hides them.
 
 ### Inspect mobs and structures
 

@@ -10,14 +10,30 @@ Observatory saves waypoints, airship approach charts, landing zones and obstruct
 
 ## Use the browser chart
 
-Open the map with `/observatory_map manage` to edit waypoints and approaches. The regular map link can view the same data. Both links can see routes and waypoints in the selected dimension. [Browser map access](WORLD_MAP.md#open-the-map)
+Open the map with `/observatory_map manage` to edit waypoints, approaches, landing zones and obstructions. The regular map link can view the same data. Both links can see routes, zones, obstructions and waypoints in the selected dimension. [Browser map access](WORLD_MAP.md#open-the-map)
 
 - In **Navigation → Waypoints**, choose **＋ Waypoint** and pick a point on the map, or enter its X, Y and Z directly. Name the waypoint, choose a category, and save. Select a saved entry to center the map on it. Use the category filter to find docks, landing pads, entrances, or bases.
-- In **Navigation → Approaches**, choose **＋ Approach** and give the route a name. Set each gate's position and desired nose direction. Use **Pick on map** and then adjust the Y field when the gate is above the terrain surface. Add and reorder gates for the entry, lineup, final, and dock. A route needs 2 to 32 gates.
+- In **Navigation → Approaches**, choose **＋ Approach** and give the route a name. Set each gate's position and desired nose direction. Use **Pick on map** and then adjust the Y field when the gate is above the terrain surface. Add and reorder gates for the entry, lineup, final, and dock. A route needs 2 to 32 gates. Choose a **Landing zone** for a route that ends at one.
 - To start with an observed arrival, select an **Airship** and choose **Draft from flight**. The draft uses two to four positions from the latest uninterrupted part of the craft's retained trajectory, which covers about a minute at 20 TPS. It uses observed orientation where available and the recorded direction of travel otherwise. Drafts always use straight legs. Review and edit the gates before saving.
-- Select an approach and an airship to see **Live guidance**. Choose the active gate as the craft moves along the chart. **Inside gate** means the latest observation meets that gate's position and nose tolerances and any speed cap. The altitude profile shows gate heights along the approach.
+- Select an approach and an airship to see **Live guidance**. Choose the active gate as the craft moves along the chart. **Inside gate** means the latest observation meets that gate's position and nose tolerances and any speed cap. The altitude profile shows gate heights along the approach, measured along curved legs.
+- In **Navigation → Zones**, choose **＋ Zone** and pick the zone's centre on the map. The pick reads the sampled terrain height, which becomes the touchdown surface Y. Adjust X, Y and Z if needed, then set the radius, category, and optionally the preferred heading and a touchdown speed limit. The editor lists the approaches that use a zone.
+- In **Navigation → Obstructions**, choose **＋ Obstruction**. For a **Cylinder**, pick its centre on the map and enter its radius. For a **Box**, choose **Pick corner 1** and then click the opposite corner. The first pick sets the floor from the terrain height and the ceiling 16 blocks above it. Edit the floor, ceiling and warning buffer. An empty buffer uses the default of 4 blocks.
 
-The browser doesn't show or edit curved legs, landing zones or obstructions yet. Create them with the [HTTP API](#http-api) or the [Java SDK](#use-the-java-sdk). Saving an approach from the browser editor makes its legs straight and removes its landing zone.
+### Edit curved legs
+
+Each gate after the first has an **Incoming leg**: **Straight**, **Arc left** or **Arc right**. An arc's **Centre** comes from one of three sources:
+
+- **From radius:** enter a radius. The editor computes the centre that joins the previous gate and this gate in the chosen turn direction. It uses the shorter arc, of 180° or less. Select **Long way round** for the longer arc. The radius must be at least half the horizontal distance between the gates. The centre follows when either gate moves.
+- **Landing zone:** the arc shares the approach's landing zone centre. Choosing it moves the gate along the line from the zone centre onto the circle through the previous gate, so both gates are the same distance from the centre. A gate picked on the map snaps onto the same circle. **Snap gate to zone circle** repeats the snap after you move either gate.
+- **Fixed point:** an explicit centre X and Z. An arc created through the API opens this way unless it is centred on the approach's landing zone, so saving it keeps its centre exactly.
+
+Below the fields, the editor summarizes the leg's radius, turn and length, or explains why the arc can't be built. It applies the same [radius and sweep rules](#curved-legs) as the server, marks gates with a problem in the gate list, and won't save until each leg can be built. Saving keeps every arc and the landing zone. A request the server rejects shows its reason as written, for example `The landing zone does not exist in this dimension.`
+
+### Live guidance and conflicts
+
+On an arc, **Live guidance** shows the turn and radius, the **Track to hold** at the craft's projected point, and the distance and angle remaining. On a straight leg it shows the course and the distance remaining. When the approach names a landing zone, it adds whether the craft is inside the zone, its height above the touchdown surface, and whether its speed is within the zone's touchdown limit.
+
+Predicted obstruction conflicts appear as a warning above the guidance with the time until entry, or **Inside** when the craft is already within a buffer. With an approach selected, the warning uses the conflicts in guidance. Without one, the map checks [hazards](#obstructions) for the selected airship while the dimension has obstructions. The warning and conflict marks disappear when telemetry is missing or stale, as the guidance metrics do. A screen reader hears a short announcement only when the set of conflicting obstructions changes.
 
 **Bow offset** calibrates the nose from the craft's local positive Z axis. Headings run clockwise from north. East is 90°, south 180°, and west 270°. If Observatory shows the nose 90° counterclockwise from the actual bow, enter +90°. The browser uses the craft's physics pivot as its reference point. The API also supports a point offset from that pivot.
 
