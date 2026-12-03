@@ -1,7 +1,7 @@
 ---
 title: Testing and update workflow
 status: living
-updated: 2026-12-02
+updated: 2026-12-03
 ---
 
 # Testing and update workflow
@@ -61,6 +61,10 @@ Develop with a **64-bit JDK 21**. CI should build distributable JARs and record 
 41. On a server with `maxRadius = 48`, set the panel radius to 64 and confirm **Radius** reads **64 → 48**. In **Nearby**, watch the rows while mobs move and confirm they keep their places; switch the row order. Use the number keys and Ctrl+Tab to change tabs, pin a mob from its row, then make a Nether round trip and check the pins return. Use **Deselect**. In **Routes**, confirm **Clear** and **Replace** ask for a second click. In **Inspector**, move the schedule preview, close and reopen the panel later in the day, and use **Now**. Close the panel and aim at a scanned cell beyond normal reach on several World layers. Compare the bell-range gold with the selected mob's path gold. [Inspector controls](ONBOARDING.md#inspector-controls-and-server-settings)
 42. In the full pack, scan terrain, World layers and an enclosure among Create and Aeronautics blocks and modded mobs. Search the server log for `showing it as unknown` and confirm inspection continued, the named block or mob is the one you expect, and each source is logged in full once. Let a finished terrain estimate's animal walk away and check the origin note. Record tick time with the panel closed, with overlays on, and during a scan at the default `inspectionBudgetMicros`. [Mob terrain](MOB_TERRAIN.md)
 43. Open the browser map with a trackpad and a touchscreen, and in Firefox or Safari if available. Pinch to zoom, pan with two fingers and twist to rotate in 3D. Switch away from a singleplayer game so it pauses, and confirm markers dim and show their age. Reload and check the view and layers return. Follow a banking airship in 2D. Repeat over an SSH tunnel and compare responsiveness with alpha.33. [Browser map](WORLD_MAP.md)
+44. With the management link, create a landing zone, a cylinder obstruction and an approach whose last leg arcs around the zone and ends at it. Reload and check that the arc, zone and landing-zone link persist. Fly a real Aeronautics craft along the arc and compare cross-track, desired track and remaining distance with what you see, turning both left and right. Try to delete the zone while the approach uses it. [Waypoints and approaches](NAVIGATION.md)
+45. Steer a craft toward the obstruction and check that the conflict warning appears before entry, with a plausible time, and clears after you turn away. Compare the Radar and JourneyMap drawings of zones, obstructions and curved legs with the browser. [Waypoints and approaches](NAVIGATION.md)
+46. Follow a moving craft with **Trail**, in 3D and in 2D. Climb, descend and turn: the view should stay calm, keep the craft low in the frame and widen with speed. Check the flight-path vector, predicted track, approach tunnel and instrument readout against the craft's real motion. Zoom quickly in and out over saved terrain and compare how fast detail settles with alpha.37. [Browser map](WORLD_MAP.md)
+47. Connect a ship controller, such as the CC: Tweaked `obs-control.lua` example, with its own token from `OBSERVATORY_CONTROLLERS`. Open the management link, select the craft, and use the ship control panel: switch the generator, run the winch, and step altitude. Check that each command is acknowledged and the reported value changes only after the controller reports. Confirm that the regular map link is view-only and that **All stop** reaches the controller. [Ship control relay](SHIP_CONTROL.md)
 
 Only report checks actually run. Where diagnostics estimate reachability or future behavior, validate their labels and limits as well as their rendering.
 

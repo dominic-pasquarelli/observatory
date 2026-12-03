@@ -1,12 +1,60 @@
 ---
 title: Validation and audit evidence
 status: living
-updated: 2026-12-02
+updated: 2026-12-03
 ---
 
 # Validation and audit evidence
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
+
+## 2026-12-03 — Alpha.38 approaches, obstructions, Trail and ship control
+
+Scope:
+
+- Landing zones, curved approach legs, drawn obstructions with predicted conflicts, and reference geometry and hazards endpoints ([ADR 0014](decisions/0014-landing-zones-curved-legs-and-obstructions.md)).
+- The browser editor and drawing for these.
+- The **Trail** follow camera with a flight-path vector, a predicted track, an approach tunnel and an instrument readout.
+- Faster terrain loading during zoom and follow.
+- A ship control relay and panel ([ADR 0015](decisions/0015-ship-control-relay.md)).
+
+The protocol moves from 9 to 10. Environment: a Linux container with Java 21.0.13, Minecraft 1.21.1 and NeoForge 21.1.265, a software-rendered Xvfb client and headless Chromium. Create, Aeronautics, Sable and CC: Tweaked were not installed.
+
+These checks ran on the merged tree at `843c6dd`:
+
+- `./gradlew --no-daemon check build` passed 279 Java tests and the SDK consumer check. `runGameTestServer` passed all 33 required GameTests.
+- `node --test "src/test/js/*.test.mjs"` passed 72 tests. They include geometry parity with a live `/geometry` response: 98 points on a route with a 270° right arc, a left arc and a vertical-only leg matched exactly.
+- `node --test --test-concurrency=1 src/test/browser/*.test.cjs` passed 18 Chromium tests. They cover arc and landing-zone round trips through the editor, the Trail camera with a synthetic airship, layout at 390, 760 and 840 px, and the ship control panel against mocked relay responses.
+- `python3 -m unittest discover -s src/test/python` ran 29 tests and skipped 12 that need PowerShell. `scripts/package_build.py` packaged alpha.38 and its map-update bundle; the JAR contains all 21 browser assets.
+- The graphical client smoke and the multiplayer smoke passed, including protocol 10 over loopback TCP, the server API stages and a finished World layer retained across snapshots.
+- A dedicated development server built from this tree:
+  - Its capabilities listed every new zone, obstruction, geometry, hazard, control and command route.
+  - A zone write succeeded with the management key, and the map key received `401`.
+  - Chromium loaded all 21 assets without console errors and drew nothing while idle in 3D.
+  - It showed the Waypoints, Approaches, Zones and Obstructions tabs with the new zone listed, and offered **Trail**.
+
+Earlier checks on the same branch, recorded by each workstream on its own dedicated server:
+
+- **Navigation endpoints:** exercised with curl, including revisions, `409` reference integrity and v1-to-v2 migration with the v1 file's checksum unchanged. A differential run of 200,000 random straight routes left every existing guidance field bit-identical.
+- **Browser editor:** a zone, a cylinder obstruction and a three-gate approach (an arc concentric with the zone, then straight to it) were created and rendered in 2D and 3D, and persisted across reload and restart.
+- **Ship control relay:** a 45-check curl lifecycle covered auth scopes, ownership, supersession, expiry, TTL release, ETags and refusal of reused credentials.
+- **Ship control panel:** driven against the real relay, with curl acting as the controller. It covered acknowledgement statuses, view-only access, rejection and expiry messages, and a disconnected controller.
+
+Measurements, in a mocked world with GPU work stubbed (medians of three runs):
+
+- A fast zoom-in reached full detail in 1,513 ms instead of 5,632 ms.
+- A close pan settled in 2,662 ms instead of 9,651 ms.
+- Following a craft at 60 blocks per second kept a mean adequate coverage of 0.998 instead of 0.63.
+- On the development server, warm kept-alive responses fell from about 48 ms to about 2–3 ms, after Nagle's algorithm was disabled.
+
+Limitations:
+
+- No real airship: guidance with arcs, conflict prediction, the Trail camera and its aids, and controls on a moving craft were checked only with synthetic telemetry.
+- The Radar and JourneyMap drawings and the protocol 10 navigation payload were covered by tests only, not by a connected client.
+- The CC: Tweaked examples have not been run.
+- Real GPUs and the full All of Create pack are untested.
+
+Next: run [validation gates 44–47](TESTING_AND_UPDATES.md#validation-gates) with a real craft and controller.
 
 ## 2026-12-02 — Alpha.37 UX and performance backlog
 

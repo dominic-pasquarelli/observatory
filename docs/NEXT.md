@@ -1,19 +1,20 @@
 ---
 title: Current work and resume point
 status: living
-updated: 2026-12-02
+updated: 2026-12-03
 ---
 
 # Current work and resume point
 
 ## Active focus
 
-Alpha.37 combines the navigation work from alpha.34 to alpha.36 with the [UX and performance backlog](IMPROVEMENT_BACKLOG.md). It changes the inspection protocol from 8 to 9, so install the same build on client and server. In a cloned profile on Minecraft 1.21.1 and NeoForge 21.1.265, run [validation gates 38–43](TESTING_AND_UPDATES.md#validation-gates). Start with gate 42 in the full pack: watch the server log for blocks or mobs reported as unknown, and record tick time during a scan. Then follow a loaded airship with **Orbit** and **Chase**, use **Navigation**, and activate a compatible browser bundle while the world runs. [Install the offline Windows bundle](TESTING_AND_UPDATES.md#install-from-a-downloaded-bundle)
+Alpha.38 adds landing zones, curved approach legs, drawn obstructions with conflict warnings, the **Trail** follow camera with flight aids, faster terrain loading and a ship control relay. It changes the inspection protocol from 9 to 10, so install the same build on client and server. In a cloned profile on Minecraft 1.21.1 and NeoForge 21.1.265, run [validation gates 38–47](TESTING_AND_UPDATES.md#validation-gates). Start with gates 44–47 using a real Aeronautics craft and a ship controller, then gate 42 in the full pack. [Install the offline Windows bundle](TESTING_AND_UPDATES.md#install-from-a-downloaded-bundle)
 
 ## Current evidence
 
 | Area | State |
 | --- | --- |
+| Alpha.38 approaches, obstructions, Trail and ship control | 279 Java tests, 33 required GameTests, 72 Node tests, 18 Chromium browser tests and 29 distribution tests passed (12 Windows-only skips). Both smokes passed on protocol 10. A dedicated development server served every new route and all 21 browser assets without console errors. Mocked loading reached full detail after a fast zoom in 1.5 s instead of 5.6 s. Real craft, controllers and the full pack are untested. [Waypoints and approaches](NAVIGATION.md) · [Ship control](SHIP_CONTROL.md) · [Audit log](audit-log.md#2026-12-03--alpha38-approaches-obstructions-trail-and-ship-control) |
 | Alpha.37 UX and performance backlog, combined with navigation | On the combined tree, 227 Java tests, 33 required GameTests, 22 Node map tests, 9 Chromium browser tests and 29 distribution tests passed (12 Windows-only skips). The graphical client smoke and the multiplayer smoke passed, including a finished World layer retained across protocol 9 snapshots over TCP. A dedicated development server loaded all 13 browser assets from the bundle path, saved a waypoint and an approach, and applied and rolled back a staged bundle. A measured busy-village snapshot fell from 398,597 to 74,149 bytes. Real airships and the full pack are untested. [Backlog](IMPROVEMENT_BACKLOG.md) · [Audit log](audit-log.md#2026-12-02--alpha37-ux-and-performance-backlog) |
 | Alpha.36 live map updates and follow cameras | The pinned dedicated Create stack switched and rolled back browser generations while running and drew a real Sable craft in Orbit and Chase. Chromium fixtures covered viewport-wide relief, textured overhead edges, and view restoration. [Audit log](audit-log.md#2026-12-01--alpha36-live-browser-updates-and-follow-cameras) |
 | Alpha.35 camera terrain reuse | Chromium reproduced four redundant material downloads on alpha.34 and zero on alpha.35 over the same warm camera path. A separate test kept existing terrain pixels steady while a new textured page arrived. [Browser map](WORLD_MAP.md#saved-terrain-detail) · [Audit log](audit-log.md#2026-12-01--alpha35-camera-terrain-reuse) |
@@ -79,7 +80,8 @@ Build and install commands are in [onboarding](ONBOARDING.md) and [testing and u
 | Continuous diagnostics beyond the map and airship telemetry | An integration needs another observed data type. Use the [API and JSON exports](API.md) to define that data first. |
 | Fabric port; Forge/Quilt qualification | NeoForge's useful inspector is stable |
 | Moving-structure adapter | Exact Aeronautics/Sable versions and an in-pack test case are available |
-| Remaining backlog items: overlay vertex caching (C12), worker meshing in the browser (B12), map index and survey eviction (M9, M10), hull meshing off the tick thread (M3) | Gates 41–43 show where alpha.37 still costs frame or tick time. [Backlog](IMPROVEMENT_BACKLOG.md) |
+| Worker meshing in the browser (B12, now the largest loading cost), a pinnable ship control panel shown beside approach guidance, coordinate entry for **Go to**, and turning predictions for conflicts | Gates 44–47 with a real craft show which matters most. [ADR 0014](decisions/0014-landing-zones-curved-legs-and-obstructions.md) · [ADR 0015](decisions/0015-ship-control-relay.md) |
+| Remaining backlog items: overlay vertex caching (C12), map index and survey eviction (M9, M10), hull meshing off the tick thread (M3) | Gates 41–43 show where alpha.37 still costs frame or tick time. [Backlog](IMPROVEMENT_BACKLOG.md) |
 | Open-source licensing and public binary release | Owner separately chooses licensing and publishes a reviewed release; public source does not itself grant a license |
 
 Move completed one-off work out of the active list; retain dated evidence in the audit log or git history. [ROADMAP](ROADMAP.md) owns the broader acceptance criteria.
