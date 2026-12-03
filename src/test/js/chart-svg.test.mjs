@@ -342,6 +342,28 @@ test("an approach shows its gates, nose headings and landing zone", () => {
   assert.equal(chartFileName(model), "sky1-approach-north-pad-approach-r7.svg");
 });
 
+test("an approach names the fixes its gates use and the STARs that feed it", () => {
+  const entry = { ...approach, gates: [{ ...approach.gates[0], name: "Entry" }, ...approach.gates.slice(1)] };
+  const fixes = [{ id: "downwind", name: "DOWNWIND", usedBy: [] }, { id: "novak", name: "NOVAK", usedBy: [] }];
+  const feeding = { ...starRecord, feeds: starGeometry.feeds };
+  const other = { ...starRecord, id: "west-arrival", name: "Western Arrival", feeds: [] };
+  const input = { ...approachInput, approach: entry, fixes, arrivals: [other, feeding] };
+  const svg = renderChartSvg(input);
+  for (const text of ["Fix DOWNWIND", "from Eastern Arrival"]) assert.ok(texts(svg).includes(text), text);
+  const page = pageText(svg);
+  for (const text of ["Gates on fixes: Entry at DOWNWIND.", "Fed by: Eastern Arrival."]) assert.ok(page.includes(text), text);
+  assert.ok(!page.includes("Western Arrival"), "a STAR that ends elsewhere isn't listed");
+  assert.ok(chartSvg(buildChart(input)).includes("Fed by Eastern Arrival."), "the description");
+  // No STAR feeds it: the chart says so, naming the fix a STAR would have to end at.
+  assert.ok(pageText(renderChartSvg({ ...input, arrivals: [other] })).includes("Fed by: no STAR at this airfield ends at DOWNWIND."));
+  // A gate already named after its fix isn't labelled twice.
+  assert.ok(!texts(renderChartSvg({ ...approachInput, fixes, arrivals: [feeding] })).includes("Fix DOWNWIND"));
+  // Lists that couldn't be loaded are named; nothing is guessed.
+  const missing = pageText(renderChartSvg({ ...approachInput, approach: entry, unavailable: ["fixes", "arrivals"] }));
+  for (const text of ["Fix names could not be loaded.", "STARs could not be loaded"]) assert.ok(missing.includes(text), text);
+  assert.ok(!missing.includes("Fed by") && !missing.includes("Gates on fixes"));
+});
+
 test("the same data gives the same bytes, whatever order the lists arrive in", () => {
   const first = renderChartSvg(sidInput);
   assert.equal(renderChartSvg(sidInput), first);

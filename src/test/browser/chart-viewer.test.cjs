@@ -86,6 +86,15 @@ async function serve(req, res) {
   }
   if (pathname === "/api/v1/markers") return send(res, 200, { ...base, markers: [] }, req);
   if (pathname === "/api/v1/approaches") return send(res, 200, { ...base, approaches: [approach] }, req);
+  if (pathname === "/api/v1/fixes") {
+    return send(res, 200, { ...base, fixes: [{ id: "downwind", name: "DOWNWIND", category: "waypoint", x: 140, y: 110, z: 40,
+      usedBy: [] }] }, req);
+  }
+  if (pathname === "/api/v1/procedures") {
+    const { starRecord, starGeometry } = fixtures;
+    const stars = [{ ...starRecord, feeds: starGeometry.feeds }].filter(star => !searchParams.has("kind") || searchParams.get("kind") === "star");
+    return send(res, 200, { ...base, procedures: stars }, req);
+  }
   if (state.conflicts.has(pathname)) {
     // The listener answers a route it can't resolve with 409 and a plain-text reason.
     res.setHeader("X-Observatory-Run", state.run);
@@ -172,6 +181,7 @@ test("the map link opens SID, STAR and approach charts, keeps map keys out, and 
     await page.getByRole("button", { name: "Chart", exact: true }).click();
     await expect(page.getByRole("dialog", { name: "APP North Pad Approach" })).toBeVisible();
     await expect(sheet(page)).toContainText("Lands at North Pad");
+    await expect(sheet(page)).toContainText("Fed by: Eastern Arrival.");
     await expect(sheet(page).locator(".chart-heading")).toHaveCount(4);
     await page.getByRole("button", { name: "Close chart" }).click();
     await expect(page.getByRole("button", { name: "Chart", exact: true })).toBeFocused();

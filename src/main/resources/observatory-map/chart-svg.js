@@ -282,7 +282,26 @@ function unavailableNotes(unavailable) {
   if (missing.has("airfield")) notes.push("Airfield details could not be loaded.");
   if (missing.has("zones")) notes.push("Landing zones could not be loaded and are not shown.");
   if (missing.has("obstructions")) notes.push("Obstructions could not be loaded and are not shown.");
+  if (missing.has("fixes")) notes.push("Fix names could not be loaded.");
+  if (missing.has("arrivals")) notes.push("STARs could not be loaded, so the arrivals that feed this approach are not shown.");
   return notes;
+}
+
+/** Fix names by ID from `/api/v1/fixes`, or null when the list wasn't given. */
+function fixNames(fixes) {
+  if (!Array.isArray(fixes)) return null;
+  return new Map(fixes.filter(fix => idOf(fix?.id) && cleanText(fix.name)).map(fix => [fix.id, cleanText(fix.name)]));
+}
+
+/**
+ * The names of the STARs that feed an approach, sorted, from a STAR list whose entries carry the
+ * server's `feeds`. Null when the list wasn't given or no STAR can feed it: one needs the
+ * approach's airfield and a fix on its first gate.
+ */
+function feedingNames(approach, arrivals) {
+  if (!Array.isArray(arrivals) || !idOf(approach.airfieldId) || !idOf(approach.gates[0]?.fixId)) return null;
+  return arrivals.filter(star => star?.kind === "star" && Array.isArray(star.feeds) && star.feeds.some(feed => feed?.id === approach.id))
+    .map(star => cleanText(star.name) || String(star.id)).sort((a, b) => a < b ? -1 : a > b ? 1 : 0);
 }
 
 function procedureModel(input) {
@@ -328,6 +347,7 @@ function approachModel(input) {
   const { dimension } = approach;
   const legs = checkLegs(geometry.legs, approach.gates.length);
   const lengths = new Map(legs.map(leg => [leg.gate, leg.length]));
+  const names = fixNames(input.fixes);
   let travelled = 0;
   const points = approach.gates.map((gate, index) => {
     if (!finite(gate?.x, gate?.y, gate?.z)) throw new ChartDataError("A gate can't be read");
@@ -335,7 +355,9 @@ function approachModel(input) {
       const previous = approach.gates[index - 1];
       travelled += lengths.get(index) ?? Math.hypot(gate.x - previous.x, gate.z - previous.z);
     }
-    return { index, role: "gate", id: idOf(gate.fixId), name: cleanText(gate.name) || `Gate ${index + 1}`,
+    const name = cleanText(gate.name) || `Gate ${index + 1}`;
+    const fix = idOf(gate.fixId) ? names?.get(gate.fixId) ?? null : null;
+    return { index, role: "gate", id: idOf(gate.fixId), name, fix: fix === name ? null : fix,
       x: gate.x, y: gate.y, z: gate.z, distance: travelled, nominal: gate.y, minimum: null, maximum: null,
       speed: optional(gate.maxSpeed), heading: optional(gate.headingDegrees), headingTolerance: optional(gate.headingToleranceDegrees),
       horizontalTolerance: optional(gate.horizontalTolerance), verticalTolerance: optional(gate.verticalTolerance) };
@@ -353,7 +375,7 @@ function approachModel(input) {
     dimension, airfield, points, legs, path: checkPath(geometry.path),
     length: Number.isFinite(geometry.length) ? geometry.length : travelled,
     zones: shownZones(zones, airfield, landing, "landing"), routeZone: landing, landingZoneId: landingId,
-    obstructions: checkObstructions(input.obstructions, dimension), feeds: null, notes
+    obstructions: checkObstructions(input.obstructions, dimension), feeds: null, fedBy: feedingNames(approach, input.arrivals), notes
   };
 }
 
@@ -368,7 +390,10 @@ function approachModel(input) {
  * @param {object} [input.airfield] `/api/v1/airfields/{id}`
  * @param {object[]} [input.zones] the `zones` of `/api/v1/zones?dimension=`
  * @param {object[]} [input.obstructions] the `obstructions` of `/api/v1/obstructions?dimension=`
- * @param {string[]} [input.unavailable] `airfield`, `zones` or `obstructions` that could not be loaded
+ * @param {object[]} [input.fixes] the `fixes` of `/api/v1/fixes?dimension=`, to name an approach's gates on fixes
+ * @param {object[]} [input.arrivals] the `procedures` of `/api/v1/procedures?kind=star&airfieldId=` for an approach's
+ *   airfield, to name the STARs that feed it
+ * @param {string[]} [input.unavailable] `airfield`, `zones`, `obstructions`, `fixes` or `arrivals` that could not be loaded
  * @throws {ChartDataError}
  */
 export function buildChart(input) {
@@ -521,7 +546,13 @@ function pointLabelLines(point, model) {
   if (point.role === "zone") return [name, { text: "Surface Y " + formatNumber(point.y), size: 8.5 }];
   if (point.role === "gate") {
     const tolerance = point.verticalTolerance != null ? " ±" + formatNumber(point.verticalTolerance) : "";
-    return [name, { text: "Y " + formatNumber(point.y) + tolerance, size: 8.5 }, { text: formatSpeedLimit(point.speed), size: 8.5 }];
+    const lines = [name];
+    if (point.fix) lines.push({ text: fitText("Fix " + point.fix, 8.5, 150), size: 8.5 });
+    lines.push({ text: "Y " + formatNumber(point.y) + tolerance, size: 8.5 }, { text: formatSpeedLimit(point.speed), size: 8.5 });
+    if (point.index === 0 && model.fedBy?.length) {
+      lines.push({ text: fitText("from " + model.fedBy.join(", "), 8.5, 150), size: 8.5, italic: true });
+    }
+    return lines;
   }
   const lines = [name, { text: formatAltitudeWindow(point.minimum, point.maximum), size: 9, bold: true },
     { text: formatSpeedLimit(point.speed), size: 8.5 }];
@@ -1130,6 +1161,11 @@ function noteLines(model) {
     notes.push(zone ? `Lands at ${zone.name}: radius ${formatNumber(zone.radius)} b, touchdown Y ${formatNumber(zone.y)}.`
       : model.landingZoneId ? "Landing zone unavailable." : "No landing zone.");
     notes.push("Gate altitudes are shown ± their vertical tolerance; Nose is the gate's desired heading.");
+    const onFixes = model.points.filter(point => point.fix);
+    if (onFixes.length) notes.push("Gates on fixes: " + onFixes.map(point => `${point.name} at ${point.fix}`).join(", ") + ".");
+    const entry = model.points[0];
+    if (model.fedBy?.length) notes.push("Fed by: " + model.fedBy.join(", ") + ".");
+    else if (model.fedBy) notes.push(`Fed by: no STAR at this airfield ends at ${entry.fix ?? entry.name}.`);
   }
   const others = model.zones.filter(entry => entry.role === "airfield");
   if (others.length && model.airfield?.name) {
@@ -1253,7 +1289,8 @@ export function chartDescription(model) {
       formatSpeedLimit(point.speed)].filter(Boolean).join(", ");
     return point.name + (limits ? ` (${limits})` : "");
   }).join(", then ");
-  const feeds = model.feeds?.length ? ` Continues to ${model.feeds.map(feed => feed.name).join(", ")}.` : "";
+  const feeds = model.feeds?.length ? ` Continues to ${model.feeds.map(feed => feed.name).join(", ")}.`
+    : model.fedBy?.length ? ` Fed by ${model.fedBy.join(", ")}.` : "";
   return `${names.long} ${model.name}${airfield}, ${model.dimension}, revision ${model.revision ?? "unknown"}. `
     + `${formatDistance(model.length)} blocks: ${route}.${feeds}`;
 }

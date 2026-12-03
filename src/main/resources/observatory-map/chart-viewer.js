@@ -257,10 +257,34 @@ export class ChartViewer {
         if (attempt === 0) continue;
         throw new LoadError("The approach changed while the chart was loading. Try again.");
       }
-      const context = await this.context(approach.dimension, approach.airfieldId, signal);
-      this.sameRun([record, geometry, ...context.results]);
-      return { kind: "approach", approach, geometry: geometry.data, ...context };
+      const [context, links] = await Promise.all([this.context(approach.dimension, approach.airfieldId, signal),
+        this.approachLinks(approach, signal)]);
+      this.sameRun([record, geometry, ...context.results, ...links.results]);
+      return { kind: "approach", approach, geometry: geometry.data, ...context, fixes: links.fixes, arrivals: links.arrivals,
+        unavailable: [...context.unavailable, ...links.unavailable] };
     }
+  }
+
+  /**
+   * An approach's links to fixes and STARs: the fix names when a gate uses a fix, and the airfield's
+   * STARs, with the server's `feeds`, when the first gate uses one. Either can be missing.
+   */
+  async approachLinks(approach, signal) {
+    const { dimension, airfieldId } = approach;
+    const usesFix = approach.gates.some(gate => typeof gate?.fixId === "string");
+    const canBeFed = typeof airfieldId === "string" && typeof approach.gates[0]?.fixId === "string";
+    const [fixes, arrivals] = await Promise.all([
+      usesFix ? this.get("/api/v1/fixes?" + new URLSearchParams({ dimension }), signal) : null,
+      canBeFed ? this.get("/api/v1/procedures?" + new URLSearchParams({ dimension, airfieldId, kind: "star" }), signal) : null
+    ]);
+    const listed = (result, name) => result?.status === 200 && result.data?.schemaVersion === 1
+      && result.data.dimension === dimension && Array.isArray(result.data[name]);
+    const unavailable = [];
+    if (fixes && !listed(fixes, "fixes")) unavailable.push("fixes");
+    if (arrivals && !listed(arrivals, "procedures")) unavailable.push("arrivals");
+    return { results: [fixes, arrivals].filter(Boolean), unavailable,
+      fixes: listed(fixes, "fixes") ? fixes.data.fixes : undefined,
+      arrivals: listed(arrivals, "procedures") ? arrivals.data.procedures : undefined };
   }
 
   /** Throws when the responses came from different listener runs: the world restarted while loading. */
