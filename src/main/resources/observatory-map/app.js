@@ -2070,6 +2070,11 @@ function fitMap() {
   state.cameraRestored = false;
   centerOn(fitted.center);
   updateViewMode(dimension);
+  // A Fit made before any terrain is known, around markers alone, gives way to the explored
+  // coverage when it arrives. Remember the camera it left, so that later Fit recognises it.
+  if (state.firstFit && !atlasFeed.loaded && atlasFeed.initialView) {
+    atlasFeed.initialView = { ...state.camera, dimension: state.dimension };
+  }
 }
 
 /** World bounds of the dimension's terrain, explored overview and visible markers, or null when empty. */
