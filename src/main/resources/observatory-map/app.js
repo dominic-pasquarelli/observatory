@@ -36,6 +36,7 @@ import {
   terrainMetadata, uuid, validDetailIndex, validDetailPage, validMapFrame
 } from "./protocol.js";
 import { MapNavigation } from "./navigation.js";
+import { ShipControls } from "./ship-controls.js";
 import { WebUpdate } from "./web-update.js";
 import { PageLanes, TerrainMotion, leadMillis, leadingProjection, nextPage } from "./terrain-schedule.js";
 
@@ -194,6 +195,9 @@ const rename = new AirshipRenameEditor(elements, {
 const navigation = new MapNavigation({
   session, center: centerOnNavigation, placementPoint: navigationPlacementPoint, invalidated: () => invalidateMap(false),
   onReadDenied: () => session.deny(), onWriteDenied: clearManageKey
+});
+const shipControls = new ShipControls(document.getElementById("ship-controls"), {
+  session, navigation, managementKey: () => rename.key, onKeyLost: clearManageKey
 });
 const webUpdate = new WebUpdate({
   session, managementKey: () => rename.key, saveView: saveViewForUpdate,
@@ -1836,6 +1840,7 @@ function updateEntities(dimension) {
   showSelection(elements, selected, structure ?? null, craftModelDescription(selected, dimension),
     selected ? markerAge(selected) : null);
   rename.update(airshipId(selected));
+  shipControls.show(airshipId(selected), selected, { ready: worldReady, reduced: settings.updates === "reduced" });
   refreshFollowCamera();
 }
 
