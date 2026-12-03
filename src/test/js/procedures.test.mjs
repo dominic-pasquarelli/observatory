@@ -1,5 +1,6 @@
 // Run with: node --test src/test/js/
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { LegError, legGeometry, routePath } from "../../main/resources/observatory-map/navigation-geometry.js";
 import {
@@ -213,4 +214,42 @@ test("a fix's users come from the server's index, or from the lists when the fix
   const approaches = [{ id: "final", name: "Final", gates: [{ fixId: "north" }] }];
   assert.deepEqual(fixUsers("north", { procedures, approaches }), [{ kind: "sid", id: "north-one", name: "North One departure" },
     { kind: "approach", id: "final", name: "Final" }]);
+});
+
+test("procedureGeometry matches the server's /geometry output for a real SID and STAR", () => {
+  // Captured from a dev server: a SID with an arc leg and a STAR that feeds an approach, at spacing 3.5.
+  const fixture = JSON.parse(readFileSync(new URL("./fixtures/procedure-geometry.json", import.meta.url), "utf8"));
+  for (const [label, { procedure, zone = null, approaches = [], geometry }] of Object.entries(fixture)) {
+    const mine = procedureGeometry(procedure, { zone, approaches, spacing: geometry.requestedSpacing });
+    assert.equal(mine.kind, geometry.kind, label);
+    assert.deepEqual(mine.feeds, geometry.feeds, label + " feeds");
+    assert.deepEqual(mine.zone, geometry.zone, label + " zone");
+    assert.equal(mine.points.length, geometry.points.length, label + " points");
+    for (const [index, point] of geometry.points.entries()) {
+      for (const field of ["x", "y", "z", "nominalAltitude", "distance"]) close(mine.points[index][field], point[field], `${label} point ${index} ${field}`);
+      for (const field of ["fixId", "zoneId", "name", "minAltitude", "maxAltitude", "maxSpeed"]) {
+        assert.equal(mine.points[index][field], point[field], `${label} point ${index} ${field}`);
+      }
+    }
+    assert.equal(mine.legs.length, geometry.legs.length, label + " legs");
+    for (const [index, leg] of geometry.legs.entries()) {
+      assert.equal(mine.legs[index].type, leg.type, `${label} leg ${index}`);
+      for (const field of ["length", "startCourseDegrees", "endCourseDegrees", "radius", "startBearingDegrees", "sweepDegrees", "centerX", "centerZ"]) {
+        if (leg[field] === undefined) assert.equal(mine.legs[index][field], undefined, `${label} leg ${index} ${field}`);
+        else close(mine.legs[index][field], leg[field], `${label} leg ${index} ${field}`);
+      }
+      for (const end of ["start", "end"]) for (const axis of ["x", "y", "z"]) close(mine.legs[index][end][axis], leg[end][axis], `${label} leg ${index} ${end}`);
+    }
+    close(mine.spacing, geometry.spacing, label + " spacing");
+    close(mine.length, geometry.length, label + " length");
+    assert.equal(mine.path.length, geometry.path.length, label + " path");
+    for (const [index, point] of geometry.path.entries()) {
+      for (const axis of ["x", "y", "z", "distance"]) close(mine.path[index][axis], point[axis], `${label} path ${index} ${axis}`);
+      if (point.courseDegrees === undefined) assert.equal(mine.path[index].courseDegrees, null, `${label} path ${index} course`);
+      else close(mine.path[index].courseDegrees, point.courseDegrees, `${label} path ${index} course`);
+      assert.equal(mine.path[index].leg, point.leg, `${label} path ${index} leg`);
+    }
+  }
+  assert.ok(fixture.sid.geometry.legs.some(leg => leg.type === "arc"), "the fixture covers an arc");
+  assert.equal(fixture.star.geometry.feeds.length, 1, "the fixture covers a STAR that feeds an approach");
 });
