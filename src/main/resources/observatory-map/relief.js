@@ -12,7 +12,10 @@ const MAX_SURFACE_BATCHES = 160;
 const MAX_SURFACE_BYTES = 48 * 1024 * 1024;
 const MAX_TERRAIN_MESHES = 768;
 const MAX_TERRAIN_BYTES = 96 * 1024 * 1024;
+// Deferred terrain meshing may take this much of a frame while the camera moves, and more of a
+// frame that repeats the last camera, where a longer frame shows no motion to stutter.
 const TERRAIN_BUILD_MILLIS = 6;
+const SETTLED_BUILD_MILLIS = 10;
 const ARCHIVE_BUILD_MILLIS = 4;
 const RELIEF_CULL_PADDING = 32;
 const NO_LIVE_TILES = new Map();
@@ -1135,7 +1138,8 @@ export class ReliefRenderer {
     }
 
     render({ tiles, archiveTiles, archivePreview, archivePreviewSize = 1, ships = [], trail = [],
-        camera, view, materials = null, surfaceStep = 1, fullRelief = surfaceStep === 1, refine = null, focus = null }) {
+        camera, view, materials = null, surfaceStep = 1, fullRelief = surfaceStep === 1, refine = null, focus = null,
+        settled = false }) {
         if (view.width <= 0 || view.height <= 0 || camera.scale <= 0) return;
         const gl = this.gl;
         if (gl.isContextLost()) throw new Error("WebGL2 context was lost");
@@ -1163,7 +1167,8 @@ export class ReliefRenderer {
         gl.uniform3fv(this.uniforms.depth, orientation.near.map(value => -value / depth));
 
         const byLocation = this.indexTerrain(tiles);
-        const terrain = this.prepareTerrain(byLocation, orientation, camera, view, surfaceStep, fullRelief, refine, focus);
+        const terrain = this.prepareTerrain(byLocation, orientation, camera, view, surfaceStep, fullRelief, refine, focus,
+            settled ? SETTLED_BUILD_MILLIS : TERRAIN_BUILD_MILLIS);
         const archiveWork = refine ? { deadline: performance.now() + ARCHIVE_BUILD_MILLIS, deferred: false } : null;
         if (this.drawArchive(this.archivePreview, archivePreview, NO_LIVE_TILES, orientation, camera, view,
             archivePreviewSize, archiveWork)) {
@@ -1466,7 +1471,7 @@ export class ReliefRenderer {
         }
     }
 
-    prepareTerrain(tiles, orientation, camera, view, step, fullRelief, refine, focus) {
+    prepareTerrain(tiles, orientation, camera, view, step, fullRelief, refine, focus, buildMillis = TERRAIN_BUILD_MILLIS) {
         const opaque = [];
         const water = [];
         const covered = new Set();
@@ -1486,7 +1491,7 @@ export class ReliefRenderer {
             }
         }
         if (refine) regions.sort((a, b) => Number(b.inView) - Number(a.inView) || a.distance - b.distance);
-        const deadline = refine ? performance.now() + TERRAIN_BUILD_MILLIS : Infinity;
+        const deadline = refine ? performance.now() + buildMillis : Infinity;
         for (const { id, region, translation } of regions) {
             if (surface) {
                 const mesh = this.surfaceBatch(id, region, step, deadline);

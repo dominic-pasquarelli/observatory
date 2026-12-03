@@ -161,6 +161,8 @@ let overheadTextureActive = false;
 let reliefBuilding = false;
 let overheadBuilding = false;
 let terrainPlan = null;
+// The camera of the last 3D render, so a frame that repeats it can spend longer building terrain.
+let renderedCamera = null;
 // Whether the 3D view can be shown, so a zoom destination can be planned in its projection.
 let reliefCapable = false;
 // The camera's motion, so terrain is requested for where the view is heading.
@@ -2263,7 +2265,9 @@ function drawMap(now) {
     try {
       if (sceneDirty) {
         reliefBuilding = false;
-        relief.render({
+        const settled = !!renderedCamera && Object.keys(renderedCamera).every(axis => renderedCamera[axis] === state.camera[axis]);
+        renderedCamera = { ...state.camera };
+        relief.render({ settled,
           tiles, ships, trail, materials: materialFeed.table, refine: () => {
             reliefBuilding = true;
             invalidateMap();
