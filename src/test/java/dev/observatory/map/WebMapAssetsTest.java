@@ -32,7 +32,8 @@ class WebMapAssetsTest {
     private static final List<String> NAMES = List.of("index.html", "app.css", "app.js", "protocol.js", "feed.js", "camera.js", "overlay.js", "panels.js",
             "navigation.js", "navigation-geometry.js", "navigation-draw.js", "approach-legs.js", "navigation-areas.js",
             "trail-camera.js", "flight-instruments.js", "relief.js",
-            "overhead.js", "airship-top.js", "web-update.js", "terrain-schedule.js", "ship-controls.js");
+            "overhead.js", "airship-top.js", "web-update.js", "terrain-schedule.js", "ship-controls.js",
+            "terrain-detail.js");
 
     @TempDir Path config;
 

@@ -4,7 +4,8 @@ const overviewGrid = 4;
 const archiveRegionSide = 16 * chunkSide;
 const missingHeight = -32768;
 const maximumTextureScale = 8;
-const rasterLimit = 96;
+// Overview regions use small rasters; a zoomed-out view can show a few hundred of them.
+const rasterLimit = 640;
 const rasterByteLimit = 24 * 1024 * 1024;
 const rasterBuildMillis = 4;
 const backdrop = "#101d25";

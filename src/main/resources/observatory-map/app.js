@@ -39,6 +39,7 @@ import { MapNavigation } from "./navigation.js";
 import { ShipControls } from "./ship-controls.js";
 import { WebUpdate } from "./web-update.js";
 import { PageLanes, TerrainMotion, leadMillis, leadingProjection, nextPage } from "./terrain-schedule.js";
+import { atlasPageBudget, terrainTier } from "./terrain-detail.js";
 
 const elements = Object.fromEntries([
   "map", "viewport", "connection", "updated", "dimension", "fit", "zoom-out", "zoom-in",
@@ -84,9 +85,14 @@ const diagnosticsCell = 32;
 const diagnosticsMinScale = .5;
 const maximumArchiveBytes = 2 * 1024 * 1024;
 const archivePagePixels = 96;
-const maximumArchivePages = 16;
+// Overview pages kept beyond the view's budget (terrain-detail.js `atlasPageBudget`), for panning back.
+const spareArchivePages = 16;
+// The 3D view draws at most this many overview pages, the nearest to the camera.
+const reliefArchivePages = 32;
 // Saved detail pages load through this many concurrent requests; the server builds two at once.
 const detailLanes = 2;
+// Overview pages load through this many. A zoomed-out view can need a few dozen, while detail waits.
+const atlasLaneCount = 2;
 const maximumSnapshotGap = 12000;
 const maximumSampleAge = 12000;
 // Live sampling reaches a player within seconds, so a longer wait without terrain means none is coming.
@@ -154,7 +160,7 @@ const modelFeed = { part: "models", etag: null };
 const materialFeed = { table: null, banks: new Map(), attempted: new Map(), liveAt: 0, scoped: true, available: true };
 const atlasFeed = { dimensions: new Map(), etag: null, source: null,
   available: true, paged: true, dimension: null, index: null, loaded: false, initialView: null };
-const atlasPages = { scopes: [], pages: new Map(), visible: null, revision: 0 };
+const atlasPages = { scopes: [], pages: new Map(), visible: null, relief: null, revision: 0 };
 const detailIndex = { sample: null, dimension: null, retryAt: 0, available: true };
 // `pressured` holds wanted pages evicted under the cache budget, with when each may be fetched again.
 const detailFeed = { scopes: [], pages: new Map(), pressured: new Map(), recent: new Map(), visible: null,
@@ -227,8 +233,8 @@ const feeds = {
     timeout: 5000, priority: "low", checkRun: true, backoff: 4,
     wanted: () => !!detailIndex.dimension && detailIndex.available }),
 };
-const atlasLanes = new PageLanes(1, () => createFeed(session, { name: "atlasPages",
-  cycle: request => pollAtlasPage(request, atlasLanes.lanes[0]), interval: pollInterval, timeout: 5000,
+const atlasLanes = new PageLanes(atlasLaneCount, index => createFeed(session, { name: "atlasPages" + index,
+  cycle: request => pollAtlasPage(request, atlasLanes.lanes[index]), interval: pollInterval, timeout: 5000,
   priority: "low", checkRun: true, backoff: 8, wanted: () => wantsAtlas() && atlasFeed.paged }));
 const detailRequests = new PageLanes(detailLanes, index => createFeed(session, { name: "details" + index,
   cycle: request => pollDetails(request, detailRequests.lanes[index]), interval: pollInterval, priority: "low",
@@ -773,7 +779,9 @@ function visibleAtlasScopes(index, projection, scene = state) {
       if (preview) append(pageX, pageZ, preview);
     }
   }
-  return candidates.sort((a, b) => a.distance - b.distance).slice(0, terrainQuality[settings.terrain].archivePages).map(({ x, z }) => {
+  // Enough pages to cover the view, so a zoomed-out view has no coarse ring beyond a fixed count.
+  const budget = atlasPageBudget(state.view, terrainQuality[settings.terrain]);
+  return candidates.sort((a, b) => a.distance - b.distance).slice(0, budget).map(({ x, z }) => {
     const { dimension } = index;
     return { id: x + "/" + z, x, z, dimension, query: "?" + new URLSearchParams({ dimension, x, z }) };
   });
@@ -813,10 +821,35 @@ function updateAtlasScope(projection, plan) {
   atlasPages.visible = { ...index, index, pages, tiles, regions };
 }
 
+/**
+ * The overview tiles the 3D view draws: every visible page, or for a view wider than the 3D
+ * budget the pages nearest the camera, so the far edge falls back to the coarse preview.
+ */
+function reliefArchiveTiles(archive) {
+  const pages = archive?.pages;
+  if (!pages || pages.length <= reliefArchivePages) return archive?.tiles;
+  const side = archivePageSize * 16;
+  const centerX = Math.floor(state.camera.x / side), centerZ = Math.floor(state.camera.z / side);
+  const cached = atlasPages.relief;
+  if (cached?.source === archive && cached.x === centerX && cached.z === centerZ) return cached.tiles;
+  const distance = page => Math.hypot((page.x + archivePageSize / 2) * 16 - state.camera.x,
+    (page.z + archivePageSize / 2) * 16 - state.camera.z);
+  const nearest = [...pages].sort((a, b) => distance(a) - distance(b)).slice(0, reliefArchivePages)
+    .sort((a, b) => a.z - b.z || a.x - b.x);
+  let tiles = cached?.pages && sameList(cached.pages, nearest) ? cached.tiles : null;
+  if (!tiles) {
+    tiles = new Map();
+    for (const page of nearest) for (const [id, tile] of page.tiles) tiles.set(id, tile);
+  }
+  atlasPages.relief = { source: archive, x: centerX, z: centerZ, pages: nearest, tiles };
+  return tiles;
+}
+
 function scheduleAtlasPages() {
   if (!atlasPages.scopes.length || !wantsAtlas()) return;
-  const next = Math.min(...atlasPages.scopes.map(scope => atlasPages.pages.get(scope.query)?.retryAt ?? 0));
-  atlasLanes.expedite(Math.max(0, next - performance.now()));
+  const next = Math.min(...atlasPages.scopes.filter(scope => !atlasLanes.has(scope.query))
+    .map(scope => atlasPages.pages.get(scope.query)?.retryAt ?? 0));
+  if (Number.isFinite(next)) atlasLanes.expedite(Math.max(0, next - performance.now()));
 }
 
 async function pollAtlasPage(request, lane) {
@@ -833,7 +866,8 @@ async function pollAtlasPage(request, lane) {
     page.retryAt = performance.now() + delay;
     atlasPages.pages.delete(scope.query);
     atlasPages.pages.set(scope.query, page);
-    while (atlasPages.pages.size > maximumArchivePages) {
+    const capacity = atlasPageBudget(state.view, terrainQuality[settings.terrain]) + spareArchivePages;
+    while (atlasPages.pages.size > capacity) {
       const active = new Set(atlasPages.scopes.map(candidate => candidate.query));
       const discarded = [...atlasPages.pages.keys()].find(query => !active.has(query));
       atlasPages.pages.delete(discarded);
@@ -860,15 +894,24 @@ function nextTerrainPage(pages, lanes, retryAt) {
     loaded: scope => !!pages.pages.get(scope.query)?.tiles });
 }
 
-/** Whether saved detail is shown in `scene`: the view on screen, or one the planner looks ahead to. */
-function detailEnabled(scene = state) {
-  const retaining = detailFeed.tierDimension === state.dimension && detailFeed.tier !== "overview";
-  return terrainPixelScale(scene) >= terrainQuality[settings.terrain].detailScale * (retaining ? .76 : .9);
+/**
+ * The saved-detail tier of `scene`, the view on screen or one the planner looks ahead to, from its
+ * on-screen block size (terrain-detail.js). The current tier is kept a little past its threshold.
+ */
+function detailTier(scene = state) {
+  const previous = detailFeed.tierDimension === state.dimension ? detailFeed.tier : "overview";
+  return terrainTier({ pixels: terrainPixelScale(scene), threeD: scene.mode === "3d",
+    quality: terrainQuality[settings.terrain], previous });
 }
 
+/** Whether saved detail is shown in `scene`. */
+function detailEnabled(scene = state) {
+  return detailTier(scene) !== "overview";
+}
+
+/** Whether `scene` uses block surfaces without full relief. */
 function surfaceDetail(scene = state) {
-  const retaining = detailFeed.tierDimension === state.dimension && detailFeed.tier === "relief";
-  return scene.mode === "2d" || terrainPixelScale(scene) < terrainQuality[settings.terrain].reliefScale * (retaining ? .82 : 1);
+  return detailTier(scene) !== "relief";
 }
 
 /** Device pixels per block on the terrain canvas, including the 3D render resolution. */
@@ -2311,7 +2354,7 @@ function drawMap(now) {
             reliefBuilding = true;
             invalidateMap();
           },
-          archiveTiles: archive?.tiles, archivePreview: archive?.index?.previews ?? archive?.previews,
+          archiveTiles: reliefArchiveTiles(archive), archivePreview: archive?.index?.previews ?? archive?.previews,
           archivePreviewSize: archive?.previewSize, focus: state.zoomFocus?.until >= now ? state.zoomFocus : null,
           surfaceStep: terrainSurfaceStep(), fullRelief: !surfaceDetail(),
           camera: state.camera, view: { width, height, pixelRatio: pixelRatio * Number(settings.resolution) / 100 }

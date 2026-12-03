@@ -309,8 +309,8 @@ test("a close tilted view fills its surfaces and refines beyond the central eigh
     await page.locator("#entities").getByRole("button", { name: /Terrain center/ }).click();
     await drawer.locator("summary").click();
     const zoom = page.getByRole("button", { name: "Zoom in" });
-    await zoom.click();
-    await zoom.click();
+    // Full relief starts at two device pixels per block (terrain-detail.js): about 2.5 here.
+    for (let click = 0; click < 4; click++) await zoom.click();
     await expect.poll(() => requests().some(record => !record.params.profile && !record.cancelled)).toBe(true);
     // Pages load through concurrent lanes: let surfaces requested before the first relief page finish.
     const startedBeforeRelief = () => {
