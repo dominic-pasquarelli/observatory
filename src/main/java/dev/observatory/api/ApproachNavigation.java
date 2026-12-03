@@ -93,10 +93,12 @@ public final class ApproachNavigation {
     /**
      * A checkpoint in blocks with a compass heading and optional speed cap in blocks per second. {@code leg} describes
      * the incoming leg from the previous gate. A straight leg is stored as null, so it compares equal to an absent leg.
+     * {@code fixId} optionally names a shared fix, a saved {@code manual} waypoint. A saved approach then takes the
+     * gate's X and Z from the fix when it is read. The gate keeps its own Y and other fields.
      */
     public record Gate(String name, double x, double y, double z, double headingDegrees,
             double horizontalTolerance, double verticalTolerance, double headingToleranceDegrees, Double maxSpeed,
-            Leg leg) {
+            Leg leg, String fixId) {
         public Gate {
             name = requireLabel(name, 48);
             requireRange(x, -WORLD_COORDINATE_LIMIT, WORLD_COORDINATE_LIMIT, "Gate x");
@@ -108,24 +110,39 @@ public final class ApproachNavigation {
             requireRange(headingToleranceDegrees, 0, 180, "Heading tolerance");
             if (maxSpeed != null) requireRange(maxSpeed, 0, 1_024, "Maximum speed");
             if (leg != null && !leg.isArc()) leg = null;
+            if (fixId != null) MapMarkers.requireIdentifier(fixId);
+        }
+
+        /** A gate at its own position, without a fix. */
+        public Gate(String name, double x, double y, double z, double headingDegrees, double horizontalTolerance,
+                double verticalTolerance, double headingToleranceDegrees, Double maxSpeed, Leg leg) {
+            this(name, x, y, z, headingDegrees, horizontalTolerance, verticalTolerance, headingToleranceDegrees,
+                    maxSpeed, leg, null);
         }
 
         /** A gate reached by a straight leg. */
         public Gate(String name, double x, double y, double z, double headingDegrees, double horizontalTolerance,
                 double verticalTolerance, double headingToleranceDegrees, Double maxSpeed) {
             this(name, x, y, z, headingDegrees, horizontalTolerance, verticalTolerance, headingToleranceDegrees,
-                    maxSpeed, null);
+                    maxSpeed, null, null);
         }
 
         public Vector position() { return new Vector(x, y, z); }
+
+        /** This gate moved horizontally, for example to its fix's current position. Every other field is kept. */
+        public Gate at(double x, double z) {
+            return new Gate(name, x, y, z, headingDegrees, horizontalTolerance, verticalTolerance,
+                    headingToleranceDegrees, maxSpeed, leg, fixId);
+        }
     }
 
     /**
      * One immutable revision of a route. Gates are traversed in their listed order. The first gate has no incoming
-     * leg. {@code landingZoneId} optionally names a landing zone in the same dimension.
+     * leg. {@code landingZoneId} optionally names a landing zone in the same dimension. {@code airfieldId} optionally
+     * names an airfield in the same dimension. When both are set, the airfield lists the landing zone.
      */
     public record Route(String id, String name, String dimension, long revision, List<Gate> gates,
-            String landingZoneId) {
+            String landingZoneId, String airfieldId) {
         public Route {
             id = requireId(id);
             name = requireLabel(name, 64);
@@ -143,10 +160,20 @@ public final class ApproachNavigation {
                 LegGeometry.between(index, gates.get(index - 1), gates.get(index));
             }
             if (landingZoneId != null) requireItemId(landingZoneId);
+            if (airfieldId != null) requireItemId(airfieldId);
+        }
+
+        public Route(String id, String name, String dimension, long revision, List<Gate> gates, String landingZoneId) {
+            this(id, name, dimension, revision, gates, landingZoneId, null);
         }
 
         public Route(String id, String name, String dimension, long revision, List<Gate> gates) {
-            this(id, name, dimension, revision, gates, null);
+            this(id, name, dimension, revision, gates, null, null);
+        }
+
+        /** The same revision with other gates, for example gates moved to their fixes' current positions. */
+        public Route withGates(List<Gate> gates) {
+            return new Route(id, name, dimension, revision, gates, landingZoneId, airfieldId);
         }
 
         /** The exact parameters of each leg, in order. Element {@code i} reaches gate {@code i + 1}. */
@@ -380,6 +407,15 @@ public final class ApproachNavigation {
     public record PathPoint(double x, double y, double z, double distance, Double courseDegrees, int leg) {}
 
     /**
+     * A densified reference path along consecutive legs. {@code spacing} is the horizontal spacing used, which is
+     * coarser than requested when the path would otherwise exceed {@link #MAX_PATH_POINTS}. {@code length} is the
+     * total horizontal length.
+     */
+    public record ReferencePath(double requestedSpacing, double spacing, double length, List<PathPoint> path) {
+        public ReferencePath { path = List.copyOf(path); }
+    }
+
+    /**
      * A route's leg parameters and densified reference path. {@code spacing} is the horizontal spacing used, which is
      * coarser than requested when the path would otherwise exceed {@link #MAX_PATH_POINTS}.
      */
@@ -455,8 +491,22 @@ public final class ApproachNavigation {
      */
     public static Geometry geometry(Route route, double spacing) {
         Objects.requireNonNull(route, "route");
-        requireRange(spacing, MIN_PATH_SPACING, MAX_PATH_SPACING, "Path spacing");
         List<LegGeometry> legs = route.legs();
+        ReferencePath path = referencePath(legs, spacing);
+        return new Geometry(SCHEMA_VERSION, route.id(), route.revision(), route.dimension(), spacing, path.spacing(),
+                path.length(), legs, path.path());
+    }
+
+    /**
+     * A densified path along consecutive legs, as {@link #geometry(Route, double)} builds it for a route. Each leg
+     * should start where the previous one ends. Points are evenly spaced along each leg's horizontal length, joins
+     * included once each, and altitude varies linearly along each leg between its end points. A path point's
+     * {@code leg} is its leg's {@link LegGeometry#gate()}. Spacing is 0.5 to 64 blocks.
+     */
+    public static ReferencePath referencePath(List<LegGeometry> legs, double spacing) {
+        Objects.requireNonNull(legs, "legs");
+        if (legs.isEmpty()) throw new IllegalArgumentException("A reference path needs at least one leg");
+        requireRange(spacing, MIN_PATH_SPACING, MAX_PATH_SPACING, "Path spacing");
         double total = 0;
         for (LegGeometry leg : legs) total += leg.length();
         // Each leg contributes at most length / spacing + 1 points, so this spacing keeps the path within the cap.
@@ -484,8 +534,7 @@ public final class ApproachNavigation {
             }
             travelled += leg.length();
         }
-        return new Geometry(SCHEMA_VERSION, route.id(), route.revision(), route.dimension(), spacing, used, travelled,
-                legs, path);
+        return new ReferencePath(spacing, used, travelled, path);
     }
 
     public static Guidance guide(Route route, int gateIndex, UUID airshipId, Snapshot snapshot,
@@ -879,7 +928,7 @@ public final class ApproachNavigation {
 
     private static Double finiteOrNull(double value) { return Double.isFinite(value) ? value : null; }
 
-    private static void requireRevision(long revision, String kind) {
+    static void requireRevision(long revision, String kind) {
         if (revision < 1 || revision > MAX_REVISION) throw new IllegalArgumentException("Invalid " + kind + " revision");
     }
 
@@ -891,7 +940,7 @@ public final class ApproachNavigation {
         }
     }
 
-    private static String requireLabel(String label, int limit) {
+    static String requireLabel(String label, int limit) {
         if (label == null || label.codePoints().anyMatch(ApproachNavigation::invalidLabelCharacter)) {
             throw new IllegalArgumentException("Approach names must be a single line without control characters");
         }

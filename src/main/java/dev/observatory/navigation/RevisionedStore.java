@@ -40,11 +40,12 @@ public final class RevisionedStore<T> implements AutoCloseable {
 
     /**
      * How one kind of record is saved. {@code noun} names a record in messages. {@code collection} is the document's
-     * array key. A legacy file, when present and the current file is absent, is read once and copied forward.
+     * array key. When the current file is absent, the first legacy file that exists, newest first, is read once and
+     * copied forward. Legacy files are never written.
      */
     public record Format<T>(String noun, String fileName, String collection, int schemaVersion, int maxEntries,
             int maxFileBytes, Function<T, String> id, ToLongFunction<T> revision, Function<JsonObject, T> decode,
-            Comparator<T> order, Legacy legacy) {
+            Comparator<T> order, List<Legacy> legacies) {
         public Format {
             Objects.requireNonNull(noun, "noun");
             Objects.requireNonNull(fileName, "fileName");
@@ -53,6 +54,7 @@ public final class RevisionedStore<T> implements AutoCloseable {
             Objects.requireNonNull(revision, "revision");
             Objects.requireNonNull(decode, "decode");
             Objects.requireNonNull(order, "order");
+            legacies = List.copyOf(legacies);
         }
     }
 
@@ -73,8 +75,10 @@ public final class RevisionedStore<T> implements AutoCloseable {
         boolean canWrite = false;
         try {
             State<T> current = read(file, format.schemaVersion());
-            if (current == null && format.legacy() != null) {
-                current = read(directory.resolve(format.legacy().fileName()), format.legacy().schemaVersion());
+            for (Legacy legacy : format.legacies()) {
+                if (current != null) break;
+                // A damaged legacy file stops the search, so an older file never stands in for a newer one.
+                current = read(directory.resolve(legacy.fileName()), legacy.schemaVersion());
                 if (current != null) migrate(current);
             }
             if (current != null) loaded = current;
@@ -92,6 +96,9 @@ public final class RevisionedStore<T> implements AutoCloseable {
     }
 
     public Optional<T> get(String id) { return Optional.ofNullable(state.entries().get(id)); }
+
+    /** Every record by ID, as of the last complete write. The map is immutable. */
+    public Map<String, T> entries() { return state.entries(); }
 
     /**
      * Stores the record built for a revision. Pass zero to require a new ID, the current revision to edit a known

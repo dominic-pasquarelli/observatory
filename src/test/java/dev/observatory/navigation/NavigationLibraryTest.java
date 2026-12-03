@@ -69,7 +69,7 @@ class NavigationLibraryTest {
     }
 
     @Test void preservesCorruptFilesAndTheLastCommittedStateOnWriteFailure() throws IOException {
-        Path file = directory.resolve("observatory-map/approaches-v2.json");
+        Path file = directory.resolve("observatory-map/approaches-v3.json");
         try (var library = new NavigationLibrary(directory)) {
             var saved = library.putApproach("east", "East dock", OVERWORLD, GATES, null, 0L);
             Files.delete(file);
@@ -100,7 +100,7 @@ class NavigationLibraryTest {
 
     @Test void migratesVersionOneApproachesAndLeavesTheOriginalUntouched() throws IOException {
         Path v1 = directory.resolve("observatory-map/approaches-v1.json");
-        Path v2 = directory.resolve("observatory-map/approaches-v2.json");
+        Path v2 = directory.resolve("observatory-map/approaches-v3.json");
         Files.createDirectories(v1.getParent());
         Files.writeString(v1, V1);
         byte[] original = Files.readAllBytes(v1);
@@ -110,8 +110,10 @@ class NavigationLibraryTest {
             assertEquals(GATES, east.gates());
             assertNull(east.landingZoneId());
             assertTrue(Files.exists(v2), "The first load copies the approaches forward");
+            assertFalse(Files.exists(directory.resolve("observatory-map/approaches-v2.json")),
+                    "Migration writes only the current file");
             var document = JsonParser.parseString(Files.readString(v2)).getAsJsonObject();
-            assertEquals(2, document.get("schemaVersion").getAsInt());
+            assertEquals(3, document.get("schemaVersion").getAsInt());
             assertEquals(3, document.get("lastRevision").getAsLong());
 
             library.putZone("pad", PAD, 0L);
