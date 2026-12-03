@@ -10,7 +10,7 @@ Observatory saves waypoints, airship approach charts, landing zones and obstruct
 
 ## Use the browser chart
 
-Open the map with `/observatory_map manage` to edit waypoints, approaches, landing zones and obstructions. The regular map link can view the same data. Both links can see routes, zones, obstructions and waypoints in the selected dimension. [Browser map access](WORLD_MAP.md#open-the-map)
+Open the map with `/observatory_map manage` to edit waypoints, approaches, landing zones, obstructions, airfields, SIDs and STARs. The regular map link can view the same data. Both links can see routes, zones, obstructions, airfields and waypoints in the selected dimension. [Browser map access](WORLD_MAP.md#open-the-map)
 
 - In **Navigation → Waypoints**, choose **＋ Waypoint** and pick a point on the map, or enter its X, Y and Z directly. Name the waypoint, choose a category, and save. Select a saved entry to center the map on it. Use the category filter to find docks, landing pads, entrances, or bases.
 - In **Navigation → Approaches**, choose **＋ Approach** and give the route a name. Set each gate's position and desired nose direction. Use **Pick on map** and then adjust the Y field when the gate is above the terrain surface. Add and reorder gates for the entry, lineup, final, and dock. A route needs 2 to 32 gates. Choose a **Landing zone** for a route that ends at one.
@@ -28,6 +28,43 @@ Each gate after the first has an **Incoming leg**: **Straight**, **Arc left** or
 - **Fixed point:** an explicit centre X and Z. An arc created through the API opens this way unless it is centred on the approach's landing zone, so saving it keeps its centre exactly.
 
 Below the fields, the editor summarizes the leg's radius, turn and length, or explains why the arc can't be built. It applies the same [radius and sweep rules](#curved-legs) as the server, marks gates with a problem in the gate list, and won't save until each leg can be built. Saving keeps every arc and the landing zone. A request the server rejects shows its reason as written, for example `The landing zone does not exist in this dimension.`
+
+### Airfields, SIDs and STARs
+
+An airfield groups landing zones with the departures (SIDs), arrivals (STARs) and approaches that serve them. SIDs and STARs run between fixes. A fix is a saved waypoint that routes share, so moving the waypoint moves every route that uses it. [API reference](#airfields) · [Design record](decisions/0016-airfields-sids-stars-and-charts.md)
+
+- In **Navigation → Airfields**, choose **＋ Airfield**. Enter a name and, optionally, an ident of 2 to 8 capital letters or digits, such as `SKY1`, for chart titles. Tick the airfield's landing zones. A zone belongs to at most one airfield, so a zone that another airfield lists shows that airfield's name and can't be ticked.
+- Select an airfield to see its landing zones, SIDs, STARs and the approaches that name it. Choose **＋ SID** or **＋ STAR** to add a procedure there. Select a SID or STAR to list its points with their constraints, nominal altitude and distance along the route. A STAR also shows the approaches it feeds.
+- To link an approach to an airfield, edit the approach and choose its **Airfield**. Its landing zone must then be one of the airfield's zones.
+- A gate can follow a fix. Select the gate, then choose its **Fix**. The gate's X and Z then come from that waypoint, now and whenever the waypoint moves. The gate keeps its own Y, nose direction and tolerances. The gate list marks it with ◇ and the fix's name.
+- A STAR feeds an approach at the same airfield whose first gate follows the STAR's last fix. The approach then shows **Fed by** and the STAR's name.
+- A waypoint that a route uses shows **Fix for** and the routes. It can't be deleted while they use it, and the server refuses a move that would break one, such as an arc whose radii no longer match. Renaming it and changing its category or Y are always allowed.
+
+The **SIDs and STARs** layer draws SIDs as solid pink lines and STARs as dashed violet lines, with chevrons in the direction of flight. Fixes are triangles, named once they are far enough apart on screen. Constraint labels appear as you zoom in. Selecting an airfield dims other airfields' procedures. Selecting a SID or STAR highlights it and labels all of its fixes. Click a chevron to select its procedure, or a fix to select its waypoint. In 3D, a dotted line joins a fix to the route's nominal altitude there when the two differ.
+
+### Edit SIDs and STARs
+
+A SID starts at its airfield's **Departure zone**, at the zone's centre on the touchdown surface, and needs 1 to 31 points. A STAR needs 2 to 32 points. The points are fixes in flight order.
+
+1. Enter a **Name**, choose the **Kind** and **Airfield**, and for a SID the **Departure zone**, one of the airfield's landing zones.
+2. Select a point in the list to edit it. **＋ Point** adds a point at the end. Use **↑** and **↓** to reorder points and **Remove point** to delete one.
+3. Choose the point's **Fix** from the saved waypoints. To add one, choose **＋ New fix**, click its position on the map or type X, Y and Z, name it, and choose **Save fix**. The new waypoint is saved at once in the Waypoint category, even if you then cancel the procedure.
+4. Every SID point, and each STAR point after the first, has an **Incoming leg** with the [curved leg](#edit-curved-legs) shapes and centres. A SID's first leg starts at its zone's centre, and **Departure zone** centres an arc on that zone. The editor never moves a fix to fit an arc, because other routes may share it. Choose a radius or centre that fits both ends.
+5. Set the optional constraints. The map and the point list label them as follows.
+
+| Fields | Label | Meaning |
+| --- | --- | --- |
+| **Min altitude** only | `≥ 120` | At or above |
+| **Max altitude** only | `≤ 150` | At or below |
+| Both | `100–150` | Between |
+| Both equal | `120` | At |
+| **Max speed (b/s)** | `≤ 20 b/s` | At or below, from 0 to 1,024 blocks per second |
+
+The minimum must not be above the maximum. A point's nominal altitude is its fix's Y moved into the window. The editor shows it as **Nominal Y**, and the route's altitude changes linearly between nominal altitudes. Constraints are reference data: nothing checks a craft against them in flight.
+
+Consecutive points must be at least 1 block apart horizontally. For a SID, this includes its zone's centre and first fix. The editor applies the [server's rules](#sids-and-stars) while you edit. It marks points with a problem with ⚠, lists each problem above **Save**, and saves only when there are none. A request the server refuses shows its reason as written. If someone else saved the procedure first, the reason is `Procedure changed. Reload its current revision.` Cancel and open the procedure again.
+
+To delete a SID or STAR, choose **Edit** and then **Delete**. An airfield can't be deleted while a SID, STAR or approach names it. The refusal names those routes.
 
 ### Live guidance and conflicts
 
