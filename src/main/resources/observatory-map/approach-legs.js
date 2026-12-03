@@ -10,7 +10,7 @@
  * server. LegFields binds the draft to the form controls.
  */
 import {
-  LegError, arcCenterFromRadius, legGeometry, minimumRadiusBetween, snapToCircle
+  LegError, arcCenterFromRadius, gateTerms, legGeometry, minimumRadiusBetween, snapToCircle
 } from "./navigation-geometry.js";
 
 const blocks = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
@@ -49,11 +49,11 @@ export function legDraft(gate, previous, zone) {
 /**
  * Builds the incoming leg of `gate` (index `index`) from its draft. Returns `{leg, geometry,
  * error}`: `leg` is the API object or null for a straight leg, `geometry` the leg's parameters,
- * and `error` a sentence for people when the arc can't be built.
+ * and `error` a sentence for people, worded with `terms`, when the arc can't be built.
  */
-export function resolveLeg(draft, previous, gate, zone, index = 1) {
+export function resolveLeg(draft, previous, gate, zone, index = 1, terms = gateTerms) {
   if (!previous || !draft || draft.shape === "straight") {
-    return { leg: null, geometry: previous ? legGeometry(index, previous, gate, null) : null, error: null };
+    return { leg: null, geometry: previous ? legGeometry(index, previous, gate, null, terms) : null, error: null };
   }
   const turn = draft.shape === "left" ? "left" : "right";
   let centre = null;
@@ -62,11 +62,11 @@ export function resolveLeg(draft, previous, gate, zone, index = 1) {
     if (!centre) {
       const shortest = minimumRadiusBetween(previous, gate);
       return { leg: null, geometry: null, error: Number.isFinite(draft.radius)
-        ? `Use a radius of at least ${blocks.format(Math.ceil(shortest * 10) / 10)} blocks to join these gates`
+        ? `Use a radius of at least ${blocks.format(Math.ceil(shortest * 10) / 10)} blocks to join ${terms.join}`
         : "Enter the arc's radius" };
     }
   } else if (draft.centre === "zone") {
-    if (!zone) return { leg: null, geometry: null, error: "Choose this approach's landing zone to centre the arc on it" };
+    if (!zone) return { leg: null, geometry: null, error: terms.zone };
     centre = { centerX: zone.x, centerZ: zone.z };
   } else {
     if (!Number.isFinite(draft.centerX) || !Number.isFinite(draft.centerZ)) {
@@ -76,7 +76,7 @@ export function resolveLeg(draft, previous, gate, zone, index = 1) {
   }
   const leg = { type: "arc", turn, centerX: centre.centerX, centerZ: centre.centerZ };
   try {
-    return { leg, geometry: legGeometry(index, previous, gate, leg), error: null };
+    return { leg, geometry: legGeometry(index, previous, gate, leg, terms), error: null };
   } catch (error) {
     if (!(error instanceof LegError)) throw error;
     return { leg, geometry: null, error: error.message };

@@ -106,6 +106,9 @@ async function serve(req, res) {
     case "/api/v1/approaches": return send(res, { ...frame, approaches: [] });
     case "/api/v1/zones": return send(res, { ...frame, zones: [] });
     case "/api/v1/obstructions": return send(res, { ...frame, obstructions: [] });
+    case "/api/v1/airfields": return send(res, { ...frame, airfields: [] });
+    case "/api/v1/procedures": return send(res, { ...frame, procedures: [] });
+    case "/api/v1/fixes": return send(res, { ...frame, fixes: [] });
     default: return send(res, frame, 404);
   }
 }
