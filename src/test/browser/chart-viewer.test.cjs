@@ -64,7 +64,8 @@ async function serve(req, res) {
     res.writeHead(200, { "Content-Type": contentType }).end(await readFile(path.join(resources, file)));
     return;
   }
-  const chart = /^\/api\/v1\/(procedures|airfields|approaches\/[\w-]+)/.test(pathname);
+  // A chart reads single records; the Navigation drawer's airfield and procedure lists aren't chart reads.
+  const chart = /^\/api\/v1\/(procedures|airfields|approaches)\/[\w-]+/.test(pathname);
   if (chart) state.requests.push({ path: pathname, query: Object.fromEntries(searchParams), auth: req.headers.authorization });
   if (chart && state.drop) return req.socket.destroy();
   if (req.headers.authorization !== "Bearer fixture-read" || chart && state.deny) return send(res, 401);
