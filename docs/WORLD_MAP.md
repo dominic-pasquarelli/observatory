@@ -1,7 +1,7 @@
 ---
 title: Browser world map
 status: living
-updated: 2026-12-02
+updated: 2026-12-03
 ---
 
 # Browser world map
@@ -42,7 +42,7 @@ Keep the tunnel open and use the same link in your local browser. Set `autoStart
 
 - The map fills the browser window. Use the floating toolbar to change dimension or view and open **Layers** to control overlays and select tracked entities. Collapse **Layers** for an unobstructed view. In windows up to 780 pixels wide, **Layers**, **Settings** and the connection status sit above the footer.
 - **Explore** starts north-up. Scroll over a place to bring it closer while the camera eases into a low-angle 3D view. Scroll back out or use **Fit** to return to the overhead map. **2D** keeps the camera overhead, and **3D** keeps its selected angle as you zoom. The angled views use WebGL2. After a graphics reset, the map shows the overhead view until the browser restores WebGL, then returns to 3D.
-- Drag to pan and scroll to zoom. A trackpad pinch zooms the map, not the page. On a touch screen, pinch with two fingers to zoom and drag them to pan. Use the arrow keys, **+** or **−**, and **F** to fit the visible coverage. These keys work anywhere on the page except in text fields and lists.
+- Drag to pan and scroll to zoom. A drag let go while still moving glides on briefly and slows to a stop; hold still before letting go to stop at once. There is no glide while following an airship or with the browser's reduced-motion preference. A trackpad pinch zooms the map, not the page. On a touch screen, pinch with two fingers to zoom and drag them to pan. Use the arrow keys, **+** or **−**, and **F** to fit the visible coverage. These keys work anywhere on the page except in text fields and lists.
 - Right-drag or Shift-drag to orbit and tilt when the 3D camera is visible. On a touch screen, twist two fingers to turn the 3D camera. The toolbar and **Q** and **E** rotate in steps. A manual camera adjustment switches **Explore** to the fixed **3D** view. Select **Low** for a shallower view across terrain and structures. **Isometric**, **Classic**, and **Steep** provide higher angles.
 - Use the dimension selector and the Players or Aeronautics layer toggles. Select a marker to see coordinates. When following an airship, zoom, drag to pan, or orbit in 3D and the camera keeps that framing as the ship moves. Click the tracked airship again to recenter. **Stop follow** and **Fit** exit follow. **Esc** first closes the drawer you are working in, then exits follow, then closes an open **Layers** or **Settings** drawer.
 - The browser remembers your view choice and layer toggles. The address bar keeps the dimension, position, zoom and view, so a reload returns to the same place. Each dimension keeps its own camera when you switch away and back.
@@ -62,8 +62,27 @@ Select an airship from **Layers** and choose **Follow**. The camera controls app
 | **Fixed** | Tracks the ship at the current angle. Pan or orbit manually to adjust the framing. |
 | **Chase** | Looks along the direction of travel in 3D. At low speed it uses the available ship heading. |
 | **Orbit** | Slowly circles the ship in 3D. Automatic rotation pauses while you adjust the camera and respects the browser's reduced-motion preference. |
+| **Trail** | Sits low behind the direction of travel with the ship in the lower third of the view, and shows the [flight aids](#flight-aids). In 2D the map stays north-up and leads along the course. |
 
-Enable **Adaptive zoom** with any follow camera to pull back as the ship flies faster or climbs higher above sampled terrain. When the surface is unavailable, altitude is measured from where follow began. Zoom manually to change the base framing. **2D** and **Explore** use the fixed follow camera. Stop following from **Layers** or press **Esc**.
+Enable **Adaptive zoom** with any follow camera to pull back as the ship flies faster or climbs higher above sampled terrain. When the surface is unavailable, altitude is measured from where follow began. Zoom manually to change the base framing. **Explore** uses the fixed follow camera, and **2D** supports **Fixed** and **Trail**. Stop following from **Layers** or press **Esc**.
+
+#### Trail camera
+
+Trail looks along the ship's course once it moves faster than 1 block per second, and along its nose below that. The tilt starts at 24° and follows the flight path between 12° and 60°: climbing lowers the camera, and descending raises it to look down at the approach. The zoom widens with ground speed so that about 12 seconds of flight, plus a small margin, fit between the ship and the far edge of the view. It never zooms in closer than the framing you chose, and **Adaptive zoom** adds its height response.
+
+Telemetry is smoothed before it moves the camera. Turns are limited to 60° per second, so a noisy course doesn't swing the view. Drag, zoom or orbit to adjust the view: a manual turn or tilt is kept as an offset from the course, and a pan eases back to the framing. With the browser's reduced-motion preference, Trail holds its tilt and re-aims only in single steps, when the course has turned by 25° or more, the zoom needs to change by half or more, or the flight steadies after a turn.
+
+Once a parked ship has settled, the camera stops changing and the 3D scene stops re-rendering. While the ship moves, the map requests terrain for the view Trail expects about 3 seconds ahead, which reaches further than the ship's own motion.
+
+#### Flight aids
+
+While Trail follows an airship, the map adds:
+
+- **Flight-path vector:** a circled marker with wings where the ship's current velocity leads in 3 seconds. A dashed line shows its predicted track for the next 10 seconds, with a dot each second. The prediction holds the observed speed, climb and turn rate, so it curves through a steady turn.
+- **Approach tunnel:** with an approach and this airship selected under **Navigation → Approaches**, the route ahead of the ship is drawn as a corridor of frames. Each frame's width and height come from the gates' horizontal and vertical tolerances, interpolated along each leg. Arcs follow their curve. In 2D the tunnel is a ribbon as wide as the horizontal tolerance. The interpolation is a visual aid; only the gates define their tolerances.
+- **Instruments:** a small panel on the left, below the toolbar, with the nose heading (**HDG**), ground track (**TRK**), altitude (**ALT**), vertical speed (**V/S**) and speed (**SPD**). With live approach guidance, it adds cross-track (**XTK**) and vertical path error (**VPE**). **OBS** shows the nearest predicted [obstruction conflict](NAVIGATION.md#obstructions) and the time until entry. Values come from the latest telemetry. They dim and show **Last seen** when map samples stop, as markers do. Use **−** to collapse the panel. A screen reader hears a short announcement only when the nearest conflict changes. The panel stays clear of the toolbar at every window width.
+
+The heading uses the **Bow offset** saved for this airship. Without live guidance, the nose comes from the ship's orientation. The aids show observed motion and a straight-line conflict check against drawn obstructions; they don't detect terrain.
 
 ### Browser settings
 
@@ -75,7 +94,9 @@ Open **Settings** in the top toolbar to choose a preset or adjust any of its con
 | **Performance** | Economy | 75% | Reduced |
 | **High fidelity** | Full | 100% | Standard |
 
-**Terrain detail** controls how much saved geometry the browser requests and at what zoom it shifts from an overview to block surfaces and full 3D relief. **Economy** uses fewer pages and simpler distant surfaces. **Full** shows relief from farther out. **3D resolution** scales the scene at 50%, 75%, or 100%. Map labels and menus stay at their normal resolution. **Reduced** live updates polls player positions, airship telemetry, terrain and hulls less often to reduce work while viewing the map. Browser choices leave Minecraft's capture and disk limits independent. [Server capture settings](#server-capture-settings)
+**Terrain detail** controls how much saved geometry the browser requests and at what zoom it shifts from an overview to block surfaces and full 3D relief. **Standard** shows relief once a block spans two device pixels. **Economy** uses fewer pages and simpler distant surfaces, and waits for three. **Full** shows relief from one and a half and loads more overview pages. [Saved terrain detail](#saved-terrain-detail) **3D resolution** scales the scene at 50%, 75%, or 100%. Map labels and menus stay at their normal resolution. **Reduced** live updates polls player positions, airship telemetry, terrain and hulls less often to reduce work while viewing the map. Browser choices leave Minecraft's capture and disk limits independent. [Server capture settings](#server-capture-settings)
+
+**Terrain in this browser** appears once the map knows the world. It shows how much saved terrain the browser keeps between visits, and **Clear cached terrain** removes it. [Terrain kept in the browser](#terrain-kept-in-the-browser)
 
 With a live map update staged on the host, the management link shows **Settings → Apply update**. The browser returns to the same running map and restores the camera and tracked airship. Viewers can refresh once the operator has switched the bundle. [Install or roll back a browser update](TESTING_AND_UPDATES.md#update-only-the-browser-map)
 
@@ -85,7 +106,38 @@ As the singleplayer owner or a level-four operator, run `/observatory_map manage
 
 ### Waypoints and flight charts
 
-Use **Navigation** to show shared waypoints and select an airship approach. The private management link can place pins, edit ordered gates and draft a route from a recent flight. The same chart is available on the in-game HUD. [Waypoints and approaches](NAVIGATION.md)
+Use **Navigation** to show shared waypoints, approaches, landing zones and obstructions. The private management link can place pins, edit ordered gates and curved legs, draw landing zones and obstructions, and draft a route from a recent flight. The same chart is available on the in-game HUD. [Waypoints and approaches](NAVIGATION.md)
+
+The **Landing zones** and **Obstructions** layers in **Layers** show or hide those items, like the other layers, and the browser remembers them. In 2D a landing zone is a ring with its touchdown cross, plus an arrow toward its preferred heading when it has one. In 3D the ring lies on the touchdown surface. The selected approach's zone uses the route colour. An obstruction is a translucent footprint in 2D and a translucent volume between its floor and ceiling in 3D. Its warning buffer is a fainter dashed outline. An obstruction with a predicted conflict turns red, and its entry point is marked with the time until entry. Curved legs are drawn as smooth arcs from the same geometry the server uses. Select a zone or obstruction on the map to open its details. In 3D these shapes are drawn over the terrain, so terrain never hides them.
+
+### Control an airship
+
+Select an airship in **Layers**. **Ship controls** appears below its details. A ship can be controlled once a controller on it, such as a CC: Tweaked computer, connects to Observatory. Observatory passes each command to that controller, which carries it out and reports back. The panel shows those reports, not proof that the ship moved. Watch the map and the instruments for the result. [Ship control relay](SHIP_CONTROL.md)
+
+- The header shows the controller, how long ago it last reported, and how many commands are pending. Without a controller, the panel says so and still lists recent commands.
+- **Flight** lists the nine standard flight commands. One that the controller doesn't support is disabled, with the server's reason.
+  - **All stop** sends at once, without confirmation. **Hold** holds position.
+  - The **−25** to **+25** steps send a target altitude, counted from the latest target still in effect or from the airship's current altitude. A target ends the climb even if the browser loses its connection. If the controller only takes climb rates, or the altitude isn't known yet, the steps change the climb rate in blocks per second instead. **Level** stops climbing.
+  - Enter a target altitude, climb rate, heading or speed and choose **Go** or **Set**. **−15°** and **+15°** turn from the heading in the field, or from the latest heading target, and send at once. The speed slider covers 0 to 64 blocks per second. Type a higher speed.
+  - **Go to waypoint**, **Fly approach** and **Land at zone** list the dimension's shared waypoints, approaches with a starting gate, and landing zones from **Navigation**.
+- **Systems** shows the controller's switches, buttons, ranges, selections and winches by group, each with its reported value and when it was reported. A range or selection sends one value when you choose **Apply** or **Set**. A control that the controller marks for confirmation asks first. **Esc** cancels.
+- Each command shows its status next to its control and in **Recent commands**:
+
+  | Status | Meaning |
+  | --- | --- |
+  | **Sending…** | On its way to Observatory |
+  | **Queued**, **Delivered** | Waiting for the controller, which has fetched a delivered command |
+  | **Accepted**, **Completed** | The controller reports that it started or finished |
+  | **Rejected**, **Failed** | The controller won't carry it out, or reports that it failed |
+  | **Expired** | Not acknowledged within 10 seconds |
+  | **Replaced** | A newer setting for the same control replaced it before delivery |
+  | **Not sent**, **Refused** | Observatory didn't receive it, or refused it with the reason shown |
+
+  **Retry** sends a command that Observatory didn't receive again as the same request, so it can't be queued twice. A reported value changes on the controller's next report.
+- The regular map link shows the panel with every control disabled. Open the management link to control a ship.
+- The panel refreshes every 2 seconds while it's visible, and every half second while commands are pending. It stops while **Layers** is closed or the tab is hidden. **Navigation** and **Layers** don't open together.
+
+With the management link and a connected controller, while the panel is open, **Page Up** and **Page Down** climb or descend 5 blocks, or change the climb rate by 5 blocks per second. Each press moves one step, and the keys are ignored while you type in a field. There is no **All stop** key, so a stray key press can't stop a ship mid-approach.
 
 ### Inspect mobs and structures
 
@@ -107,11 +159,21 @@ With the default `[browserMap] detailDistance = 0`, Observatory surveys across t
 
 By default, Observatory stores up to 16,384 detailed chunks or 256 MiB per save in `observatory-map/detail-v1/`. The browser requests compact block surfaces in 2D and at wider 3D zoom. It adds full sampled relief at close 3D zoom. This includes terrain in front of a tilted camera and behind a moving craft while it stays in view. Live samples take precedence. The browser holds recently drawn terrain during requests. Dragging around in the browser reads the cache and leaves Minecraft's chunk loading unchanged.
 
-The map fills visible terrain surfaces before prefetching around the edges of the view. It requests full 3D relief where the scale and quality preset can show the finer geometry. At close zoom, refinement extends across the visible area as pages and meshes become ready. Existing terrain and the coarse overview stay visible underneath. Large moves give priority to the newly visible area. Wide views use coarser samples and a bounded render budget.
+The map fills visible terrain surfaces before prefetching around the edges of the view. During a zoom it requests terrain for the view where the zoom will stop, at that view's level of detail. While the view moves, by dragging, with the arrow keys or following an airship, the map also requests the area about to come into view. Two saved detail pages load at a time. At close zoom, refinement extends across the visible area as pages and meshes become ready. Existing terrain and the coarse overview stay visible underneath. Large moves give priority to the newly visible area. Wide views use coarser samples and a bounded render budget.
+
+The level of detail follows how large a block is on screen. The overview's samples are 4 blocks apart, so a zoomed-out view loads enough overview pages to cover the whole window, up to a budget that grows with the window's size. Beyond that budget, at the widest zoom, the explored-world preview fills in. Block surfaces replace the overview from about half a device pixel per block with **Standard** detail. Full 3D relief starts once a block spans two device pixels, because walls and overhangs smaller than that look the same as the surface but cost far more to load. Where a finer level ends and more saved terrain lies beyond it, its edge blends into the coarser level over up to two chunks, narrower up close, so the boundary is gradual. New terrain fades in over about 150 ms instead of appearing at once. The browser's reduced-motion preference turns the fade off.
+
+The browser builds 3D terrain geometry on one or two background threads, so zooming and panning stay smooth while new terrain is prepared. It fills gaps in the view before it adds finer relief, and it drops work for terrain that has scrolled away. **Building terrain…** shows while visible geometry is still being prepared. A browser that can't start a background worker builds the same geometry on the page in short slices of each frame instead. The worker is a script from the map's own address, so it needs no change to the map's Content Security Policy.
 
 The browser keeps recently viewed terrain pages, textures, and rendered geometry in bounded caches. Panning and orbiting reuse nearby data. Zooming out can reuse a cached full-detail page as a surface, while zooming in requests missing relief. Texture downloads follow newly visible block materials. Live terrain still refreshes on its normal schedule.
 
 Existing saved detail is reused. Revisit previously explored areas that have only an overview so the background survey can capture their block geometry.
+
+### Terrain kept in the browser
+
+The browser also keeps saved terrain it has shown in its own storage (IndexedDB) for the map address, so a reopened map draws terrain seen on an earlier visit straight away. It keeps overview pages, saved-detail pages and their two indexes, each with the server's validator (`ETag`). It never keeps the map key or live terrain. A kept page is shown at once and then checked with the server, which answers `304 Not Modified` while it is unchanged or sends the new terrain.
+
+The browser keeps up to 128 MB and removes the least recently used pages first. It keeps terrain for one world at a time: opening the map for a different world, or losing access because the key was stopped or replaced, clears it. **Settings → Terrain in this browser** shows how much is kept and **Clear cached terrain** removes it. In private browsing, or when the browser blocks or fills its storage, the map works as before and keeps nothing. The kept terrain stays on the computer that runs the browser and is not uploaded anywhere.
 
 ### Server capture settings
 

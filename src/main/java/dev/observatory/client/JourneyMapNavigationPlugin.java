@@ -1,10 +1,16 @@
 package dev.observatory.client;
 
 import dev.observatory.Observatory;
+import dev.observatory.api.ApproachNavigation.Box;
+import dev.observatory.api.ApproachNavigation.Cylinder;
+import dev.observatory.api.ApproachNavigation.LegGeometry;
 import dev.observatory.network.NavigationSnapshotPayload;
 import dev.observatory.network.NavigationSnapshotPayload.Gate;
+import dev.observatory.network.NavigationSnapshotPayload.Obstruction;
 import dev.observatory.network.NavigationSnapshotPayload.Point;
 import dev.observatory.network.NavigationSnapshotPayload.Status;
+import dev.observatory.network.NavigationSnapshotPayload.Zone;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -39,7 +45,8 @@ public final class JourneyMapNavigationPlugin implements IClientPlugin {
     private static final ResourceLocation ICON = ResourceLocation.fromNamespaceAndPath(Observatory.MOD_ID,
             "textures/gui/navigation_pin.png");
     private static final int ICON_SIZE = 11;
-    private static final double MAX_FINAL_LEG = 512;
+    private static final double MAX_LEG = 512;
+    private static final double LEG_HALF_WIDTH = 1.25;
 
     @Override public String getModId() { return Observatory.MOD_ID; }
 
@@ -51,12 +58,14 @@ public final class JourneyMapNavigationPlugin implements IClientPlugin {
     private static final class Mirror implements BiConsumer<NavigationSnapshotPayload, Integer> {
         private final IClientAPI api;
         private final Map<PinKey, PinOverlay> pins = new HashMap<>();
+        private final List<PolygonOverlay> areas = new ArrayList<>();
+        private final List<PolygonOverlay> course = new ArrayList<>();
         private NavigationSnapshotPayload previous;
         private int previousGate = -1;
         private MarkerOverlay activeGate;
-        private PolygonOverlay course;
         private ResourceKey<Level> dimension;
-        private Course finalLeg;
+        private List<List<BlockPos>> drawnLegs = List.of();
+        private Areas drawnAreas;
 
         Mirror(IClientAPI api) { this.api = api; }
 
@@ -75,12 +84,18 @@ public final class JourneyMapNavigationPlugin implements IClientPlugin {
                     dimension = chartDimension;
                 }
                 syncPins(chart);
+                syncAreas(new Areas(chart.zones(), chart.obstructions(),
+                        chart.route() == null ? null : chart.route().landingZoneId()));
                 var route = chart.route();
                 if (route == null || gateIndex < 0) {
-                    syncRoute(null, null);
+                    syncRoute(null, List.of());
                 } else {
-                    var gates = route.gates();
-                    syncRoute(gates.get(gateIndex), new Course(gates.get(gates.size() - 2).point(), gates.getLast().point()));
+                    // The active gate's incoming leg and the final leg, as in the original final-leg overlay.
+                    var legs = ChartShapes.legs(route);
+                    var shown = new ArrayList<LegGeometry>();
+                    if (gateIndex > 0) shown.add(legs.get(gateIndex - 1));
+                    if (gateIndex != legs.size()) shown.add(legs.getLast());
+                    syncRoute(route.gates().get(gateIndex), shown);
                 }
             } catch (Exception | LinkageError failure) {
                 LOGGER.warn("JourneyMap navigation overlays are unavailable. Switching to Observatory radar.", failure);
@@ -119,7 +134,38 @@ public final class JourneyMapNavigationPlugin implements IClientPlugin {
             });
         }
 
-        private void syncRoute(Gate gate, Course leg) throws Exception {
+        /** Zone circles and obstruction footprints, rebuilt only when their published definitions change. */
+        private void syncAreas(Areas next) throws Exception {
+            if (next.equals(drawnAreas)) return;
+            drawnAreas = next;
+            for (var overlay : areas) api.remove(overlay);
+            areas.clear();
+            for (Zone zone : next.zones()) {
+                int color = zone.id().equals(next.landingZoneId()) ? NavigationHud.GATE : NavigationHud.ZONE;
+                showArea(circle(zone.center().x(), zone.center().y(), zone.center().z(), zone.radius()), color, 0.15F);
+            }
+            for (Obstruction obstruction : next.obstructions()) {
+                List<BlockPos> outline = switch (obstruction.shape()) {
+                    case Cylinder cylinder -> circle(cylinder.x(), cylinder.maxY(), cylinder.z(), cylinder.radius());
+                    case Box box -> List.of(BlockPos.containing(box.minX(), box.maxY(), box.minZ()),
+                            BlockPos.containing(box.maxX(), box.maxY(), box.minZ()),
+                            BlockPos.containing(box.maxX(), box.maxY(), box.maxZ()),
+                            BlockPos.containing(box.minX(), box.maxY(), box.maxZ()));
+                };
+                showArea(outline, NavigationHud.HAZARD, 0.3F);
+            }
+        }
+
+        private void showArea(List<BlockPos> outline, int color, float fill) throws Exception {
+            var shape = new ShapeProperties().setFillColor(color & 0xFFFFFF).setFillOpacity(fill)
+                    .setStrokeColor(color & 0xFFFFFF).setStrokeOpacity(0.9F).setStrokeWidth(1);
+            var overlay = new PolygonOverlay(Observatory.MOD_ID, dimension, shape, new MapPolygon(outline));
+            configure(overlay, 0);
+            areas.add(overlay);
+            api.show(overlay);
+        }
+
+        private void syncRoute(Gate gate, List<LegGeometry> legs) throws Exception {
             if (gate == null && activeGate != null) {
                 api.remove(activeGate);
                 activeGate = null;
@@ -133,20 +179,25 @@ public final class JourneyMapNavigationPlugin implements IClientPlugin {
                     api.show(activeGate);
                 }
             }
-            if (Objects.equals(finalLeg, leg)) return;
-            finalLeg = leg;
-            if (course != null) {
-                api.remove(course);
-                course = null;
+            var outlines = new ArrayList<List<BlockPos>>();
+            for (LegGeometry leg : legs) {
+                var ribbon = ChartShapes.ribbon(leg, MAX_LEG, LEG_HALF_WIDTH);
+                if (ribbon.isEmpty()) continue;
+                // Altitude only orders JourneyMap's layers; the leg's end height is enough.
+                outlines.add(ribbon.stream().map(xz -> BlockPos.containing(xz[0], leg.end().y(), xz[1])).toList());
             }
-            if (leg == null) return;
-            List<BlockPos> outline = leg.outline();
-            if (outline.isEmpty()) return;
-            var shape = new ShapeProperties().setFillColor(NavigationHud.GATE & 0xFFFFFF).setFillOpacity(0.75F)
-                    .setStrokeColor(NavigationHud.GATE & 0xFFFFFF).setStrokeOpacity(0.9F).setStrokeWidth(1);
-            course = new PolygonOverlay(Observatory.MOD_ID, dimension, shape, new MapPolygon(outline));
-            configure(course, 0);
-            api.show(course);
+            if (Objects.equals(drawnLegs, outlines)) return;
+            drawnLegs = outlines;
+            for (var overlay : course) api.remove(overlay);
+            course.clear();
+            for (var outline : outlines) {
+                var shape = new ShapeProperties().setFillColor(NavigationHud.GATE & 0xFFFFFF).setFillOpacity(0.75F)
+                        .setStrokeColor(NavigationHud.GATE & 0xFFFFFF).setStrokeOpacity(0.9F).setStrokeWidth(1);
+                var overlay = new PolygonOverlay(Observatory.MOD_ID, dimension, shape, new MapPolygon(outline));
+                configure(overlay, 1);
+                course.add(overlay);
+                api.show(overlay);
+            }
         }
 
         private MarkerOverlay createMarker(BlockPos point, int color) {
@@ -162,13 +213,27 @@ public final class JourneyMapNavigationPlugin implements IClientPlugin {
         }
 
         private void clear() {
-            if (!pins.isEmpty() || activeGate != null || course != null) api.removeAll(Observatory.MOD_ID);
+            if (!pins.isEmpty() || activeGate != null || !course.isEmpty() || !areas.isEmpty()) {
+                api.removeAll(Observatory.MOD_ID);
+            }
             pins.clear();
             activeGate = null;
-            course = null;
+            course.clear();
+            areas.clear();
             dimension = null;
-            finalLeg = null;
+            drawnLegs = List.of();
+            drawnAreas = null;
         }
+    }
+
+    private static List<BlockPos> circle(double x, double y, double z, double radius) {
+        double[][] points = ChartShapes.circle(x, z, radius);
+        var outline = new ArrayList<BlockPos>(points.length - 1);
+        // The ring's last point repeats its first, and a polygon closes itself.
+        for (int index = 0; index < points.length - 1; index++) {
+            outline.add(BlockPos.containing(points[index][0], y, points[index][1]));
+        }
+        return outline;
     }
 
     private static MapImage icon(int color) {
@@ -179,19 +244,5 @@ public final class JourneyMapNavigationPlugin implements IClientPlugin {
 
     private record PinKey(String source, String id) {}
     private record PinOverlay(MarkerOverlay overlay, int color) {}
-
-    private record Course(Point start, Point end) {
-        List<BlockPos> outline() {
-            double dx = end.x() - start.x(), dz = end.z() - start.z();
-            double length = Math.hypot(dx, dz);
-            if (length < 1) return List.of();
-            double legLength = Math.min(length, MAX_FINAL_LEG);
-            double sx = end.x() - dx * legLength / length;
-            double sz = end.z() - dz * legLength / length;
-            double y = start.y() + (1 - legLength / length) * (end.y() - start.y());
-            double wx = -1.25 * dz / length, wz = 1.25 * dx / length;
-            return List.of(BlockPos.containing(sx + wx, y, sz + wz), BlockPos.containing(end.x() + wx, end.y(), end.z() + wz),
-                    BlockPos.containing(end.x() - wx, end.y(), end.z() - wz), BlockPos.containing(sx - wx, y, sz - wz));
-        }
-    }
+    private record Areas(List<Zone> zones, List<Obstruction> obstructions, String landingZoneId) {}
 }

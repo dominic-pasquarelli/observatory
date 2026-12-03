@@ -157,6 +157,8 @@ async function drag(page, dx, dy, button = "left") {
   await page.mouse.move(width / 2, height / 2);
   await page.mouse.down({ button });
   await page.mouse.move(width / 2 + dx, height / 2 + dy, { steps: 5 });
+  // Hold still before letting go, so the view stops where the pointer does rather than gliding on.
+  await page.waitForTimeout(150);
   await page.mouse.up({ button });
 }
 
@@ -309,13 +311,21 @@ test("a close tilted view fills its surfaces and refines beyond the central eigh
     await page.locator("#entities").getByRole("button", { name: /Terrain center/ }).click();
     await drawer.locator("summary").click();
     const zoom = page.getByRole("button", { name: "Zoom in" });
-    await zoom.click();
-    await zoom.click();
+    // Full relief starts at two device pixels per block (terrain-detail.js): about 2.5 here.
+    for (let click = 0; click < 4; click++) await zoom.click();
     await expect.poll(() => requests().some(record => !record.params.profile && !record.cancelled)).toBe(true);
+    // Pages load through concurrent lanes: let surfaces requested before the first relief page finish.
+    const startedBeforeRelief = () => {
+      const records = requests();
+      return records.slice(0, records.findIndex(record => !record.params.profile));
+    };
+    await expect.poll(() => startedBeforeRelief().every(record => record.status || record.cancelled)).toBe(true);
     const all = requests();
     const beforeRelief = covered(all.slice(0, all.findIndex(record => !record.params.profile))
       .filter(record => record.params.profile === "surface"));
-    assert.ok(beforeRelief.size > 8, "visible surface coverage should precede expensive relief");
+    assert.ok(beforeRelief.size > 8, "visible surface coverage should precede expensive relief: "
+      + all.map(record => record.params.x + "/" + record.params.z + ":" + (record.params.profile ?? "full") + ":"
+        + (record.status ?? (record.cancelled ? "cancelled" : "open"))).join(" "));
     assert.ok(sides.every(side => beforeRelief.has(side)),
       "the viewport edges should already have surface coverage: " + [...beforeRelief].join(" "));
     fixture.hold.resolve();
@@ -326,6 +336,48 @@ test("a close tilted view fills its surfaces and refines beyond the central eigh
     fixture.hold.resolve();
     await page.close();
   }
+});
+
+test("a released pan glides on briefly, then the map is idle; reduced motion stops where the pointer let go", { timeout: 25_000 }, async () => {
+  fixture = newFixture(new Map(), nearbyArchive());
+  const travel = async reducedMotion => {
+    const page = await mapPage("2d", reducedMotion);
+    try {
+      await page.evaluate(() => {
+        window.__frames = 0;
+        const request = window.requestAnimationFrame.bind(window);
+        window.requestAnimationFrame = callback => request(time => {
+          window.__frames++;
+          callback(time);
+        });
+      });
+      const cameraX = () => page.evaluate(() => Number(new URLSearchParams(location.hash.slice(1)).get("x")));
+      const scale = await page.locator("#scale").evaluate(element =>
+        Number.parseFloat(element.style.width) / Number.parseInt(element.textContent));
+      await page.waitForTimeout(700);
+      const before = await cameraX();
+      // A quick flick: 300 px to the left in under 100 ms, released while moving.
+      await page.mouse.move(width / 2 + 150, height / 2);
+      await page.mouse.down();
+      for (let step = 1; step <= 6; step++) {
+        await page.mouse.move(width / 2 + 150 - step * 50, height / 2);
+        await page.waitForTimeout(12);
+      }
+      await page.mouse.up();
+      await page.waitForTimeout(1800);
+      const frames = await page.evaluate(() => window.__frames);
+      await page.waitForTimeout(600);
+      assert.equal(await page.evaluate(() => window.__frames), frames, "the map stops drawing once the glide has ended");
+      return (await cameraX() - before) * scale;
+    } finally {
+      await page.close();
+    }
+  };
+  const glided = await travel("no-preference");
+  const held = await travel("reduce");
+  assert.ok(Math.abs(held - 300) < 30, "the drag itself moves the view by the pointer's travel: " + held);
+  assert.ok(glided > held + 60, `the released pan should glide on: ${glided} px against ${held} px`);
+  assert.ok(glided < held + 900, "the glide is brief: " + glided);
 });
 
 test("overhead raster textures cover the view beyond twelve pages", { timeout: 15_000 }, async () => {

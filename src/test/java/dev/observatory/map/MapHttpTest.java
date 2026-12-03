@@ -271,6 +271,28 @@ class MapHttpTest {
     }
 
     @Test
+    void smallResponsesOnAKeptAliveConnectionAreNotHeldForADelayedAcknowledgement() throws Exception {
+        // The listener writes headers and body separately. With Nagle's algorithm the body waits for
+        // the client's delayed ACK of the headers: at least 40 ms per response on a reused connection.
+        String key = MapHttp.newKey();
+        String body = "{\"schemaVersion\":1,\"dimensions\":[],\"padding\":\"" + "x".repeat(16_000) + "\"}";
+        try (var map = MapHttp.builder(() -> payload(body)).key(key).start(0);
+                var connection = new RawConnection(map.port())) {
+            String request = "GET /api/v1/map HTTP/1.1\r\nHost: 127.0.0.1:" + map.port() + "\r\nAuthorization: Bearer "
+                    + key + "\r\n\r\n";
+            assertEquals(200, connection.exchange(request).status());
+            var millis = new ArrayList<Double>();
+            for (int i = 0; i < 7; i++) {
+                long started = System.nanoTime();
+                assertEquals(body, connection.exchange(request).text());
+                millis.add((System.nanoTime() - started) / 1e6);
+            }
+            millis.sort(null);
+            assertTrue(millis.get(3) < 30, "median kept-alive response took " + millis.get(3) + " ms: " + millis);
+        }
+    }
+
+    @Test
     void requestsWithABodyNeverShareTheirConnection() throws Exception {
         String manage = MapHttp.newKey();
         var editing = new MapHttp.AirshipEditing(manage, (id, name) -> utf8("{\"id\":\"" + id + "\"}"));

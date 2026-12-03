@@ -11,6 +11,7 @@
  *   overviewScale the scale that fits the whole explored map
  */
 import { project3D, unproject3D } from "./relief.js";
+import { TrailCamera } from "./trail-camera.js";
 
 export const radiansPerDegree = Math.PI / 180;
 export const tiltPresets = [18, 35, 54, 72];
@@ -246,6 +247,30 @@ export class ZoomMotion {
     if (immediate || this.hooks.reducedMotion()) this.advance(now + zoomSettleMillis + 1);
   }
 
+  /**
+   * The view this motion settles at, as a copy of the scene with its final camera, or null when
+   * no zoom is in progress. `poseAt(scale)` returns the { mode, tilt, azimuth } the view takes at a
+   * scale, as Explore changes it while zooming; without it the current projection is kept.
+   * Terrain planning uses this to request pages for where a quick zoom is going.
+   */
+  destination(poseAt = null) {
+    const motion = this.motion;
+    if (!motion) return null;
+    const { scene } = this;
+    const { camera, followOffset } = scene;
+    const scale = Math.exp(motion.target);
+    const pose = poseAt?.(scale) ?? { mode: scene.mode, tilt: camera.tilt, azimuth: camera.azimuth };
+    const point = followOffset ? { x: camera.x - followOffset.x + motion.pivot.x, y: camera.y + motion.pivot.y,
+      z: camera.z - followOffset.z + motion.pivot.z } : motion.pivot;
+    const y = !followOffset && scene.preferredMode === "explore" ? point.y : camera.y;
+    const target = { ...scene, mode: pose.mode, camera: { ...camera, scale, tilt: pose.tilt, azimuth: pose.azimuth, y } };
+    // The projection is affine, so one correction puts the pivot back under the anchor.
+    const anchored = worldPoint(target, motion.x, motion.y, point.y);
+    target.camera.x += point.x - anchored.x;
+    target.camera.z += point.z - anchored.z;
+    return target;
+  }
+
   /** Advances the easing to `now`. Returns true while more frames are needed. */
   advance(now) {
     const motion = this.motion;
@@ -268,8 +293,10 @@ export class ZoomMotion {
   }
 }
 
-export const followCameraModes = ["fixed", "chase", "orbit"];
+export const followCameraModes = ["fixed", "chase", "orbit", "trail"];
 const orbitDegreesPerMillisecond = .0045;
+// Trail asks terrain loading for the view this far ahead, in seconds.
+const trailLeadSeconds = 3;
 const chaseMillis = 420;
 const adaptiveZoomMillis = 520;
 
@@ -281,9 +308,11 @@ export function wrapAngle(angle) {
 /**
  * The framing of a followed craft (docs/WORLD_MAP.md#follow-an-airship). In the 3D view, Orbit
  * circles the craft and Chase turns the camera behind its course, or its nose when it hovers.
- * Adaptive zoom widens the framing as the craft climbs above the ground or speeds up, and works
- * in both views. Each starts from the framing in place when following begins; a manual zoom or
- * turn adjusts that framing rather than fighting it.
+ * Trail (trail-camera.js) sits low behind the course with the craft in the lower third and zooms
+ * with speed; in north-up 2D it leads along the course. Adaptive zoom widens the framing as the
+ * craft climbs above the ground or speeds up, and works in both views. Each starts from the
+ * framing in place when following begins; a manual zoom or turn adjusts that framing rather than
+ * fighting it.
  */
 export class FollowCamera {
   /**
@@ -292,13 +321,18 @@ export class FollowCamera {
    * @param {(x: number, z: number) => number|null} hooks.heightAt terrain height under the craft
    * @param {() => void} hooks.relayout re-evaluates the projection after the scale changes
    * @param {() => boolean} hooks.reducedMotion whether to apply changes without easing
+   * @param {(velocity: {x: number, y: number, z: number}|null, now: number, ahead: {x: number, z: number, seconds: number}|null)
+   *   => void} [hooks.lead] where the followed view is going, each frame: the craft's velocity in blocks per second
+   *   (null when unknown), and for Trail the view centre it expects `seconds` ahead. Terrain loading uses it to
+   *   request what the view is about to show.
    */
-  constructor(scene, { heightAt, relayout, reducedMotion }) {
+  constructor(scene, { heightAt, relayout, reducedMotion, lead = () => {} }) {
     this.scene = scene;
-    this.hooks = { heightAt, relayout, reducedMotion };
+    this.hooks = { heightAt, relayout, reducedMotion, lead };
     this.mode = "fixed";
     this.adaptive = false;
     this.session = null;
+    this.trail = new TrailCamera({ reducedMotion });
   }
 
   /** Whether the framing changes by itself while following. */
@@ -309,14 +343,24 @@ export class FollowCamera {
   /** Starts a follow session at the current framing, or ends it when `marker` is null. */
   follow(marker) {
     this.session = marker ? { framingScale: this.scene.camera.scale, startingHeight: marker.y, groundY: null,
-      headingOffset: 0, frameAt: null } : null;
+      headingOffset: 0, frameAt: null, trailLead: null, heightFactor: 1 } : null;
+    this.trail.reset();
   }
 
   select(mode) {
     if (!followCameraModes.includes(mode)) return false;
+    if (mode !== this.mode) this.trail.reset();
     this.mode = mode;
-    if (this.session) this.session.headingOffset = 0;
+    if (this.session) {
+      this.session.headingOffset = 0;
+      this.session.trailLead = null;
+    }
     return true;
+  }
+
+  /** Whether the Trail camera, and with it the flight aids, is framing a followed craft. */
+  get trailing() {
+    return !!this.session && this.mode === "trail";
   }
 
   setAdaptive(adaptive) {
@@ -332,9 +376,19 @@ export class FollowCamera {
     session.framingScale = Math.max(minimumScale, Math.min(maximumScale * 3, session.framingScale * adjustment));
   }
 
-  /** A manual turn by `turn` radians: Chase keeps it as an offset from the course. */
-  turned(turn) {
+  /** A manual turn by `turn` radians and tilt by `tilt`: Chase and Trail keep them as offsets from the course. */
+  turned(turn, tilt = 0) {
     if (this.session && this.mode === "chase") this.session.headingOffset = wrapAngle(this.session.headingOffset + turn);
+    if (this.session && this.mode === "trail") this.trail.adjust(turn, tilt);
+  }
+
+  /** Adaptive zoom's response to height above the ground: 1 near the surface, down to one third. */
+  heightFactor(marker) {
+    const session = this.session;
+    const ground = this.hooks.heightAt(marker.x, marker.z);
+    if (ground !== null) session.groundY = ground;
+    const height = marker.y - (session.groundY ?? session.startingHeight);
+    return Math.max(1 / 3, 1 / (1 + Math.max(0, height - 10) / 144));
   }
 
   /**
@@ -349,6 +403,12 @@ export class FollowCamera {
     if (!session) return idle;
     const elapsed = session.frameAt === null ? 16 : Math.max(0, Math.min(75, now - session.frameAt));
     session.frameAt = now;
+    if (this.mode === "trail") {
+      const framing = this.advanceTrail(marker, elapsed, held);
+      this.declareLead(marker, now);
+      return framing;
+    }
+    this.declareLead(marker, now);
     if (held) return idle;
     const { camera } = scene;
     const reduced = this.hooks.reducedMotion();
@@ -367,10 +427,8 @@ export class FollowCamera {
     }
     let scale = camera.scale, remainingZoom = 0;
     if (this.adaptive) {
-      const ground = this.hooks.heightAt(marker.x, marker.z);
-      if (ground !== null) session.groundY = ground;
-      const height = marker.y - (session.groundY ?? session.startingHeight);
-      const factor = Math.max(1 / 3, 1 / (1 + Math.max(0, height - 10) / 144 + Math.max(0, speed - .5) / 48));
+      const heightFactor = this.heightFactor(marker);
+      const factor = Math.max(1 / 3, 1 / (1 / heightFactor + Math.max(0, speed - .5) / 48));
       const target = Math.max(minimumScale, Math.min(maximumScale, session.framingScale * factor));
       remainingZoom = Math.log(target / scale);
       const progress = reduced || Math.abs(remainingZoom) < .002 ? 1 : 1 - Math.exp(-elapsed / adaptiveZoomMillis);
@@ -388,11 +446,62 @@ export class FollowCamera {
       || Math.abs(remainingZoom) > .002 && !reduced };
   }
 
+  /**
+   * One Trail frame: the smoothed framing from trail-camera.js, applied with the craft held in the
+   * lower third. A manual pan since the last frame is passed on as a nudge that eases away;
+   * Adaptive zoom contributes only its height response, since Trail zooms with speed itself.
+   */
+  advanceTrail(marker, elapsed, held) {
+    const { scene, session } = this;
+    const { camera } = scene;
+    const offset = scene.followOffset ?? { x: 0, z: 0 };
+    const lead = session.trailLead ?? { x: 0, z: 0 };
+    session.heightFactor = this.adaptive ? this.heightFactor(marker) : 1;
+    const result = this.trail.frame({ marker, elapsed, camera, view: scene.view, threeD: scene.mode === "3d",
+      framingScale: session.framingScale, heightFactor: session.heightFactor, held,
+      nudge: { x: offset.x - lead.x, z: offset.z - lead.z }, minimumScale, maximumScale });
+    session.trailLead = { x: result.offset.x - result.nudge.x, z: result.offset.z - result.nudge.z };
+    const before = { ...camera };
+    camera.azimuth = result.azimuth;
+    camera.tilt = result.tilt;
+    camera.scale = result.scale;
+    if (scene.followOffset) {
+      scene.followOffset.x = result.offset.x;
+      scene.followOffset.z = result.offset.z;
+    }
+    followMarker(scene, marker);
+    const moved = ["x", "z", "scale", "azimuth", "tilt"].some(axis => Math.abs(camera[axis] - before[axis]) > 1e-9);
+    return { moved, animating: result.animating };
+  }
+
+  /**
+   * Tells the `lead` hook where the view is going: the craft's velocity, and for Trail the view it
+   * expects `trailLeadSeconds` ahead, which reaches further than the craft's own motion.
+   */
+  declareLead(marker, now) {
+    const velocity = marker.velocity && Number.isFinite(marker.velocity.x) && Number.isFinite(marker.velocity.z)
+      ? marker.velocity : null;
+    const upcoming = velocity && this.mode === "trail" ? this.upcomingView(trailLeadSeconds) : null;
+    this.hooks.lead(velocity, now, upcoming && { x: upcoming.x, z: upcoming.z, seconds: trailLeadSeconds });
+  }
+
+  /**
+   * Where the Trail view is heading next: its centre, scale, azimuth and tilt `seconds` ahead, or
+   * null outside Trail or without a known velocity. This is the hook for terrain prefetch.
+   */
+  upcomingView(seconds = 3) {
+    const { scene, session } = this;
+    if (!this.trailing) return null;
+    return this.trail.upcomingView({ seconds, view: scene.view, threeD: scene.mode === "3d",
+      framingScale: session.framingScale, heightFactor: session.heightFactor, camera: scene.camera });
+  }
+
   /** The follow framing, for restoring after a browser map update. */
   save() {
     const session = this.session;
     return { mode: this.mode, adaptive: this.adaptive, framingScale: session?.framingScale, groundY: session?.groundY,
-      startingHeight: session?.startingHeight, headingOffset: session?.headingOffset };
+      startingHeight: session?.startingHeight, headingOffset: session?.headingOffset,
+      trailHeadingOffset: this.trail.headingOffset, trailTiltOffset: this.trail.tiltOffset };
   }
 
   restore(snapshot) {
@@ -409,6 +518,80 @@ export class FollowCamera {
       session.startingHeight = Math.max(-32767, Math.min(32767, snapshot.startingHeight));
     }
     if (Number.isFinite(snapshot.headingOffset)) session.headingOffset = wrapAngle(snapshot.headingOffset);
+    if (Number.isFinite(snapshot.trailHeadingOffset) || Number.isFinite(snapshot.trailTiltOffset)) {
+      this.trail.adjust(Number.isFinite(snapshot.trailHeadingOffset) ? snapshot.trailHeadingOffset : 0,
+        Number.isFinite(snapshot.trailTiltOffset) ? snapshot.trailTiltOffset : 0);
+    }
+  }
+}
+
+/** A released pan's speed falls by a factor of e every this many milliseconds. */
+export const glideMillis = 260;
+// Pointer motion within this long before release sets the glide; an older stop means no glide.
+const releaseWindowMillis = 80;
+// Released slower than this, in CSS pixels per second, the map stops where it is.
+const minimumGlideSpeed = 90;
+// A glide starts no faster than this, so a flick never throws the view far across the world.
+const maximumGlideSpeed = 3200;
+// A glide ends once it is slower than this.
+const stoppedSpeed = 12;
+
+/**
+ * The pan velocity, in CSS pixels per second, of a drag released at `now`: the camera's motion
+ * over the pointer samples (`{ t, x, y }`, pointer positions in CSS pixels at times in
+ * milliseconds) from the last `releaseWindowMillis`. Zero when the pointer had stopped.
+ */
+export function releaseVelocity(samples, now) {
+  const recent = samples.filter(sample => now - sample.t <= releaseWindowMillis);
+  if (recent.length < 2) return { x: 0, y: 0 };
+  const first = recent[0], last = recent.at(-1);
+  const elapsed = Math.max(16, last.t - first.t);
+  // The camera pans opposite to the pointer.
+  return { x: (first.x - last.x) / elapsed * 1000, y: (first.y - last.y) / elapsed * 1000 };
+}
+
+/**
+ * A pan that keeps gliding briefly after the pointer is released, slowing exponentially.
+ * `advance(now)` returns the viewport pixels to pan by since the previous frame, or null once the
+ * glide has ended. The caller does not start a glide while a follow camera frames the view or the
+ * reduced-motion preference is set, and stops it on any other camera input.
+ */
+export class PanMomentum {
+  constructor({ decay = glideMillis } = {}) {
+    this.decay = decay;
+    this.glide = null;
+  }
+
+  get active() {
+    return this.glide !== null;
+  }
+
+  /** Starts gliding at `velocity` ({ x, y } CSS pixels per second). Returns whether it did. */
+  start(velocity, now) {
+    const speed = Math.hypot(velocity?.x, velocity?.y);
+    if (!Number.isFinite(speed) || speed < minimumGlideSpeed) {
+      this.glide = null;
+      return false;
+    }
+    const scale = Math.min(1, maximumGlideSpeed / speed);
+    this.glide = { x: velocity.x * scale, y: velocity.y * scale, start: now, last: now };
+    return true;
+  }
+
+  stop() {
+    this.glide = null;
+  }
+
+  advance(now) {
+    const glide = this.glide;
+    if (!glide) return null;
+    const decay = this.decay;
+    const travelled = t => decay / 1000 * (1 - Math.exp(-(t - glide.start) / decay));
+    const from = travelled(glide.last), to = travelled(Math.max(glide.last, now));
+    glide.last = Math.max(glide.last, now);
+    const speed = Math.hypot(glide.x, glide.y) * Math.exp(-(glide.last - glide.start) / decay);
+    if (speed < stoppedSpeed) this.glide = null;
+    return { dx: glide.x * (to - from), dy: glide.y * (to - from) };
   }
 }
 
@@ -444,6 +627,8 @@ function editingTarget(target) {
  * @param {(point: {x: number, y: number}|null) => void} actions.hover hover over a point, or null when dragging or leaving
  * @param {(point: {x: number, y: number}) => void} actions.tap a click without movement
  * @param {() => void} [actions.release] a drag, orbit or pinch ended
+ * @param {(velocity: {x: number, y: number}) => void} [actions.fling] a pan drag was released while
+ *   moving, at `velocity` viewport pixels per second (see PanMomentum)
  * @returns {{readonly dragging: boolean}} whether a drag, orbit or pinch is moving the camera
  */
 export function bindCameraInput(canvas, actions) {
@@ -469,7 +654,7 @@ export function bindCameraInput(canvas, actions) {
       if (event.button !== 0 && !rotate) return;
       actions.interrupt();
       pointers.set(event.pointerId, point);
-      drag = { id: event.pointerId, start: point, last: point, moved: false, rotate };
+      drag = { id: event.pointerId, start: point, last: point, moved: false, rotate, samples: [] };
       canvas.setPointerCapture(event.pointerId);
     } else if (pointers.size === 1 && event.pointerType !== "mouse" && !drag?.rotate) {
       // A second finger turns the drag into a pinch; neither finger counts as a tap.
@@ -512,7 +697,11 @@ export function bindCameraInput(canvas, actions) {
         if (drag.moved) {
           const dx = drag.last.x - point.x, dy = drag.last.y - point.y;
           if (drag.rotate) actions.rotate(dx * .009, dy * .006);
-          else actions.pan(dx, dy);
+          else {
+            actions.pan(dx, dy);
+            drag.samples.push({ t: event.timeStamp, x: point.x, y: point.y });
+            if (drag.samples.length > 8) drag.samples.shift();
+          }
           drag.last = point;
         }
       }
@@ -527,7 +716,9 @@ export function bindCameraInput(canvas, actions) {
       // Lifting one finger of a pinch keeps panning with the other, without a jump or a tap.
       pinch = null;
       const [remaining] = pointers;
-      if (remaining) drag = { id: remaining[0], start: remaining[1], last: remaining[1], moved: true, rotate: false };
+      if (remaining) {
+        drag = { id: remaining[0], start: remaining[1], last: remaining[1], moved: true, rotate: false, samples: [] };
+      }
       else {
         canvas.classList.remove("dragging");
         actions.release?.();
@@ -538,6 +729,11 @@ export function bindCameraInput(canvas, actions) {
     drag = null;
     canvas.classList.remove("dragging");
     if (ended?.moved) actions.release?.();
+    // A pan let go while still moving glides on; a cancelled or stopped drag does not.
+    if (event.type === "pointerup" && ended?.moved && !ended.rotate) {
+      const velocity = releaseVelocity(ended.samples, event.timeStamp);
+      if (velocity.x || velocity.y) actions.fling?.(velocity);
+    }
     if (event.type === "pointerup" && ended && !ended.moved && !ended.rotate) actions.tap(position(event));
   };
   canvas.addEventListener("pointerup", endPointer);

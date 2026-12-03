@@ -543,6 +543,50 @@ button:disabled, select:disabled { opacity: .55; }
 .navigation-delete-dialog::backdrop { background: rgb(9 17 21 / .62); }
 .navigation-delete-dialog form { display: grid; gap: 14px; }
 .navigation-delete-dialog strong { font-size: .9rem; overflow-wrap: anywhere; }
+.navigation-tabs button { padding-inline: 4px; font-size: .74rem; }
+.navigation-end { margin-inline-start: auto; }
+.navigation-actions > .navigation-message { flex: 1; }
+.zone-key { width: 11px; height: 11px; border: 1.5px solid var(--blue); border-radius: 50%; justify-self: center; }
+.obstruction-key { width: 11px; height: 9px; border: 1.5px solid #ff9a86; border-radius: 2px; background: rgb(255 154 134 / .25); justify-self: center; }
+.zone-swatch { width: 9px; height: 9px; border: 1.5px solid var(--blue); border-radius: 50%; }
+.obstruction-swatch { width: 9px; height: 8px; border: 1.5px solid #ff9a86; border-radius: 2px; background: rgb(255 154 134 / .3); }
+.area-fields { display: grid; gap: 8px; }
+.area-fields > label { display: grid; min-width: 0; gap: 4px; color: var(--muted); font-size: .74rem; }
+.obstruction-corners { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.gate-leg { display: grid; gap: 7px; min-width: 0; margin: 0; padding: 8px; border: 1px solid var(--divider); border-radius: 6px; }
+.gate-leg legend { padding-inline: 4px; color: var(--muted); font-size: .72rem; font-weight: 650; }
+.gate-leg-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.navigation-form .gate-leg-major { display: flex; align-items: center; gap: 6px; align-self: end; min-height: 32px; }
+.navigation-section .gate-leg-major input { width: auto; min-height: 0; accent-color: var(--teal); }
+#gate-leg-snap { justify-self: start; }
+.guidance-metrics div[data-state="live"] dd { color: var(--teal); }
+.guidance-metrics div[data-state="error"] dd { color: #ffb4a8; }
+.conflict-warning { display: grid; gap: 4px; padding: 8px 10px; border: 1px solid #a8483f; border-left-width: 4px; border-radius: 6px; background: #3a1d1b; color: #ffd8d2; font-size: .78rem; }
+.conflict-warning[data-state="danger"] { border-color: #ff5c50; background: #4a1d1a; }
+.conflict-warning strong { color: #ffb4a8; font-size: .8rem; }
+.conflict-warning strong::before { content: "⚠ "; }
+.conflict-warning ul { margin: 0; padding-left: 18px; font-family: var(--mono); font-size: .74rem; }
+
+/* The instruments sit in the left-hand column below the toolbar and camera controls, which every layout
+   keeps clear (see .navigation-placement), so they never cover the toolbar at any width. */
+.flight-instruments { position: absolute; z-index: 2; top: calc(var(--top) + 2 * var(--control) + 32px); left: var(--left);
+  width: 184px; max-height: calc(100% - var(--top) - var(--bottom) - 2 * var(--control) - 150px); overflow: auto;
+  padding: 6px 8px 7px; border: 1px solid var(--edge); border-radius: 10px; background: var(--floating); box-shadow: var(--shadow); }
+.navigation-placement:not([hidden]) + .flight-instruments { top: calc(var(--top) + 3 * var(--control) + 52px); }
+.flight-instruments-header { display: flex; align-items: center; gap: 6px; }
+.flight-instruments h2 { margin: 0; color: var(--muted); font-size: .7rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+.flight-instruments-status { flex: 1; color: var(--gold); font-size: .66rem; text-align: right; }
+.flight-instruments-toggle { width: 24px; height: 24px; padding: 0; border: 1px solid var(--edge); border-radius: 5px; background: var(--raised); font: .9rem var(--mono); }
+.flight-instruments dl { display: grid; gap: 2px; margin: 5px 0 0; }
+.flight-instruments dl div { display: grid; grid-template-columns: 34px minmax(0, 1fr); align-items: baseline; gap: 6px; }
+.flight-instruments dt { color: var(--quiet); font: 600 .66rem var(--mono); }
+.flight-instruments abbr { text-decoration: none; }
+.flight-instruments dd { margin: 0; overflow-wrap: anywhere; color: #e6f2f4; font: .76rem var(--mono); }
+.flight-instruments div[data-state="clear"] dd { color: var(--teal); }
+.flight-instruments div[data-state="warning"] dd { color: #ffb4a8; font-weight: 700; }
+.flight-instruments div[data-state="danger"] { margin: 2px -4px 0; padding: 2px 4px; border-radius: 4px; background: #5a1f1b; }
+.flight-instruments div[data-state="danger"] dd { color: #ffe1dc; font-weight: 700; }
+.flight-instruments[data-stale="true"] dd { opacity: .55; }
 
 .map-update-heading, .map-update-actions { display: flex; align-items: center; gap: 7px; }
 .map-update-heading { justify-content: space-between; }
@@ -587,9 +631,115 @@ button:disabled, select:disabled { opacity: .55; }
   .map-panel { bottom: calc(var(--bottom) + 104px); }
 }
 
+@media (max-width: 420px) {
+  .flight-instruments { width: 156px; }
+}
+
 @media (pointer: coarse) {
   :root { --control: 42px; }
   .view-modes button { min-width: 39px; }
   .layer, .entity-row { min-height: 42px; }
   .navigation-list button, .navigation-section .button { min-height: 39px; }
+}
+
+/* Ship controls ---------------------------------------------------------------------------------------------
+   The selected airship's controller, flight intents, declared controls and recent commands (ship-controls.js).
+   The panel sits at the end of the selected-airship panel in Layers, which widens while it shows. */
+#map-drawer:has(#ship-controls:not([hidden])) > .drawer-panel { width: min(344px, calc(100vw - var(--left) - var(--right))); }
+.ship-controls { display: grid; grid-column: 1 / -1; gap: 8px; margin-top: 4px; padding-top: 9px; border-top: 1px solid var(--divider); font-size: .78rem; }
+.ship-header, .ship-section-heading, .ship-control-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ship-header h2 { margin: 0; font-size: .82rem; font-weight: 710; }
+.ship-link { display: inline-flex; align-items: center; gap: 6px; padding: 2px 7px; border: 1px solid #46515a; border-radius: 5px; background: #202a31; color: #cbd7dd; font-size: .7rem; font-weight: 700; white-space: nowrap; }
+.ship-link::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentcolor; }
+.ship-link[data-state="connected"] { border-color: #326459; background: #162e2a; color: var(--teal); }
+.ship-link:is([data-state="disconnected"], [data-state="unavailable"]) { border-color: #715842; background: #2d231c; color: var(--gold); }
+.ship-meta { margin: 0; color: var(--muted); font-size: .72rem; line-height: 1.4; }
+.ship-meta[data-late="true"] { color: var(--gold); }
+.ship-notice { margin: 0; padding: 7px 8px; border: 1px solid var(--divider); border-radius: 6px; background: #18232a; color: var(--muted); font-size: .74rem; line-height: 1.45; }
+.ship-notice[data-kind="view-only"] { border-color: #5b6b75; color: #e3ecef; }
+.ship-notice:is([data-kind="disconnected"], [data-kind="delayed"]) { border-color: #715842; color: #f6d7ae; }
+.ship-body, .ship-section, .ship-groups, .ship-group, .ship-row { display: grid; gap: 6px; }
+.ship-body { gap: 10px; }
+.ship-section + .ship-section, .ship-body + .ship-section { padding-top: 9px; border-top: 1px solid var(--divider); }
+.ship-section-heading { align-items: baseline; }
+.ship-section-heading h3 { margin: 0; color: var(--muted); font-size: .7rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+.ship-section-heading small { color: var(--quiet); font-size: .66rem; text-align: right; }
+.ship-flight { gap: 9px; }
+.ship-row { gap: 5px; }
+.ship-row-label { color: var(--muted); font-size: .74rem; }
+.ship-row[data-disabled="true"] .ship-row-label { color: var(--quiet); }
+.ship-inline { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.ship-controls :is(input[type="number"], select) { flex: 1 1 0; min-width: 0; min-height: 32px; padding: 4px 6px; border: 1px solid var(--edge); border-radius: 5px; color: #eef3f4; background: #1b2930; font-size: .78rem; }
+.ship-controls input[type="number"] { font-family: var(--mono); }
+.ship-controls input[type="range"] { flex: 2 1 0; min-width: 56px; margin: 0; accent-color: var(--teal); }
+.ship-controls :is(input, select):disabled { opacity: .55; }
+.ship-controls .button { flex: none; min-height: 32px; padding-inline: 9px; font-size: .75rem; }
+.ship-controls kbd { padding: 0 4px; border: 1px solid var(--edge); border-radius: 3px; background: var(--raised); font: .66rem var(--mono); }
+.ship-stop-row { display: flex; gap: 6px; }
+.ship-stop { display: inline-flex; flex: 1; align-items: center; justify-content: center; gap: 8px; min-height: 44px; border: 1px solid #ff8a7d; border-radius: 7px; background: #b3261e; color: #fff; font-size: .9rem; font-weight: 800; letter-spacing: .02em; }
+.ship-stop:hover:enabled { background: #c9342a; }
+.ship-stop:disabled { border-color: #5b3a37; background: #3a2422; color: #e4d0cd; }
+.ship-stop-icon { width: 11px; height: 11px; border-radius: 2px; background: currentcolor; }
+.ship-controls .ship-hold { min-height: 44px; padding-inline: 14px; }
+.ship-readout { display: flex; justify-content: space-between; gap: 6px; color: #dbe6ea; font: .72rem var(--mono); }
+.ship-steps { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; }
+.ship-controls .ship-step { padding-inline: 4px; font-family: var(--mono); }
+.ship-steps[data-mode="rate"] .button { color: var(--blue); }
+.ship-caption, .ship-reason, .ship-description, .ship-reported, .ship-message { margin: 0; font-size: .7rem; line-height: 1.4; }
+.ship-caption, .ship-description { color: var(--quiet); }
+.ship-reason { color: var(--gold); }
+.ship-problem { margin: 0; color: #ffb4a8; font-size: .7rem; font-weight: 650; line-height: 1.4; }
+.ship-reported { color: #c8d6dc; font-family: var(--mono); font-size: .68rem; }
+.ship-last { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin: 0; color: #dbe6ea; font-size: .7rem; line-height: 1.4; }
+.ship-chip { display: inline-flex; align-items: center; min-height: 18px; padding: 1px 6px; border: 1px solid #46515a; border-radius: 9px; background: #202a31; color: #cbd7dd; font-size: .64rem; font-weight: 700; white-space: nowrap; }
+.ship-chip[data-status="delivered"] { border-color: #2f5878; background: #15263a; color: var(--blue); }
+.ship-chip[data-status="accepted"] { border-color: #4a8a7d; background: #1d3933; color: #a1efdd; }
+.ship-chip[data-status="completed"] { border-color: #326459; background: #162e2a; color: var(--teal); }
+.ship-chip:is([data-status="rejected"], [data-status="failed"], [data-status="refused"], [data-status="unsent"]) { border-color: #8a4a44; background: #3a1f1c; color: #ffb4a8; }
+.ship-chip:is([data-status="expired"], [data-status="superseded"]) { border-color: #715842; background: #2d231c; color: var(--gold); }
+.ship-chip[data-status="sending"]::before { content: ""; width: 5px; height: 5px; margin-right: 4px; border-radius: 50%; background: currentcolor; animation: loading-pulse 1.2s ease-in-out infinite; }
+.ship-group h4 { margin: 0; color: #dbe6ea; font-size: .74rem; font-weight: 700; }
+.ship-control { display: grid; gap: 5px; padding: 7px; border: 1px solid var(--divider); border-radius: 6px; background: #18232a; }
+.ship-control-head { min-height: 28px; }
+.ship-control-label { min-width: 0; overflow-wrap: anywhere; font-weight: 650; }
+.ship-controls .ship-press { flex: 1; }
+.ship-switch { position: relative; flex: none; width: 46px; height: 26px; padding: 0; border: 1px solid var(--edge); border-radius: 13px; background: #26333b; }
+.ship-switch-knob { position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #9eb2be; transition: transform .15s; }
+.ship-switch[aria-checked="true"] { border-color: #4a8a7d; background: #1f5a4e; }
+.ship-switch[aria-checked="true"] .ship-switch-knob { background: #d8fff4; transform: translateX(20px); }
+.ship-winch { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+.ship-meter { flex: 1; max-width: 110px; height: 6px; overflow: hidden; border-radius: 3px; background: #26333b; }
+.ship-meter i { display: block; height: 100%; background: var(--blue); }
+.ship-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px; border: 1px solid #715842; border-radius: 6px; background: #2d231c; }
+.ship-confirm span { flex: 1 1 100%; color: #f6d7ae; font-weight: 650; }
+.ship-controls .ship-confirm-send { border-color: #4a8a7d; background: #1d3933; color: #a1efdd; }
+.ship-history { display: grid; gap: 4px; max-height: 220px; margin: 0; padding: 0; overflow: auto; list-style: none; scrollbar-width: thin; }
+.ship-history li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 3px 6px; padding: 5px 6px; border-radius: 5px; background: #18232a; }
+.ship-command { min-width: 0; overflow-wrap: anywhere; }
+.ship-history time { color: var(--quiet); font: .64rem var(--mono); }
+.ship-history :is(.ship-message, .ship-retry) { grid-column: 1 / -1; }
+.ship-history li:is([data-status="rejected"], [data-status="failed"], [data-status="refused"], [data-status="unsent"]) .ship-message { color: #ffb4a8; }
+.ship-controls .ship-retry { justify-self: start; }
+@media (prefers-reduced-motion: reduce) {
+  .ship-chip[data-status="sending"]::before { animation: none; }
+  .ship-switch-knob { transition: none; }
+}
+/* Below about 560 px the drawer can't sit beside the Trail instruments, so it stops below their expanded height:
+   the drawer's foot is the bottom inset, 84 px and its toggle above the edge, and the instruments end about
+   150 px below the toolbar and camera controls. */
+@media (max-width: 560px) {
+  .viewport:has(#flight-instruments:not([hidden])) #map-drawer:has(#ship-controls:not([hidden])) > .drawer-panel {
+    max-height: min(54dvh, max(65px, calc(100dvh - var(--top) - var(--bottom) - 3 * var(--control) - 294px)));
+  }
+}
+@media (max-width: 420px) {
+  .ship-steps { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (pointer: coarse) {
+  .ship-controls .button, .ship-controls :is(input[type="number"], select) { min-height: 42px; }
+  .ship-controls :is(.ship-stop, .ship-hold) { min-height: 48px; }
+  .ship-steps { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .ship-switch { width: 56px; height: 34px; border-radius: 17px; }
+  .ship-switch-knob { width: 26px; height: 26px; }
+  .ship-switch[aria-checked="true"] .ship-switch-knob { transform: translateX(22px); }
 }

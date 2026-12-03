@@ -49,7 +49,24 @@ final class AirshipHttpApi implements MapHttp.Telemetry {
             new Endpoint("PUT", "/api/v1/approaches/{id}", "manage"),
             new Endpoint("DELETE", "/api/v1/approaches/{id}", "manage"),
             new Endpoint("GET", "/api/v1/approaches/{id}/guidance", "telemetry"),
-            new Endpoint("GET", "/api/v1/approaches/draft", "telemetry"));
+            new Endpoint("GET", "/api/v1/approaches/{id}/geometry", "telemetry"),
+            new Endpoint("GET", "/api/v1/approaches/draft", "telemetry"),
+            new Endpoint("GET", "/api/v1/zones", "telemetry"),
+            new Endpoint("GET", "/api/v1/zones/{id}", "telemetry"),
+            new Endpoint("PUT", "/api/v1/zones/{id}", "manage"),
+            new Endpoint("DELETE", "/api/v1/zones/{id}", "manage"),
+            new Endpoint("GET", "/api/v1/obstructions", "telemetry"),
+            new Endpoint("GET", "/api/v1/obstructions/{id}", "telemetry"),
+            new Endpoint("PUT", "/api/v1/obstructions/{id}", "manage"),
+            new Endpoint("DELETE", "/api/v1/obstructions/{id}", "manage"),
+            new Endpoint("GET", "/api/v1/airships/{id}/hazards", "telemetry"));
+    private static final List<Endpoint> CONTROL_ENDPOINTS = List.of(
+            new Endpoint("GET", "/api/v1/airships/{id}/controls", "telemetry"),
+            new Endpoint("PUT", "/api/v1/airships/{id}/controls", "controller"),
+            new Endpoint("DELETE", "/api/v1/airships/{id}/controls", "controller"),
+            new Endpoint("POST", "/api/v1/airships/{id}/commands", "manage"),
+            new Endpoint("GET", "/api/v1/airships/{id}/commands?after={sequence}", "controller"),
+            new Endpoint("POST", "/api/v1/airships/{id}/commands/{commandId}", "controller"));
 
     private final MinecraftServer server;
     private final List<Endpoint> endpoints;
@@ -57,10 +74,10 @@ final class AirshipHttpApi implements MapHttp.Telemetry {
     private final Map<UUID, EncodedTrajectory> trajectories = new ConcurrentHashMap<>();
     private volatile EncodedFrame frame;
 
-    AirshipHttpApi(MinecraftServer server, boolean navigationAvailable) {
+    AirshipHttpApi(MinecraftServer server, boolean navigationAvailable, boolean controlsAvailable) {
         this.server = server;
-        endpoints = navigationAvailable
-                ? java.util.stream.Stream.concat(ENDPOINTS.stream(), NAVIGATION_ENDPOINTS.stream()).toList() : ENDPOINTS;
+        endpoints = java.util.stream.Stream.of(ENDPOINTS, navigationAvailable ? NAVIGATION_ENDPOINTS : List.<Endpoint>of(),
+                controlsAvailable ? CONTROL_ENDPOINTS : List.<Endpoint>of()).flatMap(List::stream).toList();
     }
 
     @Override

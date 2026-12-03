@@ -109,4 +109,19 @@ else
     print("Altitude above gate: " .. display(data.altitudeError, "blocks"))
     print("Nose turn clockwise: " .. display(data.headingErrorDegrees, "degrees"))
     if data.withinGate then print("Within gate tolerances.") end
+    local zone = data.landingZone
+    if type(zone) == "table" and type(zone.horizontalDistance) == "number" then
+        print(string.format("Landing zone %s: %.1f blocks from centre%s, %s above surface", tostring(zone.id),
+            zone.horizontalDistance, zone.inside and " (inside)" or "", display(zone.heightAboveSurface, "blocks")))
+    end
+    if type(data.conflicts) == "table" then
+        for _, conflict in ipairs(data.conflicts) do
+            if conflict.inside then
+                printError("Inside obstruction " .. tostring(conflict.name) .. ".")
+            elseif type(conflict.secondsToEntry) == "number" then
+                printError(string.format("Obstruction %s in %.1f seconds.", tostring(conflict.name), conflict.secondsToEntry))
+            end
+        end
+        if data.conflictsTruncated then printError("More obstructions are predicted.") end
+    end
 end

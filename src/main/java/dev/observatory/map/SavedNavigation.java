@@ -5,8 +5,8 @@ import dev.observatory.api.ApproachNavigation;
 import dev.observatory.api.MapMarkers;
 import dev.observatory.api.ObservatoryAirships;
 import dev.observatory.api.ObservatoryNavigation;
-import dev.observatory.navigation.ApproachStore;
 import dev.observatory.navigation.MarkerStore;
+import dev.observatory.navigation.NavigationLibrary;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
@@ -20,7 +20,7 @@ import net.minecraft.server.MinecraftServer;
 final class SavedNavigation implements ObservatoryNavigation, AutoCloseable {
     private final UUID worldId;
     private final MarkerStore markers;
-    private final ApproachStore approaches;
+    private final NavigationLibrary library;
     private final Supplier<Optional<AirshipTelemetry.Snapshot>> telemetry;
     private final Function<UUID, Optional<AirshipTelemetry.Trajectory>> trajectories;
 
@@ -32,7 +32,7 @@ final class SavedNavigation implements ObservatoryNavigation, AutoCloseable {
             Function<UUID, Optional<AirshipTelemetry.Trajectory>> trajectories) throws IOException {
         worldId = MapAccess.identity(world);
         markers = new MarkerStore(world);
-        approaches = new ApproachStore(world);
+        library = new NavigationLibrary(world);
         this.telemetry = telemetry;
         this.trajectories = trajectories;
     }
@@ -56,27 +56,79 @@ final class SavedNavigation implements ObservatoryNavigation, AutoCloseable {
     }
 
     @Override
-    public List<ApproachNavigation.Route> approaches(String dimension) { return approaches.list(dimension); }
+    public List<ApproachNavigation.Route> approaches(String dimension) { return library.approaches(dimension); }
 
     @Override
-    public Optional<ApproachNavigation.Route> approach(String id) { return approaches.get(id); }
+    public Optional<ApproachNavigation.Route> approach(String id) { return library.approach(id); }
 
     @Override
     public ApproachNavigation.Route putApproach(String id, String name, String dimension,
-            List<ApproachNavigation.Gate> gates, long expectedRevision) throws IOException {
-        return approaches.put(id, name, dimension, gates, expectedRevision);
+            List<ApproachNavigation.Gate> gates, String landingZoneId, long expectedRevision) throws IOException {
+        return library.putApproach(id, name, dimension, gates, landingZoneId, expectedRevision);
     }
 
     @Override
     public boolean deleteApproach(String id, long expectedRevision) throws IOException {
-        return approaches.delete(id, expectedRevision);
+        return library.deleteApproach(id, expectedRevision);
+    }
+
+    @Override
+    public List<ApproachNavigation.LandingZone> zones(String dimension) { return library.zones(dimension); }
+
+    @Override
+    public Optional<ApproachNavigation.LandingZone> zone(String id) { return library.zone(id); }
+
+    @Override
+    public ApproachNavigation.LandingZone putZone(String id, ApproachNavigation.LandingZoneDefinition zone,
+            long expectedRevision) throws IOException {
+        return library.putZone(id, zone, expectedRevision);
+    }
+
+    @Override
+    public boolean deleteZone(String id, long expectedRevision) throws IOException {
+        return library.deleteZone(id, expectedRevision);
+    }
+
+    @Override
+    public List<ApproachNavigation.Obstruction> obstructions(String dimension) { return library.obstructions(dimension); }
+
+    @Override
+    public Optional<ApproachNavigation.Obstruction> obstruction(String id) { return library.obstruction(id); }
+
+    @Override
+    public ApproachNavigation.Obstruction putObstruction(String id,
+            ApproachNavigation.ObstructionDefinition obstruction, long expectedRevision) throws IOException {
+        return library.putObstruction(id, obstruction, expectedRevision);
+    }
+
+    @Override
+    public boolean deleteObstruction(String id, long expectedRevision) throws IOException {
+        return library.deleteObstruction(id, expectedRevision);
     }
 
     @Override
     public Optional<ApproachNavigation.Guidance> guide(String id, int gateIndex, UUID airshipId,
-            double bowOffsetDegrees, AirshipTelemetry.Vector localOffset) {
-        return approach(id).map(route -> ApproachNavigation.guide(route, gateIndex, airshipId,
-                telemetry.get().orElse(null), bowOffsetDegrees, localOffset, System.currentTimeMillis()));
+            double bowOffsetDegrees, AirshipTelemetry.Vector localOffset, double lookaheadSeconds) {
+        return approach(id).map(route -> {
+            // Writes keep this reference valid. A hand-edited save that breaks it omits the zone from guidance.
+            var zone = route.landingZoneId() == null ? null : library.zone(route.landingZoneId())
+                    .filter(candidate -> candidate.dimension().equals(route.dimension())).orElse(null);
+            return ApproachNavigation.guide(route, gateIndex, airshipId, telemetry.get().orElse(null), bowOffsetDegrees,
+                    localOffset, zone, library.obstructions(route.dimension()), lookaheadSeconds,
+                    System.currentTimeMillis());
+        });
+    }
+
+    @Override
+    public ApproachNavigation.Hazards hazards(UUID airshipId, double lookaheadSeconds,
+            AirshipTelemetry.Vector localOffset) {
+        return ApproachNavigation.hazards(airshipId, telemetry.get().orElse(null), library.obstructions(null),
+                lookaheadSeconds, localOffset, System.currentTimeMillis());
+    }
+
+    @Override
+    public Optional<ApproachNavigation.Geometry> geometry(String id, double spacing) {
+        return approach(id).map(route -> ApproachNavigation.geometry(route, spacing));
     }
 
     @Override
@@ -92,7 +144,7 @@ final class SavedNavigation implements ObservatoryNavigation, AutoCloseable {
     @Override
     public void close() {
         try {
-            approaches.close();
+            library.close();
         } finally {
             markers.close();
         }

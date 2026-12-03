@@ -22,13 +22,14 @@ const knownDimensions = new Map([
 
 /**
  * Terrain presets. `detailScale` and `reliefScale` are the device pixels per block at which saved
- * detail, then full relief, replace the coarser terrain. `pages` bounds the saved-detail pages
- * planned and drawn at once; `archivePages` the explored-overview pages.
+ * detail, then full relief, replace the coarser terrain (terrain-detail.js `terrainTier`). `pages`
+ * bounds the saved-detail pages planned and drawn at once; `archivePages` the explored-overview
+ * pages for a 960 × 720 view, scaled with the view's area (`atlasPageBudget`).
  */
 export const terrainQuality = {
-  economy: { detailScale: .8, reliefScale: 1.6, pages: 12, archivePages: 6 },
-  standard: { detailScale: .5, reliefScale: 1, pages: 44, archivePages: 12 },
-  full: { detailScale: .4, reliefScale: .75, pages: 52, archivePages: 12 }
+  economy: { detailScale: .8, reliefScale: 3, pages: 12, archivePages: 28 },
+  standard: { detailScale: .5, reliefScale: 2, pages: 44, archivePages: 56 },
+  full: { detailScale: .4, reliefScale: 1.5, pages: 52, archivePages: 72 }
 };
 export const updateRates = {
   standard: { markers: 2500, terrain: 3500, models: 7000, telemetry: 250, trajectory: 1000 },
@@ -423,13 +424,14 @@ export function showFollowing(elements, following) {
 
 /**
  * Shows the follow camera controls while an airship is followed. Orbit and Chase need the 3D view,
- * so they are disabled while it is unavailable.
+ * so they are disabled while it is unavailable; Trail also works overhead.
  */
 export function showFollowCamera(elements, { visible, mode, adaptive, tiltedAvailable }) {
   elements["follow-controls"].hidden = !visible;
   const camera = elements["follow-camera"];
-  for (const option of camera.options) option.disabled = option.value !== "fixed" && !tiltedAvailable;
-  camera.value = tiltedAvailable ? mode : "fixed";
+  const overhead = new Set(["fixed", "trail"]);
+  for (const option of camera.options) option.disabled = !overhead.has(option.value) && !tiltedAvailable;
+  camera.value = tiltedAvailable || overhead.has(mode) ? mode : "fixed";
   elements["follow-adaptive"].checked = adaptive;
 }
 

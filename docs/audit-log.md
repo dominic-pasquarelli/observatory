@@ -1,12 +1,106 @@
 ---
 title: Validation and audit evidence
 status: living
-updated: 2026-12-02
+updated: 2026-12-03
 ---
 
 # Validation and audit evidence
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
+
+## 2026-12-03 — Alpha.38 map zoom and traversal
+
+Scope, added to alpha.38 after the entry below:
+
+- 3D terrain meshing in module workers (`relief-worker.js`, `relief-jobs.js`).
+- Terrain detail chosen by on-screen size, with an overview budget that covers the window and relief from 2 device pixels per block (`terrain-detail.js`).
+- Blended seams between detail levels and a 150 ms fade-in.
+- A short glide after a released pan.
+- Saved terrain kept in the browser between visits (`terrain-store.js`).
+- A fix for saved pages fetched twice.
+
+Environment as below. These checks ran on the merged tree at `6f5239d`:
+
+- `./gradlew --no-daemon build` passed 279 Java tests.
+- `node --test "src/test/js/*.test.mjs"` passed 102 tests. `node --test --test-concurrency=1 src/test/browser/*.test.cjs` passed 20 Chromium tests, including the glide, reduced motion, a followed view holding its framing after a released pan, and an idle map drawing nothing afterwards.
+- `python3 -m unittest discover -s src/test/python` ran 29 tests and skipped 12 that need PowerShell. `scripts/package_build.py` packaged alpha.38; its map-update bundle holds all 26 browser assets.
+- **Worker parity:** worker meshes were float-for-float identical to page meshing for 257 chunks from a development server plus the mock and synthetic sets. Chromium drew identical relief with workers, without `Worker`, and after a worker failed to load.
+- **Browser cache on a real server:** a dedicated development server ran from a fresh `run/` with a persistent Chromium profile.
+  - First visit: the browser kept the overview index, an overview region and the detail index under the world's ID. The map key appeared in no kept entry or body, and Settings showed the store.
+  - Reopening the same view downloaded 0 KB: all 7 terrain requests answered `304`, and the view was ready within 2 s.
+  - Opening the map with a rejected key showed **Access expired** and emptied the store.
+  - At that zoom the view was live terrain, so no saved-detail page was requested. The mock world covered detail pages.
+- **Browser cache in Chromium's IndexedDB:** `terrain-store.js` was checked with a 40 KB budget.
+  - A 150,000-character body kept in parts read back exactly.
+  - Ten 6 KB pages left the six most recently used, including an early page that had been read again, at 37,908 bytes.
+  - Opening the store for another world left it empty.
+
+Measurements in a mocked world with GPU work stubbed, medians of three runs. "Before" is this branch with worker meshing but without the detail and cache work. "Coarse" is the share of the view whose samples are wider than twice max(1 px, 1 block), independent of the map's own choice of level.
+
+- **Fast zoom out (4 → 0.3 px per block):** adequate coverage 0.60 → 1.00, coarse 0.41 → 0.01.
+- **Zoom out over a cold cache:** coarse 0.43 → 0.02. Reaching full coverage now takes 0.57 s, because more overview pages load. Before, the view settled in 0.07 s, still coarse.
+- **Zoom in then out (1 → 4 → 1 px per block):** busy until 0.22 s instead of 5.08 s. The lowest adequate coverage after the zoom was 0.98 instead of 0.27.
+- **Fast zoom in:** adequate after 0.95 s instead of 1.28 s.
+- **Frame time:** 95th-percentile frame time stayed within 10–18 ms. On the zoom in then out it rose from 10.3 to 14.3 ms, because more overview regions are drawn in 3D.
+- **Worker meshing:** relief builders went from 44–46% of busy main-thread time to 0%. One to three long tasks of 52–138 ms and more garbage collection appeared in close pans and reversals.
+- **Glide:** a 600 px/s release glides 241 px over 1.14 s; 0–1 frames are drawn after the glide ends.
+- **Revisit with the browser cache:** time to 95% adequate at 0.3 px per block fell from 1.86 to 1.15 s, and every page answered `304`. At 3 px per block it fell from 2.02 to 1.62 s, and downloads fell from 1.68 to 0.40 MB.
+
+Limitations:
+
+- **GPU:** frame times come from stubbed GPU work and a software renderer, not a real GPU.
+- **Store size:** the full 128 MB bound was not filled. Eviction ran in Chromium's IndexedDB with a 40 KB budget, and in unit tests.
+- **Visual checks:** blending, fade and glide were judged from Chromium screenshots and timings, not by a player.
+
+Next: [validation gate 48](TESTING_AND_UPDATES.md#validation-gates) on a real GPU over a large explored world.
+
+## 2026-12-03 — Alpha.38 approaches, obstructions, Trail and ship control
+
+Scope:
+
+- Landing zones, curved approach legs, drawn obstructions with predicted conflicts, and reference geometry and hazards endpoints ([ADR 0014](decisions/0014-landing-zones-curved-legs-and-obstructions.md)).
+- The browser editor and drawing for these.
+- The **Trail** follow camera with a flight-path vector, a predicted track, an approach tunnel and an instrument readout.
+- Faster terrain loading during zoom and follow.
+- A ship control relay and panel ([ADR 0015](decisions/0015-ship-control-relay.md)).
+
+The protocol moves from 9 to 10. Environment: a Linux container with Java 21.0.13, Minecraft 1.21.1 and NeoForge 21.1.265, a software-rendered Xvfb client and headless Chromium. Create, Aeronautics, Sable and CC: Tweaked were not installed.
+
+These checks ran on the merged tree at `843c6dd`:
+
+- `./gradlew --no-daemon check build` passed 279 Java tests and the SDK consumer check. `runGameTestServer` passed all 33 required GameTests.
+- `node --test "src/test/js/*.test.mjs"` passed 72 tests. They include geometry parity with a live `/geometry` response: 98 points on a route with a 270° right arc, a left arc and a vertical-only leg matched exactly.
+- `node --test --test-concurrency=1 src/test/browser/*.test.cjs` passed 18 Chromium tests. They cover arc and landing-zone round trips through the editor, the Trail camera with a synthetic airship, layout at 390, 760 and 840 px, and the ship control panel against mocked relay responses.
+- `python3 -m unittest discover -s src/test/python` ran 29 tests and skipped 12 that need PowerShell. `scripts/package_build.py` packaged alpha.38 and its map-update bundle; the JAR contains all 21 browser assets.
+- The graphical client smoke and the multiplayer smoke passed, including protocol 10 over loopback TCP, the server API stages and a finished World layer retained across snapshots.
+- A dedicated development server built from this tree:
+  - Its capabilities listed every new zone, obstruction, geometry, hazard, control and command route.
+  - A zone write succeeded with the management key, and the map key received `401`.
+  - Chromium loaded all 21 assets without console errors and drew nothing while idle in 3D.
+  - It showed the Waypoints, Approaches, Zones and Obstructions tabs with the new zone listed, and offered **Trail**.
+
+Earlier checks on the same branch, recorded by each workstream on its own dedicated server:
+
+- **Navigation endpoints:** exercised with curl, including revisions, `409` reference integrity and v1-to-v2 migration with the v1 file's checksum unchanged. A differential run of 200,000 random straight routes left every existing guidance field bit-identical.
+- **Browser editor:** a zone, a cylinder obstruction and a three-gate approach (an arc concentric with the zone, then straight to it) were created and rendered in 2D and 3D, and persisted across reload and restart.
+- **Ship control relay:** a 45-check curl lifecycle covered auth scopes, ownership, supersession, expiry, TTL release, ETags and refusal of reused credentials.
+- **Ship control panel:** driven against the real relay, with curl acting as the controller. It covered acknowledgement statuses, view-only access, rejection and expiry messages, and a disconnected controller.
+
+Measurements, in a mocked world with GPU work stubbed (medians of three runs):
+
+- A fast zoom-in reached full detail in 1,513 ms instead of 5,632 ms.
+- A close pan settled in 2,662 ms instead of 9,651 ms.
+- Following a craft at 60 blocks per second kept a mean adequate coverage of 0.998 instead of 0.63.
+- On the development server, warm kept-alive responses fell from about 48 ms to about 2–3 ms, after Nagle's algorithm was disabled.
+
+Limitations:
+
+- No real airship: guidance with arcs, conflict prediction, the Trail camera and its aids, and controls on a moving craft were checked only with synthetic telemetry.
+- The Radar and JourneyMap drawings and the protocol 10 navigation payload were covered by tests only, not by a connected client.
+- The CC: Tweaked examples have not been run.
+- Real GPUs and the full All of Create pack are untested.
+
+Next: run [validation gates 44–47](TESTING_AND_UPDATES.md#validation-gates) with a real craft and controller.
 
 ## 2026-12-02 — Alpha.37 UX and performance backlog
 

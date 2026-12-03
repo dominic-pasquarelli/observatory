@@ -1,7 +1,7 @@
 ---
 title: UX and performance improvement backlog
 status: living
-updated: 2026-12-02
+updated: 2026-12-03
 ---
 
 # UX and performance improvement backlog
@@ -207,7 +207,7 @@ Only presets and the view mode persist. Dimension, camera and layer toggles rese
 
 ### B12. Geometry building runs on the main thread
 
-**Status:** Open.
+**Status:** Mostly resolved in alpha.38 (`8ae8d32`). One or two module workers build relief, surface and overview meshes, so relief builders fell from 44–46% of busy main-thread time to 0% in measured zooms. JSON parsing and profile decoding stay on the page. They cause one to three long tasks of 52–138 ms in close pans and reversals.
 
 **Confidence:** Code path read; not profiled.
 

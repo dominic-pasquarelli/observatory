@@ -96,6 +96,16 @@
               <span>Approaches</span>
               <input id="map-approaches" type="checkbox" checked>
             </label>
+            <label class="layer" title="Landing zone circles with their touchdown point and preferred heading">
+              <span class="zone-key" aria-hidden="true"></span>
+              <span>Landing zones</span>
+              <input id="map-zones" type="checkbox" checked>
+            </label>
+            <label class="layer" title="Pilot-drawn reference volumes and their warning buffers">
+              <span class="obstruction-key" aria-hidden="true"></span>
+              <span>Obstructions</span>
+              <input id="map-obstructions" type="checkbox" checked>
+            </label>
             <p id="diagnostics-status" class="integration" hidden role="status"></p>
           </section>
 
@@ -130,6 +140,7 @@
                   <option value="fixed">Fixed</option>
                   <option value="chase">Chase</option>
                   <option value="orbit">Orbit</option>
+                  <option value="trail">Trail</option>
                 </select>
                 <label class="follow-auto" title="Zoom out as the airship climbs or accelerates">
                   <input id="follow-adaptive" type="checkbox">
@@ -148,6 +159,7 @@
                 </div>
               </form>
               <p id="rename-airship-status" class="rename-status" role="status" hidden></p>
+              <section id="ship-controls" class="ship-controls" hidden></section>
             </div>
           </section>
 
@@ -167,6 +179,8 @@
           <div class="navigation-tabs" role="tablist" aria-label="Navigation views">
             <button id="waypoints-tab" type="button" role="tab" aria-selected="true" aria-controls="waypoints-panel">Waypoints</button>
             <button id="approaches-tab" type="button" role="tab" aria-selected="false" aria-controls="approaches-panel" tabindex="-1">Approaches</button>
+            <button id="zones-tab" type="button" role="tab" aria-selected="false" aria-controls="zones-panel" tabindex="-1">Zones</button>
+            <button id="obstructions-tab" type="button" role="tab" aria-selected="false" aria-controls="obstructions-panel" tabindex="-1">Obstructions</button>
           </div>
           <div id="waypoints-panel" class="navigation-section" role="tabpanel" aria-labelledby="waypoints-tab">
             <div class="navigation-actions">
@@ -218,6 +232,8 @@
               </label>
               <button id="approach-draft" class="button" type="button" disabled>Draft from flight</button>
             </div>
+            <div id="conflict-warning" class="conflict-warning" hidden></div>
+            <p id="conflict-alert" class="visually-hidden" aria-live="polite"></p>
             <div id="approach-detail" class="navigation-details" hidden>
               <div class="navigation-title">
                 <strong id="approach-title"></strong>
@@ -229,6 +245,9 @@
             </div>
             <form id="approach-form" class="navigation-form" hidden>
               <label>Approach name <input name="name" type="text" maxlength="64" required></label>
+              <label>Landing zone
+                <select id="approach-zone" name="landingZoneId"><option value="">No landing zone</option></select>
+              </label>
               <ol id="gate-editor-list" class="navigation-list gate-list" aria-label="Approach gates"></ol>
               <div id="gate-fields" class="navigation-gate-fields" hidden>
                 <label>Gate name <input name="gateName" type="text" maxlength="48" required></label>
@@ -240,6 +259,32 @@
                   <label>Nose tolerance (°) <input type="number" name="headingToleranceDegrees" min="0" max="180" step="any" required></label>
                   <label>Max speed (b/s) <input type="number" name="maxSpeed" min="0" max="1024" step="any" placeholder="Any"></label>
                 </div>
+                <p id="gate-leg-first" class="navigation-message" hidden>The first gate has no incoming leg.</p>
+                <fieldset id="gate-leg" class="gate-leg" hidden>
+                  <legend>Incoming leg</legend>
+                  <div class="navigation-coordinates gate-leg-fields">
+                    <label>Shape
+                      <select name="legShape">
+                        <option value="straight">Straight</option>
+                        <option value="left">Arc left</option>
+                        <option value="right">Arc right</option>
+                      </select>
+                    </label>
+                    <label data-leg="arc">Centre
+                      <select name="legCentre">
+                        <option value="radius">From radius</option>
+                        <option value="zone">Landing zone</option>
+                        <option value="custom">Fixed point</option>
+                      </select>
+                    </label>
+                    <label data-leg="radius">Radius (b) <input type="number" name="legRadius" min="1" max="4096" step="any"></label>
+                    <label data-leg="radius" class="gate-leg-major"><input type="checkbox" name="legMajor"> Long way round</label>
+                    <label data-leg="custom">Centre X <input type="number" name="legCenterX" step="any" min="-30000000" max="30000000"></label>
+                    <label data-leg="custom">Centre Z <input type="number" name="legCenterZ" step="any" min="-30000000" max="30000000"></label>
+                  </div>
+                  <p id="gate-leg-summary" class="navigation-message" hidden></p>
+                  <button id="gate-leg-snap" class="button" type="button" hidden>Snap gate to zone circle</button>
+                </fieldset>
                 <div class="navigation-actions gate-actions">
                   <button id="gate-pick" class="button navigation-pick" type="button" aria-pressed="false">Pick on map</button>
                   <button id="gate-earlier" class="button" type="button" title="Move gate earlier" aria-label="Move gate earlier">↑</button>
@@ -269,6 +314,60 @@
               <figcaption>Altitude profile <span id="approach-length"></span></figcaption>
               <canvas id="profile-chart" width="600" height="212" role="img" aria-label="Approach altitude profile"></canvas>
             </figure>
+          </div>
+          <div id="zones-panel" class="navigation-section" role="tabpanel" aria-labelledby="zones-tab" hidden>
+            <div class="navigation-actions">
+              <p id="zone-empty" class="navigation-message">Waiting for world</p>
+              <button id="zone-new" class="button navigation-primary navigation-end" type="button" disabled>＋ Zone</button>
+            </div>
+            <ul id="zone-list" class="navigation-list" aria-label="Landing zones in this dimension"></ul>
+            <div id="zone-detail" class="navigation-details" hidden>
+              <div class="navigation-title">
+                <strong id="zone-title"></strong>
+                <div class="navigation-actions">
+                  <button id="zone-focus" class="button" type="button">Center</button>
+                  <button id="zone-edit" class="button" type="button">Edit</button>
+                </div>
+              </div>
+              <span id="zone-description" class="navigation-message"></span>
+            </div>
+            <form id="zone-form" class="navigation-form" hidden>
+              <label>Name <input name="name" type="text" maxlength="48" required></label>
+              <div class="area-fields"></div>
+              <p id="zone-usage" class="navigation-message" hidden></p>
+              <div class="navigation-actions">
+                <button class="button navigation-primary" type="submit">Save zone</button>
+                <button id="zone-cancel" class="button" type="button">Cancel</button>
+                <button id="zone-delete" class="button navigation-delete" type="button" hidden>Delete</button>
+              </div>
+            </form>
+          </div>
+          <div id="obstructions-panel" class="navigation-section" role="tabpanel" aria-labelledby="obstructions-tab" hidden>
+            <div class="navigation-actions">
+              <p id="obstruction-empty" class="navigation-message">Waiting for world</p>
+              <button id="obstruction-new" class="button navigation-primary navigation-end" type="button" disabled>＋ Obstruction</button>
+            </div>
+            <ul id="obstruction-list" class="navigation-list" aria-label="Obstructions in this dimension"></ul>
+            <div id="obstruction-detail" class="navigation-details" hidden>
+              <div class="navigation-title">
+                <strong id="obstruction-title"></strong>
+                <div class="navigation-actions">
+                  <button id="obstruction-focus" class="button" type="button">Center</button>
+                  <button id="obstruction-edit" class="button" type="button">Edit</button>
+                </div>
+              </div>
+              <span id="obstruction-description" class="navigation-message"></span>
+            </div>
+            <form id="obstruction-form" class="navigation-form" hidden>
+              <label>Name <input name="name" type="text" maxlength="48" required></label>
+              <div class="area-fields"></div>
+              <p class="navigation-message">A reference volume you draw. It isn't terrain detection.</p>
+              <div class="navigation-actions">
+                <button class="button navigation-primary" type="submit">Save obstruction</button>
+                <button id="obstruction-cancel" class="button" type="button">Cancel</button>
+                <button id="obstruction-delete" class="button navigation-delete" type="button" hidden>Delete</button>
+              </div>
+            </form>
           </div>
           <p id="navigation-feedback" class="navigation-message navigation-feedback" role="status" hidden></p>
         </div>
@@ -309,6 +408,17 @@
               <option value="reduced">Reduced</option>
             </select>
           </section>
+          <section class="side-section map-update-section" id="terrain-store" aria-label="Terrain kept in this browser" hidden>
+            <div class="map-update-heading">
+              <strong>Terrain in this browser</strong>
+              <span id="terrain-store-usage" class="map-update-version"></span>
+            </div>
+            <p>Saved terrain you have viewed stays on this computer, so the map opens faster. The map checks it with the server before relying on it.</p>
+            <div class="map-update-actions">
+              <button class="button" id="terrain-store-clear" type="button">Clear cached terrain</button>
+            </div>
+            <p id="terrain-store-status" role="status"></p>
+          </section>
           <section class="side-section map-update-section" id="map-update" aria-label="Browser map updates" hidden>
             <div class="map-update-heading">
               <strong>Browser map</strong>
@@ -329,6 +439,8 @@
       <span id="navigation-placement-label" role="status"></span>
       <button id="navigation-placement-cancel" class="button" type="button">Cancel</button>
     </div>
+
+    <section id="flight-instruments" hidden></section>
 
     <dialog id="navigation-delete-dialog" class="navigation-delete-dialog" aria-labelledby="navigation-delete-title">
       <form method="dialog">

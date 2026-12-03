@@ -1,5 +1,6 @@
 package dev.observatory.client;
 
+import dev.observatory.api.ApproachNavigation.LegGeometry;
 import dev.observatory.network.NavigationQueryPayload;
 import dev.observatory.network.NavigationSnapshotPayload;
 import dev.observatory.network.NavigationSnapshotPayload.Gate;
@@ -26,6 +27,8 @@ public final class NavigationClient {
     private static String approachId = "";
     private static Display display = Display.OFF;
     private static BiConsumer<NavigationSnapshotPayload, Integer> minimap;
+    private static Route legsRoute;
+    private static List<LegGeometry> legs = List.of();
 
     enum Display { OFF, OBSERVATORY, JOURNEYMAP }
 
@@ -95,6 +98,17 @@ public final class NavigationClient {
         if (current == null || current.status() != Status.READY || current.route() == null
                 || !current.route().id().equals(approachId)) return null;
         return current.route();
+    }
+
+    /** The selected route's legs, rebuilt only when a new route arrives. */
+    static List<LegGeometry> currentLegs() {
+        Route route = currentRoute();
+        if (route == null) return List.of();
+        if (route != legsRoute) {
+            legs = ChartShapes.legs(route);
+            legsRoute = route;
+        }
+        return legs;
     }
 
     static Gate activeGate() {
