@@ -8,6 +8,52 @@ updated: 2026-12-03
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
 
+## 2026-12-03 — Alpha.38 map zoom and traversal
+
+Scope, added to alpha.38 after the entry below:
+
+- 3D terrain meshing in module workers (`relief-worker.js`, `relief-jobs.js`).
+- Terrain detail chosen by on-screen size, with an overview budget that covers the window and relief from 2 device pixels per block (`terrain-detail.js`).
+- Blended seams between detail levels and a 150 ms fade-in.
+- A short glide after a released pan.
+- Saved terrain kept in the browser between visits (`terrain-store.js`).
+- A fix for saved pages fetched twice.
+
+Environment as below. These checks ran on the merged tree at `6f5239d`:
+
+- `./gradlew --no-daemon build` passed 279 Java tests.
+- `node --test "src/test/js/*.test.mjs"` passed 102 tests. `node --test --test-concurrency=1 src/test/browser/*.test.cjs` passed 20 Chromium tests, including the glide, reduced motion, a followed view holding its framing after a released pan, and an idle map drawing nothing afterwards.
+- `python3 -m unittest discover -s src/test/python` ran 29 tests and skipped 12 that need PowerShell. `scripts/package_build.py` packaged alpha.38; its map-update bundle holds all 26 browser assets.
+- **Worker parity:** worker meshes were float-for-float identical to page meshing for 257 chunks from a development server plus the mock and synthetic sets. Chromium drew identical relief with workers, without `Worker`, and after a worker failed to load.
+- **Browser cache on a real server:** a dedicated development server ran from a fresh `run/` with a persistent Chromium profile.
+  - First visit: the browser kept the overview index, an overview region and the detail index under the world's ID. The map key appeared in no kept entry or body, and Settings showed the store.
+  - Reopening the same view downloaded 0 KB: all 7 terrain requests answered `304`, and the view was ready within 2 s.
+  - Opening the map with a rejected key showed **Access expired** and emptied the store.
+  - At that zoom the view was live terrain, so no saved-detail page was requested. The mock world covered detail pages.
+- **Browser cache in Chromium's IndexedDB:** `terrain-store.js` was checked with a 40 KB budget.
+  - A 150,000-character body kept in parts read back exactly.
+  - Ten 6 KB pages left the six most recently used, including an early page that had been read again, at 37,908 bytes.
+  - Opening the store for another world left it empty.
+
+Measurements in a mocked world with GPU work stubbed, medians of three runs. "Before" is this branch with worker meshing but without the detail and cache work. "Coarse" is the share of the view whose samples are wider than twice max(1 px, 1 block), independent of the map's own choice of level.
+
+- **Fast zoom out (4 → 0.3 px per block):** adequate coverage 0.60 → 1.00, coarse 0.41 → 0.01.
+- **Zoom out over a cold cache:** coarse 0.43 → 0.02. Reaching full coverage now takes 0.57 s, because more overview pages load. Before, the view settled in 0.07 s, still coarse.
+- **Zoom in then out (1 → 4 → 1 px per block):** busy until 0.22 s instead of 5.08 s. The lowest adequate coverage after the zoom was 0.98 instead of 0.27.
+- **Fast zoom in:** adequate after 0.95 s instead of 1.28 s.
+- **Frame time:** 95th-percentile frame time stayed within 10–18 ms. On the zoom in then out it rose from 10.3 to 14.3 ms, because more overview regions are drawn in 3D.
+- **Worker meshing:** relief builders went from 44–46% of busy main-thread time to 0%. One to three long tasks of 52–138 ms and more garbage collection appeared in close pans and reversals.
+- **Glide:** a 600 px/s release glides 241 px over 1.14 s; 0–1 frames are drawn after the glide ends.
+- **Revisit with the browser cache:** time to 95% adequate at 0.3 px per block fell from 1.86 to 1.15 s, and every page answered `304`. At 3 px per block it fell from 2.02 to 1.62 s, and downloads fell from 1.68 to 0.40 MB.
+
+Limitations:
+
+- **GPU:** frame times come from stubbed GPU work and a software renderer, not a real GPU.
+- **Store size:** the full 128 MB bound was not filled. Eviction ran in Chromium's IndexedDB with a 40 KB budget, and in unit tests.
+- **Visual checks:** blending, fade and glide were judged from Chromium screenshots and timings, not by a player.
+
+Next: [validation gate 48](TESTING_AND_UPDATES.md#validation-gates) on a real GPU over a large explored world.
+
 ## 2026-12-03 — Alpha.38 approaches, obstructions, Trail and ship control
 
 Scope:
