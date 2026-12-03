@@ -1,6 +1,11 @@
 /**
- * Flight readings for people: headings, signed errors, vertical speed, times and the nearest
- * predicted obstruction conflict, shared by the guidance panel and map labels. Pure.
+ * The flight instrument readout shown with the Trail camera (docs/WORLD_MAP.md#flight-aids):
+ * heading, ground track, altitude, vertical speed, speed, approach errors and the nearest
+ * predicted obstruction conflict.
+ *
+ * `flightReadings()` and the formatters are pure. `FlightInstruments` owns the small panel: it
+ * updates text only when a value changes, and announces only a change of conflict through one
+ * polite live region, so a screen reader is not read every telemetry sample.
  */
 
 const toDegrees = 180 / Math.PI;
@@ -92,4 +97,132 @@ export function conflictReading(conflicts) {
   }
   return { value: nearest.name + " · " + formatSeconds(nearest.secondsToEntry) + extra, state: "warning",
     text: `Predicted conflict with ${nearest.name} in ${formatSeconds(nearest.secondsToEntry)}` };
+}
+
+/**
+ * The instrument rows for a followed craft. `craft` has a position (`x`, `y`, `z`), `velocity`,
+ * `orientation` and `yaw`; `guidance` is a ready guidance reading for this craft or null;
+ * `conflicts` is `{ list, truncated, lookaheadSeconds }` or null. Approach rows appear only with
+ * guidance. Each row has an `id`, a short `label`, a `name` for assistive technology, a `value`
+ * and an optional `state`.
+ */
+export function flightReadings({ craft, guidance = null, conflicts = null, bowOffset = 0 }) {
+  if (!craft) return [];
+  const velocity = craft.velocity && ["x", "y", "z"].every(axis => finite(craft.velocity[axis])) ? craft.velocity : null;
+  const ground = velocity ? Math.hypot(velocity.x, velocity.z) : null;
+  const nose = finite(guidance?.noseHeadingDegrees) ? guidance.noseHeadingDegrees
+    : noseHeading(craft.orientation, craft.yaw, bowOffset);
+  const track = ground !== null && ground >= minimumTrackSpeed ? normalize(Math.atan2(velocity.x, -velocity.z) * toDegrees) : null;
+  const rows = [
+    { id: "heading", label: "HDG", name: "Nose heading", value: formatHeading(nose) },
+    { id: "track", label: "TRK", name: "Ground track", value: formatHeading(track) },
+    { id: "altitude", label: "ALT", name: "Altitude", value: finite(craft.y) ? "Y " + decimal.format(craft.y) : "—" },
+    { id: "vertical", label: "V/S", name: "Vertical speed", value: formatVerticalSpeed(velocity?.y) },
+    { id: "speed", label: "SPD", name: "Speed",
+      value: velocity ? decimal.format(Math.hypot(velocity.x, velocity.y, velocity.z)) + " b/s" : "—" }
+  ];
+  if (guidance) {
+    rows.push({ id: "cross-track", label: "XTK", name: "Cross-track", value: formatSigned(guidance.crossTrack, " b", "R", "L") },
+      { id: "path", label: "VPE", name: "Vertical path error",
+        value: formatSigned(guidance.verticalPathError, " b", "high", "low") });
+  }
+  const conflict = conflictReading(conflicts);
+  rows.push({ id: "conflict", label: "OBS", name: "Nearest conflict", value: conflict.value, state: conflict.state });
+  return rows;
+}
+
+/**
+ * The instrument panel: a titled, collapsible group with a definition list. Pass `null` to
+ * `show()` to hide it.
+ */
+export class FlightInstruments {
+  /** @param {HTMLElement} root an empty element to build the panel in */
+  constructor(root) {
+    this.root = root;
+    root.classList.add("flight-instruments");
+    root.setAttribute("role", "group");
+    root.setAttribute("aria-labelledby", "flight-instruments-title");
+    root.hidden = true;
+    const header = document.createElement("div");
+    header.className = "flight-instruments-header";
+    const title = document.createElement("h2");
+    title.id = "flight-instruments-title";
+    title.textContent = "Instruments";
+    this.status = document.createElement("span");
+    this.status.className = "flight-instruments-status";
+    this.toggle = document.createElement("button");
+    this.toggle.type = "button";
+    this.toggle.className = "flight-instruments-toggle";
+    this.toggle.setAttribute("aria-expanded", "true");
+    this.toggle.setAttribute("aria-controls", "flight-instruments-values");
+    this.toggle.title = "Hide instruments";
+    this.toggle.setAttribute("aria-label", "Hide instruments");
+    this.toggle.textContent = "−";
+    this.toggle.addEventListener("click", () => this.setExpanded(this.toggle.getAttribute("aria-expanded") !== "true"));
+    header.append(title, this.status, this.toggle);
+    this.list = document.createElement("dl");
+    this.list.id = "flight-instruments-values";
+    this.announcer = document.createElement("p");
+    this.announcer.className = "visually-hidden";
+    this.announcer.setAttribute("aria-live", "polite");
+    root.append(header, this.list, this.announcer);
+    this.rows = new Map();
+    this.announced = "";
+  }
+
+  setExpanded(expanded) {
+    this.toggle.setAttribute("aria-expanded", String(expanded));
+    this.toggle.textContent = expanded ? "−" : "+";
+    const label = expanded ? "Hide instruments" : "Show instruments";
+    this.toggle.title = label;
+    this.toggle.setAttribute("aria-label", label);
+    this.list.hidden = !expanded;
+  }
+
+  /**
+   * Shows `readings` from flightReadings(), or hides the panel for null. `stale` dims the values
+   * and says how old they are; `alert` is the conflict sentence to announce when it changes.
+   */
+  show(readings, { stale = null, alert = "" } = {}) {
+    const root = this.root;
+    if (!readings) {
+      root.hidden = true;
+      this.announced = "";
+      return;
+    }
+    root.hidden = false;
+    const staleText = stale ? "Last seen " + stale : "";
+    if (this.status.textContent !== staleText) this.status.textContent = staleText;
+    root.dataset.stale = String(!!stale);
+    const wanted = new Set(readings.map(row => row.id));
+    for (const [id, row] of this.rows) {
+      if (wanted.has(id)) continue;
+      row.remove();
+      this.rows.delete(id);
+    }
+    for (const [index, reading] of readings.entries()) {
+      let row = this.rows.get(reading.id);
+      if (!row) {
+        row = document.createElement("div");
+        const term = document.createElement("dt");
+        const abbreviation = document.createElement("abbr");
+        abbreviation.textContent = reading.label;
+        abbreviation.title = reading.name;
+        term.append(abbreviation);
+        row.append(term, document.createElement("dd"));
+        this.rows.set(reading.id, row);
+      }
+      const value = row.lastElementChild;
+      if (value.textContent !== reading.value) value.textContent = reading.value;
+      if ((row.dataset.state ?? "") !== (reading.state ?? "")) {
+        if (reading.state) row.dataset.state = reading.state;
+        else delete row.dataset.state;
+      }
+      if (this.list.children[index] !== row) this.list.insertBefore(row, this.list.children[index] ?? null);
+    }
+    if (alert !== this.announced) {
+      this.announced = alert;
+      this.announcer.textContent = alert;
+    }
+  }
 }

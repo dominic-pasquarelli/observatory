@@ -11,6 +11,7 @@
  *   overviewScale the scale that fits the whole explored map
  */
 import { project3D, unproject3D } from "./relief.js";
+import { TrailCamera } from "./trail-camera.js";
 
 export const radiansPerDegree = Math.PI / 180;
 export const tiltPresets = [18, 35, 54, 72];
@@ -268,7 +269,7 @@ export class ZoomMotion {
   }
 }
 
-export const followCameraModes = ["fixed", "chase", "orbit"];
+export const followCameraModes = ["fixed", "chase", "orbit", "trail"];
 const orbitDegreesPerMillisecond = .0045;
 const chaseMillis = 420;
 const adaptiveZoomMillis = 520;
@@ -281,9 +282,11 @@ export function wrapAngle(angle) {
 /**
  * The framing of a followed craft (docs/WORLD_MAP.md#follow-an-airship). In the 3D view, Orbit
  * circles the craft and Chase turns the camera behind its course, or its nose when it hovers.
- * Adaptive zoom widens the framing as the craft climbs above the ground or speeds up, and works
- * in both views. Each starts from the framing in place when following begins; a manual zoom or
- * turn adjusts that framing rather than fighting it.
+ * Trail (trail-camera.js) sits low behind the course with the craft in the lower third and zooms
+ * with speed; in north-up 2D it leads along the course. Adaptive zoom widens the framing as the
+ * craft climbs above the ground or speeds up, and works in both views. Each starts from the
+ * framing in place when following begins; a manual zoom or turn adjusts that framing rather than
+ * fighting it.
  */
 export class FollowCamera {
   /**
@@ -299,6 +302,7 @@ export class FollowCamera {
     this.mode = "fixed";
     this.adaptive = false;
     this.session = null;
+    this.trail = new TrailCamera({ reducedMotion });
   }
 
   /** Whether the framing changes by itself while following. */
@@ -309,14 +313,24 @@ export class FollowCamera {
   /** Starts a follow session at the current framing, or ends it when `marker` is null. */
   follow(marker) {
     this.session = marker ? { framingScale: this.scene.camera.scale, startingHeight: marker.y, groundY: null,
-      headingOffset: 0, frameAt: null } : null;
+      headingOffset: 0, frameAt: null, trailLead: null, heightFactor: 1 } : null;
+    this.trail.reset();
   }
 
   select(mode) {
     if (!followCameraModes.includes(mode)) return false;
+    if (mode !== this.mode) this.trail.reset();
     this.mode = mode;
-    if (this.session) this.session.headingOffset = 0;
+    if (this.session) {
+      this.session.headingOffset = 0;
+      this.session.trailLead = null;
+    }
     return true;
+  }
+
+  /** Whether the Trail camera, and with it the flight aids, is framing a followed craft. */
+  get trailing() {
+    return !!this.session && this.mode === "trail";
   }
 
   setAdaptive(adaptive) {
@@ -332,9 +346,19 @@ export class FollowCamera {
     session.framingScale = Math.max(minimumScale, Math.min(maximumScale * 3, session.framingScale * adjustment));
   }
 
-  /** A manual turn by `turn` radians: Chase keeps it as an offset from the course. */
-  turned(turn) {
+  /** A manual turn by `turn` radians and tilt by `tilt`: Chase and Trail keep them as offsets from the course. */
+  turned(turn, tilt = 0) {
     if (this.session && this.mode === "chase") this.session.headingOffset = wrapAngle(this.session.headingOffset + turn);
+    if (this.session && this.mode === "trail") this.trail.adjust(turn, tilt);
+  }
+
+  /** Adaptive zoom's response to height above the ground: 1 near the surface, down to one third. */
+  heightFactor(marker) {
+    const session = this.session;
+    const ground = this.hooks.heightAt(marker.x, marker.z);
+    if (ground !== null) session.groundY = ground;
+    const height = marker.y - (session.groundY ?? session.startingHeight);
+    return Math.max(1 / 3, 1 / (1 + Math.max(0, height - 10) / 144));
   }
 
   /**
@@ -349,6 +373,7 @@ export class FollowCamera {
     if (!session) return idle;
     const elapsed = session.frameAt === null ? 16 : Math.max(0, Math.min(75, now - session.frameAt));
     session.frameAt = now;
+    if (this.mode === "trail") return this.advanceTrail(marker, elapsed, held);
     if (held) return idle;
     const { camera } = scene;
     const reduced = this.hooks.reducedMotion();
@@ -367,10 +392,8 @@ export class FollowCamera {
     }
     let scale = camera.scale, remainingZoom = 0;
     if (this.adaptive) {
-      const ground = this.hooks.heightAt(marker.x, marker.z);
-      if (ground !== null) session.groundY = ground;
-      const height = marker.y - (session.groundY ?? session.startingHeight);
-      const factor = Math.max(1 / 3, 1 / (1 + Math.max(0, height - 10) / 144 + Math.max(0, speed - .5) / 48));
+      const heightFactor = this.heightFactor(marker);
+      const factor = Math.max(1 / 3, 1 / (1 / heightFactor + Math.max(0, speed - .5) / 48));
       const target = Math.max(minimumScale, Math.min(maximumScale, session.framingScale * factor));
       remainingZoom = Math.log(target / scale);
       const progress = reduced || Math.abs(remainingZoom) < .002 ? 1 : 1 - Math.exp(-elapsed / adaptiveZoomMillis);
@@ -388,11 +411,51 @@ export class FollowCamera {
       || Math.abs(remainingZoom) > .002 && !reduced };
   }
 
+  /**
+   * One Trail frame: the smoothed framing from trail-camera.js, applied with the craft held in the
+   * lower third. A manual pan since the last frame is passed on as a nudge that eases away;
+   * Adaptive zoom contributes only its height response, since Trail zooms with speed itself.
+   */
+  advanceTrail(marker, elapsed, held) {
+    const { scene, session } = this;
+    const { camera } = scene;
+    const offset = scene.followOffset ?? { x: 0, z: 0 };
+    const lead = session.trailLead ?? { x: 0, z: 0 };
+    session.heightFactor = this.adaptive ? this.heightFactor(marker) : 1;
+    const result = this.trail.frame({ marker, elapsed, camera, view: scene.view, threeD: scene.mode === "3d",
+      framingScale: session.framingScale, heightFactor: session.heightFactor, held,
+      nudge: { x: offset.x - lead.x, z: offset.z - lead.z }, minimumScale, maximumScale });
+    session.trailLead = { x: result.offset.x - result.nudge.x, z: result.offset.z - result.nudge.z };
+    const before = { ...camera };
+    camera.azimuth = result.azimuth;
+    camera.tilt = result.tilt;
+    camera.scale = result.scale;
+    if (scene.followOffset) {
+      scene.followOffset.x = result.offset.x;
+      scene.followOffset.z = result.offset.z;
+    }
+    followMarker(scene, marker);
+    const moved = ["x", "z", "scale", "azimuth", "tilt"].some(axis => Math.abs(camera[axis] - before[axis]) > 1e-9);
+    return { moved, animating: result.animating };
+  }
+
+  /**
+   * Where the Trail view is heading next: its centre, scale, azimuth and tilt `seconds` ahead, or
+   * null outside Trail or without a known velocity. This is the hook for terrain prefetch.
+   */
+  upcomingView(seconds = 3) {
+    const { scene, session } = this;
+    if (!this.trailing) return null;
+    return this.trail.upcomingView({ seconds, view: scene.view, threeD: scene.mode === "3d",
+      framingScale: session.framingScale, heightFactor: session.heightFactor, camera: scene.camera });
+  }
+
   /** The follow framing, for restoring after a browser map update. */
   save() {
     const session = this.session;
     return { mode: this.mode, adaptive: this.adaptive, framingScale: session?.framingScale, groundY: session?.groundY,
-      startingHeight: session?.startingHeight, headingOffset: session?.headingOffset };
+      startingHeight: session?.startingHeight, headingOffset: session?.headingOffset,
+      trailHeadingOffset: this.trail.headingOffset, trailTiltOffset: this.trail.tiltOffset };
   }
 
   restore(snapshot) {
@@ -409,6 +472,10 @@ export class FollowCamera {
       session.startingHeight = Math.max(-32767, Math.min(32767, snapshot.startingHeight));
     }
     if (Number.isFinite(snapshot.headingOffset)) session.headingOffset = wrapAngle(snapshot.headingOffset);
+    if (Number.isFinite(snapshot.trailHeadingOffset) || Number.isFinite(snapshot.trailTiltOffset)) {
+      this.trail.adjust(Number.isFinite(snapshot.trailHeadingOffset) ? snapshot.trailHeadingOffset : 0,
+        Number.isFinite(snapshot.trailTiltOffset) ? snapshot.trailTiltOffset : 0);
+    }
   }
 }
 

@@ -12,8 +12,10 @@
 import { createFeed } from "./feed.js";
 import { LegFields, legDraft, resolveLeg, snapGateToZone } from "./approach-legs.js";
 import { AreaPanel, obstructionSpec, readObstructions, readZones, zoneSpec } from "./navigation-areas.js";
-import { drawConflicts, drawObstructions, drawRouteLegs, drawZones, mapLabel, strokePath, visible } from "./navigation-draw.js";
-import { distanceAlongRoute, legStarts, tolerantLegs } from "./navigation-geometry.js";
+import {
+  drawConflicts, drawObstructions, drawRouteLegs, drawTunnel, drawZones, mapLabel, strokePath, visible
+} from "./navigation-draw.js";
+import { distanceAlongRoute, legStarts, projectOntoLeg, tolerantLegs, tunnelFrames } from "./navigation-geometry.js";
 import { conflictReading, formatSeconds } from "./flight-instruments.js";
 
 const categories = new Map([
@@ -181,6 +183,7 @@ export class MapNavigation {
       zones: { path: "/api/v1/zones" }, obstructions: { path: "/api/v1/obstructions" } };
     this.placement = null;
     this.placedAt = -Infinity;
+    this.announcing = true;
     this.scopeAbort = new AbortController();
     this.hitPoints = [];
     this.markerRows = new Map();
@@ -752,6 +755,16 @@ export class MapNavigation {
       airshipId: this.state.ship };
   }
 
+  /**
+   * Whether the drawer announces conflicts to screen readers. The flight instruments take over
+   * while they are shown, so a conflict is announced once.
+   */
+  announceConflicts(enabled) {
+    if (this.announcing === enabled) return;
+    this.announcing = enabled;
+    this.renderConflicts();
+  }
+
   renderConflicts() {
     const warning = this.ui["conflict-warning"];
     const conflicts = this.conflicts();
@@ -778,7 +791,7 @@ export class MapNavigation {
       warning.dataset.state = reading.state;
     }
     // Announce only a change in which obstructions conflict, not every countdown step.
-    const alert = show ? (conflicts.list[0].inside ? "Inside the buffer of " : "Predicted conflict with ")
+    const alert = show && this.announcing ? (conflicts.list[0].inside ? "Inside the buffer of " : "Predicted conflict with ")
       + [...new Set(conflicts.list.map(conflict => conflict.name))].join(", ") : "";
     if (this.ui["conflict-alert"].textContent !== alert) this.ui["conflict-alert"].textContent = alert;
   }
@@ -1387,8 +1400,12 @@ export class MapNavigation {
     canvas.setAttribute("aria-label", "Approach altitude profile. " + summary + (ship ? `. Airship Y ${metric.format(ship.y)}` : ""));
   }
 
-  /** Draws the navigation layers. `options.threeD` marks a projection that uses height. */
-  draw(context, project, view, { threeD = false } = {}) {
+  /**
+   * Draws the navigation layers. `options.threeD` marks a projection that uses height. `options.craft`
+   * is the live pose of the chosen airship, which starts the approach tunnel; `options.tunnel`
+   * shows it.
+   */
+  draw(context, project, view, { threeD = false, craft = null, tunnel = false } = {}) {
     this.hitPoints.length = 0;
     context.save();
     const conflicts = this.conflicts();
@@ -1409,11 +1426,38 @@ export class MapNavigation {
       this.hitPoints.push(...hits.filter(hit => hit.id));
     }
     if (this.ui["map-waypoints"].checked) this.drawWaypoints(context, project, view);
-    if (this.ui["map-approaches"].checked) this.drawApproach(context, project, view);
+    if (this.ui["map-approaches"].checked) {
+      if (tunnel) this.drawTunnel(context, project, view, threeD, craft);
+      this.drawApproach(context, project, view);
+    }
     if (conflicts?.list.length && this.ui["map-obstructions"].checked) {
       drawConflicts(context, project, view, conflicts.list, formatSeconds);
     }
     context.restore();
+  }
+
+  /** The approach tunnel ahead of the chosen airship, from its point on the active leg to the end of the route. */
+  drawTunnel(context, project, view, threeD, craft) {
+    const approach = this.selectedApproach();
+    const guidance = this.state.guidance;
+    if (this.state.approachEditor || !approach || guidance?.status !== "ready") return;
+    const position = pointIsValid(craft) ? craft : guidance.position;
+    if (!pointIsValid(position)) return;
+    const legs = tolerantLegs(approach.gates);
+    const start = distanceAlongRoute(legs, this.state.activeGate, position.x, position.z);
+    drawTunnel(context, project, view, tunnelFrames(approach.gates, legs, start), { threeD });
+  }
+
+  /**
+   * What the flight aids need for the chosen airship: ready guidance for it, the selected
+   * approach's gates and legs, and predicted conflicts. Null fields are unknown.
+   */
+  flightContext(shipId) {
+    const { state } = this;
+    if (!shipId || state.ship !== shipId) return { guidance: null, conflicts: null, bowOffset: 0 };
+    const guidance = state.guidance?.status === "ready" && state.guidance.airshipId === shipId && !state.approachEditor
+      ? state.guidance : null;
+    return { guidance, conflicts: this.conflicts(), bowOffset: this.bowOffset() };
   }
 
   drawWaypoints(context, project, view) {

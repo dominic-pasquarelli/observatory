@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  conflictReading, formatHeading, formatSeconds, formatSigned, formatVerticalSpeed, noseHeading
+  conflictReading, flightReadings, formatHeading, formatSeconds, formatSigned, formatVerticalSpeed, noseHeading
 } from "../../main/resources/observatory-map/flight-instruments.js";
 
 test("headings read as three digits and wrap at north", () => {
@@ -51,4 +51,24 @@ test("the nearest conflict is a warning with its time, a danger when inside, and
     { name: "Crane", inside: false, secondsToEntry: 3 }], truncated: true, lookaheadSeconds: 15 });
   assert.equal(inside.state, "danger");
   assert.equal(inside.value, "Inside Tower (+1+)");
+});
+
+test("instrument rows add approach errors only with live guidance", () => {
+  const craft = { x: 1, y: 72.25, z: 3, yaw: 0, orientation: null, velocity: { x: 0, y: -1.5, z: -4 } };
+  const plain = flightReadings({ craft, conflicts: null });
+  assert.deepEqual(plain.map(row => row.id), ["heading", "track", "altitude", "vertical", "speed", "conflict"]);
+  assert.deepEqual(Object.fromEntries(plain.map(row => [row.id, row.value])), {
+    heading: "180°", track: "000°", altitude: "Y 72.3", vertical: "↓ 1.5 b/s", speed: "4.3 b/s", conflict: "—"
+  });
+  const guided = flightReadings({ craft, guidance: { noseHeadingDegrees: 3, crossTrack: -1.5, verticalPathError: 2 },
+    conflicts: { list: [], truncated: false, lookaheadSeconds: 15 } });
+  const values = Object.fromEntries(guided.map(row => [row.id, row.value]));
+  assert.equal(values.heading, "003°", "guidance supplies the calibrated nose");
+  assert.equal(values["cross-track"], "1.5 b L");
+  assert.equal(values.path, "2.0 b high");
+  assert.equal(guided.at(-1).state, "clear");
+  const hovering = flightReadings({ craft: { ...craft, velocity: { x: .01, y: 0, z: .02 } } });
+  assert.equal(hovering.find(row => row.id === "track").value, "—", "no track below 0.05 blocks per second");
+  assert.equal(flightReadings({ craft: { ...craft, velocity: null } }).find(row => row.id === "speed").value, "—");
+  assert.deepEqual(flightReadings({ craft: null }), []);
 });

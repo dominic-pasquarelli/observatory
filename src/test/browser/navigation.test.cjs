@@ -395,6 +395,7 @@ async function countPixels(page, [red, green, blue]) {
 
 const zoneBlue = [133, 201, 255];
 const obstructionRed = [255, 154, 134];
+const flightGreen = [169, 245, 154];
 
 test("managed map edits zones, obstructions and an arc approach that ends at a zone", { timeout: 60000 }, async () => {
   resetFixture();
@@ -532,4 +533,129 @@ test("managed map edits zones, obstructions and an arc approach that ends at a z
     await expect(page.locator("#map-zones")).not.toBeChecked();
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
+});
+
+test("Trail follows a turning, climbing airship with flight aids, a conflict and an approach tunnel", { timeout: 90000 }, async () => {
+  resetFixture();
+  state.obstructions = [tower];
+  state.flight = { start: Date.now(), radius: 10, rate: .4, climb: .6, parkedAt: null };
+  state.conflicts = [{ obstructionId: "tower", name: "Tower", inside: false, secondsToEntry: 6.5 }];
+  const context = await browser.newContext({ viewport: { width: 1200, height: 800 } });
+  // Counts WebGL draw calls, which measure whether the 3D scene re-renders.
+  await context.addInitScript(() => {
+    window.drawCalls = 0;
+    for (const method of ["drawArrays", "drawElements", "drawArraysInstanced", "drawElementsInstanced"]) {
+      const original = WebGL2RenderingContext.prototype[method];
+      WebGL2RenderingContext.prototype[method] = function (...args) {
+        window.drawCalls++;
+        return original.apply(this, args);
+      };
+    }
+  });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  const compass = () => page.locator(".compass i").evaluate(element => Number.parseFloat(element.style.transform.slice(7)));
+  const instruments = page.locator("#flight-instruments");
+  try {
+    await page.goto(origin + "/#key=fixture-read");
+    await page.locator("#map-navigation summary").click();
+    await expect(page.locator("#waypoints-list")).toContainText("North Pier");
+    await page.locator("#map-drawer summary").click();
+    await page.locator("#entities").getByRole("button", { name: /Cloud Ferry/ }).click();
+    await page.getByRole("button", { name: "Follow", exact: true }).click();
+    const camera = page.getByLabel("Camera", { exact: true });
+    await camera.selectOption("trail");
+    await expect(page.locator("#viewport")).toHaveAttribute("data-mode", "3d");
+    await page.locator("#map-drawer summary").click();
+
+    // The instruments read the climb and the predicted conflict.
+    await expect(instruments).toBeVisible();
+    await expect(instruments.getByRole("heading", { name: "Instruments" })).toBeVisible();
+    await expect(instruments).toContainText("↑ 0.6 b/s");
+    await expect(instruments).toContainText("4.0 b/s");
+    await expect(instruments.locator("div[data-state=warning] dd")).toHaveText("Tower · 7 s");
+    await expect(instruments.locator("[aria-live]")).toHaveText("Conflict ahead with Tower");
+    await expect(instruments).not.toContainText("XTK");
+    assert.ok(state.hazardQueries > 0, "without an approach, conflicts come from the hazards check");
+
+    // The camera sits low behind the turning course and tilts with the climb.
+    await expect(page.locator("#camera-angle")).toHaveValue("custom");
+    const tilt = async () => Number((await page.locator("#custom-camera-angle").textContent()).match(/\d+/)[0]);
+    await expect.poll(tilt, { message: "climbing lowers the camera below the 24° base" }).toBeLessThan(24);
+    assert.ok(await tilt() >= 12);
+    const before = await compass();
+    await expect.poll(async () => Math.abs(await compass() - before), { message: "the view turns with the course" }).toBeGreaterThan(.3);
+    await expect.poll(() => countPixels(page, flightGreen), { message: "flight-path vector and predicted track" }).toBeGreaterThan(30);
+    await expect.poll(() => countPixels(page, [255, 92, 80]), { message: "the conflict entry mark" }).toBeGreaterThan(4);
+
+    // With an approach, the instruments add path errors and the tunnel is drawn ahead.
+    await page.locator("#map-navigation summary").click();
+    await approachTab(page);
+    await page.locator("#approach-select").selectOption("harbor");
+    await expect(page.locator("#conflict-warning")).toContainText("Tower in 7 s");
+    await page.locator("#map-navigation summary").click();
+    await expect(instruments).toContainText("4.0 b R");
+    await expect(instruments).toContainText("2.0 b low");
+    const tunnel = () => page.locator("#map").evaluate(canvas => {
+      const { data } = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);
+      let count = 0;
+      for (let index = 0; index < data.length; index += 4) {
+        if (data[index] > 190 && data[index + 1] > 150 && data[index + 1] < 190 && data[index + 2] > 235 && data[index + 3] > 60) count++;
+      }
+      return count;
+    });
+    await expect.poll(tunnel, { message: "the approach tunnel" }).toBeGreaterThan(30);
+
+    // Trail also leads the craft on the overhead map.
+    await page.locator("#view-2d").click();
+    await expect(page.locator("#viewport")).toHaveAttribute("data-mode", "2d");
+    await expect(camera).toHaveValue("trail");
+    await expect.poll(() => countPixels(page, flightGreen)).toBeGreaterThan(30);
+    // Overhead, the ribbon's edges are opaque strokes over the terrain.
+    await expect.poll(() => countPixels(page, [215, 168, 255]), { message: "the overhead ribbon" }).toBeGreaterThan(30);
+
+    // A parked craft settles, and then the 3D scene stops re-rendering.
+    await page.locator("#view-3d").click();
+    state.flight.parkedAt = Date.now();
+    await expect(instruments).toContainText("Level");
+    await expect.poll(async () => {
+      const start = await page.evaluate(() => window.drawCalls);
+      await page.waitForTimeout(1500);
+      return await page.evaluate(() => window.drawCalls) - start;
+    }, { timeout: 30000, intervals: [500], message: "no 3D draws once settled" }).toBe(0);
+    await page.locator("#map-drawer summary").click();
+    await page.getByRole("button", { name: "Stop follow" }).click();
+    await expect(instruments).toBeHidden();
+    assert.deepEqual(errors, []);
+  } finally { await context.close(); }
+});
+
+test("flight instruments stay clear of the toolbar at the stacked and compact widths", { timeout: 40000 }, async () => {
+  for (const width of [390, 760, 840]) {
+    resetFixture();
+    state.flight = { start: Date.now(), radius: 10, rate: .2, climb: 0, parkedAt: null };
+    const { page, errors } = await openMap({ viewport: { width, height: 760 } }, false);
+    try {
+      await page.locator("#map-navigation summary").click();
+      await page.locator("#map-drawer summary").click();
+      await page.locator("#entities").getByRole("button", { name: /Cloud Ferry/ }).click();
+      await page.getByRole("button", { name: "Follow", exact: true }).click();
+      await page.getByLabel("Camera", { exact: true }).selectOption("trail");
+      await page.locator("#map-drawer summary").click();
+      await expect(page.locator("#flight-instruments")).toBeVisible();
+      const panel = await page.locator("#flight-instruments").boundingBox();
+      for (const selector of [".map-toolbar", ".camera-tools", ".connection", "#map-drawer > summary", "#map-settings > summary"]) {
+        const box = await page.locator(selector).boundingBox();
+        const overlaps = box && panel.x < box.x + box.width && box.x < panel.x + panel.width
+          && panel.y < box.y + box.height && box.y < panel.y + panel.height;
+        assert.ok(!overlaps, `${width} px: the instruments cover ${selector}`);
+      }
+      assert.ok(panel.x >= 0 && panel.x + panel.width <= width);
+      await page.getByRole("button", { name: "Hide instruments" }).click();
+      await expect(page.locator("#flight-instruments-values")).toBeHidden();
+      await expect(page.getByRole("button", { name: "Show instruments" })).toHaveAttribute("aria-expanded", "false");
+      assert.deepEqual(errors, []);
+    } finally { await page.close(); }
+  }
 });

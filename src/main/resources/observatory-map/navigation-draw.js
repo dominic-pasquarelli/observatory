@@ -1,6 +1,6 @@
 /**
- * Canvas drawing for navigation: approach legs, landing zones, obstructions and predicted
- * conflicts. Each function draws world geometry through a
+ * Canvas drawing for navigation: approach legs, landing zones, obstructions, the approach tunnel,
+ * the flight-path vector and predicted conflicts. Each function draws world geometry through a
  * `project(point) => {x, y}` callback, so the same code serves the overhead map and the 3D view
  * (which projects onto the 2D overlay canvas above the WebGL terrain). Pass `threeD` when the
  * projection uses height, so volumes show their floor and ceiling.
@@ -9,7 +9,7 @@ import { circlePoints, legDrawPoints } from "./navigation-geometry.js";
 
 export const navigationColors = Object.freeze({
   route: "#80e6cc", active: "#f2bd75", zone: "#85c9ff", obstruction: "#ff9a86", conflict: "#ff5c50",
-  outline: "#10191f"
+  tunnel: "#d7a8ff", flight: "#a9f59a", outline: "#10191f"
 });
 const angle = Math.PI / 180;
 
@@ -214,6 +214,113 @@ export function drawObstructions(context, project, view, obstructions, { selecte
     if (visible(top, view)) {
       hits.push({ type: "obstruction", id: obstruction.id, x: top.x, y: top.y });
       if (emphasis || obstructions.length <= 24) mapLabel(context, view.width, top.x, top.y, obstruction.name, color);
+    }
+  }
+  context.restore();
+}
+
+function frameCorners(frame, halfWidth, halfHeight) {
+  const course = (frame.courseDegrees ?? 0) * angle;
+  const rx = Math.cos(course), rz = Math.sin(course);
+  return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([side, up]) => ({
+    x: frame.x + rx * halfWidth * side, y: frame.y + halfHeight * up, z: frame.z + rz * halfWidth * side
+  }));
+}
+
+/**
+ * The approach tunnel from tunnelFrames(): in 3D a corridor of frames sized by the gates'
+ * tolerances and joined by rails; overhead a ribbon as wide as the horizontal tolerance. Frames
+ * fade with distance ahead.
+ */
+export function drawTunnel(context, project, view, frames, { threeD = false } = {}) {
+  if (frames.length < 2) return;
+  context.save();
+  context.lineCap = context.lineJoin = "round";
+  const color = navigationColors.tunnel;
+  if (!threeD) {
+    const left = frames.map(frame => project(frameCorners(frame, frame.halfWidth, 0)[0]));
+    const right = frames.map(frame => project(frameCorners(frame, frame.halfWidth, 0)[1]));
+    trace(context, [...left, ...right.reverse()], true);
+    context.fillStyle = rgba(color, .14);
+    context.fill();
+    for (const edge of [left, right]) {
+      trace(context, edge);
+      context.strokeStyle = color;
+      context.lineWidth = 1.4;
+      context.stroke();
+    }
+    context.restore();
+    return;
+  }
+  const rings = frames.map(frame => frameCorners(frame, frame.halfWidth, frame.halfHeight).map(project));
+  for (let index = rings.length - 1; index >= 0; index--) {
+    const fade = .3 + .65 * (1 - index / rings.length);
+    const ring = rings[index];
+    if (!ring.some(point => visible(point, view, 32))) continue;
+    if (index + 1 < rings.length) {
+      context.beginPath();
+      for (let corner = 0; corner < 4; corner++) {
+        context.moveTo(ring[corner].x, ring[corner].y);
+        context.lineTo(rings[index + 1][corner].x, rings[index + 1][corner].y);
+      }
+      context.strokeStyle = rgba(color, fade * .45);
+      context.lineWidth = 1;
+      context.stroke();
+    }
+    trace(context, ring, true);
+    context.fillStyle = rgba(color, fade * .06);
+    context.fill();
+    context.strokeStyle = rgba(color, fade);
+    context.lineWidth = index === 0 ? 2 : 1.3;
+    context.stroke();
+  }
+  context.restore();
+}
+
+/**
+ * The flight-path vector and predicted track: a dashed line along `track` (world points with `t`
+ * in seconds, a dot each second) and the flight-path symbol at `vector`, where the current velocity
+ * leads. `position` is the craft.
+ */
+export function drawFlightPath(context, project, view, { position, vector, track = [] }) {
+  context.save();
+  context.lineCap = context.lineJoin = "round";
+  const color = navigationColors.flight;
+  if (track.length >= 2) {
+    trace(context, track.map(project));
+    context.setLineDash([6, 5]);
+    strokePath(context, color, 1.5);
+    context.setLineDash([]);
+    for (const point of track) {
+      if (point.t <= 0 || Math.abs(point.t - Math.round(point.t)) > 1e-6) continue;
+      const screen = project(point);
+      context.beginPath();
+      context.arc(screen.x, screen.y, Math.round(point.t) % 5 === 0 ? 3 : 1.8, 0, Math.PI * 2);
+      context.fillStyle = color;
+      context.fill();
+    }
+  }
+  if (position && vector) {
+    const from = project(position), to = project(vector);
+    if (visible(to, view)) {
+      const length = Math.hypot(to.x - from.x, to.y - from.y);
+      if (length > 14) {
+        context.beginPath();
+        context.moveTo(from.x, from.y);
+        context.lineTo(to.x - (to.x - from.x) / length * 8, to.y - (to.y - from.y) / length * 8);
+        context.strokeStyle = rgba(color, .55);
+        context.lineWidth = 1;
+        context.stroke();
+      }
+      context.beginPath();
+      context.arc(to.x, to.y, 6, 0, Math.PI * 2);
+      context.moveTo(to.x - 6, to.y);
+      context.lineTo(to.x - 14, to.y);
+      context.moveTo(to.x + 6, to.y);
+      context.lineTo(to.x + 14, to.y);
+      context.moveTo(to.x, to.y - 6);
+      context.lineTo(to.x, to.y - 11);
+      strokePath(context, color, 1.8);
     }
   }
   context.restore();

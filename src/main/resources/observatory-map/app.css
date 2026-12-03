@@ -567,6 +567,27 @@ button:disabled, select:disabled { opacity: .55; }
 .conflict-warning strong::before { content: "⚠ "; }
 .conflict-warning ul { margin: 0; padding-left: 18px; font-family: var(--mono); font-size: .74rem; }
 
+/* The instruments sit in the left-hand column below the toolbar and camera controls, which every layout
+   keeps clear (see .navigation-placement), so they never cover the toolbar at any width. */
+.flight-instruments { position: absolute; z-index: 2; top: calc(var(--top) + 2 * var(--control) + 32px); left: var(--left);
+  width: 184px; max-height: calc(100% - var(--top) - var(--bottom) - 2 * var(--control) - 150px); overflow: auto;
+  padding: 6px 8px 7px; border: 1px solid var(--edge); border-radius: 10px; background: var(--floating); box-shadow: var(--shadow); }
+.navigation-placement:not([hidden]) + .flight-instruments { top: calc(var(--top) + 3 * var(--control) + 52px); }
+.flight-instruments-header { display: flex; align-items: center; gap: 6px; }
+.flight-instruments h2 { margin: 0; color: var(--muted); font-size: .7rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+.flight-instruments-status { flex: 1; color: var(--gold); font-size: .66rem; text-align: right; }
+.flight-instruments-toggle { width: 24px; height: 24px; padding: 0; border: 1px solid var(--edge); border-radius: 5px; background: var(--raised); font: .9rem var(--mono); }
+.flight-instruments dl { display: grid; gap: 2px; margin: 5px 0 0; }
+.flight-instruments dl div { display: grid; grid-template-columns: 34px minmax(0, 1fr); align-items: baseline; gap: 6px; }
+.flight-instruments dt { color: var(--quiet); font: 600 .66rem var(--mono); }
+.flight-instruments abbr { text-decoration: none; }
+.flight-instruments dd { margin: 0; overflow-wrap: anywhere; color: #e6f2f4; font: .76rem var(--mono); }
+.flight-instruments div[data-state="clear"] dd { color: var(--teal); }
+.flight-instruments div[data-state="warning"] dd { color: #ffb4a8; font-weight: 700; }
+.flight-instruments div[data-state="danger"] { margin: 2px -4px 0; padding: 2px 4px; border-radius: 4px; background: #5a1f1b; }
+.flight-instruments div[data-state="danger"] dd { color: #ffe1dc; font-weight: 700; }
+.flight-instruments[data-stale="true"] dd { opacity: .55; }
+
 .map-update-heading, .map-update-actions { display: flex; align-items: center; gap: 7px; }
 .map-update-heading { justify-content: space-between; }
 .map-update-version { color: var(--muted); font: .7rem var(--mono); }
@@ -608,6 +629,10 @@ button:disabled, select:disabled { opacity: .55; }
   .fit-label { display: none; }
   #fit { min-width: var(--control); }
   .map-panel { bottom: calc(var(--bottom) + 104px); }
+}
+
+@media (max-width: 420px) {
+  .flight-instruments { width: 156px; }
 }
 
 @media (pointer: coarse) {
