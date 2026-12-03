@@ -2,13 +2,16 @@ const assert = require("node:assert/strict");
 const { createServer } = require("node:http");
 const { readFile, mkdir } = require("node:fs/promises");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 const { createHash } = require("node:crypto");
 const { after, before, test } = require("node:test");
 const { chromium, expect } = require("playwright/test");
 
 // Airfields, SIDs, STARs and fixes in the browser map against a mocked API that follows ADR 0016's
 // JSON contract: list responses, resolved procedure points, fix users and 409 reasons as plain text.
+// Procedure geometry for the chart viewer comes from procedures.js, which mirrors the server's.
 const resources = path.join(__dirname, "../../main/resources/observatory-map");
+let procedureGeometry;
 const screenshots = process.env.OBSERVATORY_SCREENSHOTS;
 const dimension = "minecraft:overworld";
 const zones = [
@@ -161,6 +164,17 @@ async function serve(req, res) {
       .map(marker => ({ id: marker.id, name: marker.label, category: marker.category, x: marker.x, y: marker.y, z: marker.z,
         usedBy: usedBy(marker.id) })) }, req, true);
   }
+  const record = pathname.match(/^\/api\/v1\/(airfields|procedures)\/([\w-]+)(\/geometry)?$/);
+  if (record && !write) {
+    const [, collection, id, geometry] = record;
+    const item = state[collection].find(candidate => candidate.id === id);
+    if (!item || geometry && collection !== "procedures") return send(res, 404);
+    const single = { schemaVersion: 1, worldId: state.worldId };
+    if (collection === "airfields") return send(res, 200, { ...single, ...item });
+    if (!geometry) return send(res, 200, { ...single, ...resolved(item) });
+    const zone = state.zones.find(candidate => candidate.id === item.zoneId) ?? null;
+    return send(res, 200, { ...procedureGeometry(resolved(item), { zone, approaches: state.approaches }), worldId: state.worldId });
+  }
   const match = pathname.match(/^\/api\/v1\/(markers|approaches|airfields|procedures)\/([\w-]+)$/);
   if (!match || !write) return send(res, 404);
   const [, collection, id] = match;
@@ -204,6 +218,7 @@ async function serve(req, res) {
 }
 
 before(async () => {
+  ({ procedureGeometry } = await import(pathToFileURL(path.join(resources, "procedures.js")).href));
   if (screenshots) await mkdir(screenshots, { recursive: true });
   server = createServer((req, res) => serve(req, res).catch(error => { console.error(error); send(res, 500); }));
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
@@ -380,9 +395,22 @@ test("an approach gate follows its fix, a STAR feeds the approach, and Chart ask
     await page.locator("#airfield-list").getByRole("button", { name: /Skyport/ }).click();
     await page.locator("#airfield-stars").getByRole("button", { name: /Pad Arrival/ }).click();
     await expect(page.locator("#procedure-feeds")).toContainText("Feeds no approach yet");
+    // Chart opens the chart viewer on the procedure's geometry, and closing it returns to the map.
+    const viewer = page.locator("#chart-viewer");
     await page.locator("#procedure-chart").click();
+    await expect(viewer).toBeVisible();
+    await expect(page.locator("#chart-sheet svg")).toBeVisible();
+    await expect(page.locator("#chart-sheet")).toContainText("Pad Arrival");
+    await capture(page, "star-chart-1280");
+    await page.locator("#chart-close").click();
+    await expect(viewer).toBeHidden();
     await page.locator("#airfield-sids").getByRole("button", { name: /North One/ }).click();
     await page.locator("#procedure-chart").click();
+    await expect(page.locator("#chart-sheet")).toContainText("North One");
+    await expect(page.locator("#chart-sheet")).toContainText("≤ 20 b/s");
+    await capture(page, "sid-chart-1280");
+    await page.locator("#chart-close").click();
+    await expect(viewer).toBeHidden();
     assert.deepEqual(await page.evaluate(() => window.__charts),
       [{ kind: "star", id: "pad-arrival" }, { kind: "sid", id: "north-one" }]);
 
@@ -413,6 +441,10 @@ test("an approach gate follows its fix, a STAR feeds the approach, and Chart ask
     await expect(page.locator("#approach-description")).toHaveText("SKY1 · Skyport · Fed by Pad Arrival");
     await page.locator("#approach-chart").click();
     assert.deepEqual((await page.evaluate(() => window.__charts)).at(-1), { kind: "approach", id: "pad-final" });
+    // This fixture serves no approach chart data; the viewer's own tests cover approach charts.
+    await expect(viewer).toBeVisible();
+    await page.locator("#chart-close").click();
+    await expect(viewer).toBeHidden();
 
     // Moving DELTA moves the gate's X and Z; the gate keeps its own Y.
     state.markers = state.markers.map(marker => marker.id === "delta" ? { ...marker, x: 16, z: 2, y: 90 } : marker);
@@ -519,8 +551,13 @@ test("a view-only phone sees airfields, procedures and fixes without editing, an
       await page.locator("#airfield-stars").getByRole("button", { name: /Pad Arrival/ }).click();
       await expect(page.locator("#procedure-edit")).toBeHidden();
       await expect(page.locator("#procedure-feeds")).toHaveText("Feeds Pad Final");
+      // A view-only link opens charts too.
       await page.locator("#procedure-chart").click();
       assert.deepEqual(await page.evaluate(() => window.__charts), [{ kind: "star", id: "pad-arrival" }]);
+      await expect(page.locator("#chart-sheet")).toContainText("Pad Arrival");
+      await capture(page, "viewer-star-chart-390");
+      await page.locator("#chart-close").click();
+      await expect(page.locator("#chart-viewer")).toBeHidden();
       await fits();
       await capture(page, "viewer-star-390");
       await page.getByRole("tab", { name: "Approaches" }).click();
