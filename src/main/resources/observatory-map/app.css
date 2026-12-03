@@ -774,3 +774,36 @@ button:disabled, select:disabled { opacity: .55; }
   .ship-switch-knob { width: 26px; height: 26px; }
   .ship-switch[aria-checked="true"] .ship-switch-knob { transform: translateX(22px); }
 }
+
+/* Chart viewer (chart-viewer.js). The sheet is white paper whatever the map's theme; on a narrow screen it
+   scrolls sideways rather than shrinking the chart below legibility. */
+.chart-viewer { width: min(1240px, calc(100vw - 24px)); max-width: none; height: calc(100dvh - 24px); max-height: none; padding: 0;
+  border: 1px solid var(--edge); border-radius: 10px; background: var(--surface); color: #eef3f4; box-shadow: var(--shadow); overflow: hidden; }
+.chart-viewer[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); }
+.chart-viewer::backdrop { background: rgb(9 17 21 / .72); }
+.chart-viewer-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 8px 10px 8px 14px; border-bottom: 1px solid var(--divider); }
+.chart-viewer-bar h2 { flex: 1 1 auto; min-width: 0; margin: 0; overflow: hidden; font-size: .95rem; text-overflow: ellipsis; white-space: nowrap; }
+.chart-viewer-status { margin: 0; color: var(--muted); font-size: .76rem; }
+.chart-viewer-status[data-state="error"] { flex-basis: 100%; order: 3; color: var(--gold); }
+.chart-viewer-actions { display: flex; gap: 6px; margin-inline-start: auto; }
+.chart-viewer-close { min-width: var(--control); font-size: 1.1rem; }
+.chart-sheet { overflow: auto; padding: 12px; background: #5b666d; }
+.chart-sheet:empty { background: var(--surface); }
+.chart-sheet:focus-visible { outline-offset: -3px; }
+.chart-sheet svg { display: block; width: 100%; min-width: 820px; height: auto; margin: 0 auto; background: #fff; box-shadow: 0 2px 10px rgb(0 0 0 / .35); }
+
+/* Printing with a chart open prints only the chart, on one landscape page of the printer's paper size. A modal
+   dialog stays in the top layer, where it is positioned absolutely, so it takes the page's width explicitly.
+   The chart is at most 263 mm wide, so 186 mm tall: inside A4 (281 x 194 mm within 8 mm margins) and Letter
+   (263 x 200 mm). */
+@page chart { size: landscape; margin: 8mm; }
+@media print {
+  html.chart-open, html.chart-open body { height: auto; overflow: visible; background: #fff; }
+  html.chart-open body > :not(#chart-viewer) { display: none !important; }
+  html.chart-open .chart-viewer { position: static; inset: auto; display: block; width: 100%; height: auto; margin: 0; padding: 0;
+    border: 0; border-radius: 0; background: #fff; box-shadow: none; overflow: visible; page: chart; }
+  html.chart-open .chart-viewer::backdrop { background: transparent; }
+  html.chart-open .chart-viewer-bar { display: none; }
+  html.chart-open .chart-sheet { overflow: visible; padding: 0; background: #fff; }
+  html.chart-open .chart-sheet svg { width: min(100%, 263mm); min-width: 0; height: auto; margin: 0 auto; box-shadow: none; }
+}

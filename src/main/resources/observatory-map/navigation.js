@@ -171,14 +171,14 @@ export class MapNavigation {
     Object.assign(this, { session, center, placementPoint, invalidated, onReadDenied, onWriteDenied });
     const ids = ["map", "map-navigation", "map-waypoints", "map-approaches", "map-procedures", "map-zones", "map-obstructions",
       "waypoints-tab", "airfields-tab", "approaches-tab", "zones-tab", "obstructions-tab", "waypoints-panel", "airfields-panel",
-      "approaches-panel", "zones-panel", "obstructions-panel", "approach-zone", "approach-airfield", "approach-chart",
+      "approaches-panel", "zones-panel", "obstructions-panel", "approach-zone", "approach-airfield",
       "approach-description", "gate-fix", "gate-fix-note", "waypoint-usage", "waypoint-form-usage",
       "gate-leg", "gate-leg-summary", "gate-leg-snap", "gate-leg-first",
       "conflict-warning", "conflict-alert", "waypoint-new", "waypoint-edit", "waypoint-remove-external", "waypoint-form", "waypoint-cancel",
       "waypoint-delete", "waypoint-pick", "waypoint-detail", "waypoint-title", "waypoint-description", "waypoints-list",
       "waypoints-empty", "waypoint-category-filter", "waypoint-coordinates", "approach-select", "approach-new", "approaches-empty",
       "approach-ship", "bow-offset", "approach-draft", "approach-tools", "approach-detail", "approach-title", "approach-edit",
-      "approach-focus", "approach-form", "approach-cancel", "approach-delete", "gate-add", "gate-remove", "gate-earlier",
+      "approach-focus", "approach-chart", "approach-form", "approach-cancel", "approach-delete", "gate-add", "gate-remove", "gate-earlier",
       "gate-later", "gate-pick", "gate-fields", "gate-coordinates", "gate-editor-list", "approach-guidance", "active-gate",
       "next-gate", "guidance-status", "guidance-metrics", "altitude-profile", "approach-length", "profile-chart",
       "navigation-placement", "navigation-placement-label", "navigation-placement-cancel", "navigation-feedback",
@@ -290,13 +290,14 @@ export class MapNavigation {
     click("approach-new", () => this.editApproach());
     click("approach-draft", () => this.capture());
     click("approach-edit", () => this.editApproach(this.selectedApproach()));
-    click("approach-chart", () => {
-      const selected = this.selectedApproach();
-      if (selected) openChart("approach", selected.id);
-    });
     click("approach-focus", () => {
       const selected = this.selectedApproach();
       if (selected) this.center(selected.gates[state.activeGate]);
+    });
+    // The chart viewer (chart-viewer.js) listens for this on the document.
+    click("approach-chart", () => {
+      const selected = this.selectedApproach();
+      if (selected) openChart("approach", selected.id, ui["approach-chart"]);
     });
     click("approach-delete", () => this.confirmDelete("approach"));
     click("approach-cancel", () => this.closeEditor("approach", true));

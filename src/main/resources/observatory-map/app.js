@@ -37,6 +37,7 @@ import {
   terrainMetadata, uuid, validDetailIndex, validDetailPage, validMapFrame
 } from "./protocol.js";
 import { MapNavigation } from "./navigation.js";
+import { ChartViewer } from "./chart-viewer.js";
 import { ShipControls } from "./ship-controls.js";
 import { WebUpdate } from "./web-update.js";
 import { PageLanes, TerrainMotion, leadMillis, leadingProjection, nextPage } from "./terrain-schedule.js";
@@ -218,6 +219,8 @@ const navigation = new MapNavigation({
   session, center: centerOnNavigation, placementPoint: navigationPlacementPoint, invalidated: () => invalidateMap(false),
   onReadDenied: () => session.deny(), onWriteDenied: clearManageKey
 });
+// Printable SID, STAR and approach charts, opened by an `observatory:open-chart` event. Reads use the map key.
+new ChartViewer({ session, onDenied: () => session.deny() });
 const shipControls = new ShipControls(document.getElementById("ship-controls"), {
   session, navigation, managementKey: () => rename.key, onKeyLost: clearManageKey
 });

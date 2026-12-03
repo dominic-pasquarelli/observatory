@@ -267,8 +267,8 @@
               <div class="navigation-title">
                 <strong id="procedure-title"></strong>
                 <div class="navigation-actions">
-                  <button id="procedure-chart" class="button" type="button">Chart</button>
                   <button id="procedure-focus" class="button" type="button">Center</button>
+                  <button id="procedure-chart" class="button" type="button" title="Show a printable chart">Chart</button>
                   <button id="procedure-edit" class="button" type="button">Edit</button>
                 </div>
               </div>
@@ -391,8 +391,8 @@
               <div class="navigation-title">
                 <strong id="approach-title"></strong>
                 <div class="navigation-actions">
-                  <button id="approach-chart" class="button" type="button">Chart</button>
                   <button id="approach-focus" class="button" type="button">Center</button>
+                  <button id="approach-chart" class="button" type="button" title="Show a printable chart">Chart</button>
                   <button id="approach-edit" class="button" type="button">Edit</button>
                 </div>
               </div>
@@ -641,5 +641,20 @@
       </div>
     </div>
   </main>
+
+  <!-- Outside the map, so printing a chart can leave out everything else (chart-viewer.js). -->
+  <dialog id="chart-viewer" class="chart-viewer" aria-labelledby="chart-viewer-title" aria-describedby="chart-viewer-status">
+    <div class="chart-viewer-bar">
+      <h2 id="chart-viewer-title">Chart</h2>
+      <p id="chart-viewer-status" class="chart-viewer-status" role="status"></p>
+      <div class="chart-viewer-actions">
+        <button id="chart-retry" class="button" type="button" hidden>Try again</button>
+        <button id="chart-print" class="button" type="button" disabled>Print</button>
+        <button id="chart-save" class="button" type="button" disabled>Save SVG</button>
+        <button id="chart-close" class="button chart-viewer-close" type="button" aria-label="Close chart" title="Close (Esc)">×</button>
+      </div>
+    </div>
+    <div id="chart-sheet" class="chart-sheet" tabindex="0" role="group" aria-label="Chart page" aria-busy="false"></div>
+  </dialog>
 </body>
 </html>

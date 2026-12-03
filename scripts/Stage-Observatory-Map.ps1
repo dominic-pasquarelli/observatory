@@ -6,7 +6,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'ObservatoryDistribution.psm1') -Force
 
-$assets = @('index.html', 'app.css', 'app.js', 'protocol.js', 'feed.js', 'camera.js', 'overlay.js', 'panels.js', 'navigation.js', 'navigation-geometry.js', 'navigation-draw.js', 'approach-legs.js', 'navigation-areas.js', 'navigation-controls.js', 'procedure-draw.js', 'procedure-editor.js', 'airfields-panel.js', 'procedures.js', 'trail-camera.js', 'flight-instruments.js', 'relief.js', 'relief-mesh.js', 'relief-jobs.js', 'relief-worker.js', 'overhead.js', 'airship-top.js', 'web-update.js', 'terrain-schedule.js', 'ship-controls.js', 'terrain-detail.js', 'terrain-store.js')
+$assets = @('index.html', 'app.css', 'app.js', 'protocol.js', 'feed.js', 'camera.js', 'overlay.js', 'panels.js', 'navigation.js', 'navigation-geometry.js', 'navigation-draw.js', 'approach-legs.js', 'navigation-areas.js', 'navigation-controls.js', 'procedure-draw.js', 'procedure-editor.js', 'airfields-panel.js', 'procedures.js', 'trail-camera.js', 'flight-instruments.js', 'relief.js', 'relief-mesh.js', 'relief-jobs.js', 'relief-worker.js', 'overhead.js', 'airship-top.js', 'web-update.js', 'terrain-schedule.js', 'ship-controls.js', 'terrain-detail.js', 'terrain-store.js', 'chart-svg.js', 'chart-viewer.js')
 $maxBytes = 2MB
 $archivePath = Join-Path $PSScriptRoot 'browser.zip'
 $checksumPath = Join-Path $PSScriptRoot 'SHA256SUMS'

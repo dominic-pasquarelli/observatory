@@ -19,9 +19,12 @@ import {
   feedingStars, fixIndex, kindNames, procedureRoute, readAirfields, starFeeds, zoneOwner
 } from "./procedures.js";
 
-/** Asks the chart viewer to open the chart of a SID, STAR or approach. */
-export function openChart(kind, id) {
-  document.dispatchEvent(new CustomEvent("observatory:open-chart", { detail: { kind, id } }));
+/**
+ * Asks the chart viewer (chart-viewer.js) to open the chart of a SID, STAR or approach. The event
+ * bubbles from `source`, the button that asked, to the document where the viewer listens.
+ */
+export function openChart(kind, id, source = document) {
+  source.dispatchEvent(new CustomEvent("observatory:open-chart", { bubbles: true, detail: { kind, id } }));
 }
 
 function airfieldLabel(airfield) {
@@ -66,7 +69,7 @@ export class AirfieldsPanel {
     click("star-new", () => this.procedures.open(null, { kind: "star", airfieldId: this.selected ?? "" }));
     click("procedure-chart", () => {
       const procedure = this.selectedProcedure();
-      if (procedure) openChart(procedure.kind, procedure.id);
+      if (procedure) openChart(procedure.kind, procedure.id, ui["procedure-chart"]);
     });
     click("procedure-focus", () => {
       const procedure = this.selectedProcedure();
