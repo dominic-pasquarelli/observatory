@@ -4,6 +4,7 @@ import com.mojang.brigadier.context.CommandContext;
 import dev.observatory.Observatory;
 import dev.observatory.ObservatoryConfig;
 import dev.observatory.api.ObservatoryNavigation;
+import dev.observatory.control.ShipControlService;
 import java.io.IOException;
 import java.net.BindException;
 import java.util.Optional;
@@ -132,9 +133,11 @@ public final class WorldMapService {
             snapshots = new MapSnapshots(atlas, detailStore);
             var diagnostics = new MapDiagnostics();
             var savedNavigation = NAVIGATION.get(server);
-            var telemetry = new AirshipHttpApi(server, savedNavigation != null);
+            var relay = ShipControlService.relay(server).orElse(null);
+            var telemetry = new AirshipHttpApi(server, savedNavigation != null, relay != null);
             var navigation = savedNavigation == null ? null
                     : new NavigationHttp(savedNavigation, System.getenv("OBSERVATORY_MARKER_PUBLISHERS"));
+            var controls = relay == null ? null : new ControlHttp(relay, System.getenv("OBSERVATORY_CONTROLLERS"));
             String hostVersion = ModList.get().getModContainerById(Observatory.MOD_ID)
                     .map(mod -> mod.getModInfo().getVersion().toString()).orElse("development");
             var browserAssets = new WebMapAssets(FMLPaths.CONFIGDIR.get().resolve("observatory-map"), hostVersion);
@@ -149,6 +152,7 @@ public final class WorldMapService {
                     .key(key)
                     .editing(new MapHttp.AirshipEditing(manageKey, telemetry::rename))
                     .navigation(navigation)
+                    .controls(controls)
                     .browserAssets(browserAssets)
                     .start(port);
             if (!resume || http.port() != stored.port() || stored.manageKey() == null) {
@@ -258,6 +262,8 @@ public final class WorldMapService {
         try {
             session.http().close();
         } finally {
+            // Relayed control state lives only as long as the listener that served it.
+            ShipControlService.clear(server);
             try {
                 session.snapshots().close();
             } finally {

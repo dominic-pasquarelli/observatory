@@ -108,6 +108,8 @@ Approach IDs start with an alphanumeric character and use up to 64 alphanumerics
 
 Bind a consumer to the configured origin, `X-Observatory-Run`, `worldId`, `dimension`, `approachId`, `revision`, and `airshipId`. A copy of a save retains its original `worldId`. Sample age and ordering come from `sampledAt` and `sequence`. Missing pose data returns `telemetry_unavailable`, `airship_unavailable`, or `reference_unavailable`. Older samples return `stale` after two seconds. A craft reported in another dimension returns `wrong_dimension`. Without a `ready` status, position-dependent fields, `landingZone` and `conflicts` are absent. Guidance reads leave game state, flight controls and gate selection alone.
 
+To ask a craft's own controller to fly a chart, send the `flight.goto`, `flight.approach` or `flight.land` intent through the [ship control relay](SHIP_CONTROL.md#standard-flight-intents). Its waypoint, approach, gate and landing zone references must exist in the craft's current dimension.
+
 ### Curved legs
 
 A gate's optional `leg` describes how the craft reaches it from the previous gate. Gate 0 has no incoming leg. An absent leg, `null`, or `{"type": "straight"}` is a straight leg. The API returns straight legs without a `leg` field.

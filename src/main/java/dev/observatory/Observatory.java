@@ -1,5 +1,6 @@
 package dev.observatory;
 
+import dev.observatory.control.ShipControlService;
 import dev.observatory.map.WorldMapService;
 import dev.observatory.network.ObservatoryNetwork;
 import dev.observatory.server.SubscriptionService;
@@ -25,6 +26,7 @@ public final class Observatory {
         NeoForge.EVENT_BUS.addListener(Observatory::onDimensionChange);
         NeoForge.EVENT_BUS.addListener(Observatory::onStop);
         NeoForge.EVENT_BUS.addListener(WorldMapService::register);
+        NeoForge.EVENT_BUS.addListener(ShipControlService::onStarting);
         NeoForge.EVENT_BUS.addListener(WorldMapService::onStarted);
         NeoForge.EVENT_BUS.addListener(WorldMapService::onStopping);
     }
@@ -39,6 +41,7 @@ public final class Observatory {
     }
     private static void onStop(ServerStoppedEvent event) {
         AirshipTelemetryService.stop(event.getServer());
+        ShipControlService.stop(event.getServer());
         SubscriptionService.clear();
     }
 }

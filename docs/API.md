@@ -28,6 +28,7 @@ dependencies {
 | `ObservatoryServer.inspectNearby(viewer, radius, selectedMob)` | Fresh nearby mobs and points of interest for a connected player. Call from the server thread. The optional UUID requests selected-mob detail. |
 | `ObservatoryIntegrations` | Discover capabilities and register optional read-only block diagnostics. See [optional integrations](COMPATIBILITY.md#optional-integrations). |
 | `ObservatoryNavigation.forServer(server)` | Saved waypoints, approaches, landing zones and obstructions, with guidance, obstruction hazards and reference geometry. See [navigation](#read-navigation-charts). |
+| `ObservatoryShipControl.forServer(server)` | The ship control relay: publish a controller manifest, fetch and acknowledge commands, or send them. See [ship control](#relay-ship-control-commands). |
 
 Use `latest` to read a panel-driven inspection. It returns an empty `Optional` when fresh authorized data is unavailable, such as after a disconnect, permission revocation, or dimension change. The scan job API below has its own result handles and works with the panel closed.
 
@@ -70,6 +71,10 @@ ObservatoryNavigation.forServer(server).ifPresent(navigation -> {
 ```
 
 Without a `ready` status, `conflicts()` is null rather than empty. The methods read published telemetry and saved data, so any thread can call them. Writes perform disk I/O.
+
+## Relay ship control commands
+
+`ObservatoryShipControl` gives server-side mods the [ship control relay](SHIP_CONTROL.md). A mod can act as a controller for a craft, with `publish`, `fetch`, `acknowledge` and `release`, or queue a command with `send`. `ShipControls` holds the manifest, control, command and acknowledgement records and their limits. Java callers are trusted, so they name their own controller ID and need no management key. The relay keeps its state in memory, and any thread can call it. Observatory still changes no blocks, entities or flight: the controller carries out each command. [Java example](SHIP_CONTROL.md#use-the-java-sdk)
 
 ## Start and manage scan jobs
 
