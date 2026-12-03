@@ -27,7 +27,7 @@ dependencies {
 | `ObservatoryServer.latest(viewer)` | The authorized viewer's recent subscription snapshot, including any available terrain, World and enclosure scans. Call from the viewer's server thread. |
 | `ObservatoryServer.inspectNearby(viewer, radius, selectedMob)` | Fresh nearby mobs and points of interest for a connected player. Call from the server thread. The optional UUID requests selected-mob detail. |
 | `ObservatoryIntegrations` | Discover capabilities and register optional read-only block diagnostics. See [optional integrations](COMPATIBILITY.md#optional-integrations). |
-| `ObservatoryNavigation.forServer(server)` | Saved waypoints, approaches, landing zones and obstructions, with guidance, obstruction hazards and reference geometry. See [navigation](#read-navigation-charts). |
+| `ObservatoryNavigation.forServer(server)` | Saved waypoints, approaches, landing zones, obstructions, airfields, SIDs and STARs, with guidance, obstruction hazards and reference geometry. See [navigation](#read-navigation-charts). |
 | `ObservatoryShipControl.forServer(server)` | The ship control relay: publish a controller manifest, fetch and acknowledge commands, or send them. See [ship control](#relay-ship-control-commands). |
 
 Use `latest` to read a panel-driven inspection. It returns an empty `Optional` when fresh authorized data is unavailable, such as after a disconnect, permission revocation, or dimension change. The scan job API below has its own result handles and works with the panel closed.
@@ -50,9 +50,10 @@ Once acquired, `Observation` and the records it holds may be passed to a worker 
 
 ## Read navigation charts
 
-`ObservatoryNavigation` reads and edits the active save's [navigation data](NAVIGATION.md). Its writes take an expected revision, as the HTTP API does. Zero creates a record. A stale revision, an unresolved landing zone reference or a full save throws `IllegalStateException`. `ApproachNavigation` holds the records and the calculations, so a tool can evaluate a route without a server.
+`ObservatoryNavigation` reads and edits the active save's [navigation data](NAVIGATION.md). Its writes take an expected revision, as the HTTP API does. Zero creates a record. A stale revision, a missing or protected reference, or a full save throws `IllegalStateException`. `ApproachNavigation` and `ProcedureNavigation` hold the records and the calculations, so a tool can evaluate a route without a server.
 
-- `putApproach` accepts an optional `landingZoneId`. A `Gate` takes an optional `Leg`, such as `Leg.arc(Leg.RIGHT, centerX, centerZ)`.
+- `putApproach` accepts an optional `landingZoneId` and `airfieldId`. A `Gate` takes an optional `Leg`, such as `Leg.arc(Leg.RIGHT, centerX, centerZ)`, and an optional `fixId`.
+- `putAirfield` and `putProcedure` take an `AirfieldDefinition` or a `ProcedureDefinition`. `procedureGeometry(id, spacing)` returns a SID or STAR route, and `fixes(dimension)` lists saved waypoints with the routes that use them. See [airfields, SIDs and STARs](NAVIGATION.md#sids-and-stars).
 - `putZone` and `putObstruction` take a `LandingZoneDefinition` or an `ObstructionDefinition` with a `Cylinder` or `Box` shape.
 - `guide` accepts a lookahead in seconds and reports the landing zone and obstruction conflicts.
 - `hazards(airshipId, lookaheadSeconds, localOffset)` predicts conflicts without an approach.
