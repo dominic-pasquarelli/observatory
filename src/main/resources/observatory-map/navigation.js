@@ -10,7 +10,7 @@
  * drawing navigation-draw.js.
  */
 import { createFeed } from "./feed.js";
-import { LegFields, legDraft, resolveLeg, snapGateToZone } from "./approach-legs.js";
+import { LegFields, legDraft, resolveLeg, snapGateToZone, straightDraft } from "./approach-legs.js";
 import { AreaPanel, obstructionSpec, readObstructions, readZones, zoneSpec } from "./navigation-areas.js";
 import {
   drawConflicts, drawObstructions, drawRouteLegs, drawTunnel, drawZones, mapLabel, strokePath, visible
@@ -1050,7 +1050,8 @@ export class MapNavigation {
     const last = editor.gates.at(-1);
     const position = this.placementPoint(null) ?? plain;
     editor.gateIndex = editor.gates.length;
-    editor.gates.push(defaultGate(editor.gateIndex, position, last?.headingDegrees ?? 0));
+    // A new gate starts with a straight incoming leg, whatever the gate before it uses.
+    editor.gates.push({ ...defaultGate(editor.gateIndex, position, last?.headingDegrees ?? 0), legDraft: straightDraft(last, position) });
     this.renderGateEditor();
     this.refresh();
     this.invalidated();

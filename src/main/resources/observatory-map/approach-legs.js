@@ -21,7 +21,7 @@ function roundTenth(value) {
 }
 
 /** A straight draft with a radius suggestion for when the user turns it into an arc. */
-function straightDraft(previous, gate) {
+export function straightDraft(previous, gate) {
   const suggestion = previous && gate ? Math.max(minimumRadiusBetween(previous, gate), Math.hypot(gate.x - previous.x, gate.z - previous.z)) : 32;
   return { shape: "straight", centre: "radius", radius: roundTenth(Math.max(1, suggestion)), major: false, centerX: null, centerZ: null };
 }
@@ -116,14 +116,17 @@ export class LegFields {
     return this.form.elements.namedItem(name);
   }
 
-  /** Shows `draft` for the gate at `index`; the first gate has no incoming leg. */
-  write(draft, index) {
+  /**
+   * Shows `draft` for the gate at `index`, or a straight leg without one, so no control keeps
+   * another gate's values. The first gate has no incoming leg.
+   */
+  write(draft = straightDraft(), index) {
     const firstGate = index === 0;
     this.fieldset.hidden = firstGate;
     // A disabled fieldset's controls are left out of form validation while it is hidden.
     this.fieldset.disabled = firstGate;
     this.first.hidden = !firstGate;
-    if (firstGate || !draft) return;
+    if (firstGate) return;
     this.field("legShape").value = draft.shape;
     this.field("legCentre").value = draft.centre;
     this.field("legRadius").value = Number.isFinite(draft.radius) ? String(draft.radius) : "";

@@ -461,6 +461,9 @@ test("managed map edits zones, obstructions and an arc approach that ends at a z
     await expect(page.locator("#gate-leg-summary")).toHaveText("Arc right · radius 14 · turns 90° · 22 blocks");
     await page.locator("#gate-add").click();
     await at(0, 4);
+    // A new gate starts straight rather than inheriting the previous gate's arc controls.
+    await expect(form.locator("select[name=legShape]")).toHaveValue("straight");
+    await expect(page.locator("#gate-leg-summary")).toHaveText("Straight · 14 blocks");
     // A radius too short to join the gates is explained and blocks the save.
     await form.locator("select[name=legShape]").selectOption("left");
     await form.locator("select[name=legCentre]").selectOption("radius");
