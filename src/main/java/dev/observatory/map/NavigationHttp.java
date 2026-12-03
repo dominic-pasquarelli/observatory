@@ -7,10 +7,12 @@ import dev.observatory.api.AirshipTelemetry;
 import dev.observatory.api.ApproachNavigation;
 import dev.observatory.api.MapMarkers;
 import dev.observatory.api.ObservatoryNavigation;
+import dev.observatory.api.ProcedureNavigation;
 import dev.observatory.map.JsonRequests.Failure;
 import dev.observatory.navigation.MarkerStore;
 import dev.observatory.navigation.NavigationJson;
 import dev.observatory.navigation.NavigationLibrary;
+import dev.observatory.navigation.ProcedureJson;
 import dev.observatory.navigation.RevisionedStore;
 import java.io.IOException;
 import java.math.BigDecimal;
@@ -28,12 +30,17 @@ final class NavigationHttp {
     private static final String APPROACHES = "/api/v1/approaches";
     private static final String ZONES = "/api/v1/zones";
     private static final String OBSTRUCTIONS = "/api/v1/obstructions";
+    private static final String AIRFIELDS = "/api/v1/airfields";
+    private static final String PROCEDURES = "/api/v1/procedures";
+    private static final String FIXES = "/api/v1/fixes";
     private static final String MANUAL = "manual";
     private static final String ID = "([A-Za-z0-9][A-Za-z0-9_-]{0,63})";
     private static final Pattern MARKER_PATH = Pattern.compile(MARKERS + "/" + ID);
     private static final Pattern APPROACH_PATH = Pattern.compile(APPROACHES + "/" + ID + "(/guidance|/geometry)?");
     private static final Pattern ZONE_PATH = Pattern.compile(ZONES + "/" + ID);
     private static final Pattern OBSTRUCTION_PATH = Pattern.compile(OBSTRUCTIONS + "/" + ID);
+    private static final Pattern AIRFIELD_PATH = Pattern.compile(AIRFIELDS + "/" + ID);
+    private static final Pattern PROCEDURE_PATH = Pattern.compile(PROCEDURES + "/" + ID + "(/geometry)?");
     // Only the hazards suffix belongs here. Other airship paths stay with the telemetry routes.
     private static final Pattern HAZARDS_PATH = Pattern.compile(
             "/api/v1/airships/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/hazards");
@@ -42,6 +49,7 @@ final class NavigationHttp {
     private static final Set<String> GUIDANCE_PARAMETERS = Set.of(
             "airshipId", "gate", "bowOffsetDegrees", "offsetX", "offsetY", "offsetZ", "lookaheadSeconds");
     private static final Set<String> HAZARD_PARAMETERS = Set.of("lookaheadSeconds", "offsetX", "offsetY", "offsetZ");
+    private static final Set<String> PROCEDURE_PARAMETERS = Set.of("dimension", "airfieldId", "kind");
     private static final Set<String> EXPECTED_REVISION = Set.of("expectedRevision");
 
     private final ObservatoryNavigation navigation;
@@ -82,6 +90,10 @@ final class NavigationHttp {
                 json.send(encode(value), route.kind().revalidate);
             } catch (Failure failure) {
                 MapHttp.sendText(exchange, failure.status, failure.getMessage());
+            } catch (NavigationLibrary.Unresolved unresolved) {
+                // Only a damaged or hand-edited save reaches this. The revision lets an editor replace or delete it.
+                MapHttp.sendText(exchange, 409, "Procedure " + unresolved.id() + " at revision " + unresolved.revision()
+                        + " names a waypoint or landing zone that is missing.");
             } catch (IllegalArgumentException invalid) {
                 MapHttp.sendText(exchange, 400, "Invalid navigation request");
             }
@@ -128,6 +140,27 @@ final class NavigationHttp {
             case OBSTRUCTION -> stamped(navigation.obstruction(route.id())
                     .orElseThrow(() -> new Failure(404, "Obstruction not found")));
             case HAZARDS -> stamped(navigation.hazards(uuid(route.id()), lookahead(query), offset(query)));
+            case AIRFIELDS -> {
+                String dimension = ApproachNavigation.requireDimension(query.get("dimension"));
+                yield new Airfields(ProcedureNavigation.SCHEMA_VERSION, navigation.worldId(), dimension,
+                        navigation.airfields(dimension));
+            }
+            case AIRFIELD -> stamped(navigation.airfield(route.id())
+                    .orElseThrow(() -> new Failure(404, "Airfield not found")));
+            case PROCEDURES -> {
+                String dimension = ApproachNavigation.requireDimension(query.get("dimension"));
+                yield new Procedures(ProcedureNavigation.SCHEMA_VERSION, navigation.worldId(), dimension,
+                        navigation.procedures(dimension, query.get("airfieldId"), query.get("kind")));
+            }
+            case PROCEDURE -> stamped(navigation.procedure(route.id())
+                    .orElseThrow(NavigationHttp::missingProcedure));
+            case PROCEDURE_GEOMETRY -> stamped(navigation.procedureGeometry(route.id(), spacing(query))
+                    .orElseThrow(NavigationHttp::missingProcedure));
+            case FIXES -> {
+                String dimension = ApproachNavigation.requireDimension(query.get("dimension"));
+                yield new Fixes(ProcedureNavigation.SCHEMA_VERSION, navigation.worldId(), dimension,
+                        navigation.fixes(dimension));
+            }
             case MARKER -> throw new IllegalStateException("Marker write route");
         };
     }
@@ -146,6 +179,8 @@ final class NavigationHttp {
                     case APPROACH -> navigation.deleteApproach(route.id(), expectedRevision(parameters));
                     case ZONE -> navigation.deleteZone(route.id(), expectedRevision(parameters));
                     case OBSTRUCTION -> navigation.deleteObstruction(route.id(), expectedRevision(parameters));
+                    case AIRFIELD -> navigation.deleteAirfield(route.id(), expectedRevision(parameters));
+                    case PROCEDURE -> navigation.deleteProcedure(route.id(), expectedRevision(parameters));
                     default -> throw new IllegalStateException("Read-only navigation route");
                 };
                 exchange.sendResponseHeaders(deleted ? 204 : 404, -1);
@@ -159,6 +194,10 @@ final class NavigationHttp {
                         NavigationJson.decodeZoneDefinition(fields(body)), bodyRevision(body));
                 case OBSTRUCTION -> navigation.putObstruction(route.id(),
                         NavigationJson.decodeObstructionDefinition(fields(body)), bodyRevision(body));
+                case AIRFIELD -> navigation.putAirfield(route.id(),
+                        ProcedureJson.decodeAirfieldDefinition(fields(body)), bodyRevision(body));
+                case PROCEDURE -> navigation.putProcedure(route.id(),
+                        ProcedureJson.decodeProcedureDefinition(fields(body)), bodyRevision(body));
                 default -> throw new IllegalStateException("Read-only navigation route");
             });
         } catch (Failure failure) {
@@ -183,7 +222,8 @@ final class NavigationHttp {
     private ApproachNavigation.Route putApproach(String id, JsonObject body) throws IOException {
         long expected = bodyRevision(body);
         var route = NavigationJson.decodeRouteFields(fields(body));
-        return navigation.putApproach(id, route.name(), route.dimension(), route.gates(), route.landingZoneId(), expected);
+        return navigation.putApproach(id, route.name(), route.dimension(), route.gates(), route.landingZoneId(),
+                route.airfieldId(), expected);
     }
 
     /** Every write body carries an {@code expectedRevision}. */
@@ -261,6 +301,8 @@ final class NavigationHttp {
 
     private static Failure missing() { return new Failure(404, "Approach not found"); }
 
+    private static Failure missingProcedure() { return new Failure(404, "Procedure not found"); }
+
     private enum Kind {
         MARKERS("GET", Set.of("dimension"), Set.of(), true),
         MARKER("PUT, DELETE", Set.of(), Set.of("source"), false),
@@ -274,7 +316,14 @@ final class NavigationHttp {
         ZONE("GET, PUT, DELETE", Set.of(), EXPECTED_REVISION, false),
         OBSTRUCTIONS("GET", Set.of("dimension"), Set.of(), true),
         OBSTRUCTION("GET, PUT, DELETE", Set.of(), EXPECTED_REVISION, false),
-        HAZARDS("GET", HAZARD_PARAMETERS, Set.of(), false);
+        HAZARDS("GET", HAZARD_PARAMETERS, Set.of(), false),
+        AIRFIELDS("GET", Set.of("dimension"), Set.of(), true),
+        AIRFIELD("GET, PUT, DELETE", Set.of(), EXPECTED_REVISION, false),
+        // Procedure reads resolve the current fixes, and their content-derived ETags change when a fix moves.
+        PROCEDURES("GET", PROCEDURE_PARAMETERS, Set.of(), true),
+        PROCEDURE("GET, PUT, DELETE", Set.of(), EXPECTED_REVISION, false),
+        PROCEDURE_GEOMETRY("GET", Set.of("spacing"), Set.of(), true),
+        FIXES("GET", Set.of("dimension"), Set.of(), true);
 
         final String allow;
         final Set<String> methods;
@@ -300,7 +349,16 @@ final class NavigationHttp {
             if (APPROACHES.equals(path)) return new Route(Kind.APPROACHES, null);
             if (ZONES.equals(path)) return new Route(Kind.ZONES, null);
             if (OBSTRUCTIONS.equals(path)) return new Route(Kind.OBSTRUCTIONS, null);
+            if (AIRFIELDS.equals(path)) return new Route(Kind.AIRFIELDS, null);
+            if (PROCEDURES.equals(path)) return new Route(Kind.PROCEDURES, null);
+            if (FIXES.equals(path)) return new Route(Kind.FIXES, null);
             if ((APPROACHES + "/draft").equals(path)) return new Route(Kind.DRAFT, null);
+            var airfield = AIRFIELD_PATH.matcher(path);
+            if (airfield.matches()) return new Route(Kind.AIRFIELD, airfield.group(1));
+            var procedure = PROCEDURE_PATH.matcher(path);
+            if (procedure.matches()) {
+                return new Route(procedure.group(2) == null ? Kind.PROCEDURE : Kind.PROCEDURE_GEOMETRY, procedure.group(1));
+            }
             var marker = MARKER_PATH.matcher(path);
             if (marker.matches()) return new Route(Kind.MARKER, marker.group(1));
             var zone = ZONE_PATH.matcher(path);
@@ -324,4 +382,9 @@ final class NavigationHttp {
     private record Zones(int schemaVersion, UUID worldId, String dimension, List<ApproachNavigation.LandingZone> zones) {}
     private record Obstructions(int schemaVersion, UUID worldId, String dimension,
             List<ApproachNavigation.Obstruction> obstructions) {}
+    private record Airfields(int schemaVersion, UUID worldId, String dimension,
+            List<ProcedureNavigation.Airfield> airfields) {}
+    private record Procedures(int schemaVersion, UUID worldId, String dimension,
+            List<ProcedureNavigation.Procedure> procedures) {}
+    private record Fixes(int schemaVersion, UUID worldId, String dimension, List<ProcedureNavigation.FixUsage> fixes) {}
 }

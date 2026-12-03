@@ -96,6 +96,11 @@
               <span>Approaches</span>
               <input id="map-approaches" type="checkbox" checked>
             </label>
+            <label class="layer" title="Departures (SIDs) and arrivals (STARs) with their fixes and constraints">
+              <span class="procedure-key" aria-hidden="true"></span>
+              <span>SIDs and STARs</span>
+              <input id="map-procedures" type="checkbox" checked>
+            </label>
             <label class="layer" title="Landing zone circles with their touchdown point and preferred heading">
               <span class="zone-key" aria-hidden="true"></span>
               <span>Landing zones</span>
@@ -168,7 +173,7 @@
       </details>
 
       <details class="map-drawer navigation-drawer" id="map-navigation" name="map-panel">
-        <summary class="drawer-toggle" title="Waypoints and airship approaches">
+        <summary class="drawer-toggle" title="Waypoints, airfields and airship approaches">
           <svg class="navigation-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"
                fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">
             <path d="M13.8 2.2 9.6 13.8 7.5 8.5 2.2 6.4Z"/>
@@ -178,6 +183,7 @@
         <div class="drawer-panel navigation-panel">
           <div class="navigation-tabs" role="tablist" aria-label="Navigation views">
             <button id="waypoints-tab" type="button" role="tab" aria-selected="true" aria-controls="waypoints-panel">Waypoints</button>
+            <button id="airfields-tab" type="button" role="tab" aria-selected="false" aria-controls="airfields-panel" tabindex="-1">Airfields</button>
             <button id="approaches-tab" type="button" role="tab" aria-selected="false" aria-controls="approaches-panel" tabindex="-1">Approaches</button>
             <button id="zones-tab" type="button" role="tab" aria-selected="false" aria-controls="zones-panel" tabindex="-1">Zones</button>
             <button id="obstructions-tab" type="button" role="tab" aria-selected="false" aria-controls="obstructions-panel" tabindex="-1">Obstructions</button>
@@ -197,6 +203,7 @@
                 <button id="waypoint-remove-external" class="button navigation-delete" type="button" hidden>Remove</button>
               </div>
               <span id="waypoint-description" class="navigation-message"></span>
+              <p id="waypoint-usage" class="navigation-message" hidden></p>
             </div>
             <form id="waypoint-form" class="navigation-form" hidden>
               <label>Name <input name="label" type="text" maxlength="64" required></label>
@@ -211,10 +218,156 @@
               </label>
               <div id="waypoint-coordinates" class="navigation-coordinates"></div>
               <button id="waypoint-pick" class="button navigation-pick" type="button" aria-pressed="false">Pick on map</button>
+              <p id="waypoint-form-usage" class="navigation-message" hidden></p>
               <div class="navigation-actions">
                 <button class="button navigation-primary" type="submit">Save</button>
                 <button id="waypoint-cancel" class="button" type="button">Cancel</button>
                 <button id="waypoint-delete" class="button navigation-delete" type="button" hidden>Delete</button>
+              </div>
+            </form>
+          </div>
+          <div id="airfields-panel" class="navigation-section" role="tabpanel" aria-labelledby="airfields-tab" hidden>
+            <div class="navigation-actions">
+              <p id="airfield-empty" class="navigation-message">Waiting for world</p>
+              <button id="airfield-new" class="button navigation-primary navigation-end" type="button" disabled>＋ Airfield</button>
+            </div>
+            <ul id="airfield-list" class="navigation-list" aria-label="Airfields in this dimension"></ul>
+            <div id="airfield-detail" class="navigation-details" hidden>
+              <div class="navigation-title">
+                <strong id="airfield-title"></strong>
+                <div class="navigation-actions">
+                  <button id="airfield-focus" class="button" type="button">Center</button>
+                  <button id="airfield-edit" class="button" type="button">Edit</button>
+                </div>
+              </div>
+              <p id="airfield-description" class="navigation-message"></p>
+              <section class="airfield-group" aria-labelledby="airfield-sids-heading">
+                <div class="navigation-actions">
+                  <h3 id="airfield-sids-heading">SIDs</h3>
+                  <button id="sid-new" class="button navigation-end" type="button">＋ SID</button>
+                </div>
+                <ul id="airfield-sids" class="navigation-list" aria-labelledby="airfield-sids-heading"></ul>
+                <p id="airfield-sids-empty" class="navigation-message">No departures yet</p>
+              </section>
+              <section class="airfield-group" aria-labelledby="airfield-stars-heading">
+                <div class="navigation-actions">
+                  <h3 id="airfield-stars-heading">STARs</h3>
+                  <button id="star-new" class="button navigation-end" type="button">＋ STAR</button>
+                </div>
+                <ul id="airfield-stars" class="navigation-list" aria-labelledby="airfield-stars-heading"></ul>
+                <p id="airfield-stars-empty" class="navigation-message">No arrivals yet</p>
+              </section>
+              <section class="airfield-group" aria-labelledby="airfield-approaches-heading">
+                <h3 id="airfield-approaches-heading">Approaches</h3>
+                <ul id="airfield-approaches" class="navigation-list" aria-labelledby="airfield-approaches-heading"></ul>
+                <p id="airfield-approaches-empty" class="navigation-message">No approaches at this airfield</p>
+              </section>
+            </div>
+            <div id="procedure-detail" class="navigation-details" hidden>
+              <div class="navigation-title">
+                <strong id="procedure-title"></strong>
+                <div class="navigation-actions">
+                  <button id="procedure-focus" class="button" type="button">Center</button>
+                  <button id="procedure-chart" class="button" type="button" title="Show a printable chart">Chart</button>
+                  <button id="procedure-edit" class="button" type="button">Edit</button>
+                </div>
+              </div>
+              <p id="procedure-description" class="navigation-message"></p>
+              <ol id="procedure-points" class="procedure-points" aria-label="Route points"></ol>
+              <p id="procedure-feeds" class="navigation-message" hidden></p>
+            </div>
+            <form id="airfield-form" class="navigation-form" hidden>
+              <label>Name <input name="name" type="text" maxlength="48" required></label>
+              <label>Ident
+                <input name="ident" type="text" maxlength="8" autocomplete="off" autocapitalize="characters" spellcheck="false"
+                       placeholder="Optional, such as SKY1" aria-describedby="airfield-ident-hint">
+              </label>
+              <p id="airfield-ident-hint" class="navigation-message">2 to 8 capital letters or digits, shown in chart titles.</p>
+              <fieldset class="airfield-zones">
+                <legend>Landing zones</legend>
+                <ul id="airfield-zone-options" class="airfield-zone-options"></ul>
+                <p id="airfield-zones-empty" class="navigation-message">No landing zones in this dimension. Add them in Zones.</p>
+              </fieldset>
+              <ul id="airfield-problems" class="navigation-problems" aria-label="Problems to fix before saving" hidden></ul>
+              <div class="navigation-actions">
+                <button class="button navigation-primary" type="submit">Save airfield</button>
+                <button id="airfield-cancel" class="button" type="button">Cancel</button>
+                <button id="airfield-delete" class="button navigation-delete" type="button" hidden>Delete</button>
+              </div>
+            </form>
+            <form id="procedure-form" class="navigation-form" hidden>
+              <label>Name <input name="name" type="text" maxlength="64" required placeholder="Such as North One departure"></label>
+              <div class="navigation-coordinates procedure-basics">
+                <label>Kind
+                  <select name="kind">
+                    <option value="sid">SID (departure)</option>
+                    <option value="star">STAR (arrival)</option>
+                  </select>
+                </label>
+                <label>Airfield <select id="procedure-airfield" name="airfieldId"></select></label>
+              </div>
+              <label id="procedure-zone-field">Departure zone <select id="procedure-zone" name="zoneId"></select></label>
+              <ol id="procedure-point-list" class="navigation-list gate-list" aria-label="Route points"></ol>
+              <div id="procedure-point-fields" class="navigation-gate-fields" hidden>
+                <div class="procedure-fix-row">
+                  <label>Fix <select id="procedure-fix" name="fixId"></select></label>
+                  <button id="procedure-fix-new" class="button" type="button" aria-expanded="false" aria-controls="procedure-new-fix">＋ New fix</button>
+                </div>
+                <div id="procedure-new-fix" class="procedure-new-fix" hidden>
+                  <label>Fix name <input name="fixName" type="text" maxlength="64"></label>
+                  <div id="procedure-fix-coordinates" class="navigation-coordinates"></div>
+                  <div class="navigation-actions">
+                    <button id="procedure-fix-pick" class="button navigation-pick" type="button" aria-pressed="false">Pick on map</button>
+                    <button id="procedure-fix-save" class="button navigation-primary" type="button">Save fix</button>
+                    <button id="procedure-fix-cancel" class="button" type="button">Cancel</button>
+                  </div>
+                  <p class="navigation-message">A fix is a saved waypoint that SIDs, STARs and approaches can share.</p>
+                </div>
+                <div class="navigation-coordinates">
+                  <label>Min altitude <input type="number" name="minAltitude" step="any" min="-30000000" max="30000000" placeholder="Any"></label>
+                  <label>Max altitude <input type="number" name="maxAltitude" step="any" min="-30000000" max="30000000" placeholder="Any"></label>
+                  <label>Max speed (b/s) <input type="number" name="maxSpeed" step="any" min="0" max="1024" placeholder="Any"></label>
+                </div>
+                <p id="procedure-point-summary" class="navigation-message"></p>
+                <p id="procedure-leg-first" class="navigation-message" hidden>A STAR's first point has no incoming leg.</p>
+                <fieldset id="procedure-leg" class="gate-leg" hidden>
+                  <legend>Incoming leg</legend>
+                  <div class="navigation-coordinates gate-leg-fields">
+                    <label>Shape
+                      <select name="legShape">
+                        <option value="straight">Straight</option>
+                        <option value="left">Arc left</option>
+                        <option value="right">Arc right</option>
+                      </select>
+                    </label>
+                    <label data-leg="arc">Centre
+                      <select name="legCentre">
+                        <option value="radius">From radius</option>
+                        <option value="zone">Departure zone</option>
+                        <option value="custom">Fixed point</option>
+                      </select>
+                    </label>
+                    <label data-leg="radius">Radius (b) <input type="number" name="legRadius" min="1" max="4096" step="any"></label>
+                    <label data-leg="radius" class="gate-leg-major"><input type="checkbox" name="legMajor"> Long way round</label>
+                    <label data-leg="custom">Centre X <input type="number" name="legCenterX" step="any" min="-30000000" max="30000000"></label>
+                    <label data-leg="custom">Centre Z <input type="number" name="legCenterZ" step="any" min="-30000000" max="30000000"></label>
+                  </div>
+                  <p id="procedure-leg-summary" class="navigation-message" hidden></p>
+                </fieldset>
+                <div class="navigation-actions gate-actions">
+                  <button id="point-earlier" class="button" type="button" title="Move point earlier" aria-label="Move point earlier">↑</button>
+                  <button id="point-later" class="button" type="button" title="Move point later" aria-label="Move point later">↓</button>
+                  <button id="point-remove" class="button navigation-delete" type="button">Remove point</button>
+                </div>
+              </div>
+              <div class="navigation-actions">
+                <button id="point-add" class="button" type="button">＋ Point</button>
+              </div>
+              <ul id="procedure-problems" class="navigation-problems" aria-label="Problems to fix before saving" hidden></ul>
+              <div class="navigation-actions">
+                <button id="procedure-save" class="button navigation-primary" type="submit">Save SID</button>
+                <button id="procedure-cancel" class="button" type="button">Cancel</button>
+                <button id="procedure-delete" class="button navigation-delete" type="button" hidden>Delete</button>
               </div>
             </form>
           </div>
@@ -239,19 +392,26 @@
                 <strong id="approach-title"></strong>
                 <div class="navigation-actions">
                   <button id="approach-focus" class="button" type="button">Center</button>
+                  <button id="approach-chart" class="button" type="button" title="Show a printable chart">Chart</button>
                   <button id="approach-edit" class="button" type="button">Edit</button>
                 </div>
               </div>
+              <p id="approach-description" class="navigation-message" hidden></p>
             </div>
             <form id="approach-form" class="navigation-form" hidden>
               <label>Approach name <input name="name" type="text" maxlength="64" required></label>
+              <label>Airfield
+                <select id="approach-airfield" name="airfieldId"><option value="">No airfield</option></select>
+              </label>
               <label>Landing zone
                 <select id="approach-zone" name="landingZoneId"><option value="">No landing zone</option></select>
               </label>
               <ol id="gate-editor-list" class="navigation-list gate-list" aria-label="Approach gates"></ol>
               <div id="gate-fields" class="navigation-gate-fields" hidden>
                 <label>Gate name <input name="gateName" type="text" maxlength="48" required></label>
+                <label>Fix <select id="gate-fix" name="gateFix"><option value="">No fix</option></select></label>
                 <div id="gate-coordinates" class="navigation-coordinates"></div>
+                <p id="gate-fix-note" class="navigation-message" hidden>X and Z follow the fix. Y is this gate's own.</p>
                 <div class="navigation-coordinates gate-tolerances">
                   <label>Nose (°) <input type="number" name="headingDegrees" min="-360" max="360" step="any" required></label>
                   <label>X/Z radius <input type="number" name="horizontalTolerance" min="0.125" max="1024" step="any" required></label>
@@ -481,5 +641,20 @@
       </div>
     </div>
   </main>
+
+  <!-- Outside the map, so printing a chart can leave out everything else (chart-viewer.js). -->
+  <dialog id="chart-viewer" class="chart-viewer" aria-labelledby="chart-viewer-title" aria-describedby="chart-viewer-status">
+    <div class="chart-viewer-bar">
+      <h2 id="chart-viewer-title">Chart</h2>
+      <p id="chart-viewer-status" class="chart-viewer-status" role="status"></p>
+      <div class="chart-viewer-actions">
+        <button id="chart-retry" class="button" type="button" hidden>Try again</button>
+        <button id="chart-print" class="button" type="button" disabled>Print</button>
+        <button id="chart-save" class="button" type="button" disabled>Save SVG</button>
+        <button id="chart-close" class="button chart-viewer-close" type="button" aria-label="Close chart" title="Close (Esc)">×</button>
+      </div>
+    </div>
+    <div id="chart-sheet" class="chart-sheet" tabindex="0" role="group" aria-label="Chart page" aria-busy="false"></div>
+  </dialog>
 </body>
 </html>

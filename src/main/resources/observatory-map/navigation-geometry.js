@@ -21,6 +21,16 @@ const toDegrees = 180 / Math.PI;
 const toRadians = Math.PI / 180;
 const blockFormat = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
 
+/**
+ * The words leg errors use for the points they join. Approaches have gates; SIDs and STARs pass
+ * their own terms (procedures.js), so the same rules read naturally in each editor.
+ */
+export const gateTerms = Object.freeze({
+  previous: "the previous gate", current: "this gate", both: "Both gates", between: "between its gates",
+  first: "The first gate has no incoming leg", repeated: "Consecutive gates must be at different positions",
+  join: "these gates", zone: "Choose this approach's landing zone to centre the arc on it"
+});
+
 /** A gate's leg that can't be built, with the zero-based gate it reaches and a reason for people. */
 export class LegError extends Error {
   constructor(gate, message) {
@@ -64,10 +74,10 @@ function radiusText(value) {
 
 /**
  * The exact parameters of the leg from `start` to `end`, as the server computes them. A missing or
- * straight `leg` is straight. Throws a LegError with a readable reason for an arc the server would
- * reject.
+ * straight `leg` is straight. Throws a LegError with a readable reason, worded with `terms`, for an
+ * arc the server would reject.
  */
-export function legGeometry(gate, start, end, leg) {
+export function legGeometry(gate, start, end, leg, terms = gateTerms) {
   if (!isArc(leg)) {
     const course = courseBetween(start, end);
     return { gate, type: "straight", start, end, length: Math.hypot(end.x - start.x, end.z - start.z),
@@ -78,13 +88,13 @@ export function legGeometry(gate, start, end, leg) {
   if (!Number.isFinite(centerX) || !Number.isFinite(centerZ)) throw new LegError(gate, "Enter the arc's centre");
   const startRadius = Math.hypot(start.x - centerX, start.z - centerZ);
   const endRadius = Math.hypot(end.x - centerX, end.z - centerZ);
-  for (const [radius, where] of [[startRadius, "the previous gate"], [endRadius, "this gate"]]) {
+  for (const [radius, where] of [[startRadius, terms.previous], [endRadius, terms.current]]) {
     if (!(radius >= minimumArcRadius && radius <= maximumArcRadius)) {
       throw new LegError(gate, `The arc's radius at ${where} is ${radiusText(radius)}. It must be 1 to 4,096 blocks`);
     }
   }
   if (Math.abs(startRadius - endRadius) > arcRadiusTolerance(startRadius)) {
-    throw new LegError(gate, `Both gates must be the same distance from the arc's centre. They are ${
+    throw new LegError(gate, `${terms.both} must be the same distance from the arc's centre. They are ${
       radiusText(startRadius)} and ${radiusText(endRadius)}`);
   }
   const radius = (startRadius + endRadius) / 2;
@@ -92,7 +102,7 @@ export function legGeometry(gate, start, end, leg) {
   const endBearing = compass(end.x - centerX, end.z - centerZ);
   const right = turn === "right";
   const sweep = normalizeHeading(right ? endBearing - startBearing : startBearing - endBearing);
-  if (!(sweep > 0 && sweep < 360)) throw new LegError(gate, "The arc must turn between its gates");
+  if (!(sweep > 0 && sweep < 360)) throw new LegError(gate, `The arc must turn ${terms.between}`);
   const quarter = right ? 90 : -90;
   return { gate, type: "arc", start, end, length: radius * sweep * toRadians,
     startCourseDegrees: normalizeHeading(startBearing + quarter), endCourseDegrees: normalizeHeading(endBearing + quarter),
@@ -100,15 +110,15 @@ export function legGeometry(gate, start, end, leg) {
 }
 
 /** Every leg of an ordered gate list; element `i` reaches gate `i + 1`. Throws a LegError. */
-export function routeLegs(gates) {
-  if (gates[0]?.leg && isArc(gates[0].leg)) throw new LegError(0, "The first gate has no incoming leg");
+export function routeLegs(gates, terms = gateTerms) {
+  if (gates[0]?.leg && isArc(gates[0].leg)) throw new LegError(0, terms.first);
   const legs = [];
   for (let index = 1; index < gates.length; index++) {
     const from = gates[index - 1], to = gates[index];
     if (from.x === to.x && from.y === to.y && from.z === to.z) {
-      throw new LegError(index, "Consecutive gates must be at different positions");
+      throw new LegError(index, terms.repeated);
     }
-    legs.push(legGeometry(index, from, to, to.leg));
+    legs.push(legGeometry(index, from, to, to.leg, terms));
   }
   return legs;
 }
@@ -117,12 +127,12 @@ export function routeLegs(gates) {
  * Each leg of a route, or for a leg that can't be built, a straight stand-in marked `invalid`
  * with its `error`. Lets an editor keep drawing a route while one of its arcs is incomplete.
  */
-export function tolerantLegs(gates) {
+export function tolerantLegs(gates, terms = gateTerms) {
   const legs = [];
   for (let index = 1; index < gates.length; index++) {
     const from = gates[index - 1], to = gates[index];
     try {
-      legs.push(legGeometry(index, from, to, to.leg));
+      legs.push(legGeometry(index, from, to, to.leg, terms));
     } catch (error) {
       if (!(error instanceof LegError)) throw error;
       legs.push({ ...legGeometry(index, from, to, null), invalid: true, error: error.message });

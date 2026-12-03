@@ -11,6 +11,7 @@ import dev.observatory.api.MapMarkers.Draft;
 import dev.observatory.api.MapMarkers.Marker;
 import dev.observatory.api.MapMarkers.Snapshot;
 import dev.observatory.api.MapMarkers.Stored;
+import dev.observatory.api.ProcedureNavigation;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
@@ -33,8 +34,11 @@ import org.joml.Vector3d;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-/** Owns waypoint definitions for one save. Readers use immutable data and never query the world. */
-public final class MarkerStore implements AutoCloseable {
+/**
+ * Owns waypoint definitions for one save. Readers use immutable data and never query the world. Saved {@code manual}
+ * waypoints are the fixes that procedures and approaches share.
+ */
+public final class MarkerStore implements FixSource, AutoCloseable {
     private static final Logger LOGGER = LoggerFactory.getLogger(MarkerStore.class);
     private static final Gson GSON = new Gson();
     private static final int MAX_FILE_BYTES = 1024 * 1024;
@@ -115,6 +119,15 @@ public final class MarkerStore implements AutoCloseable {
         }
         visible.sort(MARKER_ORDER);
         return new Snapshot(MapMarkers.SCHEMA_VERSION, dimension, visible);
+    }
+
+    @Override
+    public Map<String, ProcedureNavigation.Fix> fixes() {
+        var fixes = new HashMap<String, ProcedureNavigation.Fix>();
+        for (Stored marker : markers.values()) {
+            ProcedureNavigation.Fix.of(marker).ifPresent(fix -> fixes.put(fix.id(), fix));
+        }
+        return Map.copyOf(fixes);
     }
 
     @Override public synchronized void close() { closed = true; }

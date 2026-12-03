@@ -5,6 +5,7 @@ import dev.observatory.api.ApproachNavigation;
 import dev.observatory.api.MapMarkers;
 import dev.observatory.api.ObservatoryAirships;
 import dev.observatory.api.ObservatoryNavigation;
+import dev.observatory.api.ProcedureNavigation;
 import dev.observatory.navigation.MarkerStore;
 import dev.observatory.navigation.NavigationLibrary;
 import java.io.IOException;
@@ -16,7 +17,12 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 import net.minecraft.server.MinecraftServer;
 
-/** The shared per-save stores and immutable telemetry sources. */
+/**
+ * The shared per-save stores and immutable telemetry sources. Saved {@code manual} waypoints are the fixes that the
+ * library's procedures and approaches use, so every {@code manual} marker write runs through
+ * {@link NavigationLibrary#changeFix}. Lock order: the library's reference lock, then the marker store. Other
+ * sources' markers are never fixes and are written directly.
+ */
 final class SavedNavigation implements ObservatoryNavigation, AutoCloseable {
     private final UUID worldId;
     private final MarkerStore markers;
@@ -32,7 +38,7 @@ final class SavedNavigation implements ObservatoryNavigation, AutoCloseable {
             Function<UUID, Optional<AirshipTelemetry.Trajectory>> trajectories) throws IOException {
         worldId = MapAccess.identity(world);
         markers = new MarkerStore(world);
-        library = new NavigationLibrary(world);
+        library = new NavigationLibrary(world, markers);
         this.telemetry = telemetry;
         this.trajectories = trajectories;
     }
@@ -47,12 +53,17 @@ final class SavedNavigation implements ObservatoryNavigation, AutoCloseable {
 
     @Override
     public MapMarkers.Stored putMarker(String source, String id, MapMarkers.Draft marker) throws IOException {
-        return markers.put(source, id, marker, System.currentTimeMillis());
+        if (!MapMarkers.MANUAL_SOURCE.equals(source)) return markers.put(source, id, marker, System.currentTimeMillis());
+        MapMarkers.requireIdentifier(id);
+        var after = marker == null ? null : ProcedureNavigation.Fix.of(source, id, marker).orElse(null);
+        return library.changeFix(id, after, () -> markers.put(source, id, marker, System.currentTimeMillis()));
     }
 
     @Override
     public boolean deleteMarker(String source, String id) throws IOException {
-        return markers.delete(source, id, System.currentTimeMillis());
+        if (!MapMarkers.MANUAL_SOURCE.equals(source)) return markers.delete(source, id, System.currentTimeMillis());
+        MapMarkers.requireIdentifier(id);
+        return library.changeFix(id, null, () -> markers.delete(source, id, System.currentTimeMillis()));
     }
 
     @Override
@@ -63,8 +74,9 @@ final class SavedNavigation implements ObservatoryNavigation, AutoCloseable {
 
     @Override
     public ApproachNavigation.Route putApproach(String id, String name, String dimension,
-            List<ApproachNavigation.Gate> gates, String landingZoneId, long expectedRevision) throws IOException {
-        return library.putApproach(id, name, dimension, gates, landingZoneId, expectedRevision);
+            List<ApproachNavigation.Gate> gates, String landingZoneId, String airfieldId, long expectedRevision)
+            throws IOException {
+        return library.putApproach(id, name, dimension, gates, landingZoneId, airfieldId, expectedRevision);
     }
 
     @Override
@@ -105,6 +117,50 @@ final class SavedNavigation implements ObservatoryNavigation, AutoCloseable {
     public boolean deleteObstruction(String id, long expectedRevision) throws IOException {
         return library.deleteObstruction(id, expectedRevision);
     }
+
+    @Override
+    public List<ProcedureNavigation.Airfield> airfields(String dimension) { return library.airfields(dimension); }
+
+    @Override
+    public Optional<ProcedureNavigation.Airfield> airfield(String id) { return library.airfield(id); }
+
+    @Override
+    public ProcedureNavigation.Airfield putAirfield(String id, ProcedureNavigation.AirfieldDefinition airfield,
+            long expectedRevision) throws IOException {
+        return library.putAirfield(id, airfield, expectedRevision);
+    }
+
+    @Override
+    public boolean deleteAirfield(String id, long expectedRevision) throws IOException {
+        return library.deleteAirfield(id, expectedRevision);
+    }
+
+    @Override
+    public List<ProcedureNavigation.Procedure> procedures(String dimension, String airfieldId, String kind) {
+        return library.procedures(dimension, airfieldId, kind);
+    }
+
+    @Override
+    public Optional<ProcedureNavigation.Procedure> procedure(String id) { return library.procedure(id); }
+
+    @Override
+    public ProcedureNavigation.Procedure putProcedure(String id, ProcedureNavigation.ProcedureDefinition procedure,
+            long expectedRevision) throws IOException {
+        return library.putProcedure(id, procedure, expectedRevision);
+    }
+
+    @Override
+    public boolean deleteProcedure(String id, long expectedRevision) throws IOException {
+        return library.deleteProcedure(id, expectedRevision);
+    }
+
+    @Override
+    public Optional<ProcedureNavigation.ProcedureGeometry> procedureGeometry(String id, double spacing) {
+        return library.procedureGeometry(id, spacing);
+    }
+
+    @Override
+    public List<ProcedureNavigation.FixUsage> fixes(String dimension) { return library.fixes(dimension); }
 
     @Override
     public Optional<ApproachNavigation.Guidance> guide(String id, int gateIndex, UUID airshipId,

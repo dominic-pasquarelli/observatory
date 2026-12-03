@@ -10,7 +10,7 @@ Observatory saves waypoints, airship approach charts, landing zones and obstruct
 
 ## Use the browser chart
 
-Open the map with `/observatory_map manage` to edit waypoints, approaches, landing zones and obstructions. The regular map link can view the same data. Both links can see routes, zones, obstructions and waypoints in the selected dimension. [Browser map access](WORLD_MAP.md#open-the-map)
+Open the map with `/observatory_map manage` to edit waypoints, approaches, landing zones, obstructions, airfields, SIDs and STARs. The regular map link can view the same data. Both links can see routes, zones, obstructions, airfields and waypoints in the selected dimension. [Browser map access](WORLD_MAP.md#open-the-map)
 
 - In **Navigation → Waypoints**, choose **＋ Waypoint** and pick a point on the map, or enter its X, Y and Z directly. Name the waypoint, choose a category, and save. Select a saved entry to center the map on it. Use the category filter to find docks, landing pads, entrances, or bases.
 - In **Navigation → Approaches**, choose **＋ Approach** and give the route a name. Set each gate's position and desired nose direction. Use **Pick on map** and then adjust the Y field when the gate is above the terrain surface. Add and reorder gates for the entry, lineup, final, and dock. A route needs 2 to 32 gates. Choose a **Landing zone** for a route that ends at one.
@@ -29,6 +29,43 @@ Each gate after the first has an **Incoming leg**: **Straight**, **Arc left** or
 
 Below the fields, the editor summarizes the leg's radius, turn and length, or explains why the arc can't be built. It applies the same [radius and sweep rules](#curved-legs) as the server, marks gates with a problem in the gate list, and won't save until each leg can be built. Saving keeps every arc and the landing zone. A request the server rejects shows its reason as written, for example `The landing zone does not exist in this dimension.`
 
+### Airfields, SIDs and STARs
+
+An airfield groups landing zones with the departures (SIDs), arrivals (STARs) and approaches that serve them. SIDs and STARs run between fixes. A fix is a saved waypoint that routes share, so moving the waypoint moves every route that uses it. [API reference](#airfields) · [Design record](decisions/0016-airfields-sids-stars-and-charts.md)
+
+- In **Navigation → Airfields**, choose **＋ Airfield**. Enter a name and, optionally, an ident of 2 to 8 capital letters or digits, such as `SKY1`, for chart titles. Tick the airfield's landing zones. A zone belongs to at most one airfield, so a zone that another airfield lists shows that airfield's name and can't be ticked.
+- Select an airfield to see its landing zones, SIDs, STARs and the approaches that name it. Choose **＋ SID** or **＋ STAR** to add a procedure there. Select a SID or STAR to list its points with their constraints, nominal altitude and distance along the route. A STAR also shows the approaches it feeds. Choose **Chart** for a [printable chart](#print-or-save-a-chart).
+- To link an approach to an airfield, edit the approach and choose its **Airfield**. Its landing zone must then be one of the airfield's zones.
+- A gate can follow a fix. Select the gate, then choose its **Fix**. The gate's X and Z then come from that waypoint, now and whenever the waypoint moves. The gate keeps its own Y, nose direction and tolerances. The gate list marks it with ◇ and the fix's name.
+- A STAR feeds an approach at the same airfield whose first gate follows the STAR's last fix. The approach then shows **Fed by** and the STAR's name.
+- A waypoint that a route uses shows **Fix for** and the routes. It can't be deleted while they use it, and the server refuses a move that would break one, such as an arc whose radii no longer match. Renaming it and changing its category or Y are always allowed.
+
+The **SIDs and STARs** layer draws SIDs as solid pink lines and STARs as dashed violet lines, with chevrons in the direction of flight. Fixes are triangles, named once they are far enough apart on screen. Constraint labels appear as you zoom in. Selecting an airfield dims other airfields' procedures. Selecting a SID or STAR highlights it and labels all of its fixes. Click a chevron to select its procedure, or a fix to select its waypoint. In 3D, a dotted line joins a fix to the route's nominal altitude there when the two differ.
+
+### Edit SIDs and STARs
+
+A SID starts at its airfield's **Departure zone**, at the zone's centre on the touchdown surface, and needs 1 to 31 points. A STAR needs 2 to 32 points. The points are fixes in flight order.
+
+1. Enter a **Name**, choose the **Kind** and **Airfield**, and for a SID the **Departure zone**, one of the airfield's landing zones.
+2. Select a point in the list to edit it. **＋ Point** adds a point at the end. Use **↑** and **↓** to reorder points and **Remove point** to delete one.
+3. Choose the point's **Fix** from the saved waypoints. To add one, choose **＋ New fix**, click its position on the map or type X, Y and Z, name it, and choose **Save fix**. The new waypoint is saved at once in the Waypoint category, even if you then cancel the procedure.
+4. Every SID point, and each STAR point after the first, has an **Incoming leg** with the [curved leg](#edit-curved-legs) shapes and centres. A SID's first leg starts at its zone's centre, and **Departure zone** centres an arc on that zone. The editor never moves a fix to fit an arc, because other routes may share it. Choose a radius or centre that fits both ends.
+5. Set the optional constraints. The map and the point list label them as follows.
+
+| Fields | Label | Meaning |
+| --- | --- | --- |
+| **Min altitude** only | `≥ 120` | At or above |
+| **Max altitude** only | `≤ 150` | At or below |
+| Both | `100–150` | Between |
+| Both equal | `120` | At |
+| **Max speed (b/s)** | `≤ 20 b/s` | At or below, from 0 to 1,024 blocks per second |
+
+The minimum must not be above the maximum. A point's nominal altitude is its fix's Y moved into the window. The editor shows it as **Nominal Y**, and the route's altitude changes linearly between nominal altitudes. Constraints are reference data: nothing checks a craft against them in flight.
+
+Consecutive points must be at least 1 block apart horizontally. For a SID, this includes its zone's centre and first fix. The editor applies the [server's rules](#sids-and-stars) while you edit. It marks points with a problem with ⚠, lists each problem above **Save**, and saves only when there are none. A request the server refuses shows its reason as written. If someone else saved the procedure first, the reason is `Procedure changed. Reload its current revision.` Cancel and open the procedure again.
+
+To delete a SID or STAR, choose **Edit** and then **Delete**. An airfield can't be deleted while a SID, STAR or approach names it. The refusal names those routes.
+
 ### Live guidance and conflicts
 
 On an arc, **Live guidance** shows the turn and radius, the **Track to hold** at the craft's projected point, and the distance and angle remaining. On a straight leg it shows the course and the distance remaining. When the approach names a landing zone, it adds whether the craft is inside the zone, its height above the touchdown surface, and whether its speed is within the zone's touchdown limit.
@@ -36,6 +73,24 @@ On an arc, **Live guidance** shows the turn and radius, the **Track to hold** at
 Predicted obstruction conflicts appear as a warning above the guidance with the time until entry, or **Inside** when the craft is already within a buffer. With an approach selected, the warning uses the conflicts in guidance. Without one, the map checks [hazards](#obstructions) for the selected airship while the dimension has obstructions. The warning and conflict marks disappear when telemetry is missing or stale, as the guidance metrics do. A screen reader hears a short announcement only when the set of conflicting obstructions changes.
 
 **Bow offset** calibrates the nose from the craft's local positive Z axis. Headings run clockwise from north. East is 90°, south 180°, and west 270°. If Observatory shows the nose 90° counterclockwise from the actual bow, enter +90°. The browser uses the craft's physics pivot as its reference point. The API also supports a point offset from that pivot.
+
+### Print or save a chart
+
+Select an approach in **Navigation → Approaches**, or a SID or STAR in **Navigation → Airfields**, and choose **Chart**. Both map links can open charts. If the server can't provide a chart for a route, the viewer says so. [Design record](decisions/0016-airfields-sids-stars-and-charts.md)
+
+A chart is one landscape page with:
+
+- A north-up plan view with a scale bar, a north arrow and grid values in blocks. Each leg shows its course and length. Courses are degrees clockwise from north, and north is written 360°. An arc is marked **R** or **L** with its course at the start and end.
+- Each fix or gate with its limits. `≥ 120` means at or above 120, `≤ 150` at or below, `100–150` between, and `120` at exactly that altitude. `≤ 20 b/s` is a speed limit.
+- A SID's departure zone, or an approach's landing zone and each gate's nose heading. The airfield's other landing zones are drawn too.
+- How routes join: a STAR lists the approaches it continues to. An approach names the fix each gate uses and the STARs that feed it.
+- Obstructions in view, hatched, with their warning buffers dashed.
+- A vertical profile of altitude against distance along the route. An approach shows each gate's altitude ± its vertical tolerance.
+- A route table, notes and a legend. If the airfield, zones, obstructions, fixes or STARs can't be loaded, a note says so.
+
+The limits on a chart are reference data. Observatory doesn't check a craft against them in flight.
+
+Choose **Print** to print only the chart. It fits one landscape A4 or Letter page. Choose **Save SVG** to download it as a standalone file named from the airfield, route and revision, for example `sky1-sid-north-one-r3.svg`. Press Esc or **×** to return to the map.
 
 ## Read the chart in Minecraft
 
@@ -63,7 +118,7 @@ Use the same loopback address as the [browser map](WORLD_MAP.md#connect-to-a-ded
 | `DELETE /api/v1/markers/{id}` | Manage or publisher | Removes the entry owned by the credential. Management can use `?source=<id>` to remove a publisher's marker. |
 | `GET /api/v1/approaches` | Read | Required `dimension`, saved `approaches` with gates |
 | `GET /api/v1/approaches/{id}` | Read | A saved approach and its revision |
-| `PUT /api/v1/approaches/{id}` | Manage | `name`, `dimension`, `gates`, `expectedRevision`, optional `landingZoneId` |
+| `PUT /api/v1/approaches/{id}` | Manage | `name`, `dimension`, `gates`, `expectedRevision`, optional `landingZoneId` and `airfieldId` |
 | `DELETE /api/v1/approaches/{id}` | Manage | Required `expectedRevision` query parameter |
 | `GET /api/v1/approaches/draft` | Read | Required `airshipId`, optional `bowOffsetDegrees` |
 | `GET /api/v1/approaches/{id}/guidance` | Read | Required `airshipId`, optional `gate`, `bowOffsetDegrees`, reference offset and `lookaheadSeconds` |
@@ -73,6 +128,12 @@ Use the same loopback address as the [browser map](WORLD_MAP.md#connect-to-a-ded
 | `GET /api/v1/obstructions` | Read | Required `dimension`, saved `obstructions` |
 | `GET`, `PUT`, `DELETE /api/v1/obstructions/{id}` | Read for GET, Manage otherwise | One obstruction. PUT and DELETE follow the approach revision rules. |
 | `GET /api/v1/airships/{id}/hazards` | Read | Optional `lookaheadSeconds` and reference offset. Predicted conflicts without an approach. |
+| `GET /api/v1/fixes` | Read | Required `dimension`. Saved waypoints with the procedures and approaches that use them. See [Fixes](#fixes). |
+| `GET /api/v1/airfields` | Read | Required `dimension`, saved `airfields` |
+| `GET`, `PUT`, `DELETE /api/v1/airfields/{id}` | Read for GET, Manage otherwise | One [airfield](#airfields). PUT and DELETE follow the approach revision rules. |
+| `GET /api/v1/procedures` | Read | Required `dimension`, optional `airfieldId` and `kind` (`sid` or `star`). Resolved `procedures`. |
+| `GET`, `PUT`, `DELETE /api/v1/procedures/{id}` | Read for GET, Manage otherwise | One resolved [SID or STAR](#sids-and-stars). PUT and DELETE follow the approach revision rules. |
+| `GET /api/v1/procedures/{id}/geometry` | Read | Optional `spacing`. Route points, leg parameters and a densified `path`. See [Procedure geometry](#procedure-geometry). |
 
 **Read** accepts the regular map key, the [telemetry token](AIRSHIP_TELEMETRY.md#connect-a-desktop-or-web-integration), or the management key. **Manage** uses the private bearer from the `manage` fragment parameter of the management link. It can write markers under the `manual` source. **Publisher** credentials can write only their own source's markers. Configure publishers on the Minecraft host by setting `OBSERVATORY_MARKER_PUBLISHERS` to a JSON object mapping lowercase source IDs to distinct random 32–128 character Base64URL tokens. Keep these tokens separate from the map, telemetry, and management credentials. Use `Content-Type: application/json` for writes and a namespaced resource ID such as `minecraft:overworld` for `dimension`.
 
@@ -95,12 +156,15 @@ Approach IDs start with an alphanumeric character and use up to 64 alphanumerics
 | Gate field | Value |
 | --- | --- |
 | `name` | Single-line label of 1–48 Unicode code points |
-| `x`, `y`, `z` | Numeric block coordinates in the parent dimension |
+| `x`, `y`, `z` | Numeric block coordinates in the parent dimension. A fix gate may omit `x` and `z`. The fix's position replaces any values sent. |
 | `headingDegrees` | Compass heading normalized to the range from 0° up to 360° |
 | `horizontalTolerance`, `verticalTolerance` | X/Z radius and absolute Y tolerance in blocks, from 0.125 to 1,024 |
 | `headingToleranceDegrees` | Absolute heading tolerance from 0° to 180° |
 | `maxSpeed` | Optional 3D speed cap from 0 to 1,024 blocks per second |
 | `leg` | Optional incoming leg from the previous gate. See [Curved legs](#curved-legs). |
+| `fixId` | Optional [fix](#fixes). The gate's X and Z then come from that waypoint whenever the approach is read. The gate keeps its own Y and other fields. |
+
+An approach may also name an optional `airfieldId`. See [Airfields](#airfields).
 
 `gate` is the zero-based gate index and defaults to 0. To use a calibrated position on the craft, supply all three query parameters `offsetX`, `offsetY`, `offsetZ`. They describe a craft-local offset vector up to 1,024 blocks long. Guidance returns the rotated reference `position` and the original `pivotPosition`. With a reference offset, speed and ground track reflect motion of the calibrated point when both velocity observations are available.
 
@@ -194,10 +258,121 @@ Each entry in `legs` describes the leg that reaches gate `gate`:
 
 Each `path` point has `x`, `y`, `z`, cumulative horizontal `distance` from gate 0, `courseDegrees`, and `leg`, the gate that its leg reaches. Points are evenly spaced along each leg, and each gate appears once. An arc's interior points lie on its radius, and its end points are the gates. A vertical-only leg adds only its end point.
 
+### Fixes
+
+A fix is a saved waypoint: a marker from the `manual` source with absolute coordinates, no `ttlSeconds` and no airship. Its ID is the marker ID and its name is the marker label. SIDs, STARs and approach gates name fixes by ID and read the fix's current X and Z, so moving the waypoint moves every route that uses it. The waypoint's Y is the fix's height. A procedure point's altitude window and an approach gate's own Y are separate from it. [Design record](decisions/0016-airfields-sids-stars-and-charts.md)
+
+A waypoint that a route uses is protected. The marker request returns `409` with a reason that names the first route using it: SIDs first, then STARs, then approaches, each by name.
+
+| Request | Reason |
+| --- | --- |
+| DELETE, or a PUT that adds `ttlSeconds` or an airship | `The SID "North One departure" uses this waypoint.` |
+| PUT to another dimension | `The SID "North One departure" uses this waypoint in its current dimension.` |
+| PUT that moves it so a route can't be built, for example an arc whose radii no longer match | `Moving this waypoint would break the approach "Final".` |
+
+A move that keeps every route buildable is saved. The routes keep their revisions, and their responses and `ETag` values change. Renaming the waypoint, changing its category and changing its Y are always allowed.
+
+`GET /api/v1/fixes?dimension=` lists the dimension's saved waypoints by name, with every route that uses each one:
+
+```json
+{"schemaVersion": 1, "worldId": "…", "dimension": "minecraft:overworld", "fixes": [
+  {"id": "north", "name": "North", "category": "fix", "x": 0, "y": 100, "z": -40,
+   "usedBy": [{"kind": "sid", "id": "north-one", "name": "North One departure"},
+              {"kind": "approach", "id": "final", "name": "Final"}]}]}
+```
+
+`kind` is `sid`, `star` or `approach`. An unused waypoint has an empty `usedBy`.
+
+### Airfields
+
+An airfield groups landing zones and the procedures and approaches that serve them. Its ID uses the landing zone ID syntax. A save holds up to 64 airfields in `observatory-map/airfields-v1.json`.
+
+| Airfield field | Value |
+| --- | --- |
+| `name` | Single-line label of 1–48 Unicode code points |
+| `ident` | Optional chart identifier of 2–8 characters from `A`–`Z` and `0`–`9`, such as `SKY1` |
+| `dimension` | Namespaced dimension ID |
+| `landingZoneIds` | 0–32 landing zone IDs in the same dimension, each listed once. A zone belongs to at most one airfield. |
+
+Responses add `id` and `revision`. Writes return `409` with these reasons:
+
+| Change | Reason |
+| --- | --- |
+| A listed zone is missing or in another dimension | `The landing zone "pad" does not exist in this dimension.` |
+| Another airfield lists the zone | `The landing zone "pad" belongs to the airfield "Sky harbor".` |
+| Removing the zone that a SID departs from | `The SID "North One departure" departs from the landing zone "pad".` |
+| Removing the zone that one of its approaches lands on | `The approach "Final" lands on the landing zone "pad".` |
+| Deleting it, or changing its dimension, while a procedure or approach names it | `The SID "North One departure" uses this airfield.` |
+
+An approach's optional `airfieldId` must name an airfield in its dimension, or the PUT returns `409` with `The airfield does not exist in this dimension.` When the approach also names a landing zone, the airfield must list it: `The landing zone does not belong to this airfield.`
+
+A landing zone that an airfield lists, or that a SID departs from, can't be deleted or moved to another dimension. Those requests return `409` with `The airfield "Sky harbor" lists this landing zone.` or `The SID "North One departure" departs from this landing zone.` A zone that an approach names keeps its existing reason. Moving a zone must leave every SID that departs from it buildable, or the PUT returns `409` with `Moving this landing zone would break the SID "North One departure".`
+
+### SIDs and STARs
+
+A procedure is a standard departure (SID) or arrival (STAR) built from fixes. Its ID uses the landing zone ID syntax. A save holds up to 256 procedures in `observatory-map/procedures-v1.json`.
+
+```json
+{"name": "North One departure", "kind": "sid", "airfieldId": "field", "dimension": "minecraft:overworld",
+ "zoneId": "pad", "expectedRevision": 0, "points": [
+   {"fixId": "north", "minAltitude": 80, "maxAltitude": 95},
+   {"fixId": "east", "leg": {"type": "arc", "turn": "right", "centerX": 0, "centerZ": 0},
+    "minAltitude": 110, "maxSpeed": 20}]}
+```
+
+| Procedure field | Value |
+| --- | --- |
+| `name` | Single-line label of 1–64 Unicode code points |
+| `kind` | `sid` or `star` |
+| `airfieldId` | An airfield in the same dimension |
+| `dimension` | Namespaced dimension ID |
+| `zoneId` | SID only: the departure landing zone, which the airfield must list. A STAR has none. |
+| `points` | Fixes in flight order: 1–31 for a SID, 2–32 for a STAR |
+
+| Point field | Value |
+| --- | --- |
+| `fixId` | A [fix](#fixes) in the procedure's dimension |
+| `leg` | Optional incoming leg with the [curved leg](#curved-legs) rules, measured at the fixes' horizontal positions. A SID's first leg starts at its zone's centre. A STAR's first point has no incoming leg. |
+| `minAltitude`, `maxAltitude` | Optional altitude window in blocks. Only a minimum means at or above, only a maximum at or below, and both mean between. Equal values mean at that altitude. `minAltitude` must not exceed `maxAltitude`. |
+| `maxSpeed` | Optional speed limit of 0–1,024 blocks per second, at or below |
+
+Consecutive route points, counting a SID's zone centre as the first, must be at least 1 block apart horizontally. A route that can't be built returns `400`. A missing airfield, zone or fix returns `409` with a reason such as `The waypoint "east" does not exist in this dimension.` or `The landing zone does not belong to this airfield.`
+
+Responses resolve each point and add:
+
+- `name`, `x`, `y` and `z` from the fix.
+- `nominalAltitude`: the fix's Y moved into the point's window. The chart profile and the reference path use it.
+- For a STAR, `feeds`: the `id` and `name` of every approach it feeds, possibly none. A STAR feeds an approach that names the same airfield and whose first gate uses the STAR's last fix. It's computed on each read, so there's no link to keep in step.
+
+A damaged or hand-edited save can leave a procedure naming a missing waypoint or zone. Lists then leave it out, and its GET and geometry return `409`, for example `Procedure north-one at revision 3 names a waypoint or landing zone that is missing.` The revision still lets an editor replace or delete it. An approach gate whose fix is missing keeps the position it was last saved with.
+
+### Procedure geometry
+
+`GET /api/v1/procedures/{id}/geometry` follows the [approach geometry](#reference-geometry) `spacing` rules. It returns `procedureId`, `kind`, `revision`, `dimension`, `airfieldId`, `points`, `requestedSpacing`, `spacing`, `length`, `legs` and `path`. A SID adds its departure `zone` with `id`, `name`, `x`, `y`, `z` and `radius`. A STAR adds `feeds`.
+
+- **`points`** are the route points. A SID's point 0 is its zone's centre, with `zoneId`, `name`, `x`, `y`, `z`, `nominalAltitude` on the touchdown surface and `distance` 0. The fixes follow, as in the procedure response, each with its cumulative horizontal `distance` along the route.
+- **`legs`** have the approach leg shape. Each `gate` is the index in `points` of the point the leg reaches. `start` and `end` carry nominal altitudes.
+- **`path`** has the approach path shape, and each point's `leg` indexes `points`. Altitude varies linearly with distance between nominal altitudes.
+
+Constraints are reference data. Nothing checks a craft against them in flight yet.
+
 ### Storage and upgrades
 
-Approaches live in `observatory-map/approaches-v2.json`. When a save has only `approaches-v1.json`, the first load copies its approaches and revisions to version 2. Later writes go only to version 2, and the version 1 file is left untouched. An older Observatory build therefore keeps reading its own file and never rewrites curved legs as straight ones, but it doesn't see changes made by this build. A navigation file that can't be read is left as it is. Its records are unavailable, and writes to them fail until the file is repaired or removed.
+Approaches live in `observatory-map/approaches-v3.json`. When a save has no version 3 file, the first load copies the approaches and revisions from `approaches-v2.json`, or from `approaches-v1.json` when no version 2 file exists. Later writes go only to version 3, and the older files are left untouched. An older Observatory build therefore keeps reading its own file and never rewrites fixes, airfields or curved legs away, but it doesn't see changes made by this build. A fix gate is saved with its `fixId` and the position it had when the approach was last saved.
+
+Airfields and procedures live in `airfields-v1.json` and `procedures-v1.json`. Procedures store only fix and zone references, not positions. Fixes stay in `markers-v1.json`. A navigation file that can't be read is left as it is. Its records are unavailable, and writes to them fail until the file is repaired or removed.
 
 ## Use the Java SDK
 
-On the logical server, retrieve `ObservatoryNavigation.forServer(server)` after startup. The returned API can list and edit approaches, landing zones and obstructions, publish source-owned markers, derive drafts, and calculate guidance, hazards and reference geometry against the active save. `ApproachNavigation` holds the same records and calculations for use without a server. Reads use immutable data. Writes to saved waypoints, approaches, zones and obstructions include disk I/O. The Java API and in-game display work with the browser listener stopped. [Java SDK setup](API.md#use-the-java-sdk)
+On the logical server, retrieve `ObservatoryNavigation.forServer(server)` after startup. The returned API can list and edit approaches, landing zones, obstructions, airfields and procedures, publish source-owned markers, derive drafts, and calculate guidance, hazards and reference geometry against the active save. `ApproachNavigation` holds the same records and calculations for use without a server. Reads use immutable data. Writes to saved waypoints, approaches, zones, obstructions, airfields and procedures include disk I/O. The Java API and in-game display work with the browser listener stopped. [Java SDK setup](API.md#use-the-java-sdk)
+
+For airfields, procedures and fixes:
+
+- `airfields(dimension)` and `airfield(id)` read airfields. `putAirfield` takes an `AirfieldDefinition`, and `deleteAirfield` follows the revision rules.
+- `procedures(dimension, airfieldId, kind)` and `procedure(id)` return resolved `Procedure` records. `putProcedure` takes a `ProcedureDefinition` with `ProcedurePoint` entries and returns the resolved procedure. `deleteProcedure` follows the revision rules.
+- `procedureGeometry(id, spacing)` returns the route points, legs and path.
+- `fixes(dimension)` returns each saved waypoint with its users.
+- `putApproach` has an overload with an `airfieldId`, and a `Gate` takes an optional `fixId`.
+- `putMarker` and `deleteMarker` on the `manual` source apply the [fix rules](#fixes). A refused change throws `IllegalStateException` with the same reason as the HTTP API.
+
+`ProcedureNavigation` holds these records and the calculations for use without a server: `nominalAltitude`, `resolve`, `legs`, `geometry`, `feeds`, and `placeGates` for an approach's fix gates. Like `ApproachNavigation.geometry`, its paths come from `ApproachNavigation.referencePath`.

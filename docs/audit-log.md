@@ -8,6 +8,38 @@ updated: 2026-12-03
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
 
+## 2026-12-03 — Alpha.39 airfields, SIDs, STARs and charts
+
+Scope ([ADR 0016](decisions/0016-airfields-sids-stars-and-charts.md)):
+
+- Airfields, SIDs and STARs built from fixes (shared saved waypoints), with altitude windows and speed limits. Approach gates can use fixes, and a STAR feeds an approach whose first gate uses its last fix.
+- HTTP routes, the `ProcedureNavigation` SDK class, and the save files `airfields-v1.json`, `procedures-v1.json` and `approaches-v3.json`.
+- Browser editing and drawing: the **Airfields** tab, the SID and STAR editor, fixes placed from the map, and the **SIDs and STARs** layer.
+- The chart viewer for SIDs, STARs and approaches: plan view, vertical profile, print and SVG.
+- The inspection protocol stays at 10.
+
+Environment as for alpha.38, with Node 22.23. These checks ran on the merged tree at `7aa6afa` and, for the browser, again with the chart fix at `02b0ca9`:
+
+- `./gradlew --no-daemon check build` passed 299 Java tests. `./gradlew --no-daemon runGameTestServer` passed all 33 required GameTests.
+- `node --test "src/test/js/*.test.mjs"` passed 129 tests. `node --test --test-concurrency=1 "src/test/browser/*.test.cjs"` passed 29 Chromium tests.
+- `python3 -m unittest discover -s src/test/python` ran 29 tests and skipped 12 that need PowerShell. `scripts/package_build.py` packaged alpha.39 and its checksums verified. The map-update bundle holds all 34 browser assets, including the 7 new modules.
+- `scripts/client-smoke.sh` and `scripts/multiplayer-smoke.sh` passed under Xvfb on protocol 10.
+- **Dedicated development server:** a fresh `run/` on seed `observatory-trail`, driven in Chromium with the management link.
+  - The editor placed two landing zones on terrain, made airfield `SKY1` with both, and saved:
+    - a SID with an arc and every kind of limit;
+    - a STAR with a fix created from the map;
+    - an approach whose first gate uses the STAR's last fix.
+  - The server stored each record as sent. The STAR's `feeds` named the approach, and `/api/v1/fixes` listed each fix's users.
+  - Deleting a fix in use showed the server's reason and the routes using it. A fix move that would break the SID's arc was refused with `409`.
+  - A move that kept the routes buildable moved the STAR without changing its revision. The SID's geometry ETag didn't change.
+  - Pixels in the SID and STAR colours: 109 and 91 in 2D, 202 and 102 in 3D, and none with the layer off. An idle map requested no animation frames in 6 s.
+  - **Chart** opened the SID, STAR and approach charts, and **Save SVG** downloaded each. Printing the SID chart gave one A4 landscape page. The console showed no errors.
+- **Geometry parity:** at spacing 3.5, the browser's `procedureGeometry` matched the server's `/geometry` to 1e-9 for a SID with an arc (147 path points) and a STAR (124 path points). That output is now the `procedure-geometry.json` test fixture.
+- **Found and fixed:** an approach chart named neither its entry gate's fix nor the STARs feeding it, because the approach record holds only the fix's ID. The viewer now also reads the fixes and the airfield's STARs. This was rechecked on the restarted server.
+- Revisions are numbered across each save file, as before. A new record takes the file's next number, so the second procedure saved starts at revision 2.
+
+Not checked: real craft, a real GPU, the owner's pack, and the Windows install scripts. SIDs and STARs are not drawn in game and have no flight guidance yet; nothing checks their limits in flight. Next: [gate 49](TESTING_AND_UPDATES.md#validation-gates).
+
 ## 2026-12-03 — Alpha.38 map zoom and traversal
 
 Scope, added to alpha.38 after the entry below:

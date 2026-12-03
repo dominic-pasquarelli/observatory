@@ -37,6 +37,7 @@ import {
   terrainMetadata, uuid, validDetailIndex, validDetailPage, validMapFrame
 } from "./protocol.js";
 import { MapNavigation } from "./navigation.js";
+import { ChartViewer } from "./chart-viewer.js";
 import { ShipControls } from "./ship-controls.js";
 import { WebUpdate } from "./web-update.js";
 import { PageLanes, TerrainMotion, leadMillis, leadingProjection, nextPage } from "./terrain-schedule.js";
@@ -53,7 +54,7 @@ const elements = Object.fromEntries([
   "archive-key", "loading", "map-drawer", "mob-paths", "structures", "diagnostics-status", "selected-diagnostic",
   "rename-airship", "airship-rename", "airship-name", "save-airship-name", "reset-airship-name",
   "cancel-airship-rename", "rename-airship-status", "map-settings", "map-navigation", "map-waypoints",
-  "map-approaches", "map-zones", "map-obstructions", "flight-instruments", "quality-preset", "terrain-quality",
+  "map-approaches", "map-procedures", "map-zones", "map-obstructions", "flight-instruments", "quality-preset", "terrain-quality",
   "render-resolution", "live-updates", "terrain-store", "terrain-store-usage", "terrain-store-clear",
   "terrain-store-status"
 ].map(id => [id, document.getElementById(id)]));
@@ -127,7 +128,7 @@ const manualView = { azimuth: Math.PI / 4, tilt: defaultTilt };
 const cameras = new Map();
 const layerInputs = { players: elements.players, airships: elements.airships, mobs: elements["mob-paths"],
   structures: elements.structures, waypoints: elements["map-waypoints"], approaches: elements["map-approaches"],
-  zones: elements["map-zones"], obstructions: elements["map-obstructions"] };
+  procedures: elements["map-procedures"], zones: elements["map-zones"], obstructions: elements["map-obstructions"] };
 restoreLayers(layerInputs);
 // The exact view saved before this tab opened an updated browser map, restored on the same listener run.
 let pendingUpdateView = takeUpdateView();
@@ -218,6 +219,8 @@ const navigation = new MapNavigation({
   session, center: centerOnNavigation, placementPoint: navigationPlacementPoint, invalidated: () => invalidateMap(false),
   onReadDenied: () => session.deny(), onWriteDenied: clearManageKey
 });
+// Printable SID, STAR and approach charts, opened by an `observatory:open-chart` event. Reads use the map key.
+new ChartViewer({ session, onDenied: () => session.deny() });
 const shipControls = new ShipControls(document.getElementById("ship-controls"), {
   session, navigation, managementKey: () => rename.key, onKeyLost: clearManageKey
 });

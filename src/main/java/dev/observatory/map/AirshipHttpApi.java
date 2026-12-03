@@ -59,7 +59,17 @@ final class AirshipHttpApi implements MapHttp.Telemetry {
             new Endpoint("GET", "/api/v1/obstructions/{id}", "telemetry"),
             new Endpoint("PUT", "/api/v1/obstructions/{id}", "manage"),
             new Endpoint("DELETE", "/api/v1/obstructions/{id}", "manage"),
-            new Endpoint("GET", "/api/v1/airships/{id}/hazards", "telemetry"));
+            new Endpoint("GET", "/api/v1/airships/{id}/hazards", "telemetry"),
+            new Endpoint("GET", "/api/v1/airfields", "telemetry"),
+            new Endpoint("GET", "/api/v1/airfields/{id}", "telemetry"),
+            new Endpoint("PUT", "/api/v1/airfields/{id}", "manage"),
+            new Endpoint("DELETE", "/api/v1/airfields/{id}", "manage"),
+            new Endpoint("GET", "/api/v1/procedures", "telemetry"),
+            new Endpoint("GET", "/api/v1/procedures/{id}", "telemetry"),
+            new Endpoint("PUT", "/api/v1/procedures/{id}", "manage"),
+            new Endpoint("DELETE", "/api/v1/procedures/{id}", "manage"),
+            new Endpoint("GET", "/api/v1/procedures/{id}/geometry", "telemetry"),
+            new Endpoint("GET", "/api/v1/fixes", "telemetry"));
     private static final List<Endpoint> CONTROL_ENDPOINTS = List.of(
             new Endpoint("GET", "/api/v1/airships/{id}/controls", "telemetry"),
             new Endpoint("PUT", "/api/v1/airships/{id}/controls", "controller"),

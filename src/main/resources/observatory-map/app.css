@@ -559,6 +559,37 @@ button:disabled, select:disabled { opacity: .55; }
 .navigation-form .gate-leg-major { display: flex; align-items: center; gap: 6px; align-self: end; min-height: 32px; }
 .navigation-section .gate-leg-major input { width: auto; min-height: 0; accent-color: var(--teal); }
 #gate-leg-snap { justify-self: start; }
+/* Airfields, SIDs and STARs (airfields-panel.js, procedure-editor.js). The colours match procedure-draw.js:
+   SIDs solid pink, STARs dashed violet. */
+.procedure-key { width: 13px; height: 2px; justify-self: center; background: linear-gradient(90deg, #ff8fd0 0 50%, #aaa3ff 50%); }
+.procedure-swatch { width: 10px; height: 0; border-top: 2px solid #ff8fd0; }
+.procedure-swatch.star { border-top: 2px dashed #aaa3ff; }
+.airfield-swatch { width: 9px; height: 9px; border: 1.5px solid var(--blue); border-radius: 2px; transform: rotate(45deg); }
+.approach-swatch { width: 10px; height: 0; border-top: 2px dashed var(--teal); }
+.airfield-group { display: grid; gap: 4px; }
+.airfield-group h3 { margin: 0; color: var(--muted); font-size: .74rem; font-weight: 650; }
+.airfield-group > .navigation-message { padding-left: 2px; }
+.procedure-points { display: grid; gap: 3px; max-height: min(28dvh, 240px); margin: 0; padding: 0 0 0 22px; overflow: auto; scrollbar-width: thin; font-size: .77rem; }
+.procedure-points li { padding-left: 2px; }
+.procedure-points li::marker { color: var(--muted); font: .68rem var(--mono); }
+.procedure-points b { display: block; overflow-wrap: anywhere; font-weight: 630; }
+.procedure-points small { color: var(--muted); font: .66rem var(--mono); }
+.navigation-problems { display: grid; gap: 3px; margin: 0; padding: 7px 8px 7px 24px; border: 1px solid #6d5a2c; border-radius: 6px; background: #2a2618; color: var(--gold); font-size: .74rem; line-height: 1.4; }
+.navigation-problems[hidden] { display: none; }
+.airfield-zones { display: grid; gap: 6px; min-width: 0; margin: 0; padding: 8px; border: 1px solid var(--divider); border-radius: 6px; }
+.airfield-zones legend { padding-inline: 4px; color: var(--muted); font-size: .72rem; font-weight: 650; }
+.airfield-zone-options { display: grid; gap: 2px; max-height: min(24dvh, 190px); margin: 0; padding: 0; overflow: auto; list-style: none; scrollbar-width: thin; }
+.airfield-zone-options:empty { display: none; }
+.navigation-form .airfield-zone { display: flex; align-items: center; gap: 7px; min-height: 30px; color: #eef3f4; font-size: .78rem; }
+.navigation-section .airfield-zone input { width: auto; min-height: 0; accent-color: var(--teal); }
+.airfield-zone span { min-width: 0; overflow-wrap: anywhere; }
+.airfield-zone small { margin-inline-start: auto; color: var(--muted); font-size: .68rem; }
+.airfield-zone:has(input:disabled) span { color: var(--muted); }
+.procedure-basics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.procedure-fix-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 6px; }
+.procedure-new-fix { display: grid; gap: 7px; padding: 8px; border: 1px solid var(--divider); border-radius: 6px; background: #142127; }
+.procedure-new-fix[hidden] { display: none; }
+#procedure-point-list button span { min-width: 13px; }
 .guidance-metrics div[data-state="live"] dd { color: var(--teal); }
 .guidance-metrics div[data-state="error"] dd { color: #ffb4a8; }
 .conflict-warning { display: grid; gap: 4px; padding: 8px 10px; border: 1px solid #a8483f; border-left-width: 4px; border-radius: 6px; background: #3a1d1b; color: #ffd8d2; font-size: .78rem; }
@@ -742,4 +773,37 @@ button:disabled, select:disabled { opacity: .55; }
   .ship-switch { width: 56px; height: 34px; border-radius: 17px; }
   .ship-switch-knob { width: 26px; height: 26px; }
   .ship-switch[aria-checked="true"] .ship-switch-knob { transform: translateX(22px); }
+}
+
+/* Chart viewer (chart-viewer.js). The sheet is white paper whatever the map's theme; on a narrow screen it
+   scrolls sideways rather than shrinking the chart below legibility. */
+.chart-viewer { width: min(1240px, calc(100vw - 24px)); max-width: none; height: calc(100dvh - 24px); max-height: none; padding: 0;
+  border: 1px solid var(--edge); border-radius: 10px; background: var(--surface); color: #eef3f4; box-shadow: var(--shadow); overflow: hidden; }
+.chart-viewer[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); }
+.chart-viewer::backdrop { background: rgb(9 17 21 / .72); }
+.chart-viewer-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 8px 10px 8px 14px; border-bottom: 1px solid var(--divider); }
+.chart-viewer-bar h2 { flex: 1 1 auto; min-width: 0; margin: 0; overflow: hidden; font-size: .95rem; text-overflow: ellipsis; white-space: nowrap; }
+.chart-viewer-status { margin: 0; color: var(--muted); font-size: .76rem; }
+.chart-viewer-status[data-state="error"] { flex-basis: 100%; order: 3; color: var(--gold); }
+.chart-viewer-actions { display: flex; gap: 6px; margin-inline-start: auto; }
+.chart-viewer-close { min-width: var(--control); font-size: 1.1rem; }
+.chart-sheet { overflow: auto; padding: 12px; background: #5b666d; }
+.chart-sheet:empty { background: var(--surface); }
+.chart-sheet:focus-visible { outline-offset: -3px; }
+.chart-sheet svg { display: block; width: 100%; min-width: 820px; height: auto; margin: 0 auto; background: #fff; box-shadow: 0 2px 10px rgb(0 0 0 / .35); }
+
+/* Printing with a chart open prints only the chart, on one landscape page of the printer's paper size. A modal
+   dialog stays in the top layer, where it is positioned absolutely, so it takes the page's width explicitly.
+   The chart is at most 263 mm wide, so 186 mm tall: inside A4 (281 x 194 mm within 8 mm margins) and Letter
+   (263 x 200 mm). */
+@page chart { size: landscape; margin: 8mm; }
+@media print {
+  html.chart-open, html.chart-open body { height: auto; overflow: visible; background: #fff; }
+  html.chart-open body > :not(#chart-viewer) { display: none !important; }
+  html.chart-open .chart-viewer { position: static; inset: auto; display: block; width: 100%; height: auto; margin: 0; padding: 0;
+    border: 0; border-radius: 0; background: #fff; box-shadow: none; overflow: visible; page: chart; }
+  html.chart-open .chart-viewer::backdrop { background: transparent; }
+  html.chart-open .chart-viewer-bar { display: none; }
+  html.chart-open .chart-sheet { overflow: visible; padding: 0; background: #fff; }
+  html.chart-open .chart-sheet svg { width: min(100%, 263mm); min-width: 0; height: auto; margin: 0 auto; box-shadow: none; }
 }
