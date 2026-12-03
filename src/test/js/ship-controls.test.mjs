@@ -152,26 +152,40 @@ test("ranges snap to whole steps within bounds and headings wrap to the compass"
 });
 
 test("the command log merges the relay's history with this tab's own requests, newest first", () => {
-  const sent = command({ control: "generator", value: false, status: "accepted", fetchedAt: 2000 });
-  const relayed = command({ control: "flight.stop", action: "press", status: "completed", message: "Stopped" });
-  const retained = command({ control: "throttle", value: 4 });
+  // Sent long ago: the relay no longer holds it, so the tab's last copy is shown at its time.
+  const retained = command({ control: "throttle", value: 4, issuedAt: 1000 });
+  const sent = command({ control: "generator", value: false, status: "accepted", fetchedAt: 2000, issuedAt: 2000 });
+  const relayed = command({ control: "flight.stop", action: "press", status: "completed", message: "Stopped", issuedAt: 4000 });
+  const later = command({ control: "flight.hold", action: "press", status: "expired", issuedAt: 6000 });
   const local = [
     { requestId: sent.requestId, control: "generator", action: "set", value: false, state: "sent", command: { ...sent, status: "queued" } },
-    { requestId: "22222222-0000-4000-8000-000000000001", control: "horn", action: "press", value: null, state: "sending", created: 5 },
-    { requestId: "22222222-0000-4000-8000-000000000002", control: "horn", action: "press", value: null, state: "unsent",
-      error: "Couldn’t reach Observatory.", created: 4 },
-    // Sent long ago: the relay no longer holds it, so the tab's last copy is shown in sequence.
+    { requestId: "22222222-0000-4000-8000-000000000001", control: "horn", action: "press", value: null, state: "sending",
+      created: 7000 },
+    // Refused before the relay queued the later hold, so it stays below that hold.
+    { requestId: "22222222-0000-4000-8000-000000000002", control: "flight.goto", action: "set", value: "north", state: "refused",
+      error: "The airship's dimension is unknown, so navigation references cannot be checked.", created: 5000 },
+    { requestId: "22222222-0000-4000-8000-000000000003", control: "horn", action: "press", value: null, state: "unsent",
+      error: "Couldn’t reach Observatory.", created: 3000 },
     { requestId: retained.requestId, control: "throttle", action: "set", value: 4, state: "sent", command: { ...retained, status: "completed" } }
   ];
-  const log = commandLog([sent, relayed], local);
+  const log = commandLog([sent, relayed, later], local);
   assert.deepEqual(log.map(entry => [entry.control, displayStatus(entry), entry.mine]), [
-    ["horn", "sending", true], ["horn", "unsent", true], ["throttle", "completed", true],
-    ["flight.stop", "completed", false], ["generator", "accepted", true]
+    ["horn", "sending", true], ["flight.hold", "expired", false], ["flight.goto", "refused", true],
+    ["flight.stop", "completed", false], ["horn", "unsent", true], ["generator", "accepted", true],
+    ["throttle", "completed", true]
   ]);
   // A queued command that the controller has fetched reads as delivered.
   assert.equal(displayStatus({ status: "queued", fetchedAt: 2000 }), "delivered");
   assert.equal(displayStatus({ status: "queued", fetchedAt: null }), "queued");
-  assert.equal(log[1].message, "Couldn’t reach Observatory.");
+  assert.equal(log[4].message, "Couldn’t reach Observatory.");
+  // The tab's send times estimate the server clock, so its own commands keep their order even when the relay's issue
+  // time of a later one reads earlier than the estimate of a refused one.
+  const refused = { requestId: "33333333-0000-4000-8000-000000000001", control: "flight.goto", action: "set", value: "north",
+    state: "refused", error: "Refused", created: 9000 };
+  const winch = command({ control: "cargo", action: "extend", issuedAt: 8800 });
+  const own = commandLog([winch], [refused, { requestId: winch.requestId, control: "cargo", action: "extend", value: null,
+    state: "sent", command: winch, created: 9200 }]);
+  assert.deepEqual(own.map(entry => entry.control), ["cargo", "flight.goto"]);
 });
 
 test("steps count from the latest altitude target that still applies, otherwise from telemetry", () => {
@@ -192,8 +206,14 @@ test("steps count from the latest altitude target that still applies, otherwise 
   assert.equal(plan(commandLog([target, command({ control: "flight.heading", value: 90 })])).base, 80);
   // A request still sending counts as the newest target.
   assert.equal(plan(commandLog([target], [{ requestId: "r", control: "flight.altitude", action: "set", value: 85,
-    state: "sending" }])).base, 85);
+    state: "sending", created: target.issuedAt + 1 }])).base, 85);
   assert.equal(stepValue({ mode: "altitude", base: 29_999_990 }, 25), 30_000_000);
+  // A target from an earlier controller's hold doesn't apply to the controller that holds the craft now.
+  const reconnected = readControls(response({ controller: { id: "bridge", label: "Bridge computer", acquiredAt: 50_000,
+    publishedAt: 50_000, expiresAt: 80_000, ttlSeconds: 30 } }), ship);
+  const earlier = commandLog([{ ...target, status: "completed", issuedAt: 40_000 }]);
+  assert.deepEqual(verticalPlan(reconnected, earlier, 68.4), { mode: "altitude", base: 68, source: "telemetry" });
+  assert.equal(verticalPlan(reconnected, commandLog([{ ...target, issuedAt: 50_001 }]), 68.4).base, 80);
 });
 
 test("without altitude targets or before the altitude is known, steps change the climb rate", () => {

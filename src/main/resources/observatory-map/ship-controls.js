@@ -329,12 +329,14 @@ export function isFinished(status) {
  * Recent commands for one craft, newest first: the relay's history, plus this tab's own requests that the history
  * doesn't hold, such as one still sending, one Observatory didn't receive or refused, or one older than the history.
  * `local` entries are `{requestId, control, action, value, state, error, command, created}`, where `state` is
- * `sending`, `sent`, `unsent` or `refused`, and `command` is the relay's latest copy of a sent one.
+ * `sending`, `sent`, `unsent` or `refused`, `command` is the relay's latest copy of a sent one, and `created` is when it
+ * was first sent, in the server's epoch milliseconds like `issuedAt`.
  */
 export function commandLog(history, local = []) {
   const relayed = new Set(history.map(command => command.requestId));
-  const mine = new Set(local.map(entry => entry.requestId));
-  const entries = history.map(command => ({ ...command, mine: mine.has(command.requestId) }));
+  const mine = new Map(local.map(entry => [entry.requestId, entry]));
+  const entries = history.map(command => ({ ...command, mine: mine.has(command.requestId),
+    created: mine.get(command.requestId)?.created ?? null }));
   for (const entry of local) {
     if (relayed.has(entry.requestId)) continue;
     const command = entry.state === "sent" ? entry.command : null;
@@ -344,19 +346,24 @@ export function commandLog(history, local = []) {
       status: command ? command.status : entry.state === "sent" ? "queued" : entry.state,
       message: command ? command.message : entry.error ?? null, issuedAt: command?.issuedAt ?? null,
       fetchedAt: command?.fetchedAt ?? null, acknowledgedAt: command?.acknowledgedAt ?? null,
-      created: entry.created ?? 0, mine: true
+      created: entry.created ?? null, mine: true
     });
   }
-  return entries.sort((a, b) => a.sequence - b.sequence || (a.created ?? 0) - (b.created ?? 0)).reverse();
+  // This tab's own requests keep the order it sent them in, since `created` only estimates the server's clock. Other
+  // commands use the relay's issue time, and the sequence keeps the relay's order within a millisecond.
+  const time = entry => (entry.mine ? entry.created : null) ?? entry.issuedAt ?? entry.created ?? 0;
+  return entries.sort((a, b) => time(a) - time(b) || a.sequence - b.sequence).reverse();
 }
 
 /**
  * The value of the latest flight command for `intent` that still applies, or null. Newest first, a command that
  * didn't or won't take effect is skipped, and a later stop, hold, go to, approach or landing ends the earlier target.
- * An altitude target and a vertical rate end each other.
+ * An altitude target and a vertical rate end each other. Commands issued before `since`, when the current controller
+ * acquired the craft, belong to an earlier hold that this controller doesn't know about, so they never apply.
  */
-export function currentTarget(log, intent) {
+export function currentTarget(log, intent, since = -Infinity) {
   for (const entry of log) {
+    if ((entry.issuedAt ?? entry.created ?? Infinity) < since) continue;
     if (!entry.control.startsWith("flight.") || ineffective.has(entry.status)) continue;
     if (entry.control === intent) return finite(entry.value) ? { value: entry.value, status: displayStatus(entry) } : null;
     if (flightModes.has(entry.control)) return null;
@@ -364,6 +371,11 @@ export function currentTarget(log, intent) {
     if (intent === "flight.vertical" && entry.control === "flight.altitude") return null;
   }
   return null;
+}
+
+/** When the current controller acquired the craft, or -Infinity when that isn't known. */
+export function holdStart(status) {
+  return status?.state === "connected" && finite(status.controller?.acquiredAt) ? status.controller.acquiredAt : -Infinity;
 }
 
 /**
@@ -374,13 +386,14 @@ export function currentTarget(log, intent) {
  */
 export function verticalPlan(status, log, altitude) {
   const usable = id => status?.state === "connected" && status.intents.get(id)?.enabled === true;
+  const since = holdStart(status);
   if (usable("flight.altitude")) {
-    const target = currentTarget(log, "flight.altitude");
+    const target = currentTarget(log, "flight.altitude", since);
     if (target) return { mode: "altitude", base: target.value, source: "target" };
     if (finite(altitude)) return { mode: "altitude", base: Math.round(altitude), source: "telemetry" };
   }
   if (usable("flight.vertical")) {
-    const target = currentTarget(log, "flight.vertical");
+    const target = currentTarget(log, "flight.vertical", since);
     return { mode: "rate", base: target?.value ?? 0, source: target ? "target" : "level" };
   }
   if (usable("flight.altitude")) return { mode: null, reason: "Waiting for the airship's altitude from telemetry." };
@@ -743,7 +756,7 @@ export class ShipControls {
     }
     if (this.problem?.control === control) this.problem = null;
     const entry = { requestId: newRequestId(), ship: this.ship, control, action, value, state: "sending", error: null,
-      command: null, created: Date.now(), announced: null };
+      command: null, created: this.serverNow(), announced: null };
     this.local.set(entry.requestId, entry);
     this.trimLocal();
     this.post(entry);
@@ -1067,7 +1080,7 @@ export class ShipControls {
   turn(degrees) {
     const input = this.ui.headingInput;
     const base = input.value !== "" && Number.isFinite(input.valueAsNumber) ? input.valueAsNumber
-      : currentTarget(this.log(), "flight.heading")?.value;
+      : currentTarget(this.log(), "flight.heading", holdStart(this.status))?.value;
     if (!finite(base)) {
       this.reportProblem("flight.heading", "Enter a heading first.");
       input.focus();
@@ -1159,7 +1172,7 @@ export class ShipControls {
     // Climb and descend.
     const plan = this.plan();
     const altitude = this.marker?.live && finite(this.marker.y) ? this.marker.y : null;
-    const target = currentTarget(log, "flight.altitude");
+    const target = currentTarget(log, "flight.altitude", holdStart(status));
     setText(ui.altitudeNow, (altitude === null ? "Altitude unknown" : "Y " + formatNumber(Math.round(altitude * 10) / 10) + " now")
       + (target ? " · target Y " + formatNumber(target.value) : ""));
     for (const button of ui.steps) {
@@ -1191,7 +1204,7 @@ export class ShipControls {
       ["heading", "flight.heading"], ["speed", "flight.speed"]]) {
       const input = ui[key + "Input"];
       if (document.activeElement === input) continue;
-      const current = currentTarget(log, intent)?.value;
+      const current = currentTarget(log, intent, holdStart(this.status))?.value;
       const value = this.draft(key, finite(current) ? String(current) : "");
       if (input.value !== value) input.value = value;
     }
@@ -1202,7 +1215,7 @@ export class ShipControls {
     const velocity = this.marker?.live ? this.marker.velocity : null;
     setText(ui.speedNow, velocity ? formatNumber(Math.hypot(velocity.x, velocity.z)) + " b/s now (telemetry)" : "");
     setHidden(ui.speedNow.parentElement, !velocity);
-    const headingKnown = ui.headingInput.value !== "" || finite(currentTarget(log, "flight.heading")?.value);
+    const headingKnown = ui.headingInput.value !== "" || finite(currentTarget(log, "flight.heading", holdStart(this.status))?.value);
     ui.headingDown.disabled = ui.headingUp.disabled = !this.usable("flight.heading") || !headingKnown;
 
     // Navigation references.
