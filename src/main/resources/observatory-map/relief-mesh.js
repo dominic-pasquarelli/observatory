@@ -1,9 +1,10 @@
 /**
- * Pure relief mesh builders, used by the page renderer (relief.js).
+ * Pure relief mesh builders, shared by the page (relief.js) and the mesh worker (relief-worker.js).
  *
  * Inputs are decoded tile data (protocol.js) and per-palette texture layer indices; outputs are
  * interleaved Float32Array vertices (VERTEX_SIZE floats each). Nothing here touches the DOM, WebGL,
- * timers or the material table, so the same functions run in a page, a Worker or Node.
+ * timers or the material table, so the same functions run in a page, a Worker or Node, and a mesh
+ * built in a worker is identical, float for float, to one built on the page.
  */
 
 export const TILE_SIZE = 16;
@@ -596,4 +597,176 @@ export function meshData(built, ranges = null) {
         instances.push({ vertices: modelVertices.array(), offsets: new Float32Array(offsets), cullBackFaces });
     }
     return { vertices: vertices.array(), water: built.water?.length ? built.water.array() : null, instances, ranges };
+}
+
+/** The buffers of `meshData` output, to transfer rather than copy. */
+export function meshTransfers(data) {
+    const buffers = new Set([data.vertices.buffer]);
+    if (data.water) buffers.add(data.water.buffer);
+    for (const batch of data.instances) buffers.add(batch.vertices.buffer).add(batch.offsets.buffer);
+    return [...buffers];
+}
+
+// Worker jobs carry only the typed arrays a builder reads, never decoded tile objects: those hold
+// lazy getters and encoded sources that would be decoded or copied in full by postMessage.
+const packedProfiles = new WeakMap();
+const modelFlags = new WeakMap();
+const surfaceInputs = new WeakMap();
+
+/** A relief profile with its column runs end to end in one array. Shared by every job it is part of. */
+function packProfile(relief) {
+    let packed = packedProfiles.get(relief);
+    if (packed) return packed;
+    const { palette, colors, tops, columns } = relief;
+    const depths = new Uint8Array(columns.length);
+    let total = 0;
+    for (let index = 0; index < columns.length; index++) total += depths[index] = columns[index]?.length ?? 0;
+    const cells = new Uint16Array(total);
+    for (let index = 0, offset = 0; index < columns.length; offset += depths[index++]) {
+        if (depths[index]) cells.set(columns[index], offset);
+    }
+    packed = { palette, colors, tops, depths, cells };
+    packedProfiles.set(relief, packed);
+    return packed;
+}
+
+function unpackProfile({ palette, colors, tops, depths, cells }) {
+    const columns = new Array(depths.length).fill(null);
+    for (let index = 0, offset = 0; index < depths.length; offset += depths[index++]) {
+        if (depths[index]) columns[index] = cells.subarray(offset, offset + depths[index]);
+    }
+    return { palette, colors, tops, columns };
+}
+
+function terrainTile(tile) {
+    const relief = tile.relief;
+    return { heights: tile.heights, colors: tile.colors, materialIndices: tile.materialIndices,
+        relief: relief ? packProfile(relief) : null };
+}
+
+function unpackTerrainTile(packed) {
+    return { ...packed, relief: packed.relief && unpackProfile(packed.relief) };
+}
+
+const packedEdges = new WeakMap();
+
+/**
+ * The column indices of a neighbouring chunk that border the chunk being meshed, for each side in
+ * TILE_NEIGHBORS order. The builders read nothing else of a neighbour but its palette.
+ */
+const EDGE_INDICES = TILE_NEIGHBORS.map(([dx, dz]) => Int16Array.from({ length: TILE_SIZE }, (_, along) => {
+    // A neighbour to the west (dx = -1) faces with its east column, and so on.
+    const x = dx < 0 ? TILE_SIZE - 1 : dx > 0 ? 0 : along;
+    const z = dz < 0 ? TILE_SIZE - 1 : dz > 0 ? 0 : along;
+    return z * TILE_SIZE + x;
+}));
+
+/** The strip of a neighbouring chunk that faces the chunk on `side`, packed once per chunk and side. */
+function neighborEdge(tile, side) {
+    if (!tile) return null;
+    let sides = packedEdges.get(tile);
+    if (!sides) packedEdges.set(tile, sides = []);
+    if (sides[side]) return sides[side];
+    const indices = EDGE_INDICES[side];
+    const heights = new Int16Array(TILE_SIZE);
+    for (let along = 0; along < TILE_SIZE; along++) heights[along] = tile.heights[indices[along]];
+    const relief = tile.relief;
+    let edge = null;
+    if (relief) {
+        const tops = new Int16Array(TILE_SIZE), depths = new Uint8Array(TILE_SIZE);
+        let total = 0;
+        for (let along = 0; along < TILE_SIZE; along++) {
+            tops[along] = relief.tops[indices[along]];
+            total += depths[along] = relief.columns[indices[along]]?.length ?? 0;
+        }
+        const cells = new Uint16Array(total);
+        for (let along = 0, offset = 0; along < TILE_SIZE; along++) {
+            const column = relief.columns[indices[along]];
+            for (let depth = 0; depth < depths[along]; depth++) cells[offset++] = column[depth];
+        }
+        edge = { palette: relief.palette, tops, depths, cells };
+    }
+    return sides[side] = { side, heights, relief: edge };
+}
+
+/** A neighbour with only its facing strip filled in, the rest empty: enough for the builders, which read no further. */
+function unpackNeighbor(packed) {
+    if (!packed) return null;
+    const indices = EDGE_INDICES[packed.side];
+    const heights = new Int16Array(TILE_SIZE * TILE_SIZE).fill(VOID_HEIGHT);
+    indices.forEach((index, along) => { heights[index] = packed.heights[along]; });
+    if (!packed.relief) return { heights, relief: null };
+    const { palette, tops: edgeTops, depths, cells } = packed.relief;
+    const tops = new Int16Array(TILE_SIZE * TILE_SIZE);
+    const columns = new Array(TILE_SIZE * TILE_SIZE).fill(null);
+    for (let along = 0, offset = 0; along < indices.length; offset += depths[along++]) {
+        tops[indices[along]] = edgeTops[along];
+        if (depths[along]) columns[indices[along]] = cells.subarray(offset, offset + depths[along]);
+    }
+    return { heights, relief: { palette, tops, columns } };
+}
+
+/** Neighbor models only matter by presence: whether a cell lets an adjoining face show. */
+function presentModels(models) {
+    if (!models.length) return null;
+    let flags = modelFlags.get(models);
+    if (!flags) {
+        flags = Uint8Array.from(models, model => model ? 1 : 0);
+        modelFlags.set(models, flags);
+    }
+    return flags;
+}
+
+function surfaceInput(sample) {
+    if (!sample) return null;
+    let input = surfaceInputs.get(sample);
+    if (!input) {
+        input = { heights: sample.heights, colors: sample.colors, materialIndices: sample.materialIndices };
+        surfaceInputs.set(sample, input);
+    }
+    return input;
+}
+
+/** A worker job for `terrainVertices` with the same arguments. */
+export function terrainJob(tile, neighbors, layers, models, neighborModels, stillWaterLayer) {
+    return { kind: "terrain", tile: terrainTile(tile), neighbors: neighbors.map(neighborEdge),
+        layers, models, neighborModels: neighborModels.map(presentModels), stillWaterLayer };
+}
+
+/** A worker job for `surfaceRegionVertices` with the same arguments. */
+export function surfaceJob(samples, edges, layers, step, offsets) {
+    return { kind: "surface", samples: samples.map(surfaceInput), edges: edges.map(surfaceInput), layers, step, offsets };
+}
+
+/** A worker job for `archiveCellVertices` with the same arguments. */
+export function archiveJob(cells, grid, originX, originZ, span) {
+    return { kind: "archive", cells, grid, originX, originZ, span };
+}
+
+function buildJob(job) {
+    switch (job.kind) {
+        case "terrain":
+            return meshData(terrainVertices(unpackTerrainTile(job.tile), job.neighbors.map(unpackNeighbor), job.layers,
+                job.models, job.neighborModels.map(flags => flags ?? NO_MODELS), job.stillWaterLayer));
+        case "surface": {
+            const { vertices, ranges } = surfaceRegionVertices(job.samples, job.edges, job.layers, job.step, job.offsets);
+            return meshData(vertices, ranges);
+        }
+        case "archive":
+            return meshData(archiveCellVertices(job.cells, job.grid, job.originX, job.originZ, job.span));
+        default:
+            throw new Error("Unknown relief mesh job: " + job.kind);
+    }
+}
+
+/** A writer's array in a buffer of its own size, so a transfer hands the page no unused capacity to collect. */
+function fitted(array) {
+    return array && array.byteLength < array.buffer.byteLength ? array.slice() : array;
+}
+
+/** Builds a job (after structured cloning) into `meshData` output with exactly sized buffers. */
+export function runMeshJob(job) {
+    const data = buildJob(job);
+    return { ...data, vertices: fitted(data.vertices), water: fitted(data.water),
+        instances: data.instances.map(batch => ({ ...batch, vertices: fitted(batch.vertices) })) };
 }

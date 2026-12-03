@@ -2288,9 +2288,10 @@ function drawMap(now) {
         const settled = !!renderedCamera && Object.keys(renderedCamera).every(axis => renderedCamera[axis] === state.camera[axis]);
         renderedCamera = { ...state.camera };
         relief.render({ settled,
-          tiles, ships, trail, materials: materialFeed.table, refine: () => {
+          tiles, ships, trail, materials: materialFeed.table, refine: (redraw = true) => {
             reliefBuilding = true;
-            invalidateMap();
+            // Mesh workers call refine() again when a mesh is ready; until then no frame is needed.
+            if (redraw) invalidateMap();
           },
           archiveTiles: archive?.tiles, archivePreview: archive?.index?.previews ?? archive?.previews,
           archivePreviewSize: archive?.previewSize, focus: state.zoomFocus?.until >= now ? state.zoomFocus : null,

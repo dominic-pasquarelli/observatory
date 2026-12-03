@@ -1,8 +1,9 @@
 import {
     ARCHIVE_GRID, FACE_NEIGHBORS, NO_MATERIALS, NO_MODELS, QUAD_INDICES, TILE_NEIGHBORS, TILE_SIZE, VERTEX_SIZE, VOID_HEIGHT,
-    VertexWriter, archiveVertices, clamp, fallbackVertices, meshData, modelVertices, shapeVertices, surfaceRegionVertices,
-    surfaceSample, terrainVertices, tileId
+    VertexWriter, archiveCells, archiveJob, archiveVertices, clamp, fallbackVertices, meshData,
+    modelVertices, shapeVertices, surfaceJob, surfaceRegionVertices, surfaceSample, terrainJob, terrainVertices, tileId
 } from "./relief-mesh.js";
+import { MeshJobs } from "./relief-jobs.js";
 
 const ARCHIVE_REGION_CHUNKS = 8;
 const ARCHIVE_MARGIN = 32;
@@ -15,11 +16,14 @@ const MAX_SURFACE_BATCHES = 160;
 const MAX_SURFACE_BYTES = 48 * 1024 * 1024;
 const MAX_TERRAIN_MESHES = 768;
 const MAX_TERRAIN_BYTES = 96 * 1024 * 1024;
-// Deferred terrain meshing may take this much of a frame while the camera moves, and more of a
-// frame that repeats the last camera, where a longer frame shows no motion to stutter.
+// Without mesh workers, deferred terrain meshing may take this much of a frame while the camera
+// moves, and more of a frame that repeats the last camera, where a longer frame shows no motion to stutter.
 const TERRAIN_BUILD_MILLIS = 6;
 const SETTLED_BUILD_MILLIS = 10;
 const ARCHIVE_BUILD_MILLIS = 4;
+// Worker jobs that fill gaps in the view go before those that refine terrain already covered.
+const COVERAGE_PRIORITY = 0;
+const REFINEMENT_PRIORITY = 1;
 const RELIEF_CULL_PADDING = 32;
 const NO_LIVE_TILES = new Map();
 const MODEL_MARGIN = 8;
@@ -148,6 +152,10 @@ function vertexArray(vertices) {
         : new Float32Array(vertices);
 }
 
+function sameList(a, b) {
+    return a === b || !!a && !!b && a.length === b.length && a.every((value, index) => value === b[index]);
+}
+
 function quad(vertices, corners, light, alpha = 1, dark = light) {
     for (let k = 0; k < QUAD_INDICES.length; k++) {
         const index = QUAD_INDICES[k];
@@ -207,6 +215,12 @@ function sameSet(a, b) {
     if (!a || !b || a.size !== b.size) return false;
     for (const entry of a) if (!b.has(entry)) return false;
     return true;
+}
+
+/** Whether an archive region batch was built from the inputs `signature` describes. */
+function sameArchiveBatch(entry, { grid, region, neighbors, hidden }) {
+    return entry.grid === grid && entry.region === region && sameList(neighbors, entry.neighbors)
+        && hidden.every((candidate, i) => sameSet(candidate, entry.hidden[i]));
 }
 
 function archiveGrid(count, scale, span, previous = null) {
@@ -356,6 +370,8 @@ export class ReliefRenderer {
         this.surfaceBatches = new Map();
         this.surfaceBytes = 0;
         this.modelPalettes = new WeakMap();
+        // Chunks whose relief profile this renderer has decoded (protocol.js keeps the decoded profile).
+        this.decoded = new WeakSet();
         this.locationTiles = null;
         this.tileSource = null;
         this.shapes = new Map();
@@ -367,14 +383,22 @@ export class ReliefRenderer {
         this.textureCapacity = 0;
         this.textureLimit = Math.min(MAX_TEXTURE_LAYERS, gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS));
         this.layerImages = [];
+        // Terrain meshes are built by module workers where they start, otherwise on the page. A
+        // worker reports each finished mesh through the latest pass's `refine` callback.
+        this.refineMeshes = null;
+        this.background = false;
+        this.jobs = new MeshJobs({ notify: () => this.refineMeshes?.() });
     }
 
-    /** Uploads `meshData` output, or a bare vertex writer or array. */
+    /**
+     * Uploads `meshData` output, or a bare vertex writer or array. `readyAt` records when the mesh
+     * became drawable (performance.now()), for example to fade in terrain that has just arrived.
+     */
     createMesh(data, positions = null) {
         const gl = this.gl;
         const vertices = data.vertices ?? data;
         const mesh = { buffer: null, vao: null, count: vertices.length / VERTEX_SIZE, batches: [], drawGeneration: 0,
-            bytes: vertices.length * Float32Array.BYTES_PER_ELEMENT };
+            bytes: vertices.length * Float32Array.BYTES_PER_ELEMENT, readyAt: performance.now() };
         if (data.ranges) mesh.ranges = data.ranges;
         try {
             if (mesh.count) {
@@ -564,25 +588,54 @@ export class ReliefRenderer {
         return values;
     }
 
-    cachedMesh(cache, key, palette, build, neighbors = null, models = NO_MODELS, deadline = Infinity) {
+    /**
+     * The mesh cached for `key` while its inputs are unchanged. Otherwise `build(layers)` returns
+     * `meshData` for a new one. During a background pass with a `job(layers)`, a mesh worker builds
+     * it instead: this returns null until the mesh is ready and stored. Without one, this builds on
+     * the page, or returns null once `deadline` has passed.
+     */
+    cachedMesh(cache, key, palette, build, neighbors = null, models = NO_MODELS, deadline = Infinity, job = null,
+        priority = REFINEMENT_PRIORITY) {
         const entry = cache.get(key);
-        const sameEdges = entry && (!neighbors || neighbors.every((tile, side) => tile === entry.neighbors[side]));
-        const sameModels = entry && models.length === entry.models.length
-            && models.every((value, index) => value === entry.models[index]);
+        const sameEdges = entry && (!neighbors || sameList(neighbors, entry.neighbors));
+        const sameModels = entry && sameList(models, entry.models);
         if (sameEdges && sameModels && entry.table === this.materialVersion && entry.palette === palette) return entry.mesh;
+        const background = this.background && !!job;
+        const pending = background ? this.jobs.find(key) : null;
+        const samePending = pending && (!neighbors || sameList(neighbors, pending.signature.neighbors))
+            && sameList(models, pending.signature.models);
+        // The same request is still building.
+        if (samePending && pending.signature.table === this.materialVersion && pending.signature.palette === palette) {
+            this.jobs.want(pending, priority);
+            return null;
+        }
         const layers = this.layersForPalette(palette);
         // Asset refreshes replace the whole texture table. A mesh only changes if its layer IDs do.
-        if (sameEdges && sameModels && layers.length === entry.layers.length
-            && layers.every((layer, i) => layer === entry.layers[i])) {
+        if (sameEdges && sameModels && sameList(layers, entry.layers)) {
             entry.table = this.materialVersion;
             entry.palette = palette;
             return entry.mesh;
         }
+        const signature = { neighbors, layers, models, table: this.materialVersion, palette };
+        if (background) {
+            if (samePending && sameList(layers, pending.signature.layers)) {
+                Object.assign(pending.signature, { table: this.materialVersion, palette });
+                this.jobs.want(pending, priority);
+            } else {
+                this.jobs.request(key, signature, priority, () => job(layers),
+                    data => this.storeMesh(cache, key, this.createMesh(data), signature));
+            }
+            return null;
+        }
         if (performance.now() >= deadline) return null;
-        const mesh = this.createMesh(build(layers));
+        return this.storeMesh(cache, key, this.createMesh(build(layers)), signature);
+    }
+
+    storeMesh(cache, key, mesh, signature) {
+        const entry = cache.get(key);
         if (cache === this.terrain) this.terrainBytes += mesh.bytes - (entry?.mesh.bytes ?? 0);
         if (entry) this.deleteMesh(entry.mesh);
-        cache.set(key, { mesh, neighbors, layers, models, table: this.materialVersion, palette });
+        cache.set(key, { mesh, ...signature, readyAt: mesh.readyAt });
         return mesh;
     }
 
@@ -631,6 +684,11 @@ export class ReliefRenderer {
         gl.uniform3fv(this.uniforms.up, orientation.down.map(value => value * -2 * camera.scale / view.height));
         gl.uniform3fv(this.uniforms.depth, orientation.near.map(value => -value / depth));
 
+        // A pass that can be refined later asks the mesh workers for what it misses; one without
+        // `refine` builds everything it draws on the page.
+        this.refineMeshes = refine;
+        this.background = !!refine && this.jobs.available;
+        if (this.background) this.jobs.begin();
         const byLocation = this.indexTerrain(tiles);
         const terrain = this.prepareTerrain(byLocation, orientation, camera, view, surfaceStep, fullRelief, refine, focus,
             settled ? SETTLED_BUILD_MILLIS : TERRAIN_BUILD_MILLIS);
@@ -641,6 +699,7 @@ export class ReliefRenderer {
             gl.clear(gl.DEPTH_BUFFER_BIT);
         }
         this.drawArchive(this.archive, archiveTiles, terrain.covered, orientation, camera, view, 1, archiveWork, focus);
+        if (this.background) this.jobs.end();
         for (const { mesh, translation, first, count, useTextures } of terrain.opaque) {
             mesh.drawGeneration = this.drawGeneration;
             this.draw(mesh, translation, IDENTITY, first, count, useTextures);
@@ -662,7 +721,9 @@ export class ReliefRenderer {
         gl.depthMask(true);
         gl.disable(gl.BLEND);
         this.trimTerrain();
-        if (terrain.deferred || archiveWork?.deferred) refine?.();
+        // Page meshing continues in the next frame. Workers call refine() again as their meshes
+        // arrive, so waiting for them needs no frames: refine(false) only reports that terrain is building.
+        if (terrain.deferred || archiveWork?.deferred) refine?.(!(this.background && this.jobs.pending));
     }
 
     indexTerrain(source) {
@@ -730,9 +791,9 @@ export class ReliefRenderer {
         if (span === 1 && regions.length <= MAX_ARCHIVE_BATCHES) {
             this.clearArchiveMesh(layer);
             if (work) {
-                const distance = region => projectedDistance((region.x + .5) * regionSize,
-                    (region.minimum + region.maximum) / 2, (region.z + .5) * regionSize, orientation, camera, view, focus);
-                regions.sort((a, b) => distance(a) - distance(b));
+                const distances = new Map(regions.map(region => [region, projectedDistance((region.x + .5) * regionSize,
+                    (region.minimum + region.maximum) / 2, (region.z + .5) * regionSize, orientation, camera, view, focus)]));
+                regions.sort((a, b) => distances.get(a) - distances.get(b));
             }
             this.drawArchiveBatches(layer, regions, live, grid, camera, regionSize, work);
             return true;
@@ -778,11 +839,11 @@ export class ReliefRenderer {
             const x = region.x * regionSize;
             const z = region.z * regionSize;
             let entry = batches.get(region.id);
-            if (!entry || entry.grid !== grid || entry.region !== region
-                || !neighbors.every((candidate, i) => candidate === entry.neighbors[i])
-                || !hidden.every((candidate, i) => sameSet(candidate, entry.hidden[i]))) {
-                if (work && performance.now() >= work.deadline) {
-                    work.deferred = true;
+            const signature = { grid, region, neighbors, hidden };
+            if (!entry || !sameArchiveBatch(entry, signature)) {
+                if (this.background || work && performance.now() >= work.deadline) {
+                    if (work) work.deferred = true;
+                    if (this.background) this.requestArchiveBatch(layer, index, live, x, z, signature);
                     // Keep an already-drawn region until its next resolution is ready, provided it
                     // still avoids all chunks drawn by the finer terrain layer.
                     if (entry?.region === region && sameSet(hidden[0], entry.hidden[0])) {
@@ -792,13 +853,8 @@ export class ReliefRenderer {
                     }
                     continue;
                 }
-                if (entry) {
-                    layer.bytes -= entry.mesh.count * STRIDE;
-                    this.deleteMesh(entry.mesh);
-                }
-                const mesh = this.createMesh(archiveVertices([region], index, live, grid, x, z, 1));
-                layer.bytes += mesh.count * STRIDE;
-                entry = { mesh, grid, region, neighbors, hidden };
+                entry = this.storeArchiveBatch(layer, this.createMesh(archiveVertices([region], index, live, grid, x, z, 1)),
+                    signature);
             }
             batches.delete(region.id);
             batches.set(region.id, entry);
@@ -810,6 +866,33 @@ export class ReliefRenderer {
             this.deleteMesh(entry.mesh);
             batches.delete(id);
         }
+    }
+
+    requestArchiveBatch(layer, index, live, x, z, signature) {
+        const { grid, region } = signature;
+        const key = (layer === this.archive ? "archive/" : "preview/") + region.id;
+        const pending = this.jobs.find(key);
+        if (pending && sameArchiveBatch(pending.signature, signature)) {
+            this.jobs.want(pending, COVERAGE_PRIORITY);
+            return;
+        }
+        this.jobs.request(key, signature, COVERAGE_PRIORITY,
+            () => archiveJob(archiveCells([region], index, live, grid, 1), grid, x, z, 1),
+            data => this.storeArchiveBatch(layer, this.createMesh(data), signature));
+    }
+
+    storeArchiveBatch(layer, mesh, signature) {
+        const id = signature.region.id;
+        const entry = layer.batches.get(id);
+        if (entry) {
+            layer.bytes -= entry.mesh.count * STRIDE;
+            this.deleteMesh(entry.mesh);
+            layer.batches.delete(id);
+        }
+        layer.bytes += mesh.count * STRIDE;
+        const stored = { mesh, ...signature, readyAt: mesh.readyAt };
+        layer.batches.set(id, stored);
+        return stored;
     }
 
     wideSurface(tile, step) {
@@ -874,29 +957,58 @@ export class ReliefRenderer {
             this.surfaceBatches.set(key, previous);
             return previous.mesh;
         }
-        if (!sameSurface && performance.now() >= deadline) return null;
+        const pending = this.background ? this.jobs.find("surface/" + key) : null;
+        const samePending = pending?.signature.surfaceKey === region.surfaceKey;
+        // The same request is still building.
+        if (samePending && pending.signature.table === this.materialVersion) {
+            this.jobs.want(pending, COVERAGE_PRIORITY);
+            return null;
+        }
+        if (!sameSurface && !this.background && performance.now() >= deadline) return null;
         const layers = region.tiles.map(tile => this.layersForPalette(tile.palette));
-        if (sameSurface && layers.every((mapping, index) => {
-            const saved = previous.layers[index];
-            return mapping.length === saved.length && mapping.every((layer, i) => layer === saved[i]);
-        })) {
+        if (sameSurface && layers.every((mapping, index) => sameList(mapping, previous.layers[index]))) {
             previous.region = region;
             previous.table = this.materialVersion;
             this.surfaceBatches.delete(key);
             this.surfaceBatches.set(key, previous);
             return previous.mesh;
         }
+        const signature = { surfaceKey: region.surfaceKey, table: this.materialVersion, layers, region };
+        if (this.background) {
+            if (samePending && layers.every((mapping, index) => sameList(mapping, pending.signature.layers[index]))) {
+                pending.signature.table = this.materialVersion;
+                this.jobs.want(pending, COVERAGE_PRIORITY);
+            } else {
+                this.jobs.request("surface/" + key, signature, COVERAGE_PRIORITY, () => {
+                    const { samples, edges, offsets } = this.surfaceInputs(region, step);
+                    return surfaceJob(samples, edges, layers, step, offsets);
+                }, data => this.storeSurfaceBatch(key, this.createMesh(data), signature));
+            }
+            return null;
+        }
         if (performance.now() >= deadline) return null;
+        const { samples, edges, offsets } = this.surfaceInputs(region, step);
+        const { vertices, ranges } = surfaceRegionVertices(samples, edges, layers, step, offsets);
+        return this.storeSurfaceBatch(key, this.createMesh(meshData(vertices, ranges)), signature);
+    }
+
+    /** A surface region's tiles and their neighbors, sampled every `step` blocks, with each tile's offset in the region. */
+    surfaceInputs(region, step) {
+        return {
+            samples: region.tiles.map(tile => this.wideSurface(tile, step)),
+            edges: region.edges.map(tile => this.wideSurface(tile, step)),
+            offsets: region.tiles.flatMap(tile => [(tile.x - region.x) * TILE_SIZE, (tile.z - region.z) * TILE_SIZE])
+        };
+    }
+
+    storeSurfaceBatch(key, mesh, { surfaceKey, table, layers, region }) {
+        const previous = this.surfaceBatches.get(key);
         if (previous) {
             this.removeSurfaceBatch(previous);
             this.surfaceBatches.delete(key);
         }
-        const { vertices, ranges } = surfaceRegionVertices(region.tiles.map(tile => this.wideSurface(tile, step)),
-            region.edges.map(tile => this.wideSurface(tile, step)), layers, step,
-            region.tiles.flatMap(tile => [(tile.x - region.x) * TILE_SIZE, (tile.z - region.z) * TILE_SIZE]));
-        const mesh = this.createMesh(meshData(vertices, ranges));
         this.surfaceBytes += mesh.count * STRIDE;
-        this.surfaceBatches.set(key, { mesh, region, surfaceKey: region.surfaceKey, table: this.materialVersion, layers });
+        this.surfaceBatches.set(key, { mesh, region, surfaceKey, table, layers, readyAt: mesh.readyAt });
         return mesh;
     }
 
@@ -969,6 +1081,7 @@ export class ReliefRenderer {
             }
             const detailed = [];
             const surfaceOnly = [];
+            const undecoded = [];
             for (let index = 0; index < region.tiles.length; index++) {
                 const tile = region.tiles[index];
                 const x = tile.x * TILE_SIZE;
@@ -983,6 +1096,14 @@ export class ReliefRenderer {
                 // drawn by; otherwise a mesh at the view's edge goes undrawn, is trimmed over the memory
                 // budget and is built again on the next frame, without end.
                 if (!ready && hasProfile(tile)) {
+                    // With mesh workers, decoding a profile is the costliest step left on the page, so it
+                    // keeps to the frame budget; the chunk shows its surface until then.
+                    if (this.background && !this.decoded.has(tile) && performance.now() >= deadline) {
+                        deferred = true;
+                        undecoded.push(index);
+                        continue;
+                    }
+                    this.decoded.add(tile);
                     const exact = this.range(tile, false);
                     if (Number.isFinite(exact.maximum)) {
                         range = exact;
@@ -999,10 +1120,10 @@ export class ReliefRenderer {
                 detailed.push({ index, x, z, distance, inView });
             }
             if (refine) detailed.sort((a, b) => Number(b.inView) - Number(a.inView) || a.distance - b.distance);
-            const stillCold = refine && detailed.some(({ index }) => {
+            const stillCold = refine && (undecoded.length > 0 || detailed.some(({ index }) => {
                 const cached = this.terrain.get(region.tiles[index]);
                 return !cached || cached.table !== this.materialVersion;
-            });
+            }));
             const resident = this.retainedSurface(id, region);
             const batched = surfaceOnly.length ? this.surfaceBatch(id, region, step, deadline) : null;
             if (surfaceOnly.length && !batched) deferred = true;
@@ -1027,8 +1148,9 @@ export class ReliefRenderer {
                 if (mesh.water) water.push({ mesh: mesh.water, translation: offset });
                 covered.add(region.ids[index]);
             }
-            if (proxy && (surfaceOnly.length || pending.length)) {
-                drawSurfaceChunks(opaque, covered, proxy, region, translation, surfaceOnly.concat(pending).sort((a, b) => a - b),
+            if (proxy && (surfaceOnly.length || pending.length || undecoded.length)) {
+                drawSurfaceChunks(opaque, covered, proxy, region, translation,
+                    surfaceOnly.concat(pending, undecoded).sort((a, b) => a - b),
                     !!batched || this.canUseTextureLayers(resident?.table));
             }
         }
@@ -1040,13 +1162,23 @@ export class ReliefRenderer {
         const entry = this.terrain.get(tile);
         const sameEdges = entry && neighbors.every((neighbor, index) => neighbor === entry.neighbors[index]);
         if (sameEdges && entry.table === this.materialVersion) return entry.mesh;
+        // A job from the same neighbours and material table is still building.
+        const pending = this.background ? this.jobs.find(tile) : null;
+        if (pending && sameList(neighbors, pending.signature.neighbors) && pending.signature.table === this.materialVersion) {
+            this.jobs.want(pending, REFINEMENT_PRIORITY);
+            return null;
+        }
+        // Asking for a mesh still decodes the neighbours' profiles on the page, so new requests
+        // keep to the frame budget too.
         if (!sameEdges && performance.now() >= deadline) return null;
         const stillWaterLayer = this.waterLayer ?? -1;
         const models = this.modelsForPalette(tile.relief?.palette);
         const neighborModels = neighbors.map(neighbor => this.modelsForPalette(neighbor?.relief?.palette));
+        for (const neighbor of neighbors) if (neighbor) this.decoded.add(neighbor);
         return this.cachedMesh(this.terrain, tile, tile.relief?.palette ?? tile.palette,
             layers => meshData(terrainVertices(tile, neighbors, layers, models, neighborModels, stillWaterLayer)),
-            neighbors, [models, ...neighborModels, stillWaterLayer], deadline);
+            neighbors, [models, ...neighborModels, stillWaterLayer], deadline,
+            layers => terrainJob(tile, neighbors, layers, models, neighborModels, stillWaterLayer));
     }
 
     drawShips(ships, camera) {
@@ -1079,6 +1211,8 @@ export class ReliefRenderer {
 
     dispose() {
         const gl = this.gl;
+        this.jobs.stop();
+        this.refineMeshes = null;
         for (const { mesh } of this.terrain.values()) this.deleteMesh(mesh);
         for (const { mesh } of this.shapes.values()) this.deleteMesh(mesh);
         this.terrain.clear();

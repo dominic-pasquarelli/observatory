@@ -3,14 +3,14 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
 import {
-  ARCHIVE_GRID, NO_MATERIALS, TILE_NEIGHBORS, archiveVertices, meshData, surfaceRegionVertices, surfaceSample,
-  terrainVertices
+  ARCHIVE_GRID, NO_MATERIALS, TILE_NEIGHBORS, archiveCells, archiveJob, archiveVertices, meshData, meshTransfers,
+  runMeshJob, surfaceJob, surfaceRegionVertices, surfaceSample, terrainJob, terrainVertices
 } from "../../main/resources/observatory-map/relief-mesh.js";
 import { modelsFor, reliefTerrain } from "./fixtures/relief-terrain.mjs";
 
 const terrain = reliefTerrain();
 
-/** Page meshing for every chunk, surface batch and archive region of the fixture. */
+/** Page meshing and the equivalent worker job for every chunk, surface batch and archive region of the fixture. */
 function meshCases() {
   const cases = [];
   const { tiles, models, layers } = terrain;
@@ -20,7 +20,8 @@ function meshCases() {
     const neighborModels = neighbors.map(neighbor => modelsFor(models, neighbor?.relief?.palette));
     for (const mapping of [NO_MATERIALS, layers]) for (const water of [-1, 3]) {
       cases.push({ kind: "terrain", label: "chunk " + tile.x + "/" + tile.z,
-        page: () => meshData(terrainVertices(tile, neighbors, mapping, tileModels, neighborModels, water)) });
+        page: () => meshData(terrainVertices(tile, neighbors, mapping, tileModels, neighborModels, water)),
+        job: () => terrainJob(tile, neighbors, mapping, tileModels, neighborModels, water) });
     }
   }
   const regions = new Map();
@@ -42,7 +43,8 @@ function meshCases() {
         page: () => {
           const { vertices, ranges } = surfaceRegionVertices(samples, sampledEdges, mappings, step, offsets);
           return meshData(vertices, ranges);
-        } });
+        },
+        job: () => surfaceJob(samples, sampledEdges, mappings, step, offsets) });
     }
   }
   const index = archiveIndex(terrain.archive);
@@ -50,7 +52,8 @@ function meshCases() {
   for (const grid of [4, 2, 1]) for (const region of index.regions.values()) {
     const x = region.x * 128, z = region.z * 128;
     cases.push({ kind: "archive", label: "archive " + region.id + " grid " + grid,
-      page: () => meshData(archiveVertices([region], index, live, grid, x, z, 1)) });
+      page: () => meshData(archiveVertices([region], index, live, grid, x, z, 1)),
+      job: () => archiveJob(archiveCells([region], index, live, grid, 1), grid, x, z, 1) });
   }
   return cases;
 }
@@ -67,6 +70,30 @@ function archiveIndex(archive) {
     regions.get(regionId).tiles.push(entry);
   }
   return { tiles, regions };
+}
+
+/** Posting a job and its result: the job is cloned, the result's buffers are transferred. */
+function throughWorker(job) {
+  const result = runMeshJob(structuredClone(job));
+  return structuredClone(result, { transfer: meshTransfers(result) });
+}
+
+function sameFloats(a, b) {
+  return a.length === b.length && Buffer.from(a.buffer, a.byteOffset, a.byteLength)
+    .equals(Buffer.from(b.buffer, b.byteOffset, b.byteLength));
+}
+
+function assertSameMesh(actual, expected, label) {
+  assert.ok(sameFloats(actual.vertices, expected.vertices), label + ": vertices differ");
+  assert.equal(!!actual.water, !!expected.water, label + ": water presence differs");
+  if (expected.water) assert.ok(sameFloats(actual.water, expected.water), label + ": water differs");
+  assert.equal(actual.instances.length, expected.instances.length, label + ": instanced batches differ");
+  actual.instances.forEach((batch, index) => {
+    const other = expected.instances[index];
+    assert.ok(sameFloats(batch.vertices, other.vertices) && sameFloats(batch.offsets, other.offsets)
+      && batch.cullBackFaces === other.cullBackFaces, label + ": instanced batch " + index + " differs");
+  });
+  assert.deepEqual(actual.ranges, expected.ranges, label + ": chunk ranges differ");
 }
 
 function digest(meshes) {
@@ -86,6 +113,22 @@ function digest(meshes) {
   return hash.digest("hex");
 }
 
+test("a mesh built by a worker job is identical, float for float, to one built on the page", () => {
+  const cases = meshCases();
+  const kinds = { terrain: 0, surface: 0, archive: 0 };
+  let water = 0, instanced = 0;
+  for (const { kind, label, page, job } of cases) {
+    const expected = page();
+    assertSameMesh(throughWorker(job()), expected, label);
+    kinds[kind]++;
+    if (expected.water) water++;
+    if (expected.instances.length) instanced++;
+  }
+  // The fixture exercises every builder path that crosses the worker boundary.
+  assert.deepEqual(kinds, { terrain: 96, surface: 12, archive: 12 });
+  assert.ok(water > 0 && instanced > 0, "water and instanced models should cross the worker boundary");
+});
+
 test("the shared builders reproduce the meshes of the page-only builders they replaced", () => {
   // Digests of the same fixture meshed by relief.js in 0.1.0-alpha.38, before the builders moved to relief-mesh.js.
   const meshes = { terrain: [], surface: [], archive: [] };
@@ -95,4 +138,55 @@ test("the shared builders reproduce the meshes of the page-only builders they re
     surface: "f4e9c08712b99a84d2bbe264ba7f5f8f8e54199d011f0e7a8b3c70a8c19ac982",
     archive: "f07bea2a2f11126df30a64a6686c255ccd5750cd4d68bd9930d35c4db980002b"
   });
+});
+
+test("a job carries typed arrays and plain values only, and just the bordering strip of each neighbour", () => {
+  const { tiles, models, layers } = terrain;
+  const tile = tiles.get("0/0");
+  const neighbors = TILE_NEIGHBORS.map(([dx, dz]) => tiles.get(dx + "/" + dz));
+  const neighborModels = neighbors.map(neighbor => modelsFor(models, neighbor?.relief?.palette));
+  const job = terrainJob(tile, neighbors, layers, modelsFor(models, tile.relief.palette), neighborModels, -1);
+  const visit = (value, path) => {
+    if (value === null || typeof value !== "object") {
+      assert.ok(typeof value !== "string" || value.length <= 64, path + " should not carry encoded sources");
+      assert.notEqual(typeof value, "function", path);
+      return;
+    }
+    if (ArrayBuffer.isView(value)) return;
+    for (const [key, item] of Object.entries(value)) {
+      assert.ok(!Object.getOwnPropertyDescriptor(value, key).get, path + "." + key + " should not be a getter");
+      visit(item, path + "." + key);
+    }
+  };
+  visit(job, "job");
+  const depth = columns => columns.reduce((total, column) => total + (column?.length ?? 0), 0);
+  assert.equal(job.tile.relief.cells.length, depth(tile.relief.columns));
+  // The east neighbour sends only its west column: 16 tops and heights and those columns' cells.
+  const east = neighbors[1];
+  assert.deepEqual([...job.neighbors[1].heights], Array.from({ length: 16 }, (_, z) => east.heights[z * 16]));
+  assert.deepEqual([...job.neighbors[1].relief.tops], Array.from({ length: 16 }, (_, z) => east.relief.tops[z * 16]));
+  assert.equal(job.neighbors[1].relief.cells.length, depth(Array.from({ length: 16 }, (_, z) => east.relief.columns[z * 16])));
+  assert.equal(job.neighbors[0], null, "a missing neighbour stays missing");
+  // A strip is packed once and shared by every job the chunk borders on that side.
+  const again = terrainJob(tiles.get("2/0"), [east, null, null, null], layers, [], [[], [], [], []], -1);
+  assert.equal(terrainJob(tile, neighbors, layers, [], [[], [], [], []], -1).neighbors[1], job.neighbors[1]);
+  assert.notEqual(again.neighbors[0], job.neighbors[1], "the other side of the same chunk is a different strip");
+  assert.equal(job.neighborModels.filter(Boolean).every(flags => flags instanceof Uint8Array), true);
+});
+
+test("mesh results transfer their buffers to the page instead of copying them", () => {
+  const { tiles, models, layers } = terrain;
+  const tile = tiles.get("0/0");
+  const neighbors = TILE_NEIGHBORS.map(([dx, dz]) => tiles.get(dx + "/" + dz));
+  const result = runMeshJob(terrainJob(tile, neighbors, layers, modelsFor(models, tile.relief.palette),
+    neighbors.map(neighbor => modelsFor(models, neighbor?.relief?.palette)), 3));
+  const transfers = meshTransfers(result);
+  assert.equal(new Set(transfers).size, transfers.length, "a buffer listed twice cannot be transferred");
+  assert.ok(result.water && result.instances.length, "the chunk should have water and instanced models");
+  const received = structuredClone(result, { transfer: transfers });
+  assert.equal(result.vertices.byteLength, 0, "the worker's copy is detached");
+  assert.ok(received.vertices.length > 0 && received.vertices.length % 11 === 0);
+  for (const array of [received.vertices, received.water, ...received.instances.map(batch => batch.vertices)]) {
+    assert.equal(array.buffer.byteLength, array.byteLength, "no unused writer capacity is handed to the page");
+  }
 });
