@@ -4,6 +4,7 @@ import dev.observatory.network.NavigationSnapshotPayload;
 import dev.observatory.network.NavigationSnapshotPayload.Pin;
 import dev.observatory.network.NavigationSnapshotPayload.RouteChoice;
 import dev.observatory.network.NavigationSnapshotPayload.Status;
+import dev.observatory.network.NavigationSnapshotPayload.Zone;
 import java.util.List;
 import java.util.Locale;
 import net.minecraft.client.gui.GuiGraphics;
@@ -22,7 +23,7 @@ final class NavigationScreen extends Screen {
     private static final int WARNING = 0xFFCE74;
     private final Screen parent;
     private int left, right, top, bottom;
-    private boolean pinsPage;
+    private Page page = Page.APPROACHES;
     private ChartList rows;
     private Button previous, next, clear;
     private CycleButton<NavigationClient.Display> display;
@@ -42,22 +43,21 @@ final class NavigationScreen extends Screen {
         top = (height - panelHeight) / 2;
         bottom = top + panelHeight;
         int x = left + 8, room = panelWidth - 16;
-        int tabWidth = Math.min(94, (room - 112) / 2);
-        Button approaches = addRenderableWidget(Button.builder(Component.literal("Approaches"), button -> switchPage(false))
-                .bounds(x, top + 24, tabWidth, 20).build());
-        approaches.active = pinsPage;
-        Button pins = addRenderableWidget(Button.builder(Component.literal("Pins"), button -> switchPage(true))
-                .bounds(x + tabWidth + 4, top + 24, tabWidth, 20).build());
-        pins.active = !pinsPage;
+        int tabWidth = Math.min(94, (room - 120) / 3);
+        for (Page tab : Page.values()) {
+            Button button = addRenderableWidget(Button.builder(Component.literal(tab.label), pressed -> switchPage(tab))
+                    .bounds(x + tab.ordinal() * (tabWidth + 4), top + 24, tabWidth, 20).build());
+            button.active = page != tab;
+        }
         display = addRenderableWidget(CycleButton.builder(NavigationScreen::displayLabel)
                 .withValues(NavigationClient.availableDisplays()).withInitialValue(NavigationClient.display())
                 .displayOnlyValue().create(right - 108, top + 24, 100, 20, Component.literal("Navigation display"),
                         (button, mode) -> NavigationClient.setDisplay(mode)));
         display.setTooltip(Tooltip.create(Component.literal("Choose where to show pins and the active gate.")));
         int footer = bottom - 27;
-        int listBottom = footer - (pinsPage ? 16 : 38);
+        int listBottom = footer - (page == Page.APPROACHES ? 38 : 16);
         rows = addRenderableWidget(new ChartList(x, room, top + 51, Math.max(12, listBottom - top - 51)));
-        if (!pinsPage) {
+        if (page == Page.APPROACHES) {
             int buttonWidth = Math.min(78, (room - 71) / 3);
             previous = addRenderableWidget(Button.builder(Component.literal("Previous"), button -> NavigationClient.changeGate(-1))
                     .bounds(x, footer, buttonWidth, 20).build());
@@ -73,9 +73,18 @@ final class NavigationScreen extends Screen {
         refresh();
     }
 
-    private void switchPage(boolean pins) {
-        pinsPage = pins;
+    private void switchPage(Page selected) {
+        page = selected;
         rebuildWidgets();
+    }
+
+    /** Approaches can be selected. Pins and landing zones are listed for reference. */
+    private enum Page {
+        APPROACHES("Approaches"), PINS("Pins"), ZONES("Zones");
+
+        final String label;
+
+        Page(String label) { this.label = label; }
     }
 
     private static Component displayLabel(NavigationClient.Display mode) {
@@ -93,18 +102,25 @@ final class NavigationScreen extends Screen {
     private void refresh() {
         var snapshot = NavigationClient.current();
         if (snapshot != shown) {
-            if (pinsPage) {
-                List<Pin> pins = snapshot == null ? List.of() : snapshot.pins();
-                if (shown == null || !shown.pins().equals(pins)) rows.updatePins(pins);
-            } else {
-                List<RouteChoice> choices = snapshot == null ? List.of() : snapshot.approaches();
-                if (shown == null || !shown.approaches().equals(choices)) rows.updateApproaches(choices);
+            switch (page) {
+                case PINS -> {
+                    List<Pin> pins = snapshot == null ? List.of() : snapshot.pins();
+                    if (shown == null || !shown.pins().equals(pins)) rows.updatePins(pins);
+                }
+                case ZONES -> {
+                    List<Zone> zones = snapshot == null ? List.of() : snapshot.zones();
+                    if (shown == null || !shown.zones().equals(zones)) rows.updateZones(zones);
+                }
+                case APPROACHES -> {
+                    List<RouteChoice> choices = snapshot == null ? List.of() : snapshot.approaches();
+                    if (shown == null || !shown.approaches().equals(choices)) rows.updateApproaches(choices);
+                }
             }
             shown = snapshot;
         }
         display.active = snapshot != null && snapshot.status() == Status.READY;
         if (display.getValue() != NavigationClient.display()) display.setValue(NavigationClient.display());
-        if (!pinsPage) {
+        if (page == Page.APPROACHES) {
             var route = NavigationClient.currentRoute();
             previous.active = route != null && NavigationClient.gateIndex() > 0;
             next.active = route != null && NavigationClient.gateIndex() + 1 < route.gates().size();
@@ -121,8 +137,12 @@ final class NavigationScreen extends Screen {
         graphics.drawString(font, status, right - 8 - font.width(status), top + 8,
                 shown != null && shown.status() == Status.READY ? ACCENT : WARNING);
         if (shown == null || shown.status() != Status.READY) return;
-        if (pinsPage) {
+        if (page == Page.PINS) {
             if (shown.pinsTruncated()) drawLine(graphics, "Showing the 128 closest pins", bottom - 40, MUTED);
+            return;
+        }
+        if (page == Page.ZONES) {
+            if (shown.zonesTruncated()) drawLine(graphics, "Showing the 64 closest landing zones", bottom - 40, MUTED);
             return;
         }
         var route = NavigationClient.currentRoute();
@@ -171,6 +191,15 @@ final class NavigationScreen extends Screen {
             clampScrollAmount();
         }
 
+        void updateZones(List<Zone> zones) {
+            replaceEntries(zones.stream().map(zone -> new ChartRow(zone.name(), String.format(Locale.ROOT,
+                    "X %.0f  Y %.0f  Z %.0f  ·  r %.1f  ·  %s%s", zone.center().x(), zone.center().y(), zone.center().z(),
+                    zone.radius(), zone.category(), zone.headingDegrees() == null ? ""
+                            : String.format(Locale.ROOT, "  ·  %03d°", NavigationHud.displayHeading(zone.headingDegrees()))),
+                    "", NavigationHud.ZONE)).toList());
+            clampScrollAmount();
+        }
+
         void updateApproaches(List<RouteChoice> choices) {
             replaceEntries(choices.stream().map(route -> new ChartRow(route.name(), "", route.id(), WARNING)).toList());
             clampScrollAmount();
@@ -187,7 +216,11 @@ final class NavigationScreen extends Screen {
                     : shown == null ? "Waiting for the server…"
                     : shown.status() == Status.DENIED ? "Ask the server operator for inspection access."
                     : shown.status() == Status.UNAVAILABLE ? "Navigation data could not be loaded."
-                    : pinsPage ? "No pins in this dimension." : "No approaches in this dimension.";
+                    : switch (page) {
+                        case PINS -> "No pins in this dimension.";
+                        case ZONES -> "No landing zones in this dimension.";
+                        case APPROACHES -> "No approaches in this dimension.";
+                    };
             graphics.drawCenteredString(font, font.plainSubstrByWidth(message, getWidth() - 12),
                     getX() + getWidth() / 2, getY() + 7, MUTED);
         }

@@ -13,8 +13,10 @@ import dev.observatory.api.AirshipTelemetry;
 import dev.observatory.api.ApproachNavigation;
 import dev.observatory.api.MapMarkers;
 import dev.observatory.api.ObservatoryNavigation;
-import dev.observatory.navigation.ApproachStore;
 import dev.observatory.navigation.MarkerStore;
+import dev.observatory.navigation.NavigationJson;
+import dev.observatory.navigation.NavigationLibrary;
+import dev.observatory.navigation.RevisionedStore;
 import java.io.IOException;
 import java.io.StringReader;
 import java.math.BigDecimal;
@@ -22,7 +24,6 @@ import java.net.URLDecoder;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -32,20 +33,29 @@ import java.util.regex.Pattern;
 
 /** The small, independently polled navigation feed and its scoped editor routes. */
 final class NavigationHttp {
-    private static final Gson JSON = new Gson();
+    private static final Gson JSON = NavigationJson.GSON;
     private static final String MARKERS = "/api/v1/markers";
     private static final String APPROACHES = "/api/v1/approaches";
+    private static final String ZONES = "/api/v1/zones";
+    private static final String OBSTRUCTIONS = "/api/v1/obstructions";
     private static final String MANUAL = "manual";
     private static final String ID = "([A-Za-z0-9][A-Za-z0-9_-]{0,63})";
     private static final Pattern MARKER_PATH = Pattern.compile(MARKERS + "/" + ID);
-    private static final Pattern APPROACH_PATH = Pattern.compile(APPROACHES + "/" + ID + "(/guidance)?");
+    private static final Pattern APPROACH_PATH = Pattern.compile(APPROACHES + "/" + ID + "(/guidance|/geometry)?");
+    private static final Pattern ZONE_PATH = Pattern.compile(ZONES + "/" + ID);
+    private static final Pattern OBSTRUCTION_PATH = Pattern.compile(OBSTRUCTIONS + "/" + ID);
+    // Only the hazards suffix belongs here. Other airship paths stay with the telemetry routes.
+    private static final Pattern HAZARDS_PATH = Pattern.compile(
+            "/api/v1/airships/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/hazards");
     private static final Pattern TOKEN = Pattern.compile("[A-Za-z0-9_-]{32,128}");
     private static final Pattern SOURCE = Pattern.compile("[a-z0-9][a-z0-9_-]{0,63}");
     private static final Pattern JSON_TYPE = Pattern.compile("application/json(?:;\\s*charset=utf-8)?", Pattern.CASE_INSENSITIVE);
     private static final Pattern LENGTH = Pattern.compile("[1-9][0-9]*");
     private static final int MAX_BODY = 32_768;
     private static final Set<String> GUIDANCE_PARAMETERS = Set.of(
-            "airshipId", "gate", "bowOffsetDegrees", "offsetX", "offsetY", "offsetZ");
+            "airshipId", "gate", "bowOffsetDegrees", "offsetX", "offsetY", "offsetZ", "lookaheadSeconds");
+    private static final Set<String> HAZARD_PARAMETERS = Set.of("lookaheadSeconds", "offsetX", "offsetY", "offsetZ");
+    private static final Set<String> EXPECTED_REVISION = Set.of("expectedRevision");
 
     private final ObservatoryNavigation navigation;
     private final Map<String, byte[]> publishers;
@@ -106,7 +116,7 @@ final class NavigationHttp {
             }
             try {
                 var value = read(route, query(exchange, route.kind().parameters));
-                json.send(encode(value), route.kind() == Kind.MARKERS || route.kind() == Kind.APPROACHES);
+                json.send(encode(value), route.kind().revalidate);
             } catch (Failure failure) {
                 MapHttp.sendText(exchange, failure.status, failure.getMessage());
             } catch (IllegalArgumentException invalid) {
@@ -135,10 +145,26 @@ final class NavigationHttp {
                         navigation.approaches(dimension));
             }
             case APPROACH -> stamped(navigation.approach(route.id()).orElseThrow(NavigationHttp::missing));
-            case GUIDANCE -> stamped(navigation.guide(route.id(), gate(query), airship(query), bow(query), offset(query))
-                    .orElseThrow(NavigationHttp::missing));
+            case GUIDANCE -> stamped(navigation.guide(route.id(), gate(query), airship(query), bow(query), offset(query),
+                    lookahead(query)).orElseThrow(NavigationHttp::missing));
+            case GEOMETRY -> stamped(navigation.geometry(route.id(), spacing(query)).orElseThrow(NavigationHttp::missing));
             case DRAFT -> stamped(navigation.draft(airship(query), bow(query))
                     .orElseThrow(() -> new Failure(404, "No continuous flight track is available for this ship")));
+            case ZONES -> {
+                String dimension = ApproachNavigation.requireDimension(query.get("dimension"));
+                yield new Zones(ApproachNavigation.SCHEMA_VERSION, navigation.worldId(), dimension,
+                        navigation.zones(dimension));
+            }
+            case ZONE -> stamped(navigation.zone(route.id())
+                    .orElseThrow(() -> new Failure(404, "Landing zone not found")));
+            case OBSTRUCTIONS -> {
+                String dimension = ApproachNavigation.requireDimension(query.get("dimension"));
+                yield new Obstructions(ApproachNavigation.SCHEMA_VERSION, navigation.worldId(), dimension,
+                        navigation.obstructions(dimension));
+            }
+            case OBSTRUCTION -> stamped(navigation.obstruction(route.id())
+                    .orElseThrow(() -> new Failure(404, "Obstruction not found")));
+            case HAZARDS -> stamped(navigation.hazards(uuid(route.id()), lookahead(query), offset(query)));
             case MARKER -> throw new IllegalStateException("Marker write route");
         };
     }
@@ -151,21 +177,34 @@ final class NavigationHttp {
             if ("DELETE".equals(method)) {
                 String requestedSource = parameters.get("source");
                 if (requestedSource != null && !management) throw new Failure(403, "Management key required");
-                boolean deleted = route.kind() == Kind.MARKER
-                        ? navigation.deleteMarker(requestedSource == null ? source : requestedSource, route.id())
-                        : navigation.deleteApproach(route.id(), expectedRevision(parameters));
+                boolean deleted = switch (route.kind()) {
+                    case MARKER -> navigation.deleteMarker(requestedSource == null ? source : requestedSource, route.id());
+                    case APPROACH -> navigation.deleteApproach(route.id(), expectedRevision(parameters));
+                    case ZONE -> navigation.deleteZone(route.id(), expectedRevision(parameters));
+                    case OBSTRUCTION -> navigation.deleteObstruction(route.id(), expectedRevision(parameters));
+                    default -> throw new IllegalStateException("Read-only navigation route");
+                };
                 exchange.sendResponseHeaders(deleted ? 204 : 404, -1);
                 return;
             }
             var body = requestBody(exchange);
-            result = route.kind() == Kind.MARKER
-                    ? stamped(navigation.putMarker(source, route.id(), MarkerStore.parseDraft(body)))
-                    : stamped(putApproach(route.id(), body));
+            result = stamped(switch (route.kind()) {
+                case MARKER -> navigation.putMarker(source, route.id(), MarkerStore.parseDraft(body));
+                case APPROACH -> putApproach(route.id(), body);
+                case ZONE -> navigation.putZone(route.id(),
+                        NavigationJson.decodeZoneDefinition(fields(body)), bodyRevision(body));
+                case OBSTRUCTION -> navigation.putObstruction(route.id(),
+                        NavigationJson.decodeObstructionDefinition(fields(body)), bodyRevision(body));
+                default -> throw new IllegalStateException("Read-only navigation route");
+            });
         } catch (Failure failure) {
             exchange.sendResponseHeaders(failure.status, -1);
             return;
-        } catch (ApproachStore.RevisionConflict conflict) {
-            MapHttp.sendText(exchange, 409, "Approach changed. Reload its current revision.");
+        } catch (RevisionedStore.RevisionConflict conflict) {
+            MapHttp.sendText(exchange, 409, capitalized(conflict.noun()) + " changed. Reload its current revision.");
+            return;
+        } catch (NavigationLibrary.ReferenceConflict conflict) {
+            MapHttp.sendText(exchange, 409, conflict.getMessage() + ".");
             return;
         } catch (IllegalArgumentException malformed) {
             MapHttp.sendText(exchange, 400, "Invalid navigation data");
@@ -178,22 +217,25 @@ final class NavigationHttp {
     }
 
     private ApproachNavigation.Route putApproach(String id, JsonObject body) throws IOException {
-        if (!body.keySet().equals(Set.of("name", "dimension", "gates", "expectedRevision"))) {
-            throw new IllegalArgumentException("Unexpected approach shape");
-        }
-        JsonElement gates = body.get("gates");
-        if (!gates.isJsonArray()) throw new IllegalArgumentException("Expected approach gates");
-        var decoded = new ArrayList<ApproachNavigation.Gate>();
-        for (JsonElement gate : gates.getAsJsonArray()) {
-            if (!gate.isJsonObject()) throw new IllegalArgumentException("Expected a gate");
-            decoded.add(ApproachStore.decodeGate(gate.getAsJsonObject()));
-        }
-        JsonElement revision = body.get("expectedRevision");
-        if (!revision.isJsonPrimitive() || !revision.getAsJsonPrimitive().isNumber()) {
-            throw new IllegalArgumentException("Expected revision number");
-        }
-        long expected = parseRevision(revision.getAsString());
-        return navigation.putApproach(id, requireString(body, "name"), requireString(body, "dimension"), decoded, expected);
+        long expected = bodyRevision(body);
+        var route = NavigationJson.decodeRouteFields(fields(body));
+        return navigation.putApproach(id, route.name(), route.dimension(), route.gates(), route.landingZoneId(), expected);
+    }
+
+    /** Every write body carries an {@code expectedRevision}. */
+    private static long bodyRevision(JsonObject body) {
+        return NavigationJson.revision(body.get("expectedRevision"));
+    }
+
+    /** The body's authored fields, which the decoders check against their exact key sets. */
+    private static JsonObject fields(JsonObject body) {
+        var fields = body.deepCopy();
+        fields.remove("expectedRevision");
+        return fields;
+    }
+
+    private static String capitalized(String noun) {
+        return Character.toUpperCase(noun.charAt(0)) + noun.substring(1);
     }
 
     private JsonObject stamped(Object value) {
@@ -219,10 +261,7 @@ final class NavigationHttp {
     }
 
     private static UUID airship(Map<String, String> query) {
-        String text = query.getOrDefault("airshipId", "");
-        UUID id = UUID.fromString(text);
-        if (!id.toString().equals(text)) throw new IllegalArgumentException("Invalid airship UUID");
-        return id;
+        return uuid(query.getOrDefault("airshipId", ""));
     }
 
     private static int gate(Map<String, String> query) {
@@ -231,6 +270,26 @@ final class NavigationHttp {
 
     private static double bow(Map<String, String> query) {
         return decimal(query.getOrDefault("bowOffsetDegrees", "0"));
+    }
+
+    private static double lookahead(Map<String, String> query) {
+        String raw = query.get("lookaheadSeconds");
+        return ApproachNavigation.requireLookahead(raw == null ? ApproachNavigation.DEFAULT_LOOKAHEAD_SECONDS : decimal(raw));
+    }
+
+    private static double spacing(Map<String, String> query) {
+        String raw = query.get("spacing");
+        double spacing = raw == null ? ApproachNavigation.DEFAULT_PATH_SPACING : decimal(raw);
+        if (!(spacing >= ApproachNavigation.MIN_PATH_SPACING && spacing <= ApproachNavigation.MAX_PATH_SPACING)) {
+            throw new IllegalArgumentException("Path spacing must be between 0.5 and 64 blocks");
+        }
+        return spacing;
+    }
+
+    private static UUID uuid(String text) {
+        UUID id = UUID.fromString(text);
+        if (!id.toString().equals(text)) throw new IllegalArgumentException("Invalid airship UUID");
+        return id;
     }
 
     private static AirshipTelemetry.Vector offset(Map<String, String> query) {
@@ -244,10 +303,7 @@ final class NavigationHttp {
     }
 
     private static long expectedRevision(Map<String, String> query) {
-        return parseRevision(query.get("expectedRevision"));
-    }
-
-    private static long parseRevision(String value) {
+        String value = query.get("expectedRevision");
         if (value == null || !value.matches("0|[1-9][0-9]{0,18}")) throw new IllegalArgumentException("Expected revision");
         return Long.parseLong(value);
     }
@@ -357,25 +413,32 @@ final class NavigationHttp {
     private static Failure missing() { return new Failure(404, "Approach not found"); }
 
     private enum Kind {
-        MARKERS("GET", Set.of("dimension")),
-        MARKER("PUT, DELETE", Set.of(), Set.of("source")),
-        APPROACHES("GET", Set.of("dimension")),
-        APPROACH("GET, PUT, DELETE", Set.of(), Set.of("expectedRevision")),
-        GUIDANCE("GET", GUIDANCE_PARAMETERS),
-        DRAFT("GET", Set.of("airshipId", "bowOffsetDegrees"));
+        MARKERS("GET", Set.of("dimension"), Set.of(), true),
+        MARKER("PUT, DELETE", Set.of(), Set.of("source"), false),
+        APPROACHES("GET", Set.of("dimension"), Set.of(), true),
+        APPROACH("GET, PUT, DELETE", Set.of(), EXPECTED_REVISION, false),
+        GUIDANCE("GET", GUIDANCE_PARAMETERS, Set.of(), false),
+        // A geometry depends only on the approach revision, so it revalidates like the lists.
+        GEOMETRY("GET", Set.of("spacing"), Set.of(), true),
+        DRAFT("GET", Set.of("airshipId", "bowOffsetDegrees"), Set.of(), false),
+        ZONES("GET", Set.of("dimension"), Set.of(), true),
+        ZONE("GET, PUT, DELETE", Set.of(), EXPECTED_REVISION, false),
+        OBSTRUCTIONS("GET", Set.of("dimension"), Set.of(), true),
+        OBSTRUCTION("GET, PUT, DELETE", Set.of(), EXPECTED_REVISION, false),
+        HAZARDS("GET", HAZARD_PARAMETERS, Set.of(), false);
 
         final String allow;
         final Set<String> methods;
         final Set<String> parameters;
         final Set<String> deleteParameters;
+        final boolean revalidate;
 
-        Kind(String allow, Set<String> parameters) { this(allow, parameters, Set.of()); }
-
-        Kind(String allow, Set<String> parameters, Set<String> deleteParameters) {
+        Kind(String allow, Set<String> parameters, Set<String> deleteParameters, boolean revalidate) {
             this.allow = allow;
             methods = Set.of(allow.split(", "));
             this.parameters = parameters;
             this.deleteParameters = deleteParameters;
+            this.revalidate = revalidate;
         }
 
         boolean allows(String method) { return methods.contains(method); }
@@ -386,12 +449,22 @@ final class NavigationHttp {
             if (path == null) return null;
             if (MARKERS.equals(path)) return new Route(Kind.MARKERS, null);
             if (APPROACHES.equals(path)) return new Route(Kind.APPROACHES, null);
+            if (ZONES.equals(path)) return new Route(Kind.ZONES, null);
+            if (OBSTRUCTIONS.equals(path)) return new Route(Kind.OBSTRUCTIONS, null);
             if ((APPROACHES + "/draft").equals(path)) return new Route(Kind.DRAFT, null);
             var marker = MARKER_PATH.matcher(path);
             if (marker.matches()) return new Route(Kind.MARKER, marker.group(1));
+            var zone = ZONE_PATH.matcher(path);
+            if (zone.matches()) return new Route(Kind.ZONE, zone.group(1));
+            var obstruction = OBSTRUCTION_PATH.matcher(path);
+            if (obstruction.matches()) return new Route(Kind.OBSTRUCTION, obstruction.group(1));
+            var hazards = HAZARDS_PATH.matcher(path);
+            if (hazards.matches()) return new Route(Kind.HAZARDS, hazards.group(1));
             var approach = APPROACH_PATH.matcher(path);
             if (!approach.matches() || "draft".equals(approach.group(1))) return null;
-            return new Route(approach.group(2) == null ? Kind.APPROACH : Kind.GUIDANCE, approach.group(1));
+            Kind kind = approach.group(2) == null ? Kind.APPROACH
+                    : approach.group(2).equals("/guidance") ? Kind.GUIDANCE : Kind.GEOMETRY;
+            return new Route(kind, approach.group(1));
         }
 
         boolean acceptsBody(String method) { return "PUT".equals(method) && kind.allows(method); }
@@ -410,4 +483,7 @@ final class NavigationHttp {
 
     private record Markers(int schemaVersion, UUID worldId, String dimension, List<MapMarkers.Marker> markers) {}
     private record Approaches(int schemaVersion, UUID worldId, String dimension, List<ApproachNavigation.Route> approaches) {}
+    private record Zones(int schemaVersion, UUID worldId, String dimension, List<ApproachNavigation.LandingZone> zones) {}
+    private record Obstructions(int schemaVersion, UUID worldId, String dimension,
+            List<ApproachNavigation.Obstruction> obstructions) {}
 }

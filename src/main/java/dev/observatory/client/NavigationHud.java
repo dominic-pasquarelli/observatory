@@ -1,10 +1,16 @@
 package dev.observatory.client;
 
 import com.mojang.math.Axis;
+import dev.observatory.api.AirshipTelemetry.Vector;
+import dev.observatory.api.ApproachNavigation.Box;
+import dev.observatory.api.ApproachNavigation.Cylinder;
+import dev.observatory.api.ApproachNavigation.LegGeometry;
 import dev.observatory.network.NavigationSnapshotPayload;
+import dev.observatory.network.NavigationSnapshotPayload.Obstruction;
 import dev.observatory.network.NavigationSnapshotPayload.Point;
 import dev.observatory.network.NavigationSnapshotPayload.Route;
 import dev.observatory.network.NavigationSnapshotPayload.Status;
+import java.util.List;
 import java.util.Locale;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
@@ -12,6 +18,11 @@ import net.minecraft.client.gui.GuiGraphics;
 /** North-up, player-centered radar plus a planned gate readout. */
 final class NavigationHud {
     static final int GATE = 0xFFFFCE74;
+    static final int ZONE = 0xD969DDC8;
+    static final int HAZARD = 0xE5FF8772;
+    private static final int HAZARD_BUFFER = 0x80FF8772;
+    private static final int LEG = 0x99FFCE74;
+    private static final int ACTIVE_LEG = 0xE5FFCE74;
     private static final int BACKGROUND = 0xDF131B22;
     private static final int BORDER = 0xFF364951;
     private static final int GRID = 0xFF263942;
@@ -63,13 +74,18 @@ final class NavigationHud {
 
         double px = game.player.getX(), pz = game.player.getZ();
         double scale = radius / RADAR_RANGE;
+        var view = new RadarView(graphics, cx, cy, radius, scale, px, pz);
+        for (var zone : chart.zones()) {
+            int color = route != null && zone.id().equals(route.landingZoneId()) ? GATE : ZONE;
+            view.circle(zone.center().x(), zone.center().z(), zone.radius(), color);
+        }
+        for (var obstruction : chart.obstructions()) drawObstruction(view, obstruction);
         if (route != null) {
-            // Only publish the final leg on the minimap, leaving room for nearby pins.
-            var gates = route.gates();
-            var from = gates.get(gates.size() - 2).point();
-            var to = gates.getLast().point();
-            lineOnRadar(graphics, cx, cy, radius, (from.x() - px) * scale, (from.z() - pz) * scale,
-                    (to.x() - px) * scale, (to.z() - pz) * scale, 0xE5FFCE74);
+            // The active gate's incoming leg is brighter than the rest of the route.
+            for (LegGeometry leg : NavigationClient.currentLegs()) {
+                if (!ChartShapes.mayReach(leg, px, pz, RADAR_RANGE * Math.sqrt(2))) continue;
+                view.polyline(ChartShapes.trace(leg, 0), leg.gate() == NavigationClient.gateIndex() ? ACTIVE_LEG : LEG);
+            }
         }
         for (var pin : chart.pins().reversed()) {
             double x = (pin.point().x() - px) * scale, z = (pin.point().z() - pz) * scale;
@@ -82,6 +98,56 @@ final class NavigationHud {
         double aheadX = -Math.sin(yaw), aheadZ = Math.cos(yaw);
         line(graphics, cx, cy, cx + 7 * aheadX, cy + 7 * aheadZ, PLAYER);
         diamond(graphics, cx, cy, PLAYER);
+    }
+
+    /** The footprint, and a fainter outline at the warning buffer. */
+    private static void drawObstruction(RadarView view, Obstruction obstruction) {
+        double buffer = obstruction.buffer();
+        switch (obstruction.shape()) {
+            case Cylinder cylinder -> {
+                if (buffer > 0) view.circle(cylinder.x(), cylinder.z(), cylinder.radius() + buffer, HAZARD_BUFFER);
+                view.circle(cylinder.x(), cylinder.z(), cylinder.radius(), HAZARD);
+            }
+            case Box box -> {
+                if (buffer > 0) view.rectangle(box.minX() - buffer, box.minZ() - buffer, box.maxX() + buffer,
+                        box.maxZ() + buffer, HAZARD_BUFFER);
+                view.rectangle(box.minX(), box.minZ(), box.maxX(), box.maxZ(), HAZARD);
+            }
+        }
+    }
+
+    /** World X and Z mapped onto the north-up radar, with lines clipped to its square. */
+    private record RadarView(GuiGraphics graphics, int cx, int cy, int radius, double scale, double px, double pz) {
+        void segment(double ax, double az, double bx, double bz, int color) {
+            lineOnRadar(graphics, cx, cy, radius, (ax - px) * scale, (az - pz) * scale, (bx - px) * scale,
+                    (bz - pz) * scale, color);
+        }
+
+        void polyline(List<Vector> points, int color) {
+            for (int index = 1; index < points.size(); index++) {
+                segment(points.get(index - 1).x(), points.get(index - 1).z(), points.get(index).x(),
+                        points.get(index).z(), color);
+            }
+        }
+
+        void circle(double x, double z, double circleRadius, int color) {
+            // Skip rings that pass entirely outside the radar or around it.
+            double reach = Math.hypot(x - px, z - pz);
+            if (reach - circleRadius > RADAR_RANGE * Math.sqrt(2) || circleRadius - reach > RADAR_RANGE * Math.sqrt(2)) {
+                return;
+            }
+            double[][] points = ChartShapes.circle(x, z, circleRadius);
+            for (int index = 1; index < points.length; index++) {
+                segment(points[index - 1][0], points[index - 1][1], points[index][0], points[index][1], color);
+            }
+        }
+
+        void rectangle(double minX, double minZ, double maxX, double maxZ, int color) {
+            segment(minX, minZ, maxX, minZ, color);
+            segment(maxX, minZ, maxX, maxZ, color);
+            segment(maxX, maxZ, minX, maxZ, color);
+            segment(minX, maxZ, minX, minZ, color);
+        }
     }
 
     private static void drawGate(GuiGraphics graphics, int cx, int cy, int radius, double scale,

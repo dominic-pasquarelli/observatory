@@ -11,7 +11,7 @@ import net.minecraft.resources.ResourceLocation;
 /** An empty approach requests just the chart index and current dimension's pins. */
 public record NavigationQueryPayload(int requestId, String approachId) implements CustomPacketPayload {
     public static final Type<NavigationQueryPayload> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(
-            Observatory.MOD_ID, "navigation_query_v1"));
+            Observatory.MOD_ID, "navigation_query_v2"));
     public static final StreamCodec<RegistryFriendlyByteBuf, NavigationQueryPayload> CODEC = StreamCodec.of(
             (buffer, query) -> {
                 buffer.writeVarInt(query.requestId());

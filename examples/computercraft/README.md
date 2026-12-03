@@ -23,6 +23,8 @@ obs-nav guidance http://127.0.0.1:54153 harbor-approach 8ff26128-4042-4a65-af17-
 
 Replace the sample approach ID and airship UUID. Gate indexes start at zero. The last argument is the calibrated bow offset in degrees, clockwise from the craft's local +Z axis. The heading, altitude and centerline errors are advisory. Enter the telemetry token when prompted.
 
+When the approach names a landing zone, the output adds the distance from its centre and the height above its surface. Obstruction conflicts predicted within the default 15-second lookahead appear in red. They are linear predictions against pilot-drawn volumes, not terrain detection. [Obstructions](../../docs/NAVIGATION.md#obstructions)
+
 ## Publish a contact
 
 ```text
