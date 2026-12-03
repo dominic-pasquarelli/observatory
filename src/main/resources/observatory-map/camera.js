@@ -525,6 +525,76 @@ export class FollowCamera {
   }
 }
 
+/** A released pan's speed falls by a factor of e every this many milliseconds. */
+export const glideMillis = 260;
+// Pointer motion within this long before release sets the glide; an older stop means no glide.
+const releaseWindowMillis = 80;
+// Released slower than this, in CSS pixels per second, the map stops where it is.
+const minimumGlideSpeed = 90;
+// A glide starts no faster than this, so a flick never throws the view far across the world.
+const maximumGlideSpeed = 3200;
+// A glide ends once it is slower than this.
+const stoppedSpeed = 12;
+
+/**
+ * The pan velocity, in CSS pixels per second, of a drag released at `now`: the camera's motion
+ * over the pointer samples (`{ t, x, y }`, pointer positions in CSS pixels at times in
+ * milliseconds) from the last `releaseWindowMillis`. Zero when the pointer had stopped.
+ */
+export function releaseVelocity(samples, now) {
+  const recent = samples.filter(sample => now - sample.t <= releaseWindowMillis);
+  if (recent.length < 2) return { x: 0, y: 0 };
+  const first = recent[0], last = recent.at(-1);
+  const elapsed = Math.max(16, last.t - first.t);
+  // The camera pans opposite to the pointer.
+  return { x: (first.x - last.x) / elapsed * 1000, y: (first.y - last.y) / elapsed * 1000 };
+}
+
+/**
+ * A pan that keeps gliding briefly after the pointer is released, slowing exponentially.
+ * `advance(now)` returns the viewport pixels to pan by since the previous frame, or null once the
+ * glide has ended. The caller does not start a glide while a follow camera frames the view or the
+ * reduced-motion preference is set, and stops it on any other camera input.
+ */
+export class PanMomentum {
+  constructor({ decay = glideMillis } = {}) {
+    this.decay = decay;
+    this.glide = null;
+  }
+
+  get active() {
+    return this.glide !== null;
+  }
+
+  /** Starts gliding at `velocity` ({ x, y } CSS pixels per second). Returns whether it did. */
+  start(velocity, now) {
+    const speed = Math.hypot(velocity?.x, velocity?.y);
+    if (!Number.isFinite(speed) || speed < minimumGlideSpeed) {
+      this.glide = null;
+      return false;
+    }
+    const scale = Math.min(1, maximumGlideSpeed / speed);
+    this.glide = { x: velocity.x * scale, y: velocity.y * scale, start: now, last: now };
+    return true;
+  }
+
+  stop() {
+    this.glide = null;
+  }
+
+  advance(now) {
+    const glide = this.glide;
+    if (!glide) return null;
+    const decay = this.decay;
+    const travelled = t => decay / 1000 * (1 - Math.exp(-(t - glide.start) / decay));
+    const from = travelled(glide.last), to = travelled(Math.max(glide.last, now));
+    glide.last = Math.max(glide.last, now);
+    const speed = Math.hypot(glide.x, glide.y) * Math.exp(-(glide.last - glide.start) / decay);
+    if (speed < stoppedSpeed) this.glide = null;
+    return { dx: glide.x * (to - from), dy: glide.y * (to - from) };
+  }
+}
+
 const twistThreshold = 10 * radiansPerDegree;
 const wheelZoomRate = .002;
 const pinchWheelZoomRate = .01;
@@ -557,6 +627,8 @@ function editingTarget(target) {
  * @param {(point: {x: number, y: number}|null) => void} actions.hover hover over a point, or null when dragging or leaving
  * @param {(point: {x: number, y: number}) => void} actions.tap a click without movement
  * @param {() => void} [actions.release] a drag, orbit or pinch ended
+ * @param {(velocity: {x: number, y: number}) => void} [actions.fling] a pan drag was released while
+ *   moving, at `velocity` viewport pixels per second (see PanMomentum)
  * @returns {{readonly dragging: boolean}} whether a drag, orbit or pinch is moving the camera
  */
 export function bindCameraInput(canvas, actions) {
@@ -582,7 +654,7 @@ export function bindCameraInput(canvas, actions) {
       if (event.button !== 0 && !rotate) return;
       actions.interrupt();
       pointers.set(event.pointerId, point);
-      drag = { id: event.pointerId, start: point, last: point, moved: false, rotate };
+      drag = { id: event.pointerId, start: point, last: point, moved: false, rotate, samples: [] };
       canvas.setPointerCapture(event.pointerId);
     } else if (pointers.size === 1 && event.pointerType !== "mouse" && !drag?.rotate) {
       // A second finger turns the drag into a pinch; neither finger counts as a tap.
@@ -625,7 +697,11 @@ export function bindCameraInput(canvas, actions) {
         if (drag.moved) {
           const dx = drag.last.x - point.x, dy = drag.last.y - point.y;
           if (drag.rotate) actions.rotate(dx * .009, dy * .006);
-          else actions.pan(dx, dy);
+          else {
+            actions.pan(dx, dy);
+            drag.samples.push({ t: event.timeStamp, x: point.x, y: point.y });
+            if (drag.samples.length > 8) drag.samples.shift();
+          }
           drag.last = point;
         }
       }
@@ -640,7 +716,9 @@ export function bindCameraInput(canvas, actions) {
       // Lifting one finger of a pinch keeps panning with the other, without a jump or a tap.
       pinch = null;
       const [remaining] = pointers;
-      if (remaining) drag = { id: remaining[0], start: remaining[1], last: remaining[1], moved: true, rotate: false };
+      if (remaining) {
+        drag = { id: remaining[0], start: remaining[1], last: remaining[1], moved: true, rotate: false, samples: [] };
+      }
       else {
         canvas.classList.remove("dragging");
         actions.release?.();
@@ -651,6 +729,11 @@ export function bindCameraInput(canvas, actions) {
     drag = null;
     canvas.classList.remove("dragging");
     if (ended?.moved) actions.release?.();
+    // A pan let go while still moving glides on; a cancelled or stopped drag does not.
+    if (event.type === "pointerup" && ended?.moved && !ended.rotate) {
+      const velocity = releaseVelocity(ended.samples, event.timeStamp);
+      if (velocity.x || velocity.y) actions.fling?.(velocity);
+    }
     if (event.type === "pointerup" && ended && !ended.moved && !ended.rotate) actions.tap(position(event));
   };
   canvas.addEventListener("pointerup", endPointer);

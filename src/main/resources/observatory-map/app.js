@@ -15,9 +15,10 @@ import { TopAirshipRenderer } from "./airship-top.js";
 import { OverheadTerrainRenderer } from "./overhead.js";
 import { createFeed, createSession } from "./feed.js";
 import {
-  FollowCamera, ZoomMotion, bindCameraInput, defaultTilt, explorePose, fitCamera, followCameraModes, followMarker,
-  followedShipPoint, maximumScale, maximumTilt, minimumScale, minimumTilt, northAngle, overheadTilt, pageProjection,
-  radiansPerDegree, restoreFollowPoint, scaleBar, screenPoint, tiltPresets, translateCamera, viewportPages, worldPoint
+  FollowCamera, PanMomentum, ZoomMotion, bindCameraInput, defaultTilt, explorePose, fitCamera, followCameraModes,
+  followMarker, followedShipPoint, maximumScale, maximumTilt, minimumScale, minimumTilt, northAngle, overheadTilt,
+  pageProjection, radiansPerDegree, restoreFollowPoint, scaleBar, screenPoint, tiltPresets, translateCamera,
+  viewportPages, worldPoint
 } from "./camera.js";
 import { Overlay } from "./overlay.js";
 import { FlightInstruments, flightReadings } from "./flight-instruments.js";
@@ -149,6 +150,8 @@ const zoom = new ZoomMotion(state, {
     if (followCamera.animated) invalidateMap();
   }
 });
+// A released pan glides briefly (camera.js), except under a follow camera or with reduced motion.
+const momentum = new PanMomentum();
 const instruments = new FlightInstruments(elements["flight-instruments"]);
 let viewPresentation = "";
 let appliedPreference = null;
@@ -2021,6 +2024,7 @@ function updateCoverage(dimension) {
 }
 
 function selectDimension(id) {
+  momentum.stop();
   if (state.dimension && state.dimension !== id && currentDimension()) {
     const { x, y, z, scale, azimuth, tilt } = state.camera;
     cameras.set(state.dimension, { x, y, z, scale, azimuth, tilt, overviewScale: state.overviewScale });
@@ -2118,6 +2122,7 @@ function selectStructure(id) {
 }
 
 function centerOn(position) {
+  momentum.stop();
   state.camera.x = position.x;
   if (Number.isFinite(position.y)) state.camera.y = position.y;
   state.camera.z = position.z;
@@ -2288,6 +2293,15 @@ function drawMap(now) {
   state.frame = 0;
   const { width, height, pixelRatio } = state.view;
   if (!width || !height) return;
+  // A released pan keeps gliding until it slows to a stop; following a craft ends it.
+  if (momentum.active) {
+    const step = state.followOffset ? null : momentum.advance(now);
+    if (step) {
+      panBy(step.dx, step.dy);
+      state.sceneDirty = true;
+      if (momentum.active) invalidateMap();
+    } else momentum.stop();
+  }
   // Terrain and 3D content re-render only for a scene change. Markers, diagnostics and craft
   // poses refresh the 2D overlay unless a followed or visible 3D craft moves.
   let sceneDirty = state.sceneDirty || zoom.active;
@@ -2505,12 +2519,15 @@ function updateCoordinates() {
   setText(elements.coords, coordinates(position.x, position.z));
 }
 
+/** Stops eased camera motion: a zoom in progress and a gliding pan. */
 function cancelZoom() {
   zoom.cancel();
+  momentum.stop();
 }
 
 function zoomAt(factor, x = state.view.width / 2, y = state.view.height / 2, immediate = false) {
   if (!currentDimension() || !state.view.width || !state.view.height || !(factor > 0)) return;
+  momentum.stop();
   if (!state.followOffset) changeFollowing(false);
   zoom.zoom(factor, x, y, immediate);
   state.firstFit = false;
@@ -2523,9 +2540,20 @@ function moveCamera(dx, dy) {
   state.firstFit = false;
   atlasFeed.initialView = null;
   if (!state.followOffset) changeFollowing(false);
+  panBy(dx, dy);
+  invalidateMap();
+}
+
+/** Moves the view by `dx`, `dy` viewport pixels. */
+function panBy(dx, dy) {
   const position = worldPoint(state, state.view.width / 2 + dx, state.view.height / 2 + dy);
   translateCamera(state, position.x - state.camera.x, position.z - state.camera.z);
-  invalidateMap();
+}
+
+/** A pan released while moving glides on, unless a follow camera frames the view or motion is reduced. */
+function glide(velocity) {
+  if (state.followOffset || reducedMotion.matches || !currentDimension()) return;
+  if (momentum.start(velocity, performance.now())) invalidateMap();
 }
 
 function hoverAt(point) {
@@ -2617,7 +2645,8 @@ const cameraInput = bindCameraInput(canvas, {
   // A follow camera held during the gesture resumes.
   release: () => {
     if (followCamera.animated) invalidateMap();
-  }
+  },
+  fling: glide
 });
 elements.relief.addEventListener("webglcontextlost", event => {
   // Let the browser restore the context after a GPU reset; the overhead map stands in meanwhile.
