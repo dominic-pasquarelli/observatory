@@ -110,7 +110,7 @@ The browser map gains a chart viewer for any SID, STAR or approach. Its parts:
 - **Vertical profile:** altitude against distance along the route, with each point's window and the nominal path.
 - **Title block:** the procedure's name, kind, airfield, dimension and revision.
 - **Output:** the viewer can print the chart or save it as an SVG file. It builds the chart in the browser from the geometry response, so external tools can draw the same chart from the same data.
-- **Approach charts:** these show gate altitudes with their vertical tolerance, and the landing zone.
+- **Approach charts:** these show gate altitudes with their vertical tolerance, the landing zone, the fix each gate uses, and the STARs that feed the approach.
 - **STAR charts:** these name the approaches the STAR feeds.
 
 ### Not in this decision

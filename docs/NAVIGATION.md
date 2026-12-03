@@ -76,16 +76,17 @@ Predicted obstruction conflicts appear as a warning above the guidance with the 
 
 ### Print or save a chart
 
-Select an approach in **Navigation → Approaches** and choose **Chart**. SID and STAR charts open in the same viewer. Both map links can open charts. If the server can't provide a chart for a route, the viewer says so. [Design record](decisions/0016-airfields-sids-stars-and-charts.md)
+Select an approach in **Navigation → Approaches**, or a SID or STAR in **Navigation → Airfields**, and choose **Chart**. Both map links can open charts. If the server can't provide a chart for a route, the viewer says so. [Design record](decisions/0016-airfields-sids-stars-and-charts.md)
 
 A chart is one landscape page with:
 
 - A north-up plan view with a scale bar, a north arrow and grid values in blocks. Each leg shows its course and length. Courses are degrees clockwise from north, and north is written 360°. An arc is marked **R** or **L** with its course at the start and end.
 - Each fix or gate with its limits. `≥ 120` means at or above 120, `≤ 150` at or below, `100–150` between, and `120` at exactly that altitude. `≤ 20 b/s` is a speed limit.
-- A SID's departure zone, or an approach's landing zone and each gate's nose heading. The airfield's other landing zones are drawn too. A STAR lists the approaches it continues to.
+- A SID's departure zone, or an approach's landing zone and each gate's nose heading. The airfield's other landing zones are drawn too.
+- How routes join: a STAR lists the approaches it continues to. An approach names the fix each gate uses and the STARs that feed it.
 - Obstructions in view, hatched, with their warning buffers dashed.
 - A vertical profile of altitude against distance along the route. An approach shows each gate's altitude ± its vertical tolerance.
-- A route table, notes and a legend. If the airfield, zones or obstructions can't be loaded, a note says so.
+- A route table, notes and a legend. If the airfield, zones, obstructions, fixes or STARs can't be loaded, a note says so.
 
 The limits on a chart are reference data. Observatory doesn't check a craft against them in flight.
 
