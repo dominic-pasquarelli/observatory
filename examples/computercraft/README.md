@@ -57,6 +57,8 @@ Change the sides and the constants at the top of the file to match the ship. Set
    obs-control http://127.0.0.1:54153 8ff26128-4042-4a65-af17-7ab6b69f7b7c
    ```
 
+To send commands, open the map's management link and select the airship in **Layers**. Its **Ship controls** panel shows the generator, the winch and climb-rate steps for this controller. [Control an airship](../../docs/WORLD_MAP.md#control-an-airship)
+
 The program publishes its manifest every 10 seconds with the current values, and polls for commands four times a second. It reports `completed` for the generator and lift, and `accepted` and then `completed` for winch movements. It reports `rejected` for controls it isn't wired for. It ignores commands whose deadline has passed. A newer winch command, or `stop`, ends the current movement and reports it as `failed` with a reason.
 
 Hold Ctrl+T to stop the program. Its hold on the craft ends when the 30-second manifest TTL lapses, and its unfinished commands then expire. Another controller can take over only after that.

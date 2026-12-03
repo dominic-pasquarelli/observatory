@@ -108,6 +108,35 @@ Use **Navigation** to show shared waypoints, approaches, landing zones and obstr
 
 The **Landing zones** and **Obstructions** layers in **Layers** show or hide those items, like the other layers, and the browser remembers them. In 2D a landing zone is a ring with its touchdown cross, plus an arrow toward its preferred heading when it has one. In 3D the ring lies on the touchdown surface. The selected approach's zone uses the route colour. An obstruction is a translucent footprint in 2D and a translucent volume between its floor and ceiling in 3D. Its warning buffer is a fainter dashed outline. An obstruction with a predicted conflict turns red, and its entry point is marked with the time until entry. Curved legs are drawn as smooth arcs from the same geometry the server uses. Select a zone or obstruction on the map to open its details. In 3D these shapes are drawn over the terrain, so terrain never hides them.
 
+### Control an airship
+
+Select an airship in **Layers**. **Ship controls** appears below its details. A ship can be controlled once a controller on it, such as a CC: Tweaked computer, connects to Observatory. Observatory passes each command to that controller, which carries it out and reports back. The panel shows those reports, not proof that the ship moved. Watch the map and the instruments for the result. [Ship control relay](SHIP_CONTROL.md)
+
+- The header shows the controller, how long ago it last reported, and how many commands are pending. Without a controller, the panel says so and still lists recent commands.
+- **Flight** lists the nine standard flight commands. One that the controller doesn't support is disabled, with the server's reason.
+  - **All stop** sends at once, without confirmation. **Hold** holds position.
+  - The **−25** to **+25** steps send a target altitude, counted from the latest target still in effect or from the airship's current altitude. A target ends the climb even if the browser loses its connection. If the controller only takes climb rates, or the altitude isn't known yet, the steps change the climb rate in blocks per second instead. **Level** stops climbing.
+  - Enter a target altitude, climb rate, heading or speed and choose **Go** or **Set**. **−15°** and **+15°** turn from the heading in the field, or from the latest heading target, and send at once. The speed slider covers 0 to 64 blocks per second. Type a higher speed.
+  - **Go to waypoint**, **Fly approach** and **Land at zone** list the dimension's shared waypoints, approaches with a starting gate, and landing zones from **Navigation**.
+- **Systems** shows the controller's switches, buttons, ranges, selections and winches by group, each with its reported value and when it was reported. A range or selection sends one value when you choose **Apply** or **Set**. A control that the controller marks for confirmation asks first. **Esc** cancels.
+- Each command shows its status next to its control and in **Recent commands**:
+
+  | Status | Meaning |
+  | --- | --- |
+  | **Sending…** | On its way to Observatory |
+  | **Queued**, **Delivered** | Waiting for the controller, which has fetched a delivered command |
+  | **Accepted**, **Completed** | The controller reports that it started or finished |
+  | **Rejected**, **Failed** | The controller won't carry it out, or reports that it failed |
+  | **Expired** | Not acknowledged within 10 seconds |
+  | **Replaced** | A newer setting for the same control replaced it before delivery |
+  | **Not sent**, **Refused** | Observatory didn't receive it, or refused it with the reason shown |
+
+  **Retry** sends a command that Observatory didn't receive again as the same request, so it can't be queued twice. A reported value changes on the controller's next report.
+- The regular map link shows the panel with every control disabled. Open the management link to control a ship.
+- The panel refreshes every 2 seconds while it's visible, and every half second while commands are pending. It stops while **Layers** is closed or the tab is hidden. **Navigation** and **Layers** don't open together.
+
+With the management link and a connected controller, while the panel is open, **Page Up** and **Page Down** climb or descend 5 blocks, or change the climb rate by 5 blocks per second. Each press moves one step, and the keys are ignored while you type in a field. There is no **All stop** key, so a stray key press can't stop a ship mid-approach.
+
 ### Inspect mobs and structures
 
 - Turn on **Mob paths** to see loaded mobs and the routes their navigation is following. Click a mob or choose it from **Tracked entities** to inspect its next waypoint and requested destination. **Follow** keeps it centered. An idle mob can still be selected. A route can stop short of its requested destination.

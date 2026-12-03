@@ -8,7 +8,17 @@ updated: 2026-12-03
 
 Observatory can pass commands from the management link to a **controller** that operates one airship. A controller is an integration that the player installs, such as a CC: Tweaked computer on the ship, another mod using the Java SDK, or an autopilot. It declares the craft's controls, fetches the commands queued for it, carries them out by its own means, and reports each outcome. Observatory validates and relays. It never changes blocks, entities or flight itself. [Design record](decisions/0015-ship-control-relay.md)
 
-An acknowledgement and a reported value show what the controller says it did, not proof of a physical effect. [Telemetry](AIRSHIP_TELEMETRY.md) remains the source of truth for position. The browser map doesn't show ship controls yet. Use the HTTP API or the Java SDK until it does.
+An acknowledgement and a reported value show what the controller says it did, not proof of a physical effect. [Telemetry](AIRSHIP_TELEMETRY.md) remains the source of truth for position. Send commands from the [browser map](#from-the-browser), the HTTP API or the Java SDK.
+
+## From the browser
+
+The browser map shows a **Ship controls** panel for the selected airship. [Control an airship](WORLD_MAP.md#control-an-airship)
+
+- It reads `GET …/controls` with the management key, or with the map key for a view-only panel, only while the panel is visible.
+- Each intended command gets a new `requestId`. After a lost response, `429` or `503`, **Retry** sends the same `requestId` again.
+- Climb and descend steps send `flight.altitude` targets when the controller supports them, and change the `flight.vertical` rate otherwise.
+- It checks values against this contract before sending, and asks first for a control with `confirm: true`.
+- Statuses come from `history`. A `queued` command with a `fetchedAt` time shows as delivered.
 
 ## Roles and credentials
 
