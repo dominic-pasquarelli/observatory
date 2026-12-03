@@ -1,7 +1,7 @@
 ---
 title: Airship telemetry API
 status: living
-updated: 2026-12-02
+updated: 2026-12-03
 ---
 
 # Airship telemetry API
@@ -32,7 +32,7 @@ Airship IDs in paths use the canonical lowercase UUID. An unreported or unloaded
 
 The [Python example](../examples/telemetry/airships.py) reads the list, an individual airship, or its trajectory using only the standard library. Set its `OBSERVATORY_URL` and `OBSERVATORY_TELEMETRY_TOKEN` environment variables before running it.
 
-The same read credentials can request [waypoints, approaches and live gate guidance](NAVIGATION.md#http-api).
+The same read credentials can request [waypoints, approaches and live gate guidance](NAVIGATION.md#http-api), and a craft's [declared controls and recent commands](SHIP_CONTROL.md#read-a-crafts-controls). Telemetry stays the source of truth for position when a controller reports a command as completed.
 
 ## Interpret a frame
 
