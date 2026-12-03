@@ -247,6 +247,30 @@ export class ZoomMotion {
     if (immediate || this.hooks.reducedMotion()) this.advance(now + zoomSettleMillis + 1);
   }
 
+  /**
+   * The view this motion settles at, as a copy of the scene with its final camera, or null when
+   * no zoom is in progress. `poseAt(scale)` returns the { mode, tilt, azimuth } the view takes at a
+   * scale, as Explore changes it while zooming; without it the current projection is kept.
+   * Terrain planning uses this to request pages for where a quick zoom is going.
+   */
+  destination(poseAt = null) {
+    const motion = this.motion;
+    if (!motion) return null;
+    const { scene } = this;
+    const { camera, followOffset } = scene;
+    const scale = Math.exp(motion.target);
+    const pose = poseAt?.(scale) ?? { mode: scene.mode, tilt: camera.tilt, azimuth: camera.azimuth };
+    const point = followOffset ? { x: camera.x - followOffset.x + motion.pivot.x, y: camera.y + motion.pivot.y,
+      z: camera.z - followOffset.z + motion.pivot.z } : motion.pivot;
+    const y = !followOffset && scene.preferredMode === "explore" ? point.y : camera.y;
+    const target = { ...scene, mode: pose.mode, camera: { ...camera, scale, tilt: pose.tilt, azimuth: pose.azimuth, y } };
+    // The projection is affine, so one correction puts the pivot back under the anchor.
+    const anchored = worldPoint(target, motion.x, motion.y, point.y);
+    target.camera.x += point.x - anchored.x;
+    target.camera.z += point.z - anchored.z;
+    return target;
+  }
+
   /** Advances the easing to `now`. Returns true while more frames are needed. */
   advance(now) {
     const motion = this.motion;
