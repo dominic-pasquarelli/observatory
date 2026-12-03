@@ -64,7 +64,12 @@ Alpha.39 adds airfields, SIDs and STARs built from shared fixes, with altitude a
 
 ## Resume in order
 
-1. Read the latest [audit entry](audit-log.md) and inspect the current source before changing anything.
+1. Qualify the [ComputerCraft winch observations](COMPATIBILITY.md#computercraft-rope-observations)
+   in a closed-world copy of World 5 with the pinned mods. Verify the ordinary
+   Create Avionics peripheral, compare rest length before and after one
+   measured jog, and compare the loaded payload pose with the map. Verify
+   a disconnected or unloaded endpoint omits the payload. Review the latest
+   [audit entry](audit-log.md) before changing the loaded game profile.
 2. Review the [visual and connected-server checks](TESTING_AND_UPDATES.md#validation-gates). Include a closed pen with two eligible horses, an open gate followed by a rescan, and a client without an authorized Observatory channel.
 3. Repeat in a cloned CurseForge profile with the current pack. Use the [enclosure playtest](MOB_TERRAIN.md) to check a gate and a trench on stationary terrain before investigating moving structures.
 

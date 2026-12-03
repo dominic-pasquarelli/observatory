@@ -63,6 +63,32 @@ Starting in alpha.13, `inspectBlock` reports `UNSUPPORTED_COORDINATE_FRAME` for 
 
 The client can mirror [navigation charts](NAVIGATION.md#read-the-chart-in-minecraft) through JourneyMap's optional 2.0.0 API for Minecraft 1.21.1. The built-in radar works independently. [JourneyMap API](https://github.com/TeamJM/journeymap-api/blob/1.21.1_2.0.0/docs/howto.md)
 
+### ComputerCraft rope observations
+
+With CC:Tweaked, Simulated, and Sable present, a placed computer can call
+`observatory.getWinch(side)` for the Simulated winch on one of its six
+local sides. The ordinary Create Avionics `rope_winch` peripheral remains
+available. The Lua call schedules one server-thread snapshot of the
+adjacent winch and up to two already-loaded attachment blocks.
+
+A result includes `id` (the owned rope UUID), `tick` (server game tick),
+`restLength`, and `minLength` and `maxLength` in blocks. `restLength` is
+the deployed segment goal. `pathLength`, if available, is the actual
+stretched path and can vary with sag and contact. `start` and `end` can
+include parent-world positions and Sable craft UUIDs with pivot-relative
+attachment coordinates. `payload` exists when the winch block matches
+exactly one endpoint and the attachment below it belongs to a distinct,
+loaded Sable craft. It gives the payload UUID, parent-world `anchorY`,
+pivot-relative `anchorLocalY`, direct `span`, positive vertical `drop`,
+and the payload pose as a parent-world pivot and local-to-world
+quaternion. These observations carry no motion commands or chunk tickets.
+A missing or incompatible read returns `nil, reason`; a rope can still
+report its deployed length when it has no resolvable payload.
+
+The checked method descriptors target CC:Tweaked 1.120.2, the Simulated
+build in Create Aeronautics 1.3.2, and Sable 2.0.6. See [NEXT](NEXT.md)
+for validation before using the observations to control a winch.
+
 ## Client and server roles
 
 The client provides selection, the command-opened GUI and world overlays. The logical server collects authoritative state and answers bounded diagnostic requests. The integrated server in singleplayer uses the same request/response protocol as a dedicated server.
