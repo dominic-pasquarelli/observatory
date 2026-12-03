@@ -326,6 +326,14 @@ export function isFinished(status) {
 }
 
 /**
+ * The server-time stamp for this tab's next request. The server-clock estimate moves as Date headers arrive, which
+ * can place a later request before an earlier one; stamps from one tab therefore always increase.
+ */
+export function sendTime(estimate, previous = null) {
+  return Number.isFinite(previous) ? Math.max(estimate, previous + 1) : estimate;
+}
+
+/**
  * Recent commands for one craft, newest first: the relay's history, plus this tab's own requests that the history
  * doesn't hold, such as one still sending, one Observatory didn't receive or refused, or one older than the history.
  * `local` entries are `{requestId, control, action, value, state, error, command, created}`, where `state` is
@@ -755,8 +763,10 @@ export class ShipControls {
       return false;
     }
     if (this.problem?.control === control) this.problem = null;
+    const created = sendTime(this.serverNow(), this.lastCreated);
+    this.lastCreated = created;
     const entry = { requestId: newRequestId(), ship: this.ship, control, action, value, state: "sending", error: null,
-      command: null, created: this.serverNow(), announced: null };
+      command: null, created, announced: null };
     this.local.set(entry.requestId, entry);
     this.trimLocal();
     this.post(entry);

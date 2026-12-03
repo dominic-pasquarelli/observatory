@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   commandLog, commandProblem, controlProblem, currentTarget, describeCommand, displayStatus, flightIntents, flightTargets,
-  groupControls, intentProblem, newRequestId, normalizeHeading, readControls, snapRange, stepValue, verticalPlan,
+  groupControls, intentProblem, newRequestId, normalizeHeading, readControls, sendTime, snapRange, stepValue, verticalPlan,
   viewOnlyReason
 } from "../../main/resources/observatory-map/ship-controls.js";
 
@@ -265,4 +265,19 @@ test("request IDs are version 4 UUIDs, also without crypto.randomUUID", () => {
   } };
   assert.equal(newRequestId(random), "ffffffff-ffff-4fff-bfff-ffffffffffff");
   assert.equal(calls, 1);
+});
+
+test("this tab's requests stay in send order when the server-clock estimate moves back", () => {
+  const first = sendTime(5000);
+  // A newer Date header lowered the clock estimate by most of a second before the next request.
+  const second = sendTime(4200, first);
+  assert.ok(second > first);
+  const local = [
+    { requestId: "11111111-0000-4000-8000-00000000aa01", control: "flight.altitude", action: "set", value: 73,
+      state: "sending", created: first },
+    { requestId: "11111111-0000-4000-8000-00000000aa02", control: "flight.stop", action: "press", value: null,
+      state: "sending", created: second }
+  ];
+  assert.deepEqual(commandLog([], local).map(entry => entry.control), ["flight.stop", "flight.altitude"]);
+  assert.equal(sendTime(9000, first), 9000, "A later estimate is used as it is");
 });
