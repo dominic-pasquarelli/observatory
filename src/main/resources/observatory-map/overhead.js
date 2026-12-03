@@ -1,3 +1,5 @@
+import { Arrivals, seamChunks } from "./terrain-detail.js";
+
 const chunkSide = 16;
 const pageSide = 8;
 const overviewGrid = 4;
@@ -238,6 +240,41 @@ function previewImage(previews) {
   return { raster, positions };
 }
 
+// Sides of a raster, as bits of a seam mask: north, south, west and east.
+const sides = [[0, -1], [0, 1], [-1, 0], [1, 0]];
+
+/**
+ * A copy of `source` whose sides in `mask` fade to transparent over `width` pixels, so a finer
+ * level blends into the coarser one drawn under it (terrain-detail.js).
+ */
+function featheredImage(source, mask, width) {
+  const raster = canvasOf(source.width, source.height);
+  const ctx = raster.getContext("2d");
+  ctx.drawImage(source, 0, 0);
+  ctx.globalCompositeOperation = "destination-out";
+  const { width: w, height: h } = source;
+  // Per side: the gradient's start and end, then the strip it fills.
+  const ramps = [[0, 0, 0, width, 0, 0, w, width], [0, h, 0, h - width, 0, h - width, w, width],
+    [0, 0, width, 0, 0, 0, width, h], [w, 0, w - width, 0, w - width, 0, width, h]];
+  for (let side = 0; side < sides.length; side++) {
+    if (!(mask & 1 << side)) continue;
+    const [x0, y0, x1, y1, left, top, across, down] = ramps[side];
+    const gradient = ctx.createLinearGradient(x0, y0, x1, y1);
+    gradient.addColorStop(0, "rgba(0, 0, 0, 1)");
+    gradient.addColorStop(1, "rgba(0, 0, 0, 0)");
+    ctx.fillStyle = gradient;
+    ctx.fillRect(left, top, across, down);
+  }
+  return raster;
+}
+
+/** The chunk just beyond `side` of a rectangle of chunks, at the middle of that side. */
+function beyond(side, minX, minZ, maxX, maxZ) {
+  const [dx, dz] = sides[side];
+  return [dx < 0 ? minX - 1 : dx > 0 ? maxX + 1 : Math.floor((minX + maxX) / 2),
+    dz < 0 ? minZ - 1 : dz > 0 ? maxZ + 1 : Math.floor((minZ + maxZ) / 2)];
+}
+
 function drawBackdrop(ctx, view, camera, origin) {
   ctx.fillStyle = backdrop;
   ctx.fillRect(0, 0, view.width, view.height);
@@ -272,6 +309,9 @@ export class OverheadTerrainRenderer {
     this.previews = null;
     this.previewCells = new Map();
     this.previewAtlas = null;
+    // When each detail page and overview region arrived, so new terrain fades in over the level below.
+    this.pageArrivals = new Arrivals();
+    this.regionArrivals = new Arrivals();
   }
 
   rasterFor(key, images, make, work, page = null, factor = 1) {
@@ -299,24 +339,56 @@ export class OverheadTerrainRenderer {
     return entry.canvas;
   }
 
-  draw(context, { camera, view, tiles, archive, materials, refine }) {
+  /**
+   * Draws the terrain for `camera`. `refine` is called while rasters are still being built, and
+   * `animate` while new terrain fades in over `fadeMillis` milliseconds (0 shows it at once). Detail
+   * pages blend into the overview toward neighbouring pages in `savedPages` (saved detail not drawn).
+   */
+  draw(context, { camera, view, tiles, archive, materials, refine, animate = null, fadeMillis = 0, savedPages = null }) {
     const table = materials?.textures.length ? materials : null;
     const previous = this.plan;
-    if (!previous || previous.pending || previous.tiles !== tiles || previous.archive !== archive || previous.view !== view
-      || previous.table !== table || previous.x !== camera.x || previous.z !== camera.z || previous.scale !== camera.scale) {
+    if (!previous || previous.pending || previous.fading || previous.tiles !== tiles || previous.archive !== archive
+      || previous.saved !== savedPages
+      || previous.view !== view || previous.table !== table || previous.x !== camera.x || previous.z !== camera.z
+      || previous.scale !== camera.scale) {
       if (previous?.table !== table) this.materialRevision++;
-      const pending = this.paint({ camera, view, tiles, archive, table });
-      this.plan = { tiles, archive, view, table, x: camera.x, z: camera.z, scale: camera.scale, pending };
+      const { pending, fading } = this.paint({ camera, view, tiles, archive, table, fadeMillis, savedPages });
+      this.plan = { tiles, archive, saved: savedPages, view, table, x: camera.x, z: camera.z, scale: camera.scale,
+        pending, fading };
       if (pending) refine?.();
+      if (fading) animate?.();
     }
     context.drawImage(this.viewport, 0, 0, view.width, view.height);
   }
 
-  paint({ camera, view, tiles, archive, table }) {
+  /** Whether a coarser level than saved detail has terrain at chunk `x`, `z`. */
+  coarseAt(archive, x, z) {
+    if (archive?.tiles?.has(keyOf(x, z))) return true;
+    const size = archive?.previewSize;
+    return !!size && this.previewCells.has(keyOf(Math.floor(x / size), Math.floor(z / size)));
+  }
+
+  /**
+   * `raster` with its open sides feathered over `width` raster pixels: each side whose neighbour
+   * is missing (`has(dx, dz)` false) where a coarser level has terrain (`coarse(side)` true).
+   */
+  seamed(key, raster, has, coarse, width, work, owner) {
+    let mask = 0;
+    for (let side = 0; side < sides.length; side++) {
+      if (!has(...sides[side]) && coarse(side)) mask |= 1 << side;
+    }
+    if (!mask) return raster;
+    return this.rasterFor("seam/" + key, raster, () => featheredImage(raster, mask, width), work, owner, mask) ?? raster;
+  }
+
+  paint({ camera, view, tiles, archive, table, fadeMillis = 0, savedPages = null }) {
+    const now = performance.now();
     if (this.source !== tiles) {
       this.pages = buildPages(tiles, this.pages, this.rasters);
       this.source = tiles;
     }
+    this.pageArrivals.update(this.pages.keys(), now, this.pages);
+    this.regionArrivals.update(archive?.regions?.keys() ?? [], now, archive?.regions ?? null);
     if (!tiles && !archive) {
       this.rasters.clear();
       this.previewCells.clear();
@@ -339,7 +411,7 @@ export class OverheadTerrainRenderer {
       right: (view.width - origin.x) / scale, bottom: (view.height - origin.y) / scale };
     const work = { deadline: performance.now() + rasterBuildMillis, built: false, pending: false };
     drawBackdrop(ctx, view, camera, origin);
-    if (archive) this.paintArchive(ctx, box, origin, scale, archive, work);
+    if (archive) this.paintArchive(ctx, box, origin, scale, archive, work, now, fadeMillis);
     const side = pageSide * chunkSide;
     const pages = [...visibleCells(this.pages, side, box)].filter(page =>
       visibleRect(box, page.x * chunkSide, page.z * chunkSide, side, side));
@@ -364,12 +436,22 @@ export class OverheadTerrainRenderer {
       }
       raster ??= this.rasterFor("terrain/" + page.id, null, () => tileImage(page, 1, null), work, page);
       if (!raster && cached?.page === page) raster = cached.canvas;
-      if (raster) paintAt(ctx, raster, x, z, side, side, origin, scale);
+      if (!raster) continue;
+      // Saved detail fades into the overview where more saved detail lies beyond what is drawn.
+      const column = page.x / pageSide, row = page.z / pageSide;
+      raster = this.seamed(page.id, raster, (dx, dz) => this.pages.has(keyOf(column + dx, row + dz)),
+        edge => !!savedPages?.has(keyOf(page.x + sides[edge][0] * pageSide, page.z + sides[edge][1] * pageSide))
+          && this.coarseAt(archive, ...beyond(edge, page.x, page.z, page.x + pageSide - 1, page.z + pageSide - 1)),
+        seamChunks * chunkSide * raster.width / side, work, page);
+      ctx.globalAlpha = this.pageArrivals.alpha(page.id, now, fadeMillis);
+      paintAt(ctx, raster, x, z, side, side, origin, scale);
+      ctx.globalAlpha = 1;
     }
-    return work.pending;
+    return { pending: work.pending,
+      fading: this.pageArrivals.fading(now, fadeMillis) || this.regionArrivals.fading(now, fadeMillis) };
   }
 
-  paintArchive(ctx, box, origin, scale, archive, work) {
+  paintArchive(ctx, box, origin, scale, archive, work, now = 0, fadeMillis = 0) {
     const side = archive.previewSize * chunkSide;
     if (archive.previews?.size) {
       const previewSource = archive.index?.previews ?? archive.previews;
@@ -398,13 +480,25 @@ export class OverheadTerrainRenderer {
       }
     }
     if (!archive.regions?.size) return;
+    const regionChunks = archiveRegionSide / chunkSide;
+    const size = archive.previewSize;
+    const previewAt = (x, z) => !!size && this.previewCells.has(keyOf(Math.floor(x / size), Math.floor(z / size)));
     for (const region of visibleCells(archive.regions, archiveRegionSide, box)) {
       const x = region.minX * chunkSide, z = region.minZ * chunkSide;
       const width = (region.maxX - region.minX + 1) * chunkSide;
       const height = (region.maxZ - region.minZ + 1) * chunkSide;
       if (!visibleRect(box, x, z, width, height)) continue;
-      const raster = this.rasterFor(region, null, () => archiveImage(region), work);
-      if (raster) paintAt(ctx, raster, x, z, width, height, origin, scale);
+      let raster = this.rasterFor(region, null, () => archiveImage(region), work);
+      if (!raster) continue;
+      // Overview pages fade into the coarse preview where the loaded pages end.
+      const column = Math.floor(region.minX / regionChunks), row = Math.floor(region.minZ / regionChunks);
+      const id = keyOf(column, row);
+      raster = this.seamed("region/" + id, raster, (dx, dz) => archive.regions.has(keyOf(column + dx, row + dz)),
+        edge => previewAt(...beyond(edge, region.minX, region.minZ, region.maxX, region.maxZ)),
+        seamChunks * overviewGrid, work, region);
+      ctx.globalAlpha = this.regionArrivals.alpha(id, now, fadeMillis);
+      paintAt(ctx, raster, x, z, width, height, origin, scale);
+      ctx.globalAlpha = 1;
     }
   }
 

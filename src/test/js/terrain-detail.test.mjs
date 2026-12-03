@@ -4,7 +4,7 @@ import test from "node:test";
 import { pageProjection } from "../../main/resources/observatory-map/camera.js";
 import { terrainQuality } from "../../main/resources/observatory-map/panels.js";
 import {
-  atlasPageBudget, atlasPageBlocks, atlasSpacing, terrainTier, texelPixels
+  Arrivals, atlasPageBudget, atlasPageBlocks, atlasSpacing, fadeAlpha, fadeMillis, seamOpacity, terrainTier, texelPixels
 } from "../../main/resources/observatory-map/terrain-detail.js";
 
 const standard = terrainQuality.standard;
@@ -81,4 +81,56 @@ test("the overview budget grows with the window and stays bounded", () => {
   assert.ok(wide > standard.archivePages * 1.5 && wide <= 112, String(wide));
   assert.equal(atlasPageBudget({ width: 7680, height: 4320 }, terrainQuality.full), 112);
   assert.ok(atlasPageBudget(reference, terrainQuality.economy) < atlasPageBudget(reference, terrainQuality.full));
+});
+
+test("new detail fades in over the coarser terrain, and reduced motion shows it at once", () => {
+  assert.equal(fadeAlpha(1000, 1000), 0);
+  assert.equal(fadeAlpha(1000, 1000 + fadeMillis), 1);
+  let previous = -1;
+  for (let t = 0; t <= fadeMillis; t += 10) {
+    const alpha = fadeAlpha(0, t);
+    assert.ok(alpha >= previous && alpha >= 0 && alpha <= 1);
+    previous = alpha;
+  }
+  assert.equal(fadeAlpha(1000, 1000, 0), 1);
+  assert.equal(fadeAlpha(-Infinity, 0), 1);
+});
+
+test("arrivals fade only detail that is new, not detail that was already there", () => {
+  const arrivals = new Arrivals();
+  arrivals.update(["0/0", "1/0"], 0);
+  arrivals.settle();
+  assert.equal(arrivals.alpha("0/0", 1), 1, "settled detail does not fade");
+  const next = ["0/0", "1/0", "2/0"];
+  arrivals.update(next, 100);
+  assert.equal(arrivals.alpha("2/0", 100), 0);
+  assert.equal(arrivals.alpha("1/0", 100), 1);
+  assert.ok(arrivals.fading(150));
+  // The same collection again changes nothing; a refresh that keeps an id keeps its arrival time.
+  arrivals.update(next, 500);
+  arrivals.update(["0/0", "1/0", "2/0"], 600);
+  assert.equal(arrivals.since("2/0"), 100);
+  assert.equal(arrivals.fading(600), false);
+  // Detail that leaves and comes back, such as after zooming out to the overview, fades in again.
+  arrivals.update(["0/0"], 700);
+  arrivals.update(["0/0", "2/0"], 800);
+  assert.equal(arrivals.alpha("2/0", 800), 0);
+});
+
+test("a finer level blends into the coarser one over two chunks at the edge of its coverage", () => {
+  const detail = new Set();
+  for (let z = 0; z < 7; z++) for (let x = 0; x < 7; x++) detail.add(x + "/" + z);
+  // The coarser level covers the whole area around the detail.
+  const opacity = seamOpacity(detail, () => true);
+  assert.equal(opacity.get("0/3"), 1 / 3, "the outermost chunk mostly shows the coarser level");
+  assert.equal(opacity.get("1/3"), 2 / 3);
+  assert.equal(opacity.has("3/3"), false, "the interior is fully detailed");
+  assert.equal(opacity.get("6/6"), 1 / 3, "a corner blends too");
+  assert.equal(opacity.get("5/5"), 2 / 3);
+  // An edge that faces unsampled terrain stays sharp.
+  const westOnly = seamOpacity(detail, x => x < 0);
+  assert.equal(westOnly.get("0/3"), 1 / 3);
+  assert.equal(westOnly.has("6/3"), false);
+  assert.equal(westOnly.has("5/3"), false);
+  assert.equal(seamOpacity(detail, () => true, 0).size, 0);
 });

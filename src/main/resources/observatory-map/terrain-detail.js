@@ -10,15 +10,21 @@
  * level's on-screen sample ("texel") size is its spacing times the device pixels per block. That
  * size picks the tier for the view, and the page budgets decide how much of the view each level
  * can cover. A coarser level always covers the whole view under a finer one, so where a page
- * budget runs out the map shows the next level down rather than the coarsest preview.
+ * budget runs out the map shows the next level down rather than the coarsest preview, and the
+ * seam between levels is blended.
  *
- * Everything here is pure, so it runs and tests without a DOM. app.js plans pages with it.
+ * Everything here is pure, so it runs and tests without a DOM. app.js plans pages with it;
+ * overhead.js and relief.js use the fade and seam helpers.
  */
 
+/** How long, in milliseconds, newly arrived detail takes to fade in over the level below it. */
+export const fadeMillis = 150;
 /** Sample spacing, in blocks, of an atlas overview page. */
 export const atlasSpacing = 4;
 /** Side of an atlas overview page in blocks: 32 chunks. */
 export const atlasPageBlocks = 512;
+/** Chunks over which a finer level blends into a coarser one at the edge of its coverage. */
+export const seamChunks = 2;
 // The view the atlas page budgets in panels.js are sized for, in CSS pixels.
 const referenceArea = 960 * 720;
 // No view plans more atlas pages than this, whatever its size: each page holds up to 1,024 chunks.
@@ -54,4 +60,102 @@ export function terrainTier({ pixels, threeD, quality, previous = "overview" }) 
 export function atlasPageBudget(view, quality) {
   const area = Math.max(0, view.width) * Math.max(0, view.height);
   return Math.min(maximumAtlasPages, Math.max(quality.archivePages, Math.ceil(quality.archivePages * area / referenceArea)));
+}
+
+/**
+ * Opacity, from 0 to 1, of detail that became available at `since` (milliseconds), at `now`.
+ * With `duration` 0 (reduced motion) detail appears at once.
+ */
+export function fadeAlpha(since, now, duration = fadeMillis) {
+  if (!(duration > 0) || !Number.isFinite(since)) return 1;
+  const progress = Math.max(0, Math.min(1, (now - since) / duration));
+  // Ease out, so the change is quick to start and settles gently.
+  return 1 - (1 - progress) ** 2;
+}
+
+/**
+ * Tracks when each item first became available, so new detail fades in while detail that was
+ * already there, or only scrolled into view, does not. `update(ids, now)` records ids that are new
+ * since the last update and forgets ids that are gone; `alpha(id, now)` is the fade opacity.
+ */
+export class Arrivals {
+  constructor() {
+    this.seen = new Map();
+    this.source = null;
+  }
+
+  /** Records the current ids. `source` identifies the collection, so an unchanged one is skipped. */
+  update(ids, now, source = ids) {
+    if (source !== null && source === this.source) return;
+    this.source = source;
+    const next = new Map();
+    for (const id of ids) next.set(id, this.seen.get(id) ?? now);
+    this.seen = next;
+  }
+
+  /** Forgets every arrival, so nothing fades, for example when the first view loads. */
+  settle() {
+    for (const id of this.seen.keys()) this.seen.set(id, -Infinity);
+  }
+
+  since(id) {
+    return this.seen.get(id) ?? -Infinity;
+  }
+
+  alpha(id, now, duration = fadeMillis) {
+    return fadeAlpha(this.since(id), now, duration);
+  }
+
+  /** Whether any id is still fading at `now`. */
+  fading(now, duration = fadeMillis) {
+    if (!(duration > 0)) return false;
+    for (const since of this.seen.values()) if (now - since < duration) return true;
+    return false;
+  }
+}
+
+const NEIGHBORS = [[-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [0, 1], [1, 1]];
+// Chunk coordinates stay within ±1,875,000, so a pair packs exactly into one number.
+const PACK = 2 ** 22;
+const pack = (x, z) => (x + PACK / 2) * PACK + z + PACK / 2;
+
+/**
+ * Blending weights at the edge of a finer level's coverage. `detail` holds the "x/z" chunk ids the
+ * finer level covers; `coarse(x, z)` says whether a coarser level has terrain at a chunk. Chunks
+ * within `width` chunks of one that only the coarser level covers get an opacity below 1, rising
+ * by steps inward, so the finer level fades into the coarser one instead of ending at a hard edge.
+ * Edges facing unsampled terrain stay sharp. Returns a Map of id to opacity for the blended chunks.
+ */
+export function seamOpacity(detail, coarse, width = seamChunks) {
+  const opacity = new Map();
+  if (!(width > 0)) return opacity;
+  // Parse each id once; neighbour lookups then use packed numbers rather than new strings.
+  const chunks = new Map();
+  for (const id of detail.keys()) {
+    const slash = id.indexOf("/");
+    const x = Number(id.slice(0, slash)), z = Number(id.slice(slash + 1));
+    if (Number.isInteger(x) && Number.isInteger(z)) chunks.set(pack(x, z), { id, x, z });
+  }
+  let frontier = [];
+  for (const chunk of chunks.values()) {
+    for (const [dx, dz] of NEIGHBORS) {
+      if (chunks.has(pack(chunk.x + dx, chunk.z + dz)) || !coarse(chunk.x + dx, chunk.z + dz)) continue;
+      opacity.set(chunk.id, 1 / (width + 1));
+      frontier.push(chunk);
+      break;
+    }
+  }
+  for (let ring = 2; ring <= width && frontier.length; ring++) {
+    const next = [];
+    for (const { x, z } of frontier) {
+      for (const [dx, dz] of NEIGHBORS) {
+        const neighbor = chunks.get(pack(x + dx, z + dz));
+        if (!neighbor || opacity.has(neighbor.id)) continue;
+        opacity.set(neighbor.id, ring / (width + 1));
+        next.push(neighbor);
+      }
+    }
+    frontier = next;
+  }
+  return opacity;
 }

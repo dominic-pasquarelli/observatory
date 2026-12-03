@@ -39,7 +39,7 @@ import { MapNavigation } from "./navigation.js";
 import { ShipControls } from "./ship-controls.js";
 import { WebUpdate } from "./web-update.js";
 import { PageLanes, TerrainMotion, leadMillis, leadingProjection, nextPage } from "./terrain-schedule.js";
-import { atlasPageBudget, terrainTier } from "./terrain-detail.js";
+import { atlasPageBudget, fadeMillis, terrainTier } from "./terrain-detail.js";
 
 const elements = Object.fromEntries([
   "map", "viewport", "connection", "updated", "dimension", "fit", "zoom-out", "zoom-in",
@@ -918,6 +918,23 @@ function surfaceDetail(scene = state) {
 function terrainPixelScale(scene = state) {
   const resolution = scene.mode === "3d" ? Number(settings.resolution) / 100 : 1;
   return scene.camera.scale * state.view.pixelRatio * resolution;
+}
+
+/**
+ * Saved detail in the current dimension from the detail index: chunk ids and page origins. Drawn
+ * detail blends into the overview only toward these, where more detail lies beyond what is drawn.
+ */
+function savedDetail() {
+  const sample = detailIndex.sample;
+  if (!sample || sample.dimension !== state.dimension) return null;
+  sample.saved ??= { chunks: new Set(sample.pages.flatMap(page => page.chunks)),
+    pages: new Set(sample.pages.map(page => page.x + "/" + page.z)) };
+  return sample.saved;
+}
+
+/** How long new terrain fades in over the coarser level: not at all with the reduced-motion preference. */
+function terrainFadeMillis() {
+  return reducedMotion.matches ? 0 : fadeMillis;
 }
 
 /** The surface mesh step, in blocks, for the current terrain pixel scale. */
@@ -2356,7 +2373,9 @@ function drawMap(now) {
           },
           archiveTiles: reliefArchiveTiles(archive), archivePreview: archive?.index?.previews ?? archive?.previews,
           archivePreviewSize: archive?.previewSize, focus: state.zoomFocus?.until >= now ? state.zoomFocus : null,
-          surfaceStep: terrainSurfaceStep(), fullRelief: !surfaceDetail(),
+          surfaceStep: terrainSurfaceStep(), fullRelief: !surfaceDetail(), fadeMillis: terrainFadeMillis(),
+          savedDetail: savedDetail()?.chunks ?? null,
+          animate: () => invalidateMap(),
           camera: state.camera, view: { width, height, pixelRatio: pixelRatio * Number(settings.resolution) / 100 }
         });
       }
@@ -2378,7 +2397,8 @@ function drawMap(now) {
       materials: overheadTextures() ? materialFeed.table : null, refine: () => {
         overheadBuilding = true;
         invalidateMap(false);
-      } });
+      }, fadeMillis: terrainFadeMillis(), animate: () => invalidateMap(false),
+      savedPages: savedDetail()?.pages ?? null });
     overlay.trail(trail);
     overheadHulls = overheadShips.draw(context, ships, materialFeed.table, state.camera, state.view,
       () => invalidateMap(false));
