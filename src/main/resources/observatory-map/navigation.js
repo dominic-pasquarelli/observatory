@@ -636,6 +636,8 @@ export class MapNavigation {
       }
     }
     this.refresh();
+    // The hazard check starts or stops as the dimension gains or loses obstructions.
+    this.scheduleHazards(0);
     if (changed || this.state.markers.some(marker => marker.expiresAt != null)) this.invalidated();
   }
 
