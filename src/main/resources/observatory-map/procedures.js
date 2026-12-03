@@ -287,8 +287,10 @@ export function describeUsers(users) {
 /** An airfield's one-line description: its ident, zone count and procedure count. */
 export function describeAirfield(airfield, { procedures = [] } = {}) {
   const zones = airfield.landingZoneIds.length;
-  const count = procedures.filter(procedure => procedure.airfieldId === airfield.id).length;
-  return [airfield.ident, `${zones} zone${zones === 1 ? "" : "s"}`, `${count} SID/STAR`].filter(Boolean).join(" · ");
+  const own = procedures.filter(procedure => procedure.airfieldId === airfield.id);
+  const counts = ["sid", "star"].map(kind => [kindNames[kind], own.filter(procedure => procedure.kind === kind).length])
+    .filter(([, count]) => count > 0).map(([name, count]) => `${count} ${name}${count === 1 ? "" : "s"}`);
+  return [airfield.ident, `${zones} zone${zones === 1 ? "" : "s"}`, ...counts].filter(Boolean).join(" · ");
 }
 
 /** Validation of an airfield draft: `[{field, message}]`, empty when the server would accept it. */

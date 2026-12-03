@@ -53,7 +53,7 @@ const elements = Object.fromEntries([
   "archive-key", "loading", "map-drawer", "mob-paths", "structures", "diagnostics-status", "selected-diagnostic",
   "rename-airship", "airship-rename", "airship-name", "save-airship-name", "reset-airship-name",
   "cancel-airship-rename", "rename-airship-status", "map-settings", "map-navigation", "map-waypoints",
-  "map-approaches", "map-zones", "map-obstructions", "flight-instruments", "quality-preset", "terrain-quality",
+  "map-approaches", "map-procedures", "map-zones", "map-obstructions", "flight-instruments", "quality-preset", "terrain-quality",
   "render-resolution", "live-updates", "terrain-store", "terrain-store-usage", "terrain-store-clear",
   "terrain-store-status"
 ].map(id => [id, document.getElementById(id)]));
@@ -127,7 +127,7 @@ const manualView = { azimuth: Math.PI / 4, tilt: defaultTilt };
 const cameras = new Map();
 const layerInputs = { players: elements.players, airships: elements.airships, mobs: elements["mob-paths"],
   structures: elements.structures, waypoints: elements["map-waypoints"], approaches: elements["map-approaches"],
-  zones: elements["map-zones"], obstructions: elements["map-obstructions"] };
+  procedures: elements["map-procedures"], zones: elements["map-zones"], obstructions: elements["map-obstructions"] };
 restoreLayers(layerInputs);
 // The exact view saved before this tab opened an updated browser map, restored on the same listener run.
 let pendingUpdateView = takeUpdateView();

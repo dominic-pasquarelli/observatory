@@ -6,12 +6,15 @@
  * The lists, the guidance readout and the hazard check are feeds on the map's session (feed.js):
  * they share its key and listener run, pause while the page is hidden, and stop when access is
  * lost. Edits are single requests with the management key. Leg geometry is navigation-geometry.js,
- * leg editing approach-legs.js, the Zones and Obstructions tabs navigation-areas.js, and the
- * drawing navigation-draw.js.
+ * leg editing approach-legs.js, the Zones and Obstructions tabs navigation-areas.js, the Airfields
+ * tab with its SIDs and STARs airfields-panel.js, and the drawing navigation-draw.js and
+ * procedure-draw.js.
  */
 import { createFeed } from "./feed.js";
 import { LegFields, legDraft, resolveLeg, snapGateToZone, straightDraft } from "./approach-legs.js";
+import { AirfieldsPanel, openChart } from "./airfields-panel.js";
 import { AreaPanel, obstructionSpec, readObstructions, readZones, zoneSpec } from "./navigation-areas.js";
+import { describeUsers, feedingStars, fixIndex, fixUsers, readAirfields, readFixes, readProcedures } from "./procedures.js";
 import {
   drawConflicts, drawObstructions, drawRouteLegs, drawTunnel, drawZones, mapLabel, strokePath, visible
 } from "./navigation-draw.js";
@@ -34,7 +37,7 @@ const statusLabels = {
   telemetry_unavailable: "Flight telemetry unavailable", reference_unavailable: "Ship orientation unavailable",
   wrong_dimension: "Airship is in another dimension"
 };
-const tabs = ["waypoints", "approaches", "zones", "obstructions"];
+const tabs = ["waypoints", "airfields", "approaches", "zones", "obstructions"];
 const gateFields = ["name", "x", "y", "z", "headingDegrees", "horizontalTolerance", "verticalTolerance", "headingToleranceDegrees"];
 
 function categoryName(category) {
@@ -138,9 +141,13 @@ async function requestJson(path, token, signal, etag, method = "GET", body) {
   return result;
 }
 
-/** The API form of a gate: its documented fields, the speed cap when set, and an arc leg after gate 1. */
+/**
+ * The API form of a gate: its documented fields, its fix when it follows one, the speed cap when
+ * set, and an arc leg after gate 1. A fix gate sends its resolved X and Z; the server uses the fix's.
+ */
 export function gateBody(gate, index) {
   const body = Object.fromEntries(gateFields.map(field => [field, gate[field]]));
+  if (gate.fixId) body.fixId = gate.fixId;
   if (gate.maxSpeed != null) body.maxSpeed = gate.maxSpeed;
   if (index > 0 && gate.leg?.type === "arc") {
     const { turn, centerX, centerZ } = gate.leg;
@@ -162,9 +169,11 @@ export class MapNavigation {
    */
   constructor({ session, center, placementPoint, invalidated, onReadDenied, onWriteDenied }) {
     Object.assign(this, { session, center, placementPoint, invalidated, onReadDenied, onWriteDenied });
-    const ids = ["map", "map-navigation", "map-waypoints", "map-approaches", "map-zones", "map-obstructions",
-      "waypoints-tab", "approaches-tab", "zones-tab", "obstructions-tab", "waypoints-panel", "approaches-panel",
-      "zones-panel", "obstructions-panel", "approach-zone", "gate-leg", "gate-leg-summary", "gate-leg-snap", "gate-leg-first",
+    const ids = ["map", "map-navigation", "map-waypoints", "map-approaches", "map-procedures", "map-zones", "map-obstructions",
+      "waypoints-tab", "airfields-tab", "approaches-tab", "zones-tab", "obstructions-tab", "waypoints-panel", "airfields-panel",
+      "approaches-panel", "zones-panel", "obstructions-panel", "approach-zone", "approach-airfield", "approach-chart",
+      "approach-description", "gate-fix", "gate-fix-note", "waypoint-usage", "waypoint-form-usage",
+      "gate-leg", "gate-leg-summary", "gate-leg-snap", "gate-leg-first",
       "conflict-warning", "conflict-alert", "waypoint-new", "waypoint-edit", "waypoint-remove-external", "waypoint-form", "waypoint-cancel",
       "waypoint-delete", "waypoint-pick", "waypoint-detail", "waypoint-title", "waypoint-description", "waypoints-list",
       "waypoints-empty", "waypoint-category-filter", "waypoint-coordinates", "approach-select", "approach-new", "approaches-empty",
@@ -176,11 +185,14 @@ export class MapNavigation {
       "navigation-delete-dialog", "navigation-delete-title"];
     this.ui = Object.fromEntries(ids.map(id => [id, document.getElementById(id)]));
     this.scope = {};
-    this.state = { tab: "waypoints", markers: [], approaches: [], zones: [], obstructions: [], marker: null, approach: "",
-      ship: "", activeGate: 0, filter: "", placement: null, waypointEditor: null, approachEditor: null, guidance: null,
-      hazards: null };
+    this.state = { tab: "waypoints", markers: [], approaches: [], zones: [], obstructions: [], airfields: [], procedures: [],
+      fixes: [], marker: null, approach: "", ship: "", activeGate: 0, filter: "", placement: null, waypointEditor: null,
+      approachEditor: null, guidance: null, hazards: null };
+    // Airfields, procedures and fixes are newer routes: a server without them is asked once per listener run.
     this.lists = { markers: { path: "/api/v1/markers" }, approaches: { path: "/api/v1/approaches" },
-      zones: { path: "/api/v1/zones" }, obstructions: { path: "/api/v1/obstructions" } };
+      zones: { path: "/api/v1/zones" }, obstructions: { path: "/api/v1/obstructions" },
+      airfields: { path: "/api/v1/airfields", optional: true }, procedures: { path: "/api/v1/procedures", optional: true },
+      fixes: { path: "/api/v1/fixes", optional: true } };
     this.placement = null;
     this.placedAt = -Infinity;
     this.announcing = true;
@@ -202,6 +214,7 @@ export class MapNavigation {
     this.legFields = new LegFields(this.ui["approach-form"], { fieldset: this.ui["gate-leg"], summary: this.ui["gate-leg-summary"],
       snap: this.ui["gate-leg-snap"], first: this.ui["gate-leg-first"] });
     this.areas = { zone: new AreaPanel(zoneSpec, this, "zone"), obstruction: new AreaPanel(obstructionSpec, this, "obstruction") };
+    this.airfields = new AirfieldsPanel(this);
     this.bind();
     this.refresh();
   }
@@ -235,7 +248,7 @@ export class MapNavigation {
         ui["map-navigation"].querySelector("summary").focus();
       }
     });
-    for (const id of ["map-waypoints", "map-approaches", "map-zones", "map-obstructions"]) {
+    for (const id of ["map-waypoints", "map-approaches", "map-procedures", "map-zones", "map-obstructions"]) {
       ui[id].addEventListener("change", () => {
         this.scheduleLists(0);
         this.invalidated();
@@ -277,6 +290,10 @@ export class MapNavigation {
     click("approach-new", () => this.editApproach());
     click("approach-draft", () => this.capture());
     click("approach-edit", () => this.editApproach(this.selectedApproach()));
+    click("approach-chart", () => {
+      const selected = this.selectedApproach();
+      if (selected) openChart("approach", selected.id);
+    });
     click("approach-focus", () => {
       const selected = this.selectedApproach();
       if (selected) this.center(selected.gates[state.activeGate]);
@@ -302,6 +319,10 @@ export class MapNavigation {
       this.renderGateList();
       this.invalidated();
     });
+    ui["approach-airfield"].addEventListener("change", event => {
+      if (state.approachEditor) state.approachEditor.airfieldId = event.target.value || null;
+      this.renderApproaches();
+    });
     ui["approach-form"].addEventListener("submit", event => {
       event.preventDefault();
       this.saveApproach();
@@ -321,6 +342,7 @@ export class MapNavigation {
       this.deleteAction = null;
       if (action && event.target.returnValue === "delete") {
         if (this.areas[action.kind]) this.areas[action.kind].remove(action.record);
+        else if (["airfield", "sid", "star"].includes(action.kind)) this.airfields.remove(action);
         else this.deleteSaved(action.kind, action.record);
       }
     });
@@ -348,9 +370,11 @@ export class MapNavigation {
       this.resume = differentRun && !newDimension && former.key === next.key && former.worldId
         ? { worldId: former.worldId, marker: state.marker, approach: previousApproach?.id,
           revision: previousApproach?.revision, ship: state.ship, gate: state.activeGate } : null;
-      Object.assign(state, { markers: [], approaches: [], zones: [], obstructions: [], marker: null, approach: "", ship: "",
-        activeGate: 0, filter: "", waypointEditor: null, approachEditor: null, guidance: null, hazards: null });
+      Object.assign(state, { markers: [], approaches: [], zones: [], obstructions: [], airfields: [], procedures: [], fixes: [],
+        marker: null, approach: "", ship: "", activeGate: 0, filter: "", waypointEditor: null, approachEditor: null, guidance: null,
+        hazards: null });
       for (const panel of Object.values(this.areas)) panel.reset();
+      this.airfields.reset();
       for (const list of Object.values(this.lists)) Object.assign(list, { etag: null, status: null });
       this.hitPoints = [];
       this.deleteAction = null;
@@ -391,10 +415,24 @@ export class MapNavigation {
     this.refresh();
   }
 
+  /** Opens the drawer on `tab`. */
+  showTab(tab) {
+    this.ui["map-navigation"].open = true;
+    this.setTab(tab);
+  }
+
+  /** Opens the Approaches tab with approach `id` selected. */
+  showApproach(id) {
+    if (!this.state.approaches.some(approach => approach.id === id) || this.state.approachEditor) return false;
+    this.showTab("approaches");
+    this.chooseApproach(id);
+    return true;
+  }
+
   isWritable() { return !!(this.scope.active && this.scope.manage && !this.operation); }
   hasOpenEdit() {
     return Boolean(this.state.waypointEditor || this.state.approachEditor || this.operation || this.deleteAction
-      || Object.values(this.areas).some(panel => panel.editor));
+      || Object.values(this.areas).some(panel => panel.editor) || this.airfields.editing());
   }
   selectedWaypoint() { return this.state.markers.find(marker => markerKey(marker) === this.state.marker); }
   selectedApproach() { return this.state.approaches.find(approach => approach.id === this.state.approach); }
@@ -456,6 +494,7 @@ export class MapNavigation {
     this.renderConflicts();
     this.renderProfile();
     for (const panel of Object.values(this.areas)) panel.render();
+    this.airfields.render();
   }
 
   renderWaypoints() {
@@ -512,6 +551,23 @@ export class MapNavigation {
       const source = selected.source === "manual" ? "" : ` · ${selected.source}`;
       ui["waypoint-description"].textContent = `XYZ ${coordinates(selected)} · ${categoryName(selected.category)}${source}`;
     }
+    // A waypoint that SIDs, STARs or approaches use as a fix says so, and why it can't be deleted.
+    const users = selected?.source === "manual" ? this.fixUsersOf(selected.id) : [];
+    const usage = users.length ? "Fix for " + describeUsers(users) : "";
+    if (ui["waypoint-usage"].textContent !== usage) ui["waypoint-usage"].textContent = usage;
+    ui["waypoint-usage"].hidden = !usage;
+    const editing = editor?.id ? this.fixUsersOf(editor.id) : [];
+    const note = editing.length ? `Fix for ${describeUsers(editing)}. Moving it moves these routes. `
+      + "It can't be deleted while they use it." : "";
+    if (ui["waypoint-form-usage"].textContent !== note) ui["waypoint-form-usage"].textContent = note;
+    ui["waypoint-form-usage"].hidden = !note;
+  }
+
+  /** The SIDs, STARs and approaches that use saved waypoint `id` as a fix. */
+  fixUsersOf(id) {
+    const { state } = this;
+    return fixUsers(id, { fixes: this.lists.fixes.status === 200 ? state.fixes : null, procedures: state.procedures,
+      approaches: state.approaches });
   }
 
   renderApproaches() {
@@ -538,16 +594,46 @@ export class MapNavigation {
     ui["approach-title"].textContent = selected ? selected.name + " · v" + selected.revision : "";
     ui["approach-edit"].disabled = !writable;
     ui["approach-edit"].hidden = !this.scope.manage;
+    const description = selected ? this.describeApproach(selected) : "";
+    if (ui["approach-description"].textContent !== description) ui["approach-description"].textContent = description;
+    ui["approach-description"].hidden = !description;
     ui["approach-form"].hidden = !editor;
     ui["approach-delete"].hidden = !deployedDraft(editor);
     ui["approach-form"].querySelector('button[type="submit"]').disabled = !writable || (editor?.gates.length ?? 0) < 2;
     ui["gate-add"].disabled = !writable || (editor?.gates.length ?? 0) >= gatesLimit;
     if (editor) {
-      const zones = state.zones.map(zone => [zone.id, zone.name]);
+      const airfields = state.airfields.map(airfield => [airfield.id, airfield.ident ? `${airfield.ident} · ${airfield.name}` : airfield.name]);
+      const field = editor.airfieldId ?? "";
+      if (field && !airfields.some(([id]) => id === field)) airfields.push([field, "Unavailable airfield"]);
+      setOptions(ui["approach-airfield"], airfields, "No airfield", field);
+      ui["approach-airfield"].disabled = !airfields.length;
+      // With an airfield, the landing zone is one of its zones.
+      const airfield = this.approachAirfield(editor);
+      const zones = state.zones.filter(zone => !airfield || airfield.landingZoneIds.includes(zone.id)).map(zone => [zone.id, zone.name]);
       const chosen = editor.landingZoneId ?? "";
-      if (chosen && !zones.some(([id]) => id === chosen)) zones.push([chosen, "Unavailable zone"]);
+      if (chosen && !zones.some(([id]) => id === chosen)) {
+        const zone = state.zones.find(candidate => candidate.id === chosen);
+        zones.push([chosen, zone ? zone.name + " (not at this airfield)" : "Unavailable zone"]);
+      }
       setOptions(ui["approach-zone"], zones, "No landing zone", chosen);
     }
+  }
+
+  /** The airfield an approach or the approach editor names, if it is in the list. */
+  approachAirfield(approach) {
+    const id = approach?.airfieldId;
+    return id ? this.state.airfields.find(airfield => airfield.id === id) ?? null : null;
+  }
+
+  /** The selected approach's airfield and the STARs that feed it. */
+  describeApproach(approach) {
+    const airfield = this.approachAirfield(approach);
+    const parts = [];
+    if (airfield) parts.push(airfield.ident ? `${airfield.ident} · ${airfield.name}` : airfield.name);
+    else if (approach.airfieldId) parts.push("Unavailable airfield");
+    const stars = feedingStars(approach, this.state.procedures).map(star => star.name);
+    if (stars.length) parts.push("Fed by " + stars.join(", "));
+    return parts.join(" · ");
   }
 
   /** The landing zone the approach editor or the selected approach names, if it is in the list. */
@@ -579,7 +665,8 @@ export class MapNavigation {
   listsWanted() {
     return !this.operation && !!this.scope.active && !!this.scope.dimension
       && (this.ui["map-navigation"].open || this.ui["map-waypoints"].checked || !!this.state.approach
-        || this.ui["map-zones"].checked || this.ui["map-obstructions"].checked || !!this.state.ship);
+        || this.ui["map-procedures"].checked || this.ui["map-zones"].checked || this.ui["map-obstructions"].checked
+        || !!this.state.ship);
   }
 
   scheduleLists(delay = this.listInterval()) {
@@ -591,7 +678,8 @@ export class MapNavigation {
     const { dimension } = this.scope;
     const query = "?" + new URLSearchParams({ dimension });
     // A list from another listener run or a failed request leaves that list as it was.
-    const results = await Promise.allSettled(Object.entries(this.lists).map(async ([name, feed]) => {
+    const wanted = Object.entries(this.lists).filter(([, feed]) => !(feed.optional && feed.status === 404));
+    const results = await Promise.allSettled(wanted.map(async ([name, feed]) => {
       const response = await request.fetch(feed.path + query, feed.etag);
       let data;
       if (response.status === 200) {
@@ -635,6 +723,11 @@ export class MapNavigation {
         }
       }
     }
+    if (changed) {
+      // Open editors follow fixes, zones and airfields that changed underneath them.
+      this.followFixes();
+      this.airfields.listsChanged();
+    }
     this.refresh();
     // The hazard check starts or stops as the dimension gains or loses obstructions.
     this.scheduleHazards(0);
@@ -674,18 +767,57 @@ export class MapNavigation {
 
   readList(name, values, dimension) {
     if (name === "zones" || name === "obstructions") return this.readArea(name, values, dimension);
+    if (name === "airfields") return readAirfields(values, dimension);
+    if (name === "procedures") return readProcedures(values, dimension);
+    if (name === "fixes") return readFixes(values);
     const rows = values.filter(item => item?.dimension === dimension && typeof item.id === "string" && idPattern.test(item.id));
     if (name === "markers") return rows.filter(item => pointIsValid(item) && typeof item.source === "string"
       && typeof item.label === "string" && typeof item.category === "string")
       .sort((a, b) => a.label.localeCompare(b.label));
     return rows.filter(item => typeof item.name === "string" && Number.isSafeInteger(item.revision) && item.revision > 0
-      && this.validGates(item.gates) && (item.landingZoneId == null || typeof item.landingZoneId === "string"))
+      && this.validGates(item.gates) && (item.landingZoneId == null || typeof item.landingZoneId === "string")
+      && (item.airfieldId == null || typeof item.airfieldId === "string"))
       .sort((a, b) => a.name.localeCompare(b.name));
   }
 
   validGates(gates) {
     return Array.isArray(gates) && gates.length >= 2 && gates.length <= gatesLimit
-      && gates.every(gate => typeof gate?.name === "string" && pointIsValid(gate) && Number.isFinite(gate.headingDegrees));
+      && gates.every(gate => typeof gate?.name === "string" && pointIsValid(gate) && Number.isFinite(gate.headingDegrees)
+        && (gate.fixId == null || typeof gate.fixId === "string"));
+  }
+
+  /** The fix a gate follows, from the fix list or the dimension's saved waypoints. */
+  gateFix(gate) {
+    if (!gate?.fixId) return null;
+    const fix = fixIndex(this.state.fixes).get(gate.fixId);
+    if (fix) return fix;
+    const marker = this.state.markers.find(candidate => candidate.source === "manual" && candidate.id === gate.fixId);
+    return marker ? { id: marker.id, name: marker.label, x: marker.x, y: marker.y, z: marker.z } : null;
+  }
+
+  /** Fixes a gate can follow: the fix list, or saved waypoints while it is unavailable. */
+  fixChoices() {
+    if (this.lists.fixes.status === 200) return this.state.fixes;
+    return this.state.markers.filter(marker => marker.source === "manual" && marker.expiresAt == null)
+      .map(marker => ({ id: marker.id, name: marker.label, x: marker.x, y: marker.y, z: marker.z }));
+  }
+
+  /** Moves the edited approach's fix gates to their fixes' X and Z, as the server resolves them. */
+  followFixes() {
+    const editor = this.state.approachEditor;
+    if (!editor) return;
+    for (const [index, gate] of editor.gates.entries()) {
+      const fix = this.gateFix(gate);
+      if (!fix || gate.x === fix.x && gate.z === fix.z) continue;
+      Object.assign(gate, { x: fix.x, z: fix.z });
+      // Only X and Z follow the fix, so a Y being typed is left alone.
+      if (index === editor.gateIndex) {
+        for (const axis of ["x", "z"]) this.ui["approach-form"].elements.namedItem("gate-" + axis).value = fix[axis];
+      }
+    }
+    this.resolveLegs();
+    this.renderLegSummary();
+    this.renderGateList();
   }
 
   resetGuidance() {
@@ -899,9 +1031,13 @@ export class MapNavigation {
     const { state, ui } = this;
     const isNew = !approach;
     const center = this.placementPoint(null) ?? plain;
-    const gates = approach?.gates.map(gate => ({ ...gate })) ?? [defaultGate(0, center)];
+    // A gate that follows a fix starts at the fix's latest X and Z.
+    const gates = approach?.gates.map(gate => {
+      const fix = this.gateFix(gate);
+      return fix ? { ...gate, x: fix.x, z: fix.z } : { ...gate };
+    }) ?? [defaultGate(0, center)];
     state.approachEditor = { id: approach?.id, revision: approach?.revision ?? 0, name: approach?.name ?? "",
-      landingZoneId: approach?.landingZoneId ?? null, gates, gateIndex: 0 };
+      landingZoneId: approach?.landingZoneId ?? null, airfieldId: approach?.airfieldId ?? null, gates, gateIndex: 0 };
     const zone = this.approachZone(state.approachEditor);
     for (const [index, gate] of gates.entries()) gate.legDraft = legDraft(gate, gates[index - 1], zone);
     ui["approach-form"].elements.name.value = state.approachEditor.name;
@@ -925,8 +1061,32 @@ export class MapNavigation {
     for (const field of ["headingDegrees", "horizontalTolerance", "verticalTolerance", "headingToleranceDegrees", "maxSpeed"]) {
       gate[field] = readNumber(elements[field]);
     }
+    // A gate that follows a fix takes the fix's X and Z and keeps its own Y.
+    gate.fixId = elements.gateFix.value || undefined;
+    const fix = this.gateFix(gate);
+    if (fix) Object.assign(gate, { x: fix.x, z: fix.z });
+    this.renderGateFix(gate);
     if (editor.gateIndex > 0) gate.legDraft = this.legFields.read(gate.legDraft);
     this.resolveLegs();
+  }
+
+  /** The edited gate's fix choice, with its X and Z locked to the fix while it follows one. */
+  renderGateFix(gate) {
+    const { ui } = this;
+    const form = ui["approach-form"];
+    const entries = this.fixChoices().map(fix => [fix.id, fix.name]);
+    if (gate.fixId && !entries.some(([id]) => id === gate.fixId)) entries.push([gate.fixId, "Unavailable fix"]);
+    setOptions(ui["gate-fix"], entries, "No fix", gate.fixId ?? "");
+    ui["gate-fix"].disabled = !entries.length;
+    const linked = !!gate.fixId;
+    for (const axis of ["x", "z"]) {
+      const input = form.elements.namedItem("gate-" + axis);
+      input.disabled = linked;
+      if (linked && Number.isFinite(gate[axis]) && input.valueAsNumber !== gate[axis]) input.value = gate[axis];
+    }
+    ui["gate-fix-note"].hidden = !linked;
+    ui["gate-pick"].disabled = linked;
+    ui["gate-pick"].title = linked ? "This gate follows its fix. Change the fix or its waypoint to move it" : "";
   }
 
   /**
@@ -966,6 +1126,11 @@ export class MapNavigation {
     const editor = this.state.approachEditor;
     const gate = editor?.gates[editor.gateIndex];
     if (!gate || editor.gateIndex < 1) return;
+    // A fix is shared, so a gate that follows one is never moved to fit an arc.
+    if (gate.fixId) {
+      if (announce) this.setFeedback("This gate follows its fix. Move the fix's waypoint instead", "error");
+      return;
+    }
     const snapped = snapGateToZone(this.approachZone(editor), editor.gates[editor.gateIndex - 1], gate);
     if (!snapped) {
       if (announce) this.setFeedback("Choose a landing zone and place both gates away from its centre", "error");
@@ -994,6 +1159,7 @@ export class MapNavigation {
       for (const field of ["headingDegrees", "horizontalTolerance", "verticalTolerance", "headingToleranceDegrees", "maxSpeed"]) {
         form.elements[field].value = gate[field] ?? "";
       }
+      this.renderGateFix(gate);
       this.resolveLegs();
       this.legFields.write(gate.legDraft, editor.gateIndex);
       this.renderLegSummary();
@@ -1025,7 +1191,8 @@ export class MapNavigation {
       if (label.textContent !== name) label.textContent = label.title = name;
       step.textContent = String(index + 1);
       const shape = index > 0 && gate.leg?.type === "arc" ? (gate.leg.turn === "left" ? " · ↶ arc" : " · ↷ arc") : "";
-      position.textContent = (gate.legError ? "⚠ " : "") + (Number.isFinite(gate.y) ? "Y " + metric.format(gate.y) : "") + shape;
+      const fix = gate.fixId ? " · ◇ " + (this.gateFix(gate)?.name ?? "fix") : "";
+      position.textContent = (gate.legError ? "⚠ " : "") + (Number.isFinite(gate.y) ? "Y " + metric.format(gate.y) : "") + shape + fix;
       position.title = gate.legError ?? "";
       row.firstElementChild.setAttribute("aria-pressed", String(index === editor.gateIndex));
     }
@@ -1157,9 +1324,11 @@ export class MapNavigation {
     } else {
       const editor = this.state.approachEditor;
       const gate = editor.gates[editor.gateIndex];
-      Object.assign(gate, position);
+      // A gate that follows a fix takes only the picked height.
+      const fix = this.gateFix(gate);
+      Object.assign(gate, position, fix ? { x: fix.x, z: fix.z } : {});
       // A gate on an arc around the landing zone stays on the zone's circle.
-      if (editor.gateIndex > 0 && gate.legDraft?.shape !== "straight" && gate.legDraft?.centre === "zone") {
+      if (!fix && editor.gateIndex > 0 && gate.legDraft?.shape !== "straight" && gate.legDraft?.centre === "zone") {
         const snapped = snapGateToZone(this.approachZone(editor), editor.gates[editor.gateIndex - 1], gate);
         if (snapped) Object.assign(gate, { x: Math.round(snapped.x * 1000) / 1000, z: Math.round(snapped.z * 1000) / 1000 });
       }
@@ -1175,7 +1344,7 @@ export class MapNavigation {
   confirmDelete(kind, record = this.state[kind + "Editor"]) {
     if (!record?.id || !this.isWritable()) return;
     this.deleteAction = { kind, record };
-    const noun = { zone: "landing zone" }[kind] ?? kind;
+    const noun = { zone: "landing zone", sid: "SID", star: "STAR" }[kind] ?? kind;
     this.ui["navigation-delete-title"].textContent = `Delete ${noun} “${record.name ?? record.label}”?`;
     this.ui["navigation-delete-dialog"].returnValue = "cancel";
     this.ui["navigation-delete-dialog"].showModal();
@@ -1185,6 +1354,12 @@ export class MapNavigation {
     const source = record.source || "manual";
     const query = kind === "approach" ? `?expectedRevision=${record.revision}` : source === "manual" ? "" : "?source=" + encodeURIComponent(source);
     const response = await this.submit(`/api/v1/${kind === "approach" ? "approaches" : "markers"}/${record.id}${query}`, "DELETE");
+    // A waypoint in use as a fix stays; the server's reason is followed by what uses it.
+    if (response?.status === 409 && kind === "waypoint" && source === "manual") {
+      const users = this.fixUsersOf(record.id);
+      if (users.length) this.setFeedback(`${response.text} Used by ${describeUsers(users)}.`, "error");
+      return;
+    }
     if (response?.status !== 204) return;
     if (kind === "approach") {
       this.state.approaches = this.state.approaches.filter(route => route.id !== record.id);
@@ -1254,12 +1429,22 @@ export class MapNavigation {
       this.setFeedback(`Gate ${repeated + 1} is at the same position as the gate before it`, "error");
       return;
     }
+    const airfield = this.approachAirfield(editor);
+    if (airfield && editor.landingZoneId && !airfield.landingZoneIds.includes(editor.landingZoneId)) {
+      this.setFeedback(`Choose a landing zone at ${airfield.name}, or no landing zone`, "error");
+      this.ui["approach-zone"].focus();
+      return;
+    }
     const id = editor.id ?? crypto.randomUUID();
     const body = { name: editor.name, dimension: this.scope.dimension, expectedRevision: editor.revision,
       gates: editor.gates.map(gateBody) };
     if (editor.landingZoneId) body.landingZoneId = editor.landingZoneId;
+    if (editor.airfieldId) body.airfieldId = editor.airfieldId;
     const response = await this.submit("/api/v1/approaches/" + id, "PUT", body);
     if (!response || response.status < 200 || response.status >= 300) return;
+    // The STARs that feed this approach, and the fixes' users, change with its airfield and first gate.
+    this.lists.procedures.etag = null;
+    this.lists.fixes.etag = null;
     const saved = response.data;
     if (saved?.id !== id || !this.validGates(saved.gates) || !Number.isSafeInteger(saved.revision)) {
       this.setFeedback("Approach saved. Refreshing the list…");
@@ -1428,7 +1613,14 @@ export class MapNavigation {
         hoveredId: this.hovered?.type === "zone" ? this.hovered.id : null, routeZoneId: approach?.landingZoneId ?? null });
       this.hitPoints.push(...hits.filter(hit => hit.id));
     }
-    if (this.ui["map-waypoints"].checked) this.drawWaypoints(context, project, view);
+    let fixIds = new Set();
+    if (this.ui["map-procedures"].checked) {
+      const hits = [];
+      const selectedFixId = this.state.marker?.startsWith("manual/") ? this.state.marker.slice(7) : null;
+      fixIds = this.airfields.draw(context, project, view, { threeD, hits, selectedFixId });
+      this.hitPoints.push(...hits);
+    }
+    if (this.ui["map-waypoints"].checked) this.drawWaypoints(context, project, view, fixIds);
     if (this.ui["map-approaches"].checked) {
       if (tunnel) this.drawTunnel(context, project, view, threeD, craft);
       this.drawApproach(context, project, view);
@@ -1463,9 +1655,12 @@ export class MapNavigation {
     return { guidance, conflicts: this.conflicts(), bowOffset: this.bowOffset() };
   }
 
-  drawWaypoints(context, project, view) {
+  /** Waypoint pins, except the fixes in `fixIds` that the SID and STAR layer already drew as fix symbols. */
+  drawWaypoints(context, project, view, fixIds = new Set()) {
     const editor = this.state.waypointEditor;
-    const entries = this.shownMarkers().map(marker => ({ marker, id: markerKey(marker) }));
+    const entries = this.shownMarkers()
+      .filter(marker => !(marker.source === "manual" && fixIds.has(marker.id) && editor?.id !== marker.id))
+      .map(marker => ({ marker, id: markerKey(marker) }));
     if (editor && pointIsValid(editor)) entries.push({ marker: { ...editor, label: editor.label || "New waypoint" }, id: null });
     const labels = new Set();
     for (const { marker, id } of entries) {
@@ -1569,6 +1764,7 @@ export class MapNavigation {
     if (hit.type === "waypoint") return this.trackWaypoint(hit.id);
     if (hit.type === "gate") return this.chooseGate(Number(hit.id), true);
     if (hit.type === "draft-gate") return this.editGate(Number(hit.id));
+    if (hit.type === "procedure") return this.airfields.showProcedure(hit.id);
     if (hit.type === "zone" || hit.type === "obstruction") {
       const tab = hit.type === "zone" ? "zones" : "obstructions";
       if (this.areas[hit.type].editor) return false;
