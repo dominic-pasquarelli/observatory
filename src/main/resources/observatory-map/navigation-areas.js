@@ -385,6 +385,7 @@ export class AreaPanel {
     const item = this.savedItem(id);
     if (!item) return false;
     this.selected = id;
+    this.host.selection = { kind: this.spec.kind, id };
     if (center) this.host.center(this.spec.kind === "zone" ? item : this.centreOf(item));
     this.host.refresh();
     this.host.invalidated();
@@ -461,6 +462,7 @@ export class AreaPanel {
     }
     this.host.lists[this.spec.collection].etag = null;
     this.selected = id;
+    this.host.selection = { kind: this.spec.kind, id };
     this.close(true);
     this.host.setFeedback(this.spec.title + " saved", "live");
     this.host.scheduleLists(0);
