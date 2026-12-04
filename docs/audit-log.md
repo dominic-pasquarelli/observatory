@@ -8,6 +8,31 @@ updated: 2026-12-03
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
 
+## 2026-12-03 — Alpha.40 publication preparation
+
+The standard build now identifies as alpha.40. The Windows installer accepts the Minecraft version in `minecraftVersion`, `gameVersion`, or the loader metadata and rejects disagreement between supplied versions. All 31 distribution and installer tests passed using Windows PowerShell 5.1, including the alias, conflict and preview fixtures.
+
+## 2026-12-03 — Local ComputerCraft winch observer
+
+The staged alpha.40-local.1 artifact adds a read-only ComputerCraft API for
+the adjacent Simulated winch and its already loaded endpoints. It retains the
+Create Avionics peripheral. Its source matches the installed API descriptors
+in CC:Tweaked 1.120.2, Create Aeronautics 1.3.2 and Sable 2.0.6.
+
+The Java 21 adapter and entrypoint compiled against Minecraft 1.21.1
+Mojang mappings and NeoForge 21.1.265. A host check using CC:Tweaked's real
+dynamic method supplier verified the Lua method is visible, dispatches through
+a server-thread task and rejects an invalid side. The same check verified
+fractional drum length and payload geometry. NeoForm failed while patching
+its own Minecraft sources on this Windows setup. The development package
+therefore uses the verified alpha.39 artifact plus the source-compiled adapter
+and entrypoint, with a distinct local version and separate provenance record.
+
+The copied World 5 login, live unloaded/attached observations, preservation of
+the active Create Avionics peripheral, comparison to a measured winch jog and
+pose verification are pending. The [ComputerCraft documentation](COMPATIBILITY.md#computercraft-rope-observations)
+owns the Lua result contract.
+
 ## 2026-12-03 — Alpha.39 airfields, SIDs, STARs and charts
 
 Scope ([ADR 0016](decisions/0016-airfields-sids-stars-and-charts.md)):

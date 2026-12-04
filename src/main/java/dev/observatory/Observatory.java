@@ -1,6 +1,7 @@
 package dev.observatory;
 
 import dev.observatory.control.ShipControlService;
+import dev.observatory.integration.ComputerCraftWinch;
 import dev.observatory.map.WorldMapService;
 import dev.observatory.network.ObservatoryNetwork;
 import dev.observatory.server.SubscriptionService;
@@ -21,6 +22,7 @@ public final class Observatory {
     public Observatory(IEventBus modBus, ModContainer container) {
         container.registerConfig(ModConfig.Type.SERVER, ObservatoryConfig.SPEC);
         modBus.addListener(ObservatoryNetwork::register);
+        modBus.addListener(ComputerCraftWinch::onSetup);
         NeoForge.EVENT_BUS.addListener(Observatory::onTick);
         NeoForge.EVENT_BUS.addListener(Observatory::onLogout);
         NeoForge.EVENT_BUS.addListener(Observatory::onDimensionChange);

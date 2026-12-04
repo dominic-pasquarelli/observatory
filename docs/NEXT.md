@@ -8,6 +8,8 @@ updated: 2026-12-03
 
 ## Active focus
 
+Alpha.40 adds the read-only [ComputerCraft winch observer](COMPATIBILITY.md#computercraft-rope-observations) and recognizes the Minecraft version fields used by CurseForge profile metadata. The protocol remains 10. The pinned mod stack still needs in-game verification of unloaded and attached winches and comparison with a measured jog.
+
 Alpha.39 adds airfields, SIDs and STARs built from shared fixes, with altitude and speed limits, and printable charts for SIDs, STARs and approaches. The browser map edits and draws them; the in-game Radar and JourneyMap don't draw SIDs and STARs yet. The protocol stays at 10, so alpha.38 and alpha.39 clients and servers work together. In a cloned profile on Minecraft 1.21.1 and NeoForge 21.1.265, run [gate 49](TESTING_AND_UPDATES.md#validation-gates) first, then the alpha.38 gates 38–48: gates 44–47 with a real Aeronautics craft and a ship controller, gate 48 on a real GPU and gate 42 in the full pack. [Install the offline Windows bundle](TESTING_AND_UPDATES.md#install-from-a-downloaded-bundle)
 
 ## Current evidence
@@ -64,7 +66,12 @@ Alpha.39 adds airfields, SIDs and STARs built from shared fixes, with altitude a
 
 ## Resume in order
 
-1. Read the latest [audit entry](audit-log.md) and inspect the current source before changing anything.
+1. Qualify the [ComputerCraft winch observations](COMPATIBILITY.md#computercraft-rope-observations)
+   in a closed-world copy of World 5 with the pinned mods. Verify the ordinary
+   Create Avionics peripheral, compare rest length before and after one
+   measured jog, and compare the loaded payload pose with the map. Verify
+   a disconnected or unloaded endpoint omits the payload. Review the latest
+   [audit entry](audit-log.md) before changing the loaded game profile.
 2. Review the [visual and connected-server checks](TESTING_AND_UPDATES.md#validation-gates). Include a closed pen with two eligible horses, an open gate followed by a rescan, and a client without an authorized Observatory channel.
 3. Repeat in a cloned CurseForge profile with the current pack. Use the [enclosure playtest](MOB_TERRAIN.md) to check a gate and a trench on stationary terrain before investigating moving structures.
 

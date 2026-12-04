@@ -180,6 +180,33 @@ class InstallerTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(self.snapshot(), before)
 
+    def test_curseforge_version_aliases_are_accepted(self):
+        loader = {"name": "neoforge-21.1.265"}
+        instances = (
+            {"gameVersion": "1.21.1", "baseModLoader": loader},
+            {"baseModLoader": {**loader, "minecraftVersion": "1.21.1"}},
+            {"minecraftVersion": "1.21.1", "gameVersion": "1.21.1",
+             "baseModLoader": {**loader, "minecraftVersion": "1.21.1"}},
+        )
+        for instance in instances:
+            with self.subTest(instance=instance):
+                (self.profile / "minecraftinstance.json").write_text(json.dumps(instance))
+                before = self.snapshot()
+                result = self.run_installer("-RequireCurseForge -WhatIf")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("What if:", result.stdout)
+                self.assertEqual(self.snapshot(), before)
+
+    def test_conflicting_curseforge_versions_fail_before_mod_changes(self):
+        instance = {"gameVersion": "1.21.1",
+                    "baseModLoader": {"name": "neoforge-21.1.265", "minecraftVersion": "1.21.2"}}
+        (self.profile / "minecraftinstance.json").write_text(json.dumps(instance))
+        before = self.snapshot()
+        result = self.run_installer("-RequireCurseForge")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("conflicting Minecraft versions", result.stderr)
+        self.assertEqual(self.snapshot(), before)
+
     def test_unknown_destination_is_not_overwritten(self):
         (self.mods / self.jar.name).write_bytes(b"An unrelated artifact using that filename")
         before = self.snapshot()
