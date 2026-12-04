@@ -78,7 +78,7 @@ function clone(value) { return JSON.parse(JSON.stringify(value)); }
 function resetFixture() {
   state = { run: "first-run", worldId: "demo-save", markers: clone(markers), zones: clone(zones), obstructions: clone(obstructions),
     airfields: clone(airfields), procedures: clone(procedures), approaches: clone(approaches), writes: [], refuseNext: null,
-    listMatches: 0 };
+    listMatches: 0, writeGate: null };
 }
 
 function send(res, status, value, req, conditional = false) {
@@ -195,6 +195,9 @@ async function serve(req, res) {
   const [, collection, id] = match;
   const body = await readBody(req);
   state.writes.push({ method: req.method, collection, id, body });
+  // A slow server: the answer waits until the test opens the gate that was set when the write arrived.
+  const gate = state.writeGate;
+  if (gate) await gate.promise;
   if (state.refuseNext) {
     const { status, text } = state.refuseNext;
     state.refuseNext = null;
@@ -538,6 +541,95 @@ test("a refused save puts the item back and shows the server's reason", { timeou
     await drag(page, at(dock), at({ ...dock, z: -2 }));
     [write] = await writesAfter(3);
     assert.deepEqual(write.body.gates[1], { ...approaches[0].gates[1], z: -2 }, "the gate moved from where it was saved");
+    assert.deepEqual(errors, []);
+  } finally { await page.close(); }
+});
+
+/** A gate for `state.writeGate`: writes that arrive while it's set wait for `release()`. */
+function holdWrites() {
+  let release;
+  const promise = new Promise(resolve => { release = resolve; });
+  return { promise, release };
+}
+
+test("edits made while the last save is still on its way are kept, and dropped if that save is refused", { timeout: 60000 }, async () => {
+  resetFixture();
+  const { page, errors, at } = await openMap();
+  const handleNear = position => countPixels(page, handleColour, { ...at(position), reach: 7 });
+  const position = async () => {
+    const { x, y, z } = state.markers.find(marker => marker.id === "north");
+    return [x, y, z];
+  };
+  try {
+    const north = { x: -30, y: 80, z: -20 };
+    await tap(page, at(north));
+    await expect(status(page)).toContainText("North Pier");
+
+    // 1. Presses straight after a drag all count, and the drag's answer doesn't move the waypoint back under them.
+    let gate = state.writeGate = holdWrites();
+    await drag(page, at(north), shift(at(north), 0, -16), { modifiers: ["Shift"] });
+    await writesAfter(0);
+    for (let press = 0; press < 3; press++) await page.keyboard.press("ArrowRight");
+    await expect(page.locator("#map-edit-readout")).toContainText("X -27  Y 82  Z -20");
+    // The presses' own save is held too, so only the editor can keep the handle on them.
+    const next = state.writeGate = holdWrites();
+    gate.release();
+    await expect(feedback(page)).toHaveText("North Pier saved");
+    const pressed = { x: -27, y: 82, z: -20 };
+    await expect.poll(() => handleNear(pressed)).toBeGreaterThan(0);
+    assert.equal(await handleNear({ x: -30, y: 82, z: -20 }), 0, "the handle stays on the presses");
+    let [write] = await writesAfter(1);
+    assert.deepEqual([state.writes[0].body.x, state.writes[0].body.y, state.writes[0].body.z], [-30, 82, -20]);
+    assert.deepEqual([write.body.x, write.body.y, write.body.z], [-27, 82, -20], "the presses saved from the dragged height");
+    state.writeGate = null;
+    next.release();
+    await expect.poll(position).toEqual([-27, 82, -20]);
+
+    // 2. Presses already waiting behind a save stay shown when that save is answered, until their own save lands.
+    gate = state.writeGate = holdWrites();
+    await drag(page, at(pressed), shift(at(pressed), 0, -16), { modifiers: ["Shift"] });
+    await writesAfter(2);
+    await page.keyboard.press("Shift+ArrowRight");
+    await page.waitForTimeout(900);
+    const second = state.writeGate = holdWrites();
+    gate.release();
+    [write] = await writesAfter(3);
+    assert.deepEqual([write.body.x, write.body.y, write.body.z], [-17, 84, -20]);
+    const queued = { x: -17, y: 84, z: -20 };
+    await expect.poll(() => handleNear(queued)).toBeGreaterThan(0);
+    assert.equal(await handleNear({ x: -27, y: 84, z: -20 }), 0, "the answered save doesn't pull the handle back");
+    state.writeGate = null;
+    second.release();
+    await expect.poll(position).toEqual([-17, 84, -20]);
+
+    // 3. A refused drag takes back presses that hadn't gone idle yet.
+    const reason = "Moving this waypoint would break the approach \"Harbor Arrival\".";
+    gate = state.writeGate = holdWrites();
+    state.refuseNext = { status: 409, text: reason };
+    await drag(page, at(queued), shift(at(queued), 0, -16), { modifiers: ["Shift"] });
+    await writesAfter(4);
+    await page.keyboard.press("ArrowLeft");
+    state.writeGate = null;
+    gate.release();
+    await expect(feedback(page)).toHaveText(reason);
+    await expect(status(page)).toHaveText("North Pier · Y 84 · 20 b above ground");
+    await page.waitForTimeout(900);
+    assert.equal(state.writes.length, 5, "nothing is saved from the refused position");
+
+    // 4. A refused drag also cancels presses already waiting to be saved behind it.
+    gate = state.writeGate = holdWrites();
+    state.refuseNext = { status: 409, text: reason };
+    await drag(page, at(queued), shift(at(queued), 0, -16), { modifiers: ["Shift"] });
+    await writesAfter(5);
+    await page.keyboard.press("ArrowLeft");
+    await page.waitForTimeout(900);
+    state.writeGate = null;
+    gate.release();
+    await expect(feedback(page)).toHaveText(reason);
+    await page.waitForTimeout(900);
+    assert.equal(state.writes.length, 6, "the waiting presses are skipped");
+    assert.deepEqual(await position(), [-17, 84, -20]);
+    await expect.poll(() => handleNear(queued)).toBeGreaterThan(0);
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
 });

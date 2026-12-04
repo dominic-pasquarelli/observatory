@@ -106,6 +106,10 @@ export class MapEditor {
     this.saving = null;
     this.queue = Promise.resolve();
     this.queued = 0;
+    // Per item key: the newest geometry waiting to be saved, and a count a refused save raises so
+    // the saves queued behind it are skipped.
+    this.unsaved = new Map();
+    this.refusals = new Map();
     this.cursor = null;
     this.hovered = null;
     this.pointerType = "mouse";
@@ -594,7 +598,6 @@ export class MapEditor {
       return true;
     }
     if (!item) return false;
-    if (this.saving === item.key) return true;
     const direction = vertical ? { axis: "y", sign: event.key === "PageUp" ? 1 : -1, step }
       : { ...nudgeAxis(axisVectors(this.project, centreOf(subject.shape, subject.geometry)), event.key), step };
     if (!direction.axis) return false;
@@ -643,13 +646,43 @@ export class MapEditor {
 
   /** Saves `after` for a saved item, recording the edit for undo, or puts it back at `before` if refused. */
   commit(item, before, after) {
+    const refusals = this.refusals.get(item.key) ?? 0;
+    this.unsaved.set(item.key, after);
     this.enqueue(async () => {
+      // An earlier save of this item was refused after this one was queued: it started from a refused position.
+      if ((this.refusals.get(item.key) ?? 0) !== refusals) return;
       const result = await this.save(item, after);
+      const newest = this.unsaved.get(item.key);
+      if (newest === after) this.unsaved.delete(item.key);
       if (result.ok) {
         this.history.record({ ref: item.ref, key: item.key, name: item.name, before, after, revision: result.revision });
         this.navigation.setFeedback(`${item.name} saved`, "live");
-      } else this.revert(item, before);
+        this.keepNewerEdit(item, newest === after ? null : newest);
+      } else {
+        this.refusals.set(item.key, refusals + 1);
+        this.unsaved.delete(item.key);
+        this.dropNewerEdit(item);
+        this.revert(item, before);
+      }
     });
+  }
+
+  /**
+   * Keys pressed or drags made while a save is on its way continue from the unsaved position. When
+   * that save is answered, the map keeps showing the newer edit, which saves in its turn.
+   */
+  keepNewerEdit(item, queued) {
+    const session = this.grabbed?.session;
+    const newer = this.pending?.item.key === item.key ? this.pending.current
+      : session && !session.blocked && session.item.key === item.key ? session.current : queued;
+    if (newer) item.preview(newer);
+  }
+
+  /** A refused save takes back the nudges made on top of it, so nothing saves from the refused position. */
+  dropNewerEdit(item) {
+    if (this.pending?.item.key !== item.key) return;
+    clearTimeout(this.pending.timer);
+    this.pending = null;
   }
 
   async save(item, geometry) {
