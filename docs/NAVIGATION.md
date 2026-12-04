@@ -10,7 +10,7 @@ Observatory saves waypoints, airship approach charts, landing zones and obstruct
 
 ## Use the browser chart
 
-Open the map with `/observatory_map manage` to edit waypoints, approaches, landing zones, obstructions, airfields, SIDs and STARs. The regular map link can view the same data. Both links can see routes, zones, obstructions, airfields and waypoints in the selected dimension. [Browser map access](WORLD_MAP.md#open-the-map)
+The link that `/observatory_map` prints in game opens the map with editing for waypoints, approaches, landing zones, obstructions, airfields, SIDs and STARs. The dedicated console prints a view-only link; run `observatory_map manage` there for an editing link. The view-only link shows the same data. Both links can see routes, zones, obstructions, airfields and waypoints in the selected dimension. [Browser map access](WORLD_MAP.md#open-the-map)
 
 - In **Navigation → Waypoints**, choose **＋ Waypoint** and pick a point on the map, or enter its X, Y and Z directly. Name the waypoint, choose a category, and save. Select a saved entry to center the map on it. Use the category filter to find docks, landing pads, entrances, or bases.
 - In **Navigation → Approaches**, choose **＋ Approach** and give the route a name. Set each gate's position and desired nose direction. Use **Pick on map** and then adjust the Y field when the gate is above the terrain surface. Add and reorder gates for the entry, lineup, final, and dock. A route needs 2 to 32 gates. Choose a **Landing zone** for a route that ends at one.
