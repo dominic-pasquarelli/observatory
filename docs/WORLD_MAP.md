@@ -1,7 +1,7 @@
 ---
 title: Browser world map
 status: living
-updated: 2026-12-03
+updated: 2026-12-04
 ---
 
 # Browser world map
@@ -10,9 +10,9 @@ Observatory serves a browser map from the logical Minecraft server. The map show
 
 ## Open the map
 
-In singleplayer, enter `/observatory_map` as the world owner and follow the link from chat. The command is available to the owner with cheats disabled. When switching to the browser pauses the world, resume the game or toggle **Pause on lost focus** with **F3+P** for second-screen use.
+In singleplayer, enter `/observatory_map` as the world owner and follow the link from chat. The command is available to the owner with cheats disabled. The link opens the map with editing, because only players who may manage the map can run the command. Don't share it: to show someone the map, click **view-only link** in the same chat message to copy a link that can only view. When switching to the browser pauses the world, resume the game or toggle **Pause on lost focus** with **F3+P** for second-screen use.
 
-On a dedicated server, run `observatory_map start` from the server console. A level-four operator can run `/observatory_map start` in game. Use `observatory_map link` to retrieve the current link.
+On a dedicated server, run `observatory_map start` from the server console. A level-four operator can run `/observatory_map start` in game. Use `observatory_map link` to retrieve the current link. In game, the link opens with editing, as in singleplayer. The console prints the view-only link, so the editing key stays out of the server log; run `observatory_map manage` there for the editing link.
 
 ### Keep a tab open across world restarts
 
@@ -102,7 +102,7 @@ With a live map update staged on the host, the management link shows **Settings 
 
 ### Rename an airship
 
-As the singleplayer owner or a level-four operator, run `/observatory_map manage` and open the private management link. The dedicated console can issue it with `observatory_map manage`. Select a loaded airship and click the pencil beside its name in **Layers**. Enter a name and choose **Save**. **Reset** restores the default label. Observatory saves the name with the world and shows it on the map and in telemetry. The airship keeps its UUID and its name in Create Aeronautics. Use the regular read-only map link for viewers.
+As the singleplayer owner or a level-four operator, open the map from the in-game link, which can edit. The dedicated console issues an editing link with `observatory_map manage`. Select a loaded airship and click the pencil beside its name in **Layers**. Enter a name and choose **Save**. **Reset** restores the default label. Observatory saves the name with the world and shows it on the map and in telemetry. The airship keeps its UUID and its name in Create Aeronautics. Use the regular read-only map link for viewers.
 
 ### Waypoints and flight charts
 

@@ -10,12 +10,9 @@ import java.net.BindException;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.RejectedExecutionException;
-import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
-import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
-import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.storage.LevelResource;
 import net.neoforged.fml.ModList;
@@ -185,19 +182,11 @@ public final class WorldMapService {
     }
 
     private static void showLink(CommandSourceStack source, Session session, boolean manage) {
-        String url = manage ? session.http().managementUrl() : session.http().url();
-        Component link = Component.literal(url).withStyle(style -> style.withColor(ChatFormatting.AQUA)
-                .withUnderlined(true).withClickEvent(new ClickEvent(ClickEvent.Action.OPEN_URL, url))
-                .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, Component.literal("Open browser map"))));
-        source.sendSuccess(() -> Component.literal("Observatory World Map ").append(link), false);
-        if (manage) {
-            source.sendSuccess(() -> Component.literal("This private link can edit airships, waypoints, and approaches, and activate browser updates."), false);
-        } else {
-            source.sendSuccess(() -> Component.literal("For editing, open /observatory_map manage."), false);
-        }
-        if (source.getServer().isDedicatedServer()) {
-            source.sendSuccess(() -> Component.literal("For access from another computer, forward server loopback port "
-                    + session.http().port() + " to the same local port."), false);
+        boolean player = source.getPlayer() != null;
+        for (MapLinkMessage.Line line : MapLinkMessage.lines(session.http().url(), session.http().managementUrl(),
+                MapLinkMessage.editing(player, manage), player, source.getServer().isDedicatedServer(), session.http().port())) {
+            Component component = line.component();
+            source.sendSuccess(() -> component, false);
         }
     }
 
