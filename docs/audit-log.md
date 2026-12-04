@@ -8,6 +8,10 @@ updated: 2026-12-03
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
 
+## 2026-12-03 — Alpha.40 publication preparation
+
+The standard build now identifies as alpha.40. The Windows installer accepts the Minecraft version in `minecraftVersion`, `gameVersion`, or the loader metadata and rejects disagreement between supplied versions. All 31 distribution and installer tests passed using Windows PowerShell 5.1, including the alias, conflict and preview fixtures.
+
 ## 2026-12-03 — Local ComputerCraft winch observer
 
 The staged alpha.40-local.1 artifact adds a read-only ComputerCraft API for

@@ -126,10 +126,27 @@ function Get-ObservatoryModsDirectory {
     }
     if (Test-Path -LiteralPath $instance -PathType Leaf) {
         $data = Get-Content -LiteralPath $instance -Raw | ConvertFrom-Json
-        $game = $data.PSObject.Properties['minecraftVersion']
-        if ($RequireCurseForge -and (!$game -or !$game.Value)) { throw 'CurseForge profile does not identify a Minecraft version.' }
-        if ($game -and $game.Value -and $game.Value -ne '1.21.1') { throw 'CurseForge profile is not Minecraft 1.21.1' }
         $loader = $data.PSObject.Properties['baseModLoader']
+        $versions = @()
+        foreach ($name in @('minecraftVersion', 'gameVersion')) {
+            $game = $data.PSObject.Properties[$name]
+            if ($game -and $game.Value) {
+                if ($game.Value -isnot [string]) { throw 'CurseForge profile has an invalid Minecraft version.' }
+                $versions += $game.Value
+            }
+        }
+        if ($loader -and $loader.Value) {
+            $game = $loader.Value.PSObject.Properties['minecraftVersion']
+            if ($game -and $game.Value) {
+                if ($game.Value -isnot [string]) { throw 'CurseForge profile has an invalid Minecraft version.' }
+                $versions += $game.Value
+            }
+        }
+        if ($RequireCurseForge -and $versions.Count -eq 0) { throw 'CurseForge profile does not identify a Minecraft version.' }
+        if (@($versions | Where-Object { $_ -cne $versions[0] }).Count -gt 0) {
+            throw 'CurseForge profile has conflicting Minecraft versions.'
+        }
+        if ($versions.Count -gt 0 -and $versions[0] -cne '1.21.1') { throw 'CurseForge profile is not Minecraft 1.21.1' }
         $loaderName = $null
         if ($loader -and $loader.Value) {
             $loaderName = $loader.Value.PSObject.Properties['name']
