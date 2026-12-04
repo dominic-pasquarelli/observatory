@@ -37,6 +37,7 @@ import {
   terrainMetadata, uuid, validDetailIndex, validDetailPage, validMapFrame
 } from "./protocol.js";
 import { MapNavigation } from "./navigation.js";
+import { MapEditor } from "./map-editor.js";
 import { ChartViewer } from "./chart-viewer.js";
 import { ShipControls } from "./ship-controls.js";
 import { WebUpdate } from "./web-update.js";
@@ -219,6 +220,16 @@ const navigation = new MapNavigation({
   session, center: centerOnNavigation, placementPoint: navigationPlacementPoint, invalidated: () => invalidateMap(false),
   onReadDenied: () => session.deny(), onWriteDenied: clearManageKey
 });
+// Select, drag, nudge and undo navigation items on the map with a management link.
+const mapEditor = new MapEditor({
+  navigation, canvas,
+  elements: { readout: document.getElementById("map-edit-readout"), status: document.getElementById("map-edit-status"),
+    deselect: document.getElementById("map-edit-deselect") },
+  project: position => screenPoint(state, position.x, position.z, position.y),
+  unproject: (point, y) => worldPoint(state, point.x, point.y, y),
+  terrainPoint: navigationPlacementPoint, groundAt: (x, z) => terrainHeightAt(x, z),
+  threeD: () => state.mode === "3d", scale: () => state.camera.scale
+});
 // Printable SID, STAR and approach charts, opened by an `observatory:open-chart` event. Reads use the map key.
 new ChartViewer({ session, onDenied: () => session.deny() });
 const shipControls = new ShipControls(document.getElementById("ship-controls"), {
@@ -226,7 +237,7 @@ const shipControls = new ShipControls(document.getElementById("ship-controls"), 
 });
 const webUpdate = new WebUpdate({
   session, managementKey: () => rename.key, saveView: saveViewForUpdate,
-  hasEdits: () => navigation.hasOpenEdit() || Boolean(rename.id || rename.request),
+  hasEdits: () => navigation.hasOpenEdit() || mapEditor.busy || Boolean(rename.id || rename.request),
   canPoll: () => worldReady && !session.paused()
 });
 const rateOf = part => () => updateRates[settings.updates][part];
@@ -2667,6 +2678,7 @@ function drawMap(now) {
       tunnel: !!aided && navigation.state.ship === aided.ship });
     drawFlightAids(context, project, aided);
     overlay.markers(dimension.models, overheadHulls, marker => markerAge(marker) !== null);
+    mapEditor.draw(context, state.view, { threeD: tilted });
     updateCoordinates();
     const bar = scaleBar(state.camera.scale);
     setText(elements.scale, formatNumber(bar.blocks) + " blocks");
@@ -2796,9 +2808,11 @@ function glide(velocity) {
 }
 
 function hoverAt(point) {
-  const hovered = point ? nearestMarker(point) ?? nearestStructure(point) : null;
+  // A handle of the item selected for editing comes first.
+  const handle = mapEditor.hover(point);
+  const hovered = point && !handle ? nearestMarker(point) ?? nearestStructure(point) : null;
   // Waypoints and gates sit under markers: a marker at the same point takes the hover.
-  const navigationHit = point && !hovered ? navigation.hit(point) : null;
+  const navigationHit = point && !hovered && !handle ? navigation.hit(point) : null;
   navigation.hover(navigationHit);
   canvas.classList.toggle("over-marker", !!hovered || !!navigationHit);
   if (hovered === state.hovered) return;
@@ -2817,12 +2831,14 @@ function nearestStructure(point) {
 function selectAt(point) {
   // While a waypoint or gate is being placed, a click places it instead of selecting.
   if (navigation.placeAt(point)) return;
+  // An open airfield, SID, STAR or approach form takes zones and waypoints from the map.
+  if (mapEditor.pick(point)) return;
   const marker = nearestMarker(point);
   if (marker) selectMarker(marker, false);
   else {
     const structure = nearestStructure(point);
     if (structure) selectStructure(structure);
-    else navigation.select(navigation.hit(point));
+    else navigation.select(navigation.hit(point, mapEditor.tapRadius()));
   }
 }
 
@@ -2864,11 +2880,12 @@ const cameraInput = bindCameraInput(canvas, {
   zoom: zoomAt,
   rotate: rotateCamera,
   fit: fitMap,
-  // Escape cancels placing a waypoint or gate, leaves the drawer holding focus, then stops
-  // following, then closes an open drawer.
+  // Escape cancels placing a waypoint or gate, leaves the drawer holding focus, cancels a handle
+  // drag or deselects the item selected for editing, then stops following, then closes an open drawer.
   escape: () => {
     if (navigation.stopPlacement(true)) return true;
     if (closeDrawer(elements, false)) return true;
+    if (mapEditor.escape()) return true;
     if (state.following) {
       changeFollowing(false);
       return true;
@@ -2878,9 +2895,12 @@ const cameraInput = bindCameraInput(canvas, {
   pointer: point => {
     state.pointer = point;
     updateCoordinates();
+    mapEditor.pointer(point);
   },
   hover: hoverAt,
   tap: selectAt,
+  grab: (point, event) => mapEditor.grab(point, event),
+  key: event => mapEditor.key(event),
   // A follow camera held during the gesture resumes.
   release: () => {
     if (followCamera.animated) invalidateMap();

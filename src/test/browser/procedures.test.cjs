@@ -590,7 +590,7 @@ test("a view-only phone sees airfields, procedures and fixes without editing, an
       assert.ok(state.listMatches > matches, "the lists were revalidated while idle");
       // The map's own marker feed repaints its overlay on each snapshot; Navigation must add nothing while idle.
       const idle = await page.evaluate(start => window.__frames.slice(start), frames);
-      const navigation = /(navigation|airfields-panel|procedure-editor|procedure-draw)\.js/;
+      const navigation = /(navigation|airfields-panel|procedure-editor|procedure-draw|map-edit|map-editor)\.js/;
       assert.deepEqual(idle.filter(stack => navigation.test(stack)), [], "an idle map with procedures must not redraw");
       assert.deepEqual(errors, []);
     } finally { await page.close(); }
