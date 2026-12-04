@@ -1,12 +1,54 @@
 ---
 title: Validation and audit evidence
 status: living
-updated: 2026-12-03
+updated: 2026-12-04
 ---
 
 # Validation and audit evidence
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
+
+## 2026-12-04 — Alpha.41 direct map editing and the in-game editing link
+
+Scope ([ADR 0017](decisions/0017-direct-map-editing.md)):
+
+- **In-game link:** `/observatory_map`, `start` and `link` give a player the editing link, with a clickable view-only link to copy. The console and RCON still print the view-only link unless they run `manage`.
+- **Map editing:** select a waypoint, approach gate, landing zone or obstruction on the browser map and drag its handles in 2D or 3D.
+  - Height: Shift+drag or the 3D grip, with the height above ground shown.
+  - Precision: whole-block snapping with Alt free, arrow and Page Up/Down nudges, and a readout.
+  - Saving: on release, with undo and redo that refuse to overwrite someone else's save.
+  - Routes: arc ends slide on their circles, and fix gates move their waypoint. New modules `map-edit.js` and `map-editor.js`.
+- The build identifies as alpha.41. The inspection protocol stays at 10.
+
+Environment as for alpha.39, with Node 22.23. Suites ran on the merged tree at `cf48683`. After the fix below, the Java, Node, Chromium and packaging checks ran again at `e8615cb`:
+
+- `./gradlew --no-daemon check build` passed 306 Java tests, including the chat link's lines. `./gradlew --no-daemon runGameTestServer` passed all 33 required GameTests.
+- `node --test "src/test/js/*.test.mjs"` passed 145 tests. `node --test --test-concurrency=1 "src/test/browser/*.test.cjs"` passed 45 Chromium tests, 16 of them for map editing against a mocked API.
+- `python3 -m unittest discover -s src/test/python` ran 31 tests and skipped 14 that need PowerShell.
+- `scripts/package_build.py` packaged alpha.41 and its checksums verified. The JAR and the 36-asset map-update bundle hold the final `map-editor.js`.
+- `scripts/client-smoke.sh` and `scripts/multiplayer-smoke.sh` passed under Xvfb on protocol 10. The fix below changed only browser code, which the smokes don't load.
+- **In game:** a singleplayer client from the client-smoke setup ran `/observatory_map`. Chat showed the editing link and **view-only link**, both underlined. The client log recorded both chat lines, as it did for `manage` before.
+- **Dedicated development server:** a fresh `run/` on seed `observatory-trail`.
+  - Over RCON, `start` and `link` printed only the view-only link, and `manage` printed the editing link. The server log held no management key.
+  - Seeded through the API: three waypoints, a landing zone, an obstruction, an airfield, a SID with an arc ending at a fix, and an approach. Driven in Chromium with the management link, the server stored:
+    - a drag of 5.3 and 2.4 blocks as 5 and 2;
+    - an Alt drag of 2.75 blocks as 2.8;
+    - a Shift+drag of 32 px at 4 px per block as 8 blocks up;
+    - three arrow presses and a Page Up as one save;
+    - undo and redo as the previous and next states.
+  - A fix dragged off its arc's circle was saved 19.9997 blocks from the centre, and the SID's geometry still answered `200`.
+  - A landing zone dragged 12 blocks took the ground height the browser had sampled under its new centre. Its radius snapped from 8.4 to 8.
+  - Saving the zone through the API mid-drag made the drag's save fail with `409`. The browser showed `Landing zone changed. Reload its current revision.` and put the zone back.
+  - A gate drag saved approach revision 2. After another save made it revision 3, undo was refused and sent nothing.
+  - In 3D, the grip raised a waypoint 6 blocks, and the drawer showed its height above ground. With the view-only link, the same waypoint showed no handles, and a drag, arrow keys, Page Up and Ctrl+Z sent no writes.
+  - The browser console showed no errors.
+- **Found and fixed:** on the real server, arrow keys pressed straight after a drag were dropped while the drag's save was in flight, so three presses moved a waypoint two blocks.
+  - Presses now continue from the unsaved position and save after it. The map keeps showing them when the earlier save is answered.
+  - A refused save drops the edits made on top of it, including any already queued.
+  - A Chromium test holds the mock server's answers to cover each of these orders. Removing any part of the fix fails it.
+  - Not covered: a drag started on an item whose save is queued but not yet sent.
+
+Not checked: a real GPU, real touch and pen input, a remote browser over a forwarded port, real craft, the owner's pack, and the Windows install scripts. Next: [gate 50](TESTING_AND_UPDATES.md#validation-gates).
 
 ## 2026-12-03 — Alpha.40 publication preparation
 
