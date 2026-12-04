@@ -613,6 +613,11 @@ function editingTarget(target) {
  * Ctrl+wheel (a trackpad pinch in Chrome, Edge and Firefox) and Safari gesture events zoom the
  * map instead of the page. Keys work anywhere on the page except in text fields and lists.
  *
+ * An editor can claim a primary-button pointer-down through `actions.grab` (a handle under the
+ * pointer): that pointer then drags the handle instead of the camera, and Shift doesn't orbit. A
+ * second finger cancels the claimed drag and pinches as usual. `actions.key` sees each key press
+ * outside text fields before the camera keys, including Ctrl and Alt combinations.
+ *
  * @param {HTMLCanvasElement} canvas
  * @param {object} actions
  * @param {() => boolean} actions.enabled whether the map has something to move over
@@ -629,12 +634,22 @@ function editingTarget(target) {
  * @param {() => void} [actions.release] a drag, orbit or pinch ended
  * @param {(velocity: {x: number, y: number}) => void} [actions.fling] a pan drag was released while
  *   moving, at `velocity` viewport pixels per second (see PanMomentum)
+ * @param {(point: {x: number, y: number}, event: PointerEvent) => ({
+ *   move: (point: {x: number, y: number}, event: PointerEvent) => void,
+ *   end: (point: {x: number, y: number}, event: PointerEvent) => void,
+ *   cancel: () => void}|null)} [actions.grab] claims a pointer-down, or returns null to let the camera
+ *   have it. Once the pointer has moved 4 pixels, `move` follows it and `end` gets the release; a
+ *   pointer released without moving is a tap instead, and a cancelled pointer or a second finger
+ *   calls `cancel`
+ * @param {(event: KeyboardEvent) => boolean} [actions.key] handles a key press first; returns whether it used it
  * @returns {{readonly dragging: boolean}} whether a drag, orbit or pinch is moving the camera
  */
 export function bindCameraInput(canvas, actions) {
   const pointers = new Map();
   let drag = null;
   let pinch = null;
+  // A pointer-down that actions.grab claimed: it drags an editor handle, not the camera.
+  let grab = null;
   let gestureScale = 1;
   const position = event => {
     const rectangle = canvas.getBoundingClientRect();
@@ -650,6 +665,14 @@ export function bindCameraInput(canvas, actions) {
     if (!actions.enabled() || pointers.has(event.pointerId)) return;
     const point = position(event);
     if (pointers.size === 0) {
+      const claimed = event.button === 0 ? actions.grab?.(point, event) : null;
+      if (claimed) {
+        actions.interrupt();
+        pointers.set(event.pointerId, point);
+        grab = { ...claimed, id: event.pointerId, start: point, moved: false };
+        canvas.setPointerCapture(event.pointerId);
+        return;
+      }
       const rotate = actions.tilted() && (event.shiftKey || event.button === 2);
       if (event.button !== 0 && !rotate) return;
       actions.interrupt();
@@ -658,6 +681,10 @@ export function bindCameraInput(canvas, actions) {
       canvas.setPointerCapture(event.pointerId);
     } else if (pointers.size === 1 && event.pointerType !== "mouse" && !drag?.rotate) {
       // A second finger turns the drag into a pinch; neither finger counts as a tap.
+      if (grab) {
+        grab.cancel();
+        grab = null;
+      }
       pointers.set(event.pointerId, point);
       canvas.setPointerCapture(event.pointerId);
       drag = null;
@@ -688,6 +715,13 @@ export function bindCameraInput(canvas, actions) {
           pinch.twisting = true;
         }
         Object.assign(pinch, { center: next.center, distance: next.distance, angle: next.angle });
+      } else if (grab?.id === event.pointerId) {
+        if (!grab.moved && Math.hypot(point.x - grab.start.x, point.y - grab.start.y) >= 4) {
+          grab.moved = true;
+          canvas.classList.add("dragging");
+          actions.hover(null);
+        }
+        if (grab.moved) grab.move(point, event);
       } else if (drag?.id === event.pointerId) {
         if (!drag.moved && Math.hypot(point.x - drag.start.x, point.y - drag.start.y) >= 4) {
           drag.moved = true;
@@ -712,6 +746,15 @@ export function bindCameraInput(canvas, actions) {
   const endPointer = event => {
     if (!pointers.has(event.pointerId)) return;
     pointers.delete(event.pointerId);
+    if (grab?.id === event.pointerId) {
+      const ended = grab;
+      grab = null;
+      canvas.classList.remove("dragging");
+      if (event.type === "pointerup" && ended.moved) ended.end(position(event), event);
+      else ended.cancel();
+      if (event.type === "pointerup" && !ended.moved) actions.tap(position(event));
+      return;
+    }
     if (pinch) {
       // Lifting one finger of a pinch keeps panning with the other, without a jump or a tap.
       pinch = null;
@@ -774,7 +817,12 @@ export function bindCameraInput(canvas, actions) {
   canvas.addEventListener("gestureend", event => event.preventDefault());
 
   document.addEventListener("keydown", event => {
-    if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.defaultPrevented) return;
+    if (actions.key && event.key !== "Escape" && !editingTarget(event.target) && actions.enabled() && actions.key(event)) {
+      event.preventDefault();
+      return;
+    }
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
     if (event.key === "Escape") {
       if (actions.escape(event)) event.preventDefault();
       return;
@@ -798,6 +846,10 @@ export function bindCameraInput(canvas, actions) {
   return {
     get dragging() {
       return !!pinch || !!drag?.moved;
+    },
+    /** Whether a claimed pointer is dragging an editor handle. */
+    get grabbing() {
+      return !!grab?.moved;
     }
   };
 }

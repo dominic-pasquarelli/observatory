@@ -195,6 +195,11 @@ export class MapNavigation {
       fixes: { path: "/api/v1/fixes", optional: true } };
     this.placement = null;
     this.placedAt = -Infinity;
+    // The item selected for editing on the map (map-editor.js): `{kind: "waypoint", id}` with a
+    // marker key, `{kind: "gate", approachId, index}`, or `{kind: "zone"|"obstruction", id}`.
+    this.selection = null;
+    // While the map editor shows an edit that isn't saved yet, the lists don't refresh under it.
+    this.editHold = false;
     this.announcing = true;
     this.scopeAbort = new AbortController();
     this.hitPoints = [];
@@ -378,6 +383,7 @@ export class MapNavigation {
       this.airfields.reset();
       for (const list of Object.values(this.lists)) Object.assign(list, { etag: null, status: null });
       this.hitPoints = [];
+      this.selection = null;
       this.deleteAction = null;
       this.ui["navigation-delete-dialog"].close();
       this.stopPlacement();
@@ -452,6 +458,7 @@ export class MapNavigation {
     const marker = this.state.markers.find(candidate => markerKey(candidate) === id);
     if (!marker) return false;
     this.state.marker = id;
+    this.selection = { kind: "waypoint", id };
     this.ui["map-navigation"].open = true;
     this.setTab("waypoints");
     if (center) this.center(marker);
@@ -463,6 +470,7 @@ export class MapNavigation {
   chooseApproach(id) {
     this.state.approach = id;
     this.state.activeGate = 0;
+    if (this.selection?.kind === "gate") this.selection = null;
     this.resetGuidance();
     this.refresh();
     this.invalidated();
@@ -472,6 +480,7 @@ export class MapNavigation {
     const approach = this.selectedApproach();
     if (!approach?.gates[index]) return false;
     this.state.activeGate = index;
+    this.selection = { kind: "gate", approachId: approach.id, index };
     if (open) {
       this.ui["map-navigation"].open = true;
       this.setTab("approaches");
@@ -664,7 +673,7 @@ export class MapNavigation {
 
   /** Lists refresh while they are shown: the drawer is open, waypoints are drawn, or an approach is selected. */
   listsWanted() {
-    return !this.operation && !!this.scope.active && !!this.scope.dimension
+    return !this.operation && !this.editHold && !!this.scope.active && !!this.scope.dimension
       && (this.ui["map-navigation"].open || this.ui["map-waypoints"].checked || !!this.state.approach
         || this.ui["map-procedures"].checked || this.ui["map-zones"].checked || this.ui["map-obstructions"].checked
         || !!this.state.ship);
@@ -1611,6 +1620,7 @@ export class MapNavigation {
       const hits = [];
       const approach = this.state.approachEditor ?? this.selectedApproach();
       drawZones(context, project, view, panel.drawable(), { selectedId: panel.highlighted(), hits,
+        highlightIds: this.airfields.highlightedZones(),
         hoveredId: this.hovered?.type === "zone" ? this.hovered.id : null, routeZoneId: approach?.landingZoneId ?? null });
       this.hitPoints.push(...hits.filter(hit => hit.id));
     }
@@ -1741,8 +1751,9 @@ export class MapNavigation {
     }
   }
 
-  hit(point) {
-    let closest = null, radius = 11 ** 2;
+  /** The item drawn nearest viewport `point`, within `reach` pixels. */
+  hit(point, reach = 11) {
+    let closest = null, radius = reach ** 2;
     for (const candidate of this.hitPoints) {
       const distance = (candidate.x - point.x) ** 2 + (candidate.y - point.y) ** 2;
       if (distance <= radius) {
@@ -1758,6 +1769,35 @@ export class MapNavigation {
     if (previous?.id === hit?.id && previous?.type === hit?.type) return;
     this.hovered = hit;
     this.invalidated();
+  }
+
+  /**
+   * The selected item, while the drawer still shows it: a waypoint that is still tracked, the
+   * approach's active gate, or the zone or obstruction its tab has selected.
+   */
+  selected() {
+    const selection = this.selection;
+    if (!selection) return null;
+    const { state } = this;
+    if (selection.kind === "waypoint") return state.marker === selection.id ? selection : null;
+    if (selection.kind === "gate") {
+      return state.approach === selection.approachId && state.activeGate === selection.index && !state.approachEditor
+        ? selection : null;
+    }
+    const panel = this.areas[selection.kind];
+    return panel?.selected === selection.id && !panel.editor ? selection : null;
+  }
+
+  /** Clears the selection, and the drawer's waypoint, zone or obstruction with it; an approach stays chosen. */
+  deselect() {
+    const selection = this.selected();
+    this.selection = null;
+    if (!selection) return false;
+    if (selection.kind === "waypoint") this.state.marker = null;
+    else if (selection.kind !== "gate") this.areas[selection.kind].selected = null;
+    this.refresh();
+    this.invalidated();
+    return true;
   }
 
   select(hit) {

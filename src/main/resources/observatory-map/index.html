@@ -188,6 +188,11 @@
             <button id="zones-tab" type="button" role="tab" aria-selected="false" aria-controls="zones-panel" tabindex="-1">Zones</button>
             <button id="obstructions-tab" type="button" role="tab" aria-selected="false" aria-controls="obstructions-panel" tabindex="-1">Obstructions</button>
           </div>
+          <div id="map-edit-status" class="map-edit-status" hidden>
+            <p class="map-edit-title"></p>
+            <p class="navigation-message map-edit-hint" hidden></p>
+            <button id="map-edit-deselect" class="button" type="button" hidden>Deselect</button>
+          </div>
           <div id="waypoints-panel" class="navigation-section" role="tabpanel" aria-labelledby="waypoints-tab">
             <div class="navigation-actions">
               <label class="visually-hidden" for="waypoint-category-filter">Waypoint category</label>
@@ -622,6 +627,7 @@
       <div class="map-readout">
         <div class="position" aria-label="Map coordinates">
           <span id="coords" class="coordinates">X — &nbsp; Z —</span>
+          <span id="map-edit-readout" class="coordinates map-edit-readout" hidden></span>
           <span id="scale" class="scale" aria-hidden="true"></span>
         </div>
         <div class="map-footer">

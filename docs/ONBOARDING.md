@@ -1,7 +1,7 @@
 ---
 title: Cold-start development and playthrough testing
 status: living
-updated: 2026-12-03
+updated: 2026-12-04
 ---
 
 # Cold-start development and playthrough testing
@@ -21,7 +21,7 @@ Use a 64-bit JDK 21 and the project's included Gradle wrapper. Get the source fr
 
 On Windows, use `.\gradlew.bat` instead. These are the configured development tasks; [NEXT](NEXT.md) records which have actually passed. `runServer` requires accepting Minecraft's EULA in its generated run directory before startup. Never turn a normal internet-facing server into an offline-mode test server to work around development authentication; use an isolated development instance.
 
-Find the current `observatory-1.21.1-neoforge-*.jar` under `build/libs`. Install the same build on the inspecting client and server. Alpha.9 through alpha.36 use protocol 8, alpha.37 uses protocol 9, and alpha.38 through alpha.40 use protocol 10. [Bundle packaging and installation](TESTING_AND_UPDATES.md#builds-and-installable-bundles)
+Find the current `observatory-1.21.1-neoforge-*.jar` under `build/libs`. Install the same build on the inspecting client and server. Alpha.9 through alpha.36 use protocol 8, alpha.37 uses protocol 9, and alpha.38 through alpha.41 use protocol 10. [Bundle packaging and installation](TESTING_AND_UPDATES.md#builds-and-installable-bundles)
 
 ## Playthrough testing
 
