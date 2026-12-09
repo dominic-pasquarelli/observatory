@@ -1,6 +1,7 @@
 package dev.observatory.client;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import dev.observatory.client.palette.BlockColorCatalog;
 import dev.observatory.map.MapMaterials;
 import dev.observatory.network.ObservatoryNetwork;
 import dev.observatory.network.QueryPayload;
@@ -27,6 +28,7 @@ public final class ClientModEvents {
     static final KeyMapping INSPECT = shortcut("key.observatory_debug.inspect", GLFW.GLFW_KEY_I, FUEL_AND_WATER_LOADED);
     static final KeyMapping NAVIGATION = shortcut("key.observatory_debug.navigation", GLFW.GLFW_KEY_UNKNOWN, false);
     static final KeyMapping NEXT_GATE = shortcut("key.observatory_debug.next_gate", GLFW.GLFW_KEY_UNKNOWN, false);
+    static final KeyMapping PICK_COLOR = shortcut("key.observatory_debug.pick_color", GLFW.GLFW_KEY_UNKNOWN, false);
 
     private ClientModEvents() {}
 
@@ -41,11 +43,14 @@ public final class ClientModEvents {
         event.register(INSPECT);
         event.register(NAVIGATION);
         event.register(NEXT_GATE);
+        event.register(PICK_COLOR);
     }
 
     @SubscribeEvent
     public static void mapTextures(RegisterClientReloadListenersEvent event) {
         event.registerReloadListener((ResourceManagerReloadListener) MapMaterials::setClientResources);
+        // Block colors come from the atlas the reload replaces; read them again from the new one.
+        event.registerReloadListener((ResourceManagerReloadListener) manager -> BlockColorCatalog.invalidate());
     }
 
     @SubscribeEvent

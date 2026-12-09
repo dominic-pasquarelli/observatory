@@ -1,7 +1,7 @@
 ---
 title: Cold-start development and playthrough testing
 status: living
-updated: 2026-12-03
+updated: 2026-12-09
 ---
 
 # Cold-start development and playthrough testing
@@ -35,7 +35,7 @@ The [update workflow](TESTING_AND_UPDATES.md) owns installation details and roll
 
 ## Inspector controls and server settings
 
-Use **Open Observatory** or enter `/observatory` to open the inspector in any game mode. Press **Open Observatory** again or Esc to close it. While a text box such as the Nearby search has focus, the key types instead. The panel stays open while singleplayer continues running. Hover an icon tab to see its name and shortcut: keys 1–6 open a tab when no text box has focus, and Ctrl+Tab or Ctrl+Shift+Tab cycle through the tabs. A disabled button's tooltip says why it is unavailable.
+Use **Open Observatory** or enter `/observatory` to open the inspector in any game mode. Press **Open Observatory** again or Esc to close it. While a text box such as the Nearby search has focus, the key types instead. The panel stays open while singleplayer continues running. Hover a tab to see its name and shortcut: keys 1–7 open a tab when no text box has focus, and Ctrl+Tab or Ctrl+Shift+Tab cycle through the tabs. A disabled button's tooltip says why it is unavailable.
 
 **Nearby** opens with the search box focused. Rows stay in place as mobs move: newly reported mobs join at the end and mobs no longer reported drop out. Use **Row order** to switch to **Nearest first**, which re-sorts on every update, or **By name**. Each row shows the mob's distance from you. Double-click a mob to inspect it, or use **Pick in world** to close the panel and enable inspect mode. Click a row's **Pin** chip, or press P on the highlighted row, to pin or unpin that mob without inspecting it. Pins last for the session and are kept separately for each dimension. **Inspector → Deselect** clears the selection.
 
@@ -48,6 +48,8 @@ In the world, use **Toggle mob inspection**, then left-click a mob to select it 
 | Create: Fuel & Water Information, with or without Iris | **Alt+O** | **Alt+I** |
 
 Existing profiles keep saved shortcuts. Reset or change them under **Options → Controls → Key Binds → Observatory**.
+
+**Pick block color into Palette** is unbound by default. Bind it to take the aimed block's color into the [Palette tab](PALETTE.md) without opening the panel first.
 
 See [Mob terrain and enclosures](MOB_TERRAIN.md) for movement and attack targets, Warden anger, and gate comparisons. See [Villager tools](VILLAGER_TOOLS.md) for village behavior and [Farm diagnostics](FARM_DIAGNOSTICS.md) for horse breeding and allay duplication.
 

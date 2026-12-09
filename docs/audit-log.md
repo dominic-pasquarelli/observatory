@@ -1,12 +1,37 @@
 ---
 title: Validation and audit evidence
 status: living
-updated: 2026-12-03
+updated: 2026-12-09
 ---
 
 # Validation and audit evidence
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
+
+## 2026-12-09 — Alpha.41 block color palette
+
+Scope ([ADR 0017](decisions/0017-client-block-color-palette.md)):
+
+- A client-only **Palette** tab with Match, Gradient, Harmony and Palettes modes, **Pick block**, an unbound **Pick block color into Palette** key, and saved palettes in `observatory/palettes.json`.
+- The pure `dev.observatory.palette` engine in the SDK jar, the `ObservatoryPalette` client API, and `scripts/palette-smoke.sh` with its job in the graphical smoke workflow.
+- No protocol or server change; the protocol stays at 10.
+
+Environment: Linux container, OpenJDK 21, Gradle wrapper, Minecraft 1.21.1 and NeoForge 21.1.265, Xvfb with Mesa software rendering. All checks ran on the final tree before commit:
+
+- `./gradlew --no-daemon check build` passed 345 Java tests, including 43 palette tests for color math, sprite sampling, matching, gradient assignment against brute force, harmonies, palette limits, search ranking and `palettes.json` recovery. `checkApiConsumer` compiled the desktop consumer against the SDK jar alone and matched its palette line.
+- `./gradlew --no-daemon runGameTestServer` passed all 33 required GameTests on a headless dedicated server.
+- `scripts/palette-smoke.sh` passed under Xvfb in an integrated Survival flat world, driving the panel with xdotool clicks and typing:
+  - The catalog read 960 of 1,060 registered blocks (100 skipped, such as air) in 0.74–0.95 s over 15–20 ticks across runs. The slowest whole client tick during reading was 2.3–4.9 ms.
+  - White concrete, red wool, stone, oak planks, bricks, and the oak log's sides and top matched the same vanilla textures averaged outside the game (ΔE 0.00). Grass was tinted green; glass, sand, glowstone, chest and water carried the expected notes; air had no color.
+  - Typed `#2E6B5A` became the source. `oak pl` listed Oak Planks, Dark Oak Planks and Oak Pressure Plate first, and a click on Oak Planks chose it. A row click and **Add to palette** saved the first match.
+  - **Pick block** and a left click on a placed grass block left the block intact in Survival. Its top was #546E33 against the catalog's #486E3E, which is the plains tint #91BD59 over the default #7CBD6B, channel for channel.
+  - A 3-stop, 9-step gradient with **Each block once** used 9 different blocks. Harmony, Palettes, renaming, the duplicate refusal and **Copy hex** (5 lines read back from the clipboard) worked.
+  - After `reloadResourcePacks`, the catalog rebuilt the same 960 blocks with the same colors. The bound pick key took the aimed block, and **7** opened the tab from the Inspector.
+  - The run wrote the screenshots `palette-open`, `match-hex`, `name-search`, `match-block`, `pick-hint`, `picked`, `gradient`, `harmony` and `palettes`.
+- The smoke found and fixed two interface problems: name search ranked letters inside a word (Oak Sapling) above whole words (Dark Oak Planks), and the search field's tooltip covered the first results while typing.
+- `scripts/client-smoke.sh` passed with seven tabs. At the 432-pixel maximum panel width the tab bar now shows labels without icons.
+
+Not covered: modded blocks, resource packs, the owner's pack, a dedicated server session with the Palette tab, Client view, and real GPUs. The hosted palette job runs only on the next `main` push. [Gate 50](TESTING_AND_UPDATES.md#validation-gates)
 
 ## 2026-12-03 — Alpha.40 publication preparation
 

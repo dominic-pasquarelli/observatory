@@ -13,6 +13,11 @@ import dev.observatory.model.InspectionData.Snapshot;
 import dev.observatory.model.InspectionData.WorldLayer;
 import dev.observatory.model.InspectionData.WorldOverlay;
 import dev.observatory.model.InspectionData.WorldTile;
+import dev.observatory.palette.BlockSwatch;
+import dev.observatory.palette.ColorMath;
+import dev.observatory.palette.Gradients;
+import dev.observatory.palette.SwatchFilter;
+import dev.observatory.palette.SwatchIndex;
 
 import java.util.List;
 import java.util.Optional;
@@ -69,6 +74,29 @@ public final class ObservationConsumer {
         }
         System.out.println(scanSummary);
         checkNavigation(snapshot.dimension());
+        checkPalette();
+    }
+
+    /** Matches colors against a saved catalog of block colors without a running game. */
+    private static void checkPalette() {
+        var traits = Set.of(BlockSwatch.Trait.ITEM, BlockSwatch.Trait.FULL_BLOCK);
+        var catalog = new SwatchIndex(List.of(swatch("minecraft:white_concrete", 0xCFD5D6, traits),
+                swatch("minecraft:oak_planks", 0xA2834F, traits), swatch("minecraft:black_concrete", 0x080A0F, traits)));
+        int target = ColorMath.parseHex("#a58651").orElseThrow();
+        String nearest = catalog.nearest(target, SwatchFilter.DEFAULT, 1, Set.of()).getFirst().swatch().block();
+        var ramp = Gradients.match(catalog, List.of(0x000000, 0xFFFFFF), 3, SwatchFilter.DEFAULT, true);
+        String steps = String.join(" ", ramp.steps().stream().map(match -> match.swatch().block()).toList());
+        String summary = "Palette · " + nearest + " · " + steps;
+        if (!summary.equals("Palette · minecraft:oak_planks · minecraft:black_concrete minecraft:oak_planks "
+                + "minecraft:white_concrete")) {
+            throw new AssertionError("Unexpected SDK palette consumer result " + summary);
+        }
+        System.out.println(summary);
+    }
+
+    private static BlockSwatch swatch(String block, int rgb, Set<BlockSwatch.Trait> traits) {
+        var face = new BlockSwatch.FaceColor(rgb, 0);
+        return new BlockSwatch(block, face, face, face, traits);
     }
 
     private static void checkNavigation(String dimension) {

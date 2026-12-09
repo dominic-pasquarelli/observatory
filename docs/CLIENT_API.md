@@ -1,7 +1,7 @@
 ---
 title: Client inspection and panel API
 status: living
-updated: 2026-12-02
+updated: 2026-12-09
 ---
 
 # Client inspection and panel API
@@ -84,3 +84,37 @@ Use `ObservatoryClient.recordRoute()` to record the current selection or replace
  `route()` exposes the recording and visit data. `setRoutePlayback(index)` selects a sample. Pass `-1` to follow the latest observation, matching the right end of the timeline. Set the trail or heatmap display with `setRouteDisplay(display)`.
 
 The capture belongs to its observed dimension and mob. Samples contain activity, position, and whether each sample connects to the previous one. `heatmap()` describes visit counts through the selected playback index. Recording and playback use observed movement. [Route behavior](ONBOARDING.md#route-recording-controls)
+
+## Find blocks by color
+
+`ObservatoryPalette` drives the panel's [Palette tab](PALETTE.md) and reads its block color catalog. It runs on the client thread, needs no server and changes nothing in the world. Colors are packed `0xRRGGBB` integers. The color math, matching and palette types in `dev.observatory.palette` have no Minecraft dependency and are in the SDK jar, so a desktop tool can use them on colors it already has.
+
+The catalog is built only when asked for. Call `buildCatalog()`, then wait until `catalog().phase()` is `READY` on a later tick. Until then, the lookups below return nothing. A resource reload discards the catalog, and it rebuilds when next wanted.
+
+| GUI action | Java entry point |
+| --- | --- |
+| Read a block's face colors, variation and notes | `ObservatoryPalette.colorOf(blockId)` returns a `BlockSwatch` |
+| Search block names and IDs | `search(text, limit)` |
+| List the blocks closest to a color | `similar(rgb, filter, limit)`. Each `SwatchIndex.Match` has the block, the color compared and its ΔE. |
+| Match a gradient | `gradient(stops, steps, filter, eachOnce)`. `Result.eachOnce()` is false when it had to repeat blocks. |
+| Read the colors of a harmony | `Harmony.TRIADIC.colors(rgb)`, with the base color first |
+| Read the aimed block's color, biome tint included | `aimedBlock()` |
+| Set the mode, filters, search text, source, stops, steps and harmony | `setMode`, `setFilter`, `setQuery`, `chooseSource(blockId)` or `setSourceColor(rgb)`, `setStops`, `setSteps`, `setEachOnce` and `setHarmony` |
+| Read the tab's current choices | `state()` |
+| Pick a block in the world, or take the aimed block now | `pickInWorld()` and `useAimedBlock()` |
+| Read and change saved palettes | `palettes()`, `addToPalette(blockId)`, `removeFromPalette(index)`, `movePaletteEntry(index, offset)`, `newPalette()`, `renamePalette(name)`, `deletePalette()` and `selectPalette(index)` |
+| Copy the active palette | `copyPalette(CopyFormat.HEX)` or `copyPalette(CopyFormat.IDS)` |
+
+`SwatchFilter.DEFAULT` compares all faces of opaque full blocks from every mod. Change it with `withFace`, `withPool`, `withTexture` and `withNamespace`. Palette changes save to `observatory/palettes.json` immediately and return false when nothing changed, such as adding a block that is already there. Changes made through the API appear in the open panel.
+
+```java
+import dev.observatory.api.ObservatoryPalette;
+import dev.observatory.palette.SwatchFilter;
+
+if (ObservatoryPalette.catalog().phase() == ObservatoryPalette.Phase.READY) {
+    var even = SwatchFilter.DEFAULT.withTexture(SwatchFilter.Texture.EVEN);
+    for (var match : ObservatoryPalette.similar(0xA2834F, even, 5)) {
+        System.out.println(match.swatch().block() + " ΔE " + match.deltaE());
+    }
+}
+```

@@ -1,7 +1,7 @@
 ---
 title: Documentation index
 status: living
-updated: 2026-12-03
+updated: 2026-12-09
 ---
 
 # Documentation index
@@ -24,6 +24,7 @@ Start with [NEXT](NEXT.md) to resume work. This small index is maintained by han
 | [Villager tools](VILLAGER_TOOLS.md) | Intended user behavior and overlay interpretation |
 | [Mob terrain and enclosures](MOB_TERRAIN.md) | Fence selection, enclosure rosters and horse pairing, gate comparisons and path design |
 | [Farm diagnostics](FARM_DIAGNOSTICS.md) | Species spawn overlays, monster spawner data, horse comparison, and allay diagnostics |
+| [Block color palette](PALETTE.md) | Finding blocks by color, gradients, harmonies, saved palettes and how block colors are read |
 | [Compatibility](COMPATIBILITY.md) | Supported-environment policy and limits |
 | [Testing and updates](TESTING_AND_UPDATES.md) | Validation levels, evidence and installation contract |
 | [Roadmap](ROADMAP.md) | Milestone goals and acceptance criteria |

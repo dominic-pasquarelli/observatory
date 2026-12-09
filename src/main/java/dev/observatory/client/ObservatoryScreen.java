@@ -81,6 +81,7 @@ public final class ObservatoryScreen extends Screen implements PanelHost {
             case WORLD -> chooseWorldLayer ? new WorldSection.LayerPicker(this, layout) : new WorldSection(this, layout);
             case ROUTES -> new RoutesSection(this, layout);
             case ENCLOSURE -> new EnclosureSection(this, layout);
+            case PALETTE -> new PaletteSection(this, layout);
         };
     }
 
