@@ -2,6 +2,7 @@ package dev.observatory.client;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import dev.observatory.client.palette.BlockColorCatalog;
+import dev.observatory.client.palette.BlockTiles;
 import dev.observatory.map.MapMaterials;
 import dev.observatory.network.ObservatoryNetwork;
 import dev.observatory.network.QueryPayload;
@@ -50,7 +51,10 @@ public final class ClientModEvents {
     public static void mapTextures(RegisterClientReloadListenersEvent event) {
         event.registerReloadListener((ResourceManagerReloadListener) MapMaterials::setClientResources);
         // Block colors come from the atlas the reload replaces; read them again from the new one.
-        event.registerReloadListener((ResourceManagerReloadListener) manager -> BlockColorCatalog.invalidate());
+        event.registerReloadListener((ResourceManagerReloadListener) manager -> {
+            BlockColorCatalog.invalidate();
+            BlockTiles.invalidate();
+        });
     }
 
     @SubscribeEvent

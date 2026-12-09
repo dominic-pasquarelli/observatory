@@ -18,17 +18,23 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.util.RandomSource;
+import net.minecraft.world.item.GameMasterBlockItem;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.BlockAndTintGetter;
 import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.FallingBlock;
+import net.minecraft.world.level.block.InfestedBlock;
 import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.DirectionProperty;
+import net.minecraft.world.level.block.state.properties.Property;
 import net.neoforged.neoforge.client.extensions.common.IClientFluidTypeExtensions;
 import net.neoforged.neoforge.client.model.IQuadTransformer;
 import net.neoforged.neoforge.client.model.data.ModelData;
+import net.neoforged.neoforge.common.Tags;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -88,8 +94,18 @@ final class SwatchExtractor {
                 traits.add(Trait.APPROXIMATE);
             }
         }
-        if (block.asItem() != Items.AIR) traits.add(Trait.ITEM);
+        // Command, structure and jigsaw blocks are for operators only; nobody builds with them.
+        var item = block.asItem();
+        if (item != Items.AIR && !(item instanceof GameMasterBlockItem)) traits.add(Trait.ITEM);
         if (block instanceof FallingBlock) traits.add(Trait.FALLS);
+        if (state.is(Tags.Blocks.ORES)) traits.add(Trait.ORE);
+        if (state.hasBlockEntity()) traits.add(Trait.BLOCK_ENTITY);
+        if (faces(state)) traits.add(Trait.FACING);
+        if (block instanceof InfestedBlock) traits.add(Trait.INFESTED);
+        if (state.is(BlockTags.MINEABLE_WITH_PICKAXE)) traits.add(Trait.PICKAXE);
+        if (state.is(BlockTags.MINEABLE_WITH_AXE)) traits.add(Trait.AXE);
+        if (state.is(BlockTags.MINEABLE_WITH_SHOVEL)) traits.add(Trait.SHOVEL);
+        if (state.is(BlockTags.MINEABLE_WITH_HOE)) traits.add(Trait.HOE);
         try {
             if (state.isSolidRender(EmptyBlockGetter.INSTANCE, BlockPos.ZERO)) traits.add(Trait.FULL_BLOCK);
             if (Block.isShapeFullBlock(state.getShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO))) traits.add(Trait.CUBE);
@@ -116,7 +132,15 @@ final class SwatchExtractor {
         return true;
     }
 
-    private static int tint(BlockState state, @Nullable BlockAndTintGetter level, @Nullable BlockPos position, int index) {
+    /** Whether the block has a front: a direction property named like vanilla's, which mods reuse. */
+    private static boolean faces(BlockState state) {
+        for (Property<?> property : state.getProperties()) {
+            if (property instanceof DirectionProperty && property.getName().equals("facing")) return true;
+        }
+        return false;
+    }
+
+    static int tint(BlockState state, @Nullable BlockAndTintGetter level, @Nullable BlockPos position, int index) {
         try {
             int color = Minecraft.getInstance().getBlockColors().getColor(state, level, position, index);
             return color == -1 ? 0xFFFFFF : color & 0xFFFFFF;

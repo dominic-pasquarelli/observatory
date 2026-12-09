@@ -14,10 +14,13 @@ import dev.observatory.model.InspectionData.WorldLayer;
 import dev.observatory.model.InspectionData.WorldOverlay;
 import dev.observatory.model.InspectionData.WorldTile;
 import dev.observatory.palette.BlockSwatch;
+import dev.observatory.palette.ColorChoice;
 import dev.observatory.palette.ColorMath;
 import dev.observatory.palette.Gradients;
 import dev.observatory.palette.SwatchFilter;
 import dev.observatory.palette.SwatchIndex;
+import dev.observatory.palette.Variation;
+import dev.observatory.palette.WallPattern;
 
 import java.util.List;
 import java.util.Optional;
@@ -86,9 +89,13 @@ public final class ObservationConsumer {
         String nearest = catalog.nearest(target, SwatchFilter.DEFAULT, 1, Set.of()).getFirst().swatch().block();
         var ramp = Gradients.match(catalog, List.of(0x000000, 0xFFFFFF), 3, SwatchFilter.DEFAULT, true);
         String steps = String.join(" ", ramp.steps().stream().map(match -> match.swatch().block()).toList());
-        String summary = "Palette · " + nearest + " · " + steps;
+        // A texture mix around white concrete, laid out as a 4 by 3 wall with exact shares.
+        var mix = Variation.suggest(catalog, ColorChoice.hex(0xCFD5D6), 2, Variation.Spread.BOLD, Variation.Material.ANY, SwatchFilter.DEFAULT, Set.of());
+        int[] wall = WallPattern.layout(List.of(2, 1), 4, 3, WallPattern.Style.PATCHES, 1);
+        long base = java.util.Arrays.stream(wall).filter(cell -> cell == 0).count();
+        String summary = "Palette · " + nearest + " · " + steps + " · mix " + mix.members().size() + " · wall " + base + "/" + wall.length;
         if (!summary.equals("Palette · minecraft:oak_planks · minecraft:black_concrete minecraft:oak_planks "
-                + "minecraft:white_concrete")) {
+                + "minecraft:white_concrete · mix 1 · wall 8/12")) {
             throw new AssertionError("Unexpected SDK palette consumer result " + summary);
         }
         System.out.println(summary);

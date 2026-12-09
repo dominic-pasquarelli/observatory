@@ -46,6 +46,26 @@ class SwatchIndexTest {
         return Math.sqrt(dr * dr + dg * dg + db * db);
     }
 
+    @Test void anExactTieShowsTheVanillaBlockBeforeModVariantsThatReuseItsTexture() {
+        // Decorative mods add rotated or bordered copies of vanilla textures whose average is identical.
+        var index = new SwatchIndex(List.of(
+                block("chipped:vertical_oak_planks", 0xA58651, Trait.FULL_BLOCK),
+                block("minecraft:oak_planks", 0xA58651, Trait.FULL_BLOCK),
+                block("aaa:oak_copy", 0xA58651, Trait.FULL_BLOCK),
+                block("minecraft:birch_planks", 0xC0AF79, Trait.FULL_BLOCK)));
+        assertEquals(List.of("minecraft:oak_planks", "aaa:oak_copy", "chipped:vertical_oak_planks", "minecraft:birch_planks"),
+                ids(index.nearest(0xA58651, SwatchFilter.DEFAULT, 9, Set.of())));
+    }
+
+    @Test void anInfestedBlockComesAfterTheBlockItCopies() {
+        var index = new SwatchIndex(List.of(
+                block("minecraft:infested_mossy_stone_bricks", 0x737969, Trait.FULL_BLOCK, Trait.INFESTED),
+                block("minecraft:mossy_stone_bricks", 0x737969, Trait.FULL_BLOCK),
+                block("chipped:mossy_stone_bricks_copy", 0x737969, Trait.FULL_BLOCK)));
+        assertEquals(List.of("minecraft:mossy_stone_bricks", "chipped:mossy_stone_bricks_copy", "minecraft:infested_mossy_stone_bricks"),
+                ids(index.nearest(0x737969, SwatchFilter.DEFAULT, 9, Set.of())));
+    }
+
     @Test void poolsSeparateSolidBlocksGlassAndDecorations() {
         var stone = block("minecraft:stone", 0x7E7E7E, Trait.FULL_BLOCK, Trait.CUBE);
         var glass = block("minecraft:glass", 0x7E8080, Trait.CUBE);

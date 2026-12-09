@@ -1,0 +1,218 @@
+package dev.observatory.palette;
+
+import dev.observatory.palette.ColorMath.OkLab;
+import dev.observatory.palette.SwatchIndex.Match;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+
+/**
+ * Texture mixes: a base block and a few blocks of nearly the same color, placed together so a wall
+ * or floor looks weathered rather than flat. Unlike a gradient, a mix has no order; the blocks are
+ * scattered, usually with the base most common. See {@link WallPattern} for laying them out.
+ */
+public final class Variation {
+    public static final int MIN_BLOCKS = 2;
+    public static final int MAX_BLOCKS = 6;
+    public static final int DEFAULT_BLOCKS = 4;
+    /** Weights are whole parts from 1 to this. */
+    public static final int MAX_WEIGHT = 9;
+    /**
+     * How much more a change of hue or saturation counts than the same change of lightness. Natural
+     * weathering mostly lightens and darkens a surface; a grey wall with brown or purple blocks in
+     * it looks patched, not worn.
+     */
+    public static final double COLOR_WEIGHT = 3;
+
+    /**
+     * How far the other blocks may stray from the base, as an OKLab lightness difference (ΔE / 100).
+     * Differences of hue and saturation count {@link #COLOR_WEIGHT} times as much.
+     */
+    public enum Spread {
+        SUBTLE(0.05), MEDIUM(0.09), BOLD(0.15);
+
+        private final double radius;
+
+        Spread(double radius) { this.radius = radius; }
+
+        public double radius() { return radius; }
+
+        /** The radius as a ΔE, for display. */
+        public double deltaE() { return radius * 100; }
+    }
+
+    /** Which blocks may join a mix, besides fitting its color. */
+    public enum Material {
+        /**
+         * Only blocks mined with the same tool as the base (pickaxe, axe, shovel, hoe, or none for
+         * blocks such as wool), so stone mixes with stone and wood with wood.
+         */
+        SAME,
+        /** Any block whose color fits, such as gravel in a stone path. */
+        ANY
+    }
+
+    /**
+     * Traits a block may only bring into a mix whose base has them too: an ore's speckles read as
+     * noise in a surface; chests, furnaces, crafters, machines, pistons and observers read as objects;
+     * and an infested block would hide a silverfish in the build.
+     */
+    public static final Set<BlockSwatch.Trait> KEEP_OUT = Set.of(BlockSwatch.Trait.ORE, BlockSwatch.Trait.BLOCK_ENTITY,
+            BlockSwatch.Trait.FACING, BlockSwatch.Trait.INFESTED);
+
+    /**
+     * @param members the base first, then the other blocks in the order they were chosen. The base's
+     *     ΔE is measured from the requested color; every other block's from the base's color.
+     * @param complete false when fewer blocks than asked for lie within the spread
+     */
+    public record Result(List<Match> members, boolean complete) {}
+
+    private Variation() {}
+
+    /**
+     * Builds a mix around {@code source}: the source's own block when it names one, otherwise the
+     * block nearest its color. Each further block is the one within the spread whose color is
+     * furthest from every block already chosen, so the mix covers the spread evenly instead of
+     * collecting near-copies of the base. Both the spread and "furthest" use {@link #difference},
+     * so a mix varies mostly in lightness. Mods often add blocks with an identical texture; those
+     * are never chosen together because they add nothing to the look. Every block must also
+     * {@linkplain #fits fit} the base's material.
+     */
+    public static Result suggest(SwatchIndex index, ColorChoice source, int count, Spread spread, Material material,
+            SwatchFilter filter, Set<String> excluded) {
+        validate(count);
+        BlockSwatch base = source.swatch();
+        Match baseMatch;
+        if (base != null) {
+            baseMatch = new Match(base, base.color(filter.face()), ColorMath.deltaE(source.rgb(), base.color(filter.face())));
+        } else {
+            var nearest = index.nearest(source.rgb(), filter, 1, excluded);
+            if (nearest.isEmpty()) return new Result(List.of(), false);
+            baseMatch = nearest.getFirst();
+            base = baseMatch.swatch();
+        }
+        var members = new ArrayList<BlockSwatch>(count);
+        members.add(base);
+        var result = new ArrayList<Match>(count);
+        result.add(baseMatch);
+        while (members.size() < count) {
+            Optional<Match> next = furthest(index, members, spread, material, filter, excluded, List.of());
+            if (next.isEmpty()) break;
+            members.add(next.get().swatch());
+            result.add(next.get());
+        }
+        return new Result(List.copyOf(result), result.size() == count);
+    }
+
+    /**
+     * A replacement for the block at {@code position}, chosen the same way as in {@link #suggest}
+     * but ignoring the replaced block and every block with exactly its color, such as a mod's
+     * connected-texture twin. Empty for the base (position 0) or when no other block fits. Add
+     * swapped-out blocks to {@code excluded} so that repeated swaps keep offering new looks.
+     */
+    public static Optional<Match> replace(SwatchIndex index, List<BlockSwatch> members, int position, Spread spread,
+            Material material, SwatchFilter filter, Set<String> excluded) {
+        if (position <= 0 || position >= members.size()) return Optional.empty();
+        var kept = new ArrayList<>(members);
+        BlockSwatch replaced = kept.remove(position);
+        var skip = new HashSet<>(excluded);
+        skip.add(replaced.block());
+        var tried = new ArrayList<OkLab>();
+        for (String block : skip) index.find(block).ifPresent(swatch -> tried.add(ColorMath.toOkLab(swatch.color(filter.face()))));
+        return furthest(index, kept, spread, material, filter, skip, tried);
+    }
+
+    /**
+     * Whether {@code candidate} may join a mix around {@code base} regardless of color: it has no
+     * {@link #KEEP_OUT} trait the base lacks, and for {@link Material#SAME} it shares a tool with
+     * the base, or neither needs one.
+     */
+    public static boolean fits(BlockSwatch base, BlockSwatch candidate, Material material) {
+        for (BlockSwatch.Trait trait : KEEP_OUT) if (candidate.has(trait) && !base.has(trait)) return false;
+        if (material == Material.ANY) return true;
+        var baseTools = base.tools();
+        var candidateTools = candidate.tools();
+        if (baseTools.isEmpty() || candidateTools.isEmpty()) return baseTools.isEmpty() && candidateTools.isEmpty();
+        return !Collections.disjoint(baseTools, candidateTools);
+    }
+
+    /** Colors closer than this to a tried block count as the same look. */
+    private static final double SAME_LOOK = 1e-6;
+
+    private static Optional<Match> furthest(SwatchIndex index, List<BlockSwatch> chosen, Spread spread, Material material,
+            SwatchFilter filter, Set<String> excluded, List<OkLab> tried) {
+        var face = filter.face();
+        OkLab base = ColorMath.toOkLab(chosen.getFirst().color(face));
+        var skip = new HashSet<>(excluded);
+        var chosenLabs = new ArrayList<OkLab>(chosen.size());
+        for (BlockSwatch swatch : chosen) {
+            skip.add(swatch.block());
+            chosenLabs.add(ColorMath.toOkLab(swatch.color(face)));
+        }
+        Match best = null;
+        double bestScore = 0;
+        // within() lists ties in BlockSwatch.TIE_ORDER, and only a strictly better score replaces
+        // the best so far, so the vanilla block wins among blocks with the same texture. Plain
+        // distance is never more than difference(), so the plain radius holds every block that fits.
+        // With large decorative mods, hundreds of blocks can sit within ΔE 2 of the base; a capped
+        // nearest() list would never reach the edge of the spread.
+        for (Match candidate : index.within(base, filter, spread.radius, skip)) {
+            if (!fits(chosen.getFirst(), candidate.swatch(), material)) continue;
+            OkLab lab = ColorMath.toOkLab(candidate.shownColor());
+            if (difference(base, lab) > spread.radius || looksLikeAny(lab, tried)) continue;
+            double score = Double.MAX_VALUE;
+            for (OkLab other : chosenLabs) score = Math.min(score, difference(lab, other));
+            if (score > bestScore + 1e-9) {
+                best = candidate;
+                bestScore = score;
+            }
+        }
+        return Optional.ofNullable(best);
+    }
+
+    private static boolean looksLikeAny(OkLab lab, List<OkLab> others) {
+        for (OkLab other : others) if (difference(lab, other) < SAME_LOOK) return true;
+        return false;
+    }
+
+    /**
+     * How different two colors look in a mix: OKLab distance with the hue and saturation axes
+     * scaled by {@link #COLOR_WEIGHT}.
+     */
+    public static double difference(OkLab first, OkLab second) {
+        double dl = first.l() - second.l();
+        double da = (first.a() - second.a()) * COLOR_WEIGHT, db = (first.b() - second.b()) * COLOR_WEIGHT;
+        return Math.sqrt(dl * dl + da * da + db * db);
+    }
+
+    /** The starting weights: the base twice as common as each other block. */
+    public static List<Integer> defaultWeights(int count) {
+        validate(count);
+        var weights = new ArrayList<Integer>(count);
+        weights.add(2);
+        for (int i = 1; i < count; i++) weights.add(1);
+        return List.copyOf(weights);
+    }
+
+    /**
+     * The color the mix reads as from a distance: the weighted average in linear light, like the
+     * average of a texture's pixels.
+     */
+    public static int average(List<Integer> colors, List<Integer> weights) {
+        if (colors.size() != weights.size() || colors.isEmpty()) {
+            throw new IllegalArgumentException("Need one weight per color");
+        }
+        var accumulator = new ColorAccumulator();
+        for (int i = 0; i < colors.size(); i++) accumulator.add(colors.get(i), weights.get(i));
+        return accumulator.rgb();
+    }
+
+    private static void validate(int count) {
+        if (count < MIN_BLOCKS || count > MAX_BLOCKS) {
+            throw new IllegalArgumentException("A mix has " + MIN_BLOCKS + " to " + MAX_BLOCKS + " blocks");
+        }
+    }
+}

@@ -6,7 +6,7 @@ updated: 2026-12-09
 
 # Block color palette
 
-The **Palette** tab finds blocks by color. Type a hex color or a block name, take a color from a block in the world, blend a gradient, or ask for colors that go with one you have. Keep the blocks you like in saved palettes and copy them as hex colors or block IDs.
+The **Palette** tab finds blocks by color. Type a hex color or a block name, take a color from a block in the world, blend a gradient, mix similar blocks for texture, or ask for colors that go with one you have. Results show as block textures, and a preview wall shows how blocks look side by side. Keep the blocks you like in saved palettes and copy them as hex colors or block IDs.
 
 The palette is client-only. It reads your own block models and textures, including resource packs and installed mods, and needs no server permission. It doesn't change the world, your inventory or the server. [Decision](decisions/0017-client-block-color-palette.md) · [Java calls](CLIENT_API.md#find-blocks-by-color)
 
@@ -14,14 +14,35 @@ The palette is client-only. It reads your own block models and textures, includi
 
 Open the panel and choose **Palette**, or press **7** while no text box in the panel has focus. The first time you open it in a session, Observatory reads every block's colors. The header counts progress. It reads for at most 4 ms each tick, so the game keeps running. It reads again after you change resource packs.
 
-The tab has four modes along the top:
+The tab has five modes along the top:
 
 | Mode | What it does |
 | --- | --- |
-| **Match** | Lists the blocks closest to a color or to another block |
+| **Match** | Shows the blocks closest to a color or to another block |
 | **Gradient** | Blends 2 to 6 colors and chooses a block for each step |
+| **Variation** | Mixes a few blocks of nearly the same color, so a surface looks weathered instead of flat |
 | **Harmony** | Suggests blocks for colors that go with the current color |
 | **Palettes** | Reviews, reorders, renames and copies your saved palettes |
+
+### Tiles, list and preview wall
+
+The two buttons at the right of the modes switch how results look:
+
+- **Tiles** (the default) shows each block as its texture. Hover a tile for its name, color and notes. The line under the tiles describes the selected one. Arrow keys move the selection.
+- **List** shows one row per block, with its name, color, distance and notes.
+
+Tiles show the face the **Faces** filter compares: the block seen from above, or from the south side. With **All faces**, a tile shows the side, unless the block is mostly seen from above, like a carpet or a rail. A small mark in a tile's corner means the block is already in the active palette. In Gradient and Harmony, a bar along a tile's bottom edge shows the ideal color it stands for.
+
+In **Gradient**, **Harmony** and **Palettes**, **Preview** replaces the results with a wall of the blocks, edge to edge. **Results** goes back. Choose the wall's **Pattern** at the right of the header:
+
+| Pattern | Layout |
+| --- | --- |
+| **Bands** | Each block in its own band, left to right |
+| **Noisy blend** | Bands whose edges mix into their neighbors |
+| **Scatter** | Each block placed at random |
+| **Patches** | Clumps of each block, shading from lighter blocks to darker ones |
+
+Gradient offers Noisy blend and Bands. **Shuffle** lays a scattered, patchy or blended wall out again. Click a block in a wall to select it. View, preview and pattern choices last until you quit.
 
 ## Find blocks like a color or a block
 
@@ -30,9 +51,9 @@ In **Match**, type into **Color or block**:
 - a color: `#A2834F`, `#A84`, `0xA2834F` or `A2834F`;
 - or part of a block's name or ID, such as `oak pl` or `minecraft:terracotta`. Click a block in the list to use its color.
 
-The list shows the 40 closest blocks, each with its color, its distance and notes. **ΔE** is the distance between two colors in the OKLab color space, scaled by 100. Below about 2, two colors are hard to tell apart side by side; above about 10 they are clearly different.
+The results show the 40 closest blocks, each with its color, its distance and notes. **ΔE** is the distance between two colors in the OKLab color space, scaled by 100. Below about 2, two colors are hard to tell apart side by side; above about 10 they are clearly different.
 
-Click a row to highlight it. Then:
+Click a block to select it. Then:
 
 - **Add to palette**, Enter or a double-click adds the block to the active palette;
 - **Use as source** searches from that block's color instead.
@@ -45,7 +66,7 @@ You can also bind **Pick block color into Palette** in Minecraft's controls. It'
 
 ### Filters
 
-The row under the list narrows what the palette suggests. Every mode except **Palettes** uses it.
+The row under the results narrows what the palette suggests. Every mode except **Palettes** uses it.
 
 | Filter | Choices |
 | --- | --- |
@@ -56,18 +77,37 @@ The row under the list narrows what the palette suggests. Every mode except **Pa
 
 A grass block's **All faces** color is mostly its four dirt sides. Choose **Top faces** to match the grass itself.
 
-Blocks without an item, such as water or a wall torch, are never suggested.
+Blocks without an item, such as water or a wall torch, and operator-only blocks, such as command blocks, are never suggested.
 
 ## Blend a gradient
 
 In **Gradient**, the stops sit in a row above the input. Click a stop to edit it below: type a color or a block, or use **Pick block**. **+** adds a stop after the selected one (up to 6); **−** removes it (a gradient keeps at least 2). **Steps** sets how many blocks the gradient uses, including both ends, up to 32.
 
-The gradient blends in OKLab, so the middle of a blend keeps its brightness. Each step shows its target color and the block chosen for it.
+The gradient blends in OKLab, so the middle of a blend keeps its brightness. Above the results, a thin bar shows the ideal colors and a strip shows the chosen blocks' textures edge to edge. Each step shows its target color and the block chosen for it.
 
 - **Each block once** finds the set of different blocks that fits the whole gradient best. If too few blocks pass the filters, it allows repeats.
 - **Repeats allowed** takes the closest block for every step.
 
 **Add all steps** adds every step's block to the active palette in order, skipping blocks already there.
+
+## Mix blocks for texture
+
+**Variation** builds a mix for one surface instead of a blend from one color to another. Type a color or block, or use **Pick block**, like in Match. The first block, the **base**, is that block, or the block closest to that color. The others look nearly the same:
+
+- **Blocks** sets how many blocks the mix uses, 2 to 6, including the base.
+- **Spread** sets how far the others may stray from the base: **Subtle** up to ΔE 5, **Medium** up to 9, **Bold** up to 15. A change of hue or saturation counts three times as much as a change of lightness, because weathered surfaces mostly get lighter and darker: a grey stone mix gets other greys, not dirt. Within the spread, each block is chosen to be as different as possible from the blocks already in the mix. Blocks with exactly the same texture average, such as a mod's copy of a vanilla texture, are never chosen together.
+- **Material** keeps a mix to one material. **Same material**, the default, uses only blocks mined with the same tool as the base: pickaxe, axe, shovel, hoe, or none for blocks such as wool and glass. Stone then mixes with stone and wood with wood, not with grey wool. **Any material** allows every block whose color fits, such as gravel in a stone path. Either way, some blocks join only a mix whose base is the same kind: ores; blocks with a front, such as pistons, observers and glazed terracotta; blocks with a block entity, such as chests, furnaces, crafters and machines; and infested blocks, which hide a silverfish. Mods mark their ores and tools with the same tags and reuse the same direction property, so their blocks follow the same rules.
+- **Pattern** lays out the wall as **Patches** or **Scatter**. **Shuffle** lays it out again.
+
+The mix shows as a row of tiles over a wall that previews it. Each tile shows its share of the wall. Select a tile, then:
+
+- **−** and **+** use less or more of it. The base starts twice as common as each other block.
+- **Swap** replaces it with another block that fits the spread, never one that looks exactly like a block already swapped out. Press again for more choices. The base can't be swapped; choose another color or block instead.
+- **Add mix to palette** adds every block in the mix to the active palette.
+
+A mix judges blocks by color and material, not pattern, so with Chipped or Rechiseled installed it can pick patterned variants such as striped or gridded stone. Choose **Even texture** to keep a mix to plain textures.
+
+The header says which color the mix reads as from a distance. If fewer blocks than asked for fit the spread, it says so: choose a wider spread or **Any material**, or loosen the filters.
 
 ## Find colors that go together
 
@@ -83,11 +123,14 @@ The gradient blends in OKLab, so the middle of a blend keeps its brightness. Eac
 
 Turning the hue of a nearly grey color barely changes it, and the header says so. For a grey, choose **Shades**.
 
+In tiles, each related color starts a row with a plain color tile, followed by its blocks. **Preview** shows the source block beside the closest block for each related color.
+
 ## Saved palettes
 
-The strip under the list shows the active palette in every mode. **Palettes** lists its blocks in order:
+The strip at the bottom shows the active palette's textures in every mode. Click one to use it as the source, or as the selected stop in Gradient. **Palettes** shows its blocks in order:
 
-- **Remove**, or Delete, removes the highlighted block. **↑** and **↓** move it.
+- **Remove**, or Delete, removes the selected block. **↑** and **↓** move it.
+- **Preview** shows the palette as a wall, in any of the four patterns.
 - **Copy hex** copies one `#RRGGBB` per line. **Copy IDs** copies one block ID per line.
 - **<** and **>** switch palettes. Edit the name in the middle and press Enter. **New** starts an empty palette. **Delete** asks for a second click.
 
@@ -101,21 +144,30 @@ Palettes are saved after each change in `observatory/palettes.json` in your game
 
 ## How colors are read
 
-Observatory reads each block's model as the game draws it. For each face, it averages the texture's visible pixels in linear light, weighted by face area and pixel opacity. Animated textures average all their frames. Notes in the list explain exceptions:
+Observatory reads each block's model as the game draws it. For each face, it averages the texture's visible pixels in linear light, weighted by face area and pixel opacity. Animated textures average all their frames. Tiles and walls draw the same model faces flat, without lighting. Notes explain exceptions:
 
 | Note | Meaning |
 | --- | --- |
-| **Biome tint** | The color depends on where the block stands. The list shows the default tint; **Pick block** takes the real one. |
-| **Approximate** | The game draws this block another way, such as a chest or a sign. The color comes from its particle texture. |
+| **Biome tint** | The color depends on where the block stands. Results show the default tint; **Pick block** takes the real one, and a picked block keeps it in palette tiles and walls. |
+| **Approximate** | The game draws this block another way, such as a chest or a sign. The color and tile come from its particle texture. |
 | **See-through** or **Partial** | Glass, leaves or a block that doesn't fill its space |
 | **Falls** | Sand, gravel, concrete powder and other blocks that fall |
 | **Light** | The block gives off light |
+| **Infested** | Hides a silverfish; looks exactly like the block it copies |
 | **No item** | Shown only when picked from the world |
 | **In palette** | Already in the active palette |
 | **Not installed** | A saved block that this profile doesn't have. It keeps its saved color. |
 
-An average can't show a texture's pattern: bricks and planks can share a color but look different. **Even texture** helps when a flat look matters. Shaders, connected-texture mods and block entity renderers aren't taken into account.
+An average can't show a texture's pattern: bricks and planks can share a color but look different. Tiles show the pattern; **Even texture** helps when a flat look matters. Shaders and block entity renderers aren't taken into account. Connected-texture blocks show their unconnected texture.
+
+When blocks tie exactly, as when a decorative mod reuses a vanilla texture, Minecraft's own block comes first. Infested blocks come after the block they copy. Results name a modded block's ID, because mods often reuse names.
+
+## Mods
+
+Every installed mod's blocks are read the same way as Minecraft's. The palette was checked in a test profile with Create 6.0.10, Create Aeronautics 1.3.2, Sable 2.0.6, Chipped 4.0.2 and Rechiseled 1.2.6 and their libraries: it read 12,348 blocks in about 4.5 seconds of play, with no block failing. See [Gate 50](TESTING_AND_UPDATES.md#validation-gates) and the [audit log](audit-log.md) for the counts by mod.
+
+Chipped and Rechiseled add thousands of variants of vanilla textures. Use **Minecraft only** when you want vanilla blocks alone.
 
 ## Limits
 
-The palette was checked in an integrated singleplayer world on Minecraft 1.21.1 and NeoForge 21.1.265, with vanilla resources. Modded blocks, resource packs and the full pack still need checks. [Gate 50](TESTING_AND_UPDATES.md#validation-gates)
+The palette was checked in integrated singleplayer worlds on Minecraft 1.21.1 and NeoForge 21.1.265, with vanilla resources and with the mods above. Resource packs and the owner's full pack still need checks. [Gate 50](TESTING_AND_UPDATES.md#validation-gates)

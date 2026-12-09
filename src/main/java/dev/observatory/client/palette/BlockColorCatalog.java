@@ -97,7 +97,8 @@ public final class BlockColorCatalog {
         }
         found.sort(Comparator.<BlockSwatch>comparingInt(swatch -> rank(swatch, needle))
                 .thenComparingInt(swatch -> name(swatch.block()).length())
-                .thenComparing(swatch -> name(swatch.block())));
+                .thenComparing(swatch -> name(swatch.block()))
+                .thenComparing(BlockSwatch.TIE_ORDER));
         return List.copyOf(found.subList(0, Math.min(limit, found.size())));
     }
 

@@ -17,6 +17,7 @@ public class IconButton extends Button {
     private final ItemStack icon;
     private final boolean showIcon;
     private boolean marked;
+    private boolean iconOnly;
 
     public IconButton(String name, Item item, int x, int y, int width, Runnable action, boolean marked) {
         this(name, item, x, y, width, action, marked, true);
@@ -33,13 +34,25 @@ public class IconButton extends Button {
         this.showIcon = showIcon;
     }
 
+    /** Shows only the icon, centered; the name is still narrated and should also be the tooltip. */
+    public IconButton iconOnly() {
+        iconOnly = true;
+        return this;
+    }
+
     /** Draws an accent underline, for example on the chosen option of a group. */
     public void setMarked(boolean marked) { this.marked = marked; }
     public boolean isMarked() { return marked; }
 
     @Override public void renderString(GuiGraphics graphics, Font font, int color) {
         int labelWidth = font.width(getMessage());
-        if (showIcon && ICON_SPACE + labelWidth + LABEL_PADDING <= getWidth()) {
+        if (iconOnly) {
+            graphics.pose().pushPose();
+            graphics.pose().translate(getX() + (getWidth() - ICON_SIZE) / 2F, getY() + (getHeight() - ICON_SIZE) / 2F, 0);
+            graphics.pose().scale(0.75F, 0.75F, 1.0F);
+            graphics.renderItem(icon, 0, 0);
+            graphics.pose().popPose();
+        } else if (showIcon && ICON_SPACE + labelWidth + LABEL_PADDING <= getWidth()) {
             int x = getX() + (getWidth() - ICON_SPACE - labelWidth) / 2;
             int y = getY() + (getHeight() - ICON_SIZE) / 2;
             graphics.pose().pushPose();

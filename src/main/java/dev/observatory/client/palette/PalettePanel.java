@@ -2,6 +2,7 @@ package dev.observatory.client.palette;
 
 import dev.observatory.api.ObservatoryPalette.CopyFormat;
 import dev.observatory.api.ObservatoryPalette.Mode;
+import dev.observatory.api.ObservatoryPalette.View;
 import dev.observatory.api.ObservatoryPanel.Tab;
 import dev.observatory.client.ClientPanel;
 import dev.observatory.palette.BlockSwatch;
@@ -11,9 +12,12 @@ import dev.observatory.palette.Gradients;
 import dev.observatory.palette.Harmony;
 import dev.observatory.palette.PaletteBook;
 import dev.observatory.palette.SwatchFilter;
+import dev.observatory.palette.WallPattern.Style;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.UnaryOperator;
@@ -50,6 +54,12 @@ public final class PalettePanel {
     private static PaletteBook book;
     private static PaletteStorage storage;
     private static String saveProblem;
+    private static View view = View.TILES;
+    private static boolean preview;
+    private static final Map<Mode, Style> wallStyles = new EnumMap<>(Map.of(
+            Mode.GRADIENT, Style.BLEND, Mode.VARIATION, Style.PATCHES, Mode.HARMONY, Style.BANDS, Mode.PALETTES, Style.BANDS));
+    private static long wallSeed = 1;
+    private static final VariationMix mix = new VariationMix(PalettePanel::changed);
 
     private PalettePanel() {}
 
@@ -86,7 +96,7 @@ public final class PalettePanel {
     public static String query() { return query; }
 
     /**
-     * Sets the Match and Harmony search text. A hex color becomes the source at once; other text
+     * Sets the Match, Variation and Harmony search text. A hex color becomes the source at once; other text
      * lists blocks by name until one is chosen with {@link #chooseSource(String)}.
      */
     public static void setQuery(String text) {
@@ -243,6 +253,60 @@ public final class PalettePanel {
         changed();
     }
 
+    // How results are shown; these last for the session only
+
+    public static View view() { return view; }
+
+    public static void setView(View value) {
+        game();
+        if (view == Objects.requireNonNull(value, "view")) return;
+        view = value;
+        changed();
+    }
+
+    /** True when Gradient, Harmony and Palettes show a preview wall in place of their results. */
+    public static boolean preview() { return preview; }
+
+    public static void setPreview(boolean value) {
+        game();
+        if (preview == value) return;
+        preview = value;
+        changed();
+    }
+
+    /** True when the current mode shows its wall now. */
+    public static boolean showsWall() { return mode == Mode.VARIATION || (preview && mode != Mode.MATCH); }
+
+    /** The wall layouts a mode offers, first the default. */
+    public static List<Style> wallStyles(Mode value) {
+        return switch (value) {
+            case MATCH -> List.of();
+            case GRADIENT -> List.of(Style.BLEND, Style.BANDS);
+            case VARIATION -> List.of(Style.PATCHES, Style.SCATTER);
+            case HARMONY, PALETTES -> List.of(Style.BANDS, Style.BLEND, Style.SCATTER, Style.PATCHES);
+        };
+    }
+
+    public static Style wallStyle(Mode value) { return wallStyles.getOrDefault(value, Style.BANDS); }
+
+    public static void setWallStyle(Mode value, Style style) {
+        game();
+        if (!wallStyles(value).contains(style)) throw new IllegalArgumentException(value + " walls cannot use " + style);
+        if (wallStyles.put(value, style) != style) changed();
+    }
+
+    public static long wallSeed() { return wallSeed; }
+
+    /** A new layout for scattered, patchy and blended walls. */
+    public static void shuffle() {
+        game();
+        wallSeed++;
+        changed();
+    }
+
+    /** The Variation mode's mix; its blocks follow {@link #source()} and {@link #filter()}. */
+    public static VariationMix mix() { return mix; }
+
     /** The block highlighted in the current result list, or null. */
     public static String highlighted() { return highlighted; }
 
@@ -256,8 +320,8 @@ public final class PalettePanel {
     public static boolean picking() { return picking != null; }
 
     /**
-     * Closes the panel so the next left click on a block takes its color: into the source in Match
-     * and Harmony, or into the selected stop in Gradient. A right click cancels.
+     * Closes the panel so the next left click on a block takes its color: into the source in Match,
+     * Variation and Harmony, or into the selected stop in Gradient. A right click cancels.
      */
     public static boolean pickInWorld() {
         var minecraft = game();

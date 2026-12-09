@@ -3,12 +3,21 @@ package dev.observatory.client;
 import dev.observatory.api.ObservatoryPalette;
 import dev.observatory.api.ObservatoryPanel;
 import dev.observatory.client.gui.RowList;
+import dev.observatory.client.gui.TileGrid;
+import dev.observatory.client.palette.BlockColorCatalog;
+import dev.observatory.client.palette.BlockLook;
+import dev.observatory.client.palette.BlockLook.View;
+import dev.observatory.client.palette.BlockTiles;
+import dev.observatory.client.palette.BlockWall;
 import dev.observatory.client.palette.PalettePanel;
 import dev.observatory.palette.BlockSwatch;
 import dev.observatory.palette.BlockSwatch.Trait;
 import dev.observatory.palette.ColorMath;
 import dev.observatory.palette.Harmony;
 import dev.observatory.palette.SwatchFilter;
+import dev.observatory.palette.SwatchIndex;
+import dev.observatory.palette.Variation;
+import dev.observatory.palette.WallPattern;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -73,9 +82,10 @@ public final class PaletteSmoke {
 
     private enum Stage {
         TITLE, WORLD, FIXTURE, AIM, INDEX, COLORS, TAB_CLICK, TAB_OPEN, TYPE_HEX, HEX_RESULTS, NAME_ROW, NAME_CHOSEN,
-        RESULT_ROW, ADD_CLICK, ADDED, PICK_CLICK, WORLD_CLICK, PICKED, GRADIENT, GRADIENT_SHOWN, HARMONY,
-        HARMONY_SHOWN, PALETTES, PALETTES_SHOWN, RELOAD, RELOADED, KEY_PICK, KEY_PICKED, TAB_KEY, TAB_KEY_OPEN,
-        COMPLETE, DONE
+        RESULT_ROW, ADD_CLICK, ADDED, PICK_CLICK, WORLD_CLICK, PICKED, LIST_VIEW, LIST_SHOWN, GRADIENT, GRADIENT_SHOWN,
+        GRADIENT_WALL, GRADIENT_WALL_SHOWN, VARIATION, VARIATION_SHOWN, VARIATION_SCATTER, VARIATION_SCATTER_SHOWN, HARMONY,
+        HARMONY_SHOWN, HARMONY_WALL, HARMONY_WALL_SHOWN, PALETTES, PALETTES_SHOWN, PALETTES_WALL, PALETTES_WALL_SHOWN,
+        RELOAD, RELOADED, KEY_PICK, KEY_PICKED, TAB_KEY, TAB_KEY_OPEN, COMPLETE, DONE
     }
 
     @SubscribeEvent
@@ -124,6 +134,7 @@ public final class PaletteSmoke {
                 mark("PALETTE_INDEXED blocks=" + indexedBlocks + " skipped=" + status.skipped() + " ticks=" + indexTicks
                         + " seconds=" + format((System.nanoTime() - indexStart) / 1e9)
                         + " slowestTickMs=" + format(slowestIndexTick / 1e6));
+                logNamespaces();
                 stage = Stage.COLORS;
             }
             case COLORS -> {
@@ -175,10 +186,21 @@ public final class PaletteSmoke {
                     require(Math.abs((placedTop >> shift & 0xFF) - expected) <= 3,
                             "The picked grass top " + ColorMath.hex(placedTop) + " does not follow the biome tint");
                 }
-                stage = Stage.GRADIENT;
+                stage = Stage.LIST_VIEW;
                 wait = SHOT_TICKS;
             }
+            case LIST_VIEW -> {
+                require(ObservatoryPalette.state().view() == ObservatoryPalette.View.TILES, "Results did not start as tiles");
+                ObservatoryPalette.setView(ObservatoryPalette.View.LIST);
+                stage = Stage.LIST_SHOWN;
+                wait = 20;
+            }
+            case LIST_SHOWN -> {
+                if (!(game.screen instanceof ObservatoryScreen screen) || list(screen) == null) return;
+                shown("PALETTE_LIST_SHOWN", Stage.GRADIENT);
+            }
             case GRADIENT -> {
+                ObservatoryPalette.setView(ObservatoryPalette.View.TILES);
                 ObservatoryPalette.setMode(ObservatoryPalette.Mode.GRADIENT);
                 ObservatoryPalette.setStops(GRADIENT_STOPS);
                 ObservatoryPalette.setSteps(GRADIENT_STEPS);
@@ -189,7 +211,75 @@ public final class PaletteSmoke {
                 stage = Stage.GRADIENT_SHOWN;
                 wait = 20;
             }
-            case GRADIENT_SHOWN -> shown("PALETTE_GRADIENT_SHOWN", Stage.HARMONY);
+            case GRADIENT_SHOWN -> {
+                if (!(game.screen instanceof ObservatoryScreen screen)) return;
+                var strip = walls(screen);
+                require(strip.size() == 1 && strip.getFirst().columns() >= GRADIENT_STEPS && strip.getFirst().rows() == 1,
+                        "The gradient has no texture strip");
+                require(tiles(screen) != null && tiles(screen).items().size() == GRADIENT_STEPS, "The gradient steps are not tiles");
+                shown("PALETTE_GRADIENT_SHOWN", Stage.GRADIENT_WALL);
+            }
+            case GRADIENT_WALL -> {
+                ObservatoryPalette.setPreview(true);
+                stage = Stage.GRADIENT_WALL_SHOWN;
+                wait = 20;
+            }
+            case GRADIENT_WALL_SHOWN -> {
+                if (!(game.screen instanceof ObservatoryScreen screen)) return;
+                var wall = largestWall(screen);
+                require(wall != null && wall.rows() >= 3 && wall.columns() >= GRADIENT_STEPS, "No gradient wall");
+                require(tiles(screen) == null, "The wall did not replace the results");
+                mark("PALETTE_WALL " + wall.columns() + "x" + wall.rows());
+                shown("PALETTE_GRADIENT_WALL_SHOWN", Stage.VARIATION);
+            }
+            case VARIATION -> {
+                ObservatoryPalette.setPreview(false);
+                ObservatoryPalette.setMode(ObservatoryPalette.Mode.VARIATION);
+                require(ObservatoryPalette.chooseSource("minecraft:stone"), "No stone");
+                ObservatoryPalette.setMixBlocks(4);
+                ObservatoryPalette.setSpread(Variation.Spread.MEDIUM);
+                stage = Stage.VARIATION_SHOWN;
+                wait = 20;
+            }
+            case VARIATION_SHOWN -> {
+                if (!(game.screen instanceof ObservatoryScreen screen)) return;
+                var mix = ObservatoryPalette.mix();
+                var blocks = mix.members().stream().map(match -> match.swatch().block()).toList();
+                LOGGER.info("Palette smoke mix {} weights {}", mix.members().stream()
+                        .map(match -> match.swatch().block() + " " + format(match.deltaE())).toList(), mix.weights());
+                require(mix.complete() && blocks.size() == 4 && new HashSet<>(blocks).size() == 4, "Stone mix " + blocks);
+                require(blocks.getFirst().equals("minecraft:stone"), "The mix base is not stone: " + blocks);
+                for (int i = 1; i < 4; i++) {
+                    require(mix.members().get(i).deltaE() <= Variation.Spread.MEDIUM.deltaE(), "A mix block strays too far: " + blocks);
+                    require(Variation.fits(mix.members().getFirst().swatch(), mix.members().get(i).swatch(), Variation.Material.SAME),
+                            "A block of another material joined the stone mix: " + blocks);
+                }
+                double widest = mix.members().stream().mapToDouble(SwatchIndex.Match::deltaE).max().orElse(0);
+                require(widest >= Variation.Spread.MEDIUM.deltaE() / 2, "The mix stays bunched near its base: " + blocks);
+                require(mix.weights().equals(List.of(2, 1, 1, 1)), "Mix weights " + mix.weights());
+                var wall = largestWall(screen);
+                require(wall != null && wall.rows() >= 3, "The mix has no wall");
+                require(tiles(screen) != null && tiles(screen).items().size() == 4, "The mix blocks are not tiles");
+                shown("PALETTE_VARIATION_SHOWN", Stage.VARIATION_SCATTER);
+            }
+            case VARIATION_SCATTER -> {
+                String before = ObservatoryPalette.mix().members().get(1).swatch().block();
+                int beforeColor = ObservatoryPalette.mix().members().get(1).shownColor();
+                require(ObservatoryPalette.swapMixBlock(1), "Swap found no other block");
+                require(!ObservatoryPalette.swapMixBlock(0), "Swap replaced the base");
+                String after = ObservatoryPalette.mix().members().get(1).swatch().block();
+                require(ObservatoryPalette.mix().members().get(1).shownColor() != beforeColor, "Swap chose the same texture again: " + after);
+                require(!after.equals(before), "Swap kept " + before);
+                require(Variation.fits(ObservatoryPalette.mix().members().getFirst().swatch(), ObservatoryPalette.mix().members().get(1).swatch(),
+                        Variation.Material.SAME), "Swap chose another material: " + after);
+                ObservatoryPalette.changeMixWeight(0, 2);
+                require(ObservatoryPalette.mix().weights().getFirst() == 4, "Weight did not change");
+                ObservatoryPalette.setWallStyle(ObservatoryPalette.Mode.VARIATION, WallPattern.Style.SCATTER);
+                mark("PALETTE_SWAPPED " + before + " -> " + after);
+                stage = Stage.VARIATION_SCATTER_SHOWN;
+                wait = 20;
+            }
+            case VARIATION_SCATTER_SHOWN -> shown("PALETTE_VARIATION_SCATTER_SHOWN", Stage.HARMONY);
             case HARMONY -> {
                 ObservatoryPalette.setMode(ObservatoryPalette.Mode.HARMONY);
                 require(ObservatoryPalette.chooseSource("minecraft:red_terracotta"), "No red terracotta");
@@ -197,8 +287,18 @@ public final class PaletteSmoke {
                 stage = Stage.HARMONY_SHOWN;
                 wait = 20;
             }
-            case HARMONY_SHOWN -> shown("PALETTE_HARMONY_SHOWN", Stage.PALETTES);
+            case HARMONY_SHOWN -> shown("PALETTE_HARMONY_SHOWN", Stage.HARMONY_WALL);
+            case HARMONY_WALL -> {
+                ObservatoryPalette.setPreview(true);
+                stage = Stage.HARMONY_WALL_SHOWN;
+                wait = 20;
+            }
+            case HARMONY_WALL_SHOWN -> {
+                if (!(game.screen instanceof ObservatoryScreen screen) || largestWall(screen) == null) return;
+                shown("PALETTE_HARMONY_WALL_SHOWN", Stage.PALETTES);
+            }
             case PALETTES -> {
+                ObservatoryPalette.setPreview(false);
                 for (String block : List.of("minecraft:dark_oak_planks", "minecraft:stripped_spruce_log",
                         "minecraft:deepslate_tiles", "minecraft:white_terracotta")) {
                     require(ObservatoryPalette.addToPalette(block), "Could not add " + block);
@@ -213,8 +313,19 @@ public final class PaletteSmoke {
                 stage = Stage.PALETTES_SHOWN;
                 wait = 20;
             }
-            case PALETTES_SHOWN -> shown("PALETTE_PALETTES_SHOWN", Stage.RELOAD);
+            case PALETTES_SHOWN -> shown("PALETTE_PALETTES_SHOWN", Stage.PALETTES_WALL);
+            case PALETTES_WALL -> {
+                ObservatoryPalette.setPreview(true);
+                ObservatoryPalette.setWallStyle(ObservatoryPalette.Mode.PALETTES, WallPattern.Style.PATCHES);
+                stage = Stage.PALETTES_WALL_SHOWN;
+                wait = 20;
+            }
+            case PALETTES_WALL_SHOWN -> {
+                if (!(game.screen instanceof ObservatoryScreen screen) || largestWall(screen) == null) return;
+                shown("PALETTE_PALETTES_WALL_SHOWN", Stage.RELOAD);
+            }
             case RELOAD -> {
+                ObservatoryPalette.setPreview(false);
                 stage = Stage.RELOADED;
                 game.reloadResourcePacks();
             }
@@ -369,9 +480,50 @@ public final class PaletteSmoke {
         require(similar.getFirst().swatch().block().equals("minecraft:oak_planks"), "Oak planks did not match its own color");
         var search = ObservatoryPalette.search("oak pl", 3);
         var found = search.stream().map(BlockSwatch::block).toList();
-        require(found.equals(List.of("minecraft:oak_planks", "minecraft:dark_oak_planks", "minecraft:oak_pressure_plate")),
+        LOGGER.info("Palette smoke search {}", found);
+        // With decorative mods, their "Oak Plank ..." variants rank between the vanilla planks blocks.
+        boolean modded = BlockColorCatalog.index().swatches().stream().anyMatch(swatch -> !swatch.vanilla());
+        require(modded ? found.getFirst().equals("minecraft:oak_planks")
+                        : found.equals(List.of("minecraft:oak_planks", "minecraft:dark_oak_planks", "minecraft:oak_pressure_plate")),
                 "Name search for \"oak pl\" found " + found);
+        checkLooks();
         mark("PALETTE_COLORS_OK");
+    }
+
+    /** The flat textures tiles draw: the right side of the block, tinted where the game tints it. */
+    private static void checkLooks() {
+        var stone = BlockTiles.look("minecraft:stone");
+        require(stone.quads(View.SIDE).size() == 1 && stone.quads(View.TOP).size() == 1, "Stone does not show one face per view");
+        // A furnace faces north by default, so from the south its side shows, never its front.
+        var furnace = BlockTiles.look("minecraft:furnace");
+        require(sprites(furnace, View.SIDE).equals(List.of("minecraft:block/furnace_side")), "Furnace side shows " + sprites(furnace, View.SIDE));
+        require(sprites(furnace, View.TOP).equals(List.of("minecraft:block/furnace_top")), "Furnace top shows " + sprites(furnace, View.TOP));
+        var grass = BlockTiles.look("minecraft:grass_block");
+        require(grass.quads(View.TOP).stream().allMatch(quad -> quad.tint() != 0xFFFFFF), "The grass top is not tinted");
+        require(sprites(grass, View.SIDE).contains("minecraft:block/grass_block_side_overlay"), "The grass side has no overlay");
+        require(BlockTiles.look("minecraft:oak_log").view(BlockSwatch.Face.ALL) == View.SIDE, "A log is not shown from the side");
+        require(BlockTiles.look("minecraft:white_carpet").view(BlockSwatch.Face.ALL) == View.TOP, "A carpet is not shown from above");
+        require(!BlockTiles.look("minecraft:chest").isEmpty() && BlockTiles.look("minecraft:chest").approximate(), "Chest look");
+        require(!BlockTiles.look("minecraft:water").isEmpty(), "Water has no look");
+        require(!BlockTiles.look("minecraft:poppy").quads(View.SIDE).isEmpty(), "A flower shows nothing from the side");
+        require(BlockTiles.look("minecraft:air").isEmpty(), "Air has a look");
+    }
+
+    private static List<String> sprites(BlockLook look, View view) {
+        return look.quads(view).stream().map(quad -> quad.sprite().toString()).toList();
+    }
+
+    /** Per mod: blocks with colors, and how many of them are approximate or have no item. */
+    private static void logNamespaces() {
+        var counts = new java.util.TreeMap<String, int[]>();
+        for (BlockSwatch swatch : BlockColorCatalog.index().swatches()) {
+            int[] count = counts.computeIfAbsent(swatch.namespace(), key -> new int[3]);
+            count[0]++;
+            if (swatch.has(Trait.APPROXIMATE)) count[1]++;
+            if (!swatch.has(Trait.ITEM)) count[2]++;
+        }
+        counts.forEach((namespace, count) -> LOGGER.info("Palette smoke namespace {} blocks={} approximate={} noItem={}",
+                namespace, count[0], count[1], count[2]));
     }
 
     private static void expect(String block, BlockSwatch.Face face, int rgb) {
@@ -402,22 +554,56 @@ public final class PaletteSmoke {
         return null;
     }
 
+    /** The results grid; in Variation, the mix's own tiles. */
+    private static TileGrid<?> tiles(Screen screen) {
+        for (var child : screen.children()) {
+            if (child instanceof TileGrid<?> grid) return grid;
+        }
+        return null;
+    }
+
+    private static List<BlockWall> walls(Screen screen) {
+        return screen.children().stream().filter(BlockWall.class::isInstance).map(BlockWall.class::cast).toList();
+    }
+
+    private static BlockWall largestWall(Screen screen) {
+        return walls(screen).stream().filter(wall -> wall.rows() > 1).findFirst().orElse(null);
+    }
+
     private static int rows(Screen screen) {
+        var grid = tiles(screen);
+        if (grid != null) return grid.items().size();
         var list = list(screen);
         return list == null ? 0 : list.children().size();
     }
 
     private static boolean firstRowNames(Screen screen, String name) {
+        var grid = tiles(screen);
+        if (grid != null) {
+            if (grid.items().isEmpty()) return false;
+            var text = grid.description(grid.keys().getFirst());
+            return text != null && text.getString().startsWith(name);
+        }
         var list = list(screen);
         return list != null && !list.children().isEmpty() && list.children().getFirst().getNarration().getString().contains(name);
     }
 
-    /** Logs the window position of a row's middle, the way {@code ClientSmoke} reports a button. */
+    /** Logs the window position of a result's middle, the way {@code ClientSmoke} reports a button. */
     private static void markRow(Screen screen, int row, String marker) {
-        var list = list(screen);
-        if (list == null || list.children().size() <= row) throw new AssertionError("No list row " + row);
-        double y = list.getY() + 4 + row * RowList.ROW_HEIGHT + (RowList.ROW_HEIGHT - 4) / 2.0 - list.getScrollAmount();
-        double x = list.getRowLeft() + list.getRowWidth() / 2.0;
+        double x, y;
+        var grid = tiles(screen);
+        if (grid != null) {
+            if (grid.items().size() <= row) throw new AssertionError("No tile " + row);
+            int[] center = grid.center(grid.keys().get(row));
+            if (center == null) throw new AssertionError("Tile " + row + " is out of view");
+            x = center[0];
+            y = center[1];
+        } else {
+            var list = list(screen);
+            if (list == null || list.children().size() <= row) throw new AssertionError("No list row " + row);
+            y = list.getY() + 4 + row * RowList.ROW_HEIGHT + (RowList.ROW_HEIGHT - 4) / 2.0 - list.getScrollAmount();
+            x = list.getRowLeft() + list.getRowWidth() / 2.0;
+        }
         var window = Minecraft.getInstance().getWindow();
         mark(marker + " " + (int) (x * window.getScreenWidth() / window.getGuiScaledWidth()) + " "
                 + (int) (y * window.getScreenHeight() / window.getGuiScaledHeight()));

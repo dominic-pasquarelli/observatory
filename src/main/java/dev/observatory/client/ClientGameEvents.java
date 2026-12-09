@@ -22,6 +22,7 @@ import net.neoforged.neoforge.client.event.InputEvent;
 import net.neoforged.neoforge.client.event.RegisterClientCommandsEvent;
 import net.neoforged.neoforge.client.event.RenderGuiEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
+import net.neoforged.neoforge.event.TagsUpdatedEvent;
 import org.lwjgl.glfw.GLFW;
 
 @EventBusSubscriber(modid = "observatory_debug", value = Dist.CLIENT)
@@ -68,6 +69,12 @@ public final class ClientGameEvents {
         AimedTileReadout.tick(Minecraft.getInstance());
         NavigationClient.tick();
         BlockColorCatalog.tick();
+    }
+
+    /** Block traits such as ores and tools come from tags, which each server sends on joining. */
+    @SubscribeEvent
+    public static void tags(TagsUpdatedEvent event) {
+        if (event.getUpdateCause() == TagsUpdatedEvent.UpdateCause.CLIENT_PACKET_RECEIVED) BlockColorCatalog.invalidate();
     }
 
     @SubscribeEvent

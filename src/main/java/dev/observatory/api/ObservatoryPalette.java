@@ -9,6 +9,8 @@ import dev.observatory.palette.Harmony;
 import dev.observatory.palette.PaletteBook;
 import dev.observatory.palette.SwatchFilter;
 import dev.observatory.palette.SwatchIndex;
+import dev.observatory.palette.Variation;
+import dev.observatory.palette.WallPattern;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -24,9 +26,11 @@ import java.util.Set;
 public final class ObservatoryPalette {
     private ObservatoryPalette() {}
 
-    public enum Mode { MATCH, GRADIENT, HARMONY, PALETTES }
+    public enum Mode { MATCH, GRADIENT, VARIATION, HARMONY, PALETTES }
     public enum Phase { IDLE, INDEXING, READY }
     public enum CopyFormat { HEX, IDS }
+    /** How results are shown: texture tiles with a details line, or rows of text. */
+    public enum View { TILES, LIST }
 
     /**
      * @param done blocks read so far
@@ -35,9 +39,24 @@ public final class ObservatoryPalette {
      */
     public record CatalogStatus(Phase phase, int done, int total, int skipped) {}
 
-    /** The Palette tab's current choices. */
+    /**
+     * The Palette tab's current choices. View, preview and the mix settings last for the session.
+     *
+     * @param preview true when Gradient, Harmony or Palettes show a wall instead of the results;
+     *     Variation always shows its wall
+     */
     public record State(Mode mode, SwatchFilter filter, String query, ColorChoice source, List<ColorChoice> stops,
-            int selectedStop, int steps, boolean eachOnce, Harmony harmony, boolean picking) {}
+            int selectedStop, int steps, boolean eachOnce, Harmony harmony, boolean picking, View view, boolean preview,
+            int mixBlocks, Variation.Spread spread, Variation.Material material) {}
+
+    /**
+     * The Variation mode's mix.
+     *
+     * @param members the base first; see {@link Variation.Result}
+     * @param weights parts of the wall for each member, in the same order
+     * @param complete false when fewer blocks than asked for fit the spread
+     */
+    public record Mix(List<SwatchIndex.Match> members, List<Integer> weights, boolean complete) {}
 
     // The block color catalog
 
@@ -66,13 +85,48 @@ public final class ObservatoryPalette {
     /** The block under the crosshair with its placed state and biome tint, if one is targeted. */
     public static Optional<BlockSwatch> aimedBlock() { return BlockColorCatalog.aimed(); }
 
+    /** Blocks that look like {@code source} for a texture mix; see {@link Variation#suggest}. */
+    public static Variation.Result variation(ColorChoice source, int blocks, Variation.Spread spread,
+            Variation.Material material, SwatchFilter filter) {
+        return Variation.suggest(BlockColorCatalog.index(), source, blocks, spread, material, filter, Set.of());
+    }
+
     // The Palette tab
 
     public static State state() {
         return new State(PalettePanel.mode(), PalettePanel.filter(), PalettePanel.query(),
                 PalettePanel.source(), PalettePanel.stops(), PalettePanel.selectedStop(), PalettePanel.steps(),
-                PalettePanel.eachOnce(), PalettePanel.harmony(), PalettePanel.picking());
+                PalettePanel.eachOnce(), PalettePanel.harmony(), PalettePanel.picking(), PalettePanel.view(),
+                PalettePanel.preview(), PalettePanel.mix().count(), PalettePanel.mix().spread(), PalettePanel.mix().material());
     }
+
+    /** The current mix, as the Variation mode shows it; empty until that mode has been shown once. */
+    public static Mix mix() {
+        var mix = PalettePanel.mix();
+        return new Mix(mix.members(), mix.weights(), mix.complete());
+    }
+
+    public static void setView(View view) { PalettePanel.setView(view); }
+    public static void setPreview(boolean preview) { PalettePanel.setPreview(preview); }
+
+    /** The patterns a mode's wall offers, its default first; none for Match. */
+    public static List<WallPattern.Style> wallStyles(Mode mode) { return PalettePanel.wallStyles(mode); }
+
+    public static WallPattern.Style wallStyle(Mode mode) { return PalettePanel.wallStyle(mode); }
+    public static void setWallStyle(Mode mode, WallPattern.Style style) { PalettePanel.setWallStyle(mode, style); }
+
+    /** Lays out scattered, patchy and blended walls again. */
+    public static void shuffleWall() { PalettePanel.shuffle(); }
+
+    public static void setMixBlocks(int blocks) { PalettePanel.mix().setCount(blocks); }
+    public static void setSpread(Variation.Spread spread) { PalettePanel.mix().setSpread(spread); }
+    public static void setMixMaterial(Variation.Material material) { PalettePanel.mix().setMaterial(material); }
+
+    /** Adds or removes parts of a mix member's weight, from 1 to {@link Variation#MAX_WEIGHT}. */
+    public static void changeMixWeight(int position, int delta) { PalettePanel.mix().changeWeight(position, delta); }
+
+    /** Replaces a mix member other than the base; false when no other block fits. */
+    public static boolean swapMixBlock(int position) { return PalettePanel.mix().swap(position); }
 
     public static void setMode(Mode mode) { PalettePanel.setMode(mode); }
     public static void setFilter(SwatchFilter filter) { PalettePanel.setFilter(filter); }
@@ -80,7 +134,7 @@ public final class ObservatoryPalette {
     /** Types into the search field: a hex color becomes the source, other text searches block names. */
     public static void setQuery(String text) { PalettePanel.setQuery(text); }
 
-    /** Makes a block the Match and Harmony source; false until the catalog has it. */
+    /** Makes a block the Match, Variation and Harmony source; false until the catalog has it. */
     public static boolean chooseSource(String block) { return PalettePanel.chooseSource(block); }
 
     public static void setSourceColor(int rgb) { PalettePanel.setSource(ColorChoice.hex(rgb)); }

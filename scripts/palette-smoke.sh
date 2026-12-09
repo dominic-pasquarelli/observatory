@@ -12,7 +12,12 @@ mkdir -p build/palette-smoke
 output=$(mktemp -d "$repo/build/palette-smoke/session.XXXXXX")
 game_dir="$output/game"
 log="$output/client.log"
-mkdir -p "$game_dir"
+mkdir -p "$game_dir/mods"
+# Optional: a folder of third-party mod jars to test with, such as one filled by
+# scripts/fetch_test_mods.py. They are copied into this disposable profile only.
+if [[ -n ${OBSERVATORY_TEST_MODS:-} ]]; then
+    cp "$OBSERVATORY_TEST_MODS"/*.jar "$game_dir/mods/"
+fi
 cat > "$game_dir/options.txt" <<'OPTIONS'
 version:3955
 onboardAccessibility:false
@@ -124,12 +129,24 @@ shot pick-hint
 xdotool click 1
 wait_for_marker PALETTE_PICKED 45
 shot picked
+wait_for_marker PALETTE_LIST_SHOWN 60
+shot match-list
 wait_for_marker PALETTE_GRADIENT_SHOWN 60
 shot gradient
+wait_for_marker PALETTE_GRADIENT_WALL_SHOWN 60
+shot gradient-wall
+wait_for_marker PALETTE_VARIATION_SHOWN 60
+shot variation
+wait_for_marker PALETTE_VARIATION_SCATTER_SHOWN 60
+shot variation-scatter
 wait_for_marker PALETTE_HARMONY_SHOWN 60
 shot harmony
+wait_for_marker PALETTE_HARMONY_WALL_SHOWN 60
+shot harmony-wall
 wait_for_marker PALETTE_PALETTES_SHOWN 60
 shot palettes
+wait_for_marker PALETTE_PALETTES_WALL_SHOWN 60
+shot palettes-wall
 wait_for_marker PALETTE_RELOADED 300
 wait_for_marker PALETTE_KEY_PICK_READY 45
 xdotool key --clearmodifiers p
@@ -138,6 +155,6 @@ wait_for_marker PALETTE_TAB_KEY_READY 45
 xdotool key --clearmodifiers 7
 wait_for_marker PALETTE_TAB_KEY_OPEN 45
 wait_for_marker PALETTE_COMPLETE 45
-grep -E "Observatory smoke PALETTE_(ADDED|PICKED|RELOADED)|Palette smoke (gradient|clipboard|file)" "$log" \
+grep -E "Observatory smoke PALETTE_(ADDED|PICKED|WALL|SWAPPED|RELOADED)|Palette smoke (gradient|mix|clipboard|file)" "$log" \
     | sed -E 's/.*(Observatory smoke |Palette smoke )//'
 echo "Palette searches, picking, gradients, harmonies, saved palettes and reload verified. Evidence: $output"

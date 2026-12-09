@@ -98,12 +98,18 @@ The catalog is built only when asked for. Call `buildCatalog()`, then wait until
 | List the blocks closest to a color | `similar(rgb, filter, limit)`. Each `SwatchIndex.Match` has the block, the color compared and its ΔE. |
 | Match a gradient | `gradient(stops, steps, filter, eachOnce)`. `Result.eachOnce()` is false when it had to repeat blocks. |
 | Read the colors of a harmony | `Harmony.TRIADIC.colors(rgb)`, with the base color first |
+| Suggest a texture mix | `variation(source, blocks, spread, material, filter)`. `Result.members()` lists the base first; `complete()` is false when fewer blocks fit. `Variation.fits(base, candidate, material)` tells whether a block may join regardless of color. |
+| Lay out a preview wall | `WallPattern.layout(weights, width, height, style, seed)` returns each cell's entry, row by row |
 | Read the aimed block's color, biome tint included | `aimedBlock()` |
 | Set the mode, filters, search text, source, stops, steps and harmony | `setMode`, `setFilter`, `setQuery`, `chooseSource(blockId)` or `setSourceColor(rgb)`, `setStops`, `setSteps`, `setEachOnce` and `setHarmony` |
+| Show tiles or a list, and preview a wall | `setView(View.TILES)` or `setView(View.LIST)`, `setPreview(true)`, `setWallStyle(mode, style)` and `shuffleWall()` |
+| Change the Variation mix | `setMixBlocks(count)`, `setSpread(spread)`, `setMixMaterial(material)`, `changeMixWeight(position, delta)` and `swapMixBlock(position)`; read it with `mix()` |
 | Read the tab's current choices | `state()` |
 | Pick a block in the world, or take the aimed block now | `pickInWorld()` and `useAimedBlock()` |
 | Read and change saved palettes | `palettes()`, `addToPalette(blockId)`, `removeFromPalette(index)`, `movePaletteEntry(index, offset)`, `newPalette()`, `renamePalette(name)`, `deletePalette()` and `selectPalette(index)` |
 | Copy the active palette | `copyPalette(CopyFormat.HEX)` or `copyPalette(CopyFormat.IDS)` |
+
+`Mode.VARIATION` sits between `GRADIENT` and `HARMONY`. `wallStyles(mode)` lists the patterns each mode's wall accepts. View, preview, wall and mix settings last for the session.
 
 `SwatchFilter.DEFAULT` compares all faces of opaque full blocks from every mod. Change it with `withFace`, `withPool`, `withTexture` and `withNamespace`. Palette changes save to `observatory/palettes.json` immediately and return false when nothing changed, such as adding a block that is already there. Changes made through the API appear in the open panel.
 

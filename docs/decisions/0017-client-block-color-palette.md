@@ -48,3 +48,4 @@ The palette is a **client-only** tool in the Observatory panel. It doesn't chang
 - The catalog costs one pass over every registered block per resource load. With large modpacks this takes longer, but frame time stays bounded.
 - The palette works without a server or permission. A dedicated server never loads the client classes.
 - Adding a seventh panel tab leaves too little room for tab icons at the maximum panel width, so tab labels are shown without icons.
+- Texture tiles, preview walls and texture mixes extend this in [0018](0018-palette-textures-walls-and-variation.md).

@@ -8,6 +8,35 @@ updated: 2026-12-09
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
 
+## 2026-12-09 — Alpha.41 palette tiles, preview walls, texture mixes and mods
+
+Scope ([ADR 0018](decisions/0018-palette-textures-walls-and-variation.md)):
+
+- Results as flat texture tiles by default, with the list view kept; a gradient texture strip; **Preview** walls in Gradient, Harmony and Palettes with Bands, Noisy blend, Scatter and Patches patterns.
+- A **Variation** mode that builds a texture mix for one surface: 2–6 blocks, a spread, a material rule, weights and **Swap**, previewed as a wall.
+- Exact color ties list Minecraft's block before mod copies, and infested blocks after the block they copy. Operator-only blocks no longer count as having an item.
+- `scripts/fetch_test_mods.py` downloads pinned test mods from Modrinth with SHA-512 checks, and `OBSERVATORY_TEST_MODS` adds them to the palette smoke's disposable profile. No mod JAR is committed.
+- No protocol or server change; the protocol stays at 10.
+
+Environment: Linux container, OpenJDK 21, Gradle wrapper, Minecraft 1.21.1 and NeoForge 21.1.265, Xvfb with Mesa software rendering. Mod profile: Create 6.0.10, Create Aeronautics 1.3.2 (bundled Offroad and Simulated), Sable 2.0.6, Chipped 4.0.2, Rechiseled 1.2.6, Athena 4.0.6, Resourceful Lib 3.0.12, SuperMartijn642's Config Lib 1.1.8 and Core Lib 1.1.27, and Fusion 1.3.17.
+
+Final tree, before commit:
+
+- `./gradlew --no-daemon check build` passed 361 Java tests, including 14 for texture mixes and wall layouts, and `checkApiConsumer` matched the consumer's new `mix 1 · wall 8/12` line.
+- `./gradlew --no-daemon runGameTestServer` passed 33 required GameTests on a headless dedicated server.
+- `scripts/palette-smoke.sh` in a vanilla integrated Survival flat world: 960 blocks in 0.69 s over 14 ticks, slowest tick 2.81 ms. Tiles drew each block's texture; the list view, a gradient strip and Noisy blend wall (26×5), Harmony and Palettes walls and a Variation wall all rendered. The Medium stone mix was stone, mossy cobblestone (ΔE 4.00), polished tuff (7.94) and light grey concrete (1.62); **Swap** replaced mossy cobblestone with andesite. Looks were checked for stone, furnace (side and top sprites), tinted grass, oak log, carpet, chest, water, poppy and air.
+- The same smoke with the mod profile: 12,348 blocks (104 skipped) in 4.42 s over 88 ticks, slowest tick 5.38 ms, and no block failed. By mod: Aeronautics 43, Chipped 6,981, Create 640, Minecraft 960, Offroad 3, Rechiseled 3,627, Simulated 94. Oak planks tied exactly with Chipped's vertical oak planks and Rechiseled's mosaic, and Minecraft's block came first. The stone mix was stone, Rechiseled mossy cobblestone stripes (ΔE 3.31), Chipped grid light grey concrete (8.22) and Chipped eroded mossy cobblestone (7.85); **Swap** gave Chipped tiled mossy stone bricks.
+- `scripts/client-smoke.sh` passed in integrated Survival: overlays, SDK controls and both JSON export sources.
+
+Problems the in-game runs found and fixed:
+
+- Chipped's vertical oak planks tied with oak planks at ΔE 0.00 and sorted first by ID, so oak planks didn't match itself first. Ties now list vanilla blocks first.
+- Successive stone mixes picked dirt, a stripped jungle log and a command block; then diamond and iron ore; then a crafter; then a piston, with infested mossy stone bricks offered by **Swap**; then, after a swap, grey wool. Mixes now weight hue and saturation three times, leave out ores, block-entity blocks, blocks with a `facing` property and infested blocks unless the base is one, keep to the base's tool tag by default (**Same material**), and leave operator-only blocks out of every mode.
+- With the mods, the mix only considered the 256 nearest blocks, all within ΔE 2 of stone, so every spread gave the same bunched mix. It now considers every block within the spread.
+- **Swap** offered Rechiseled's connecting twin of the block it replaced. It now skips blocks with exactly the color of a block already swapped out.
+
+Not covered: the owner's pack, resource packs, connected-texture rendering, shaders, a dedicated server session with the Palette tab, and real GPUs. Patterned decorative variants can still join a mix, because mixes judge color and material, not pattern. [Gate 50](TESTING_AND_UPDATES.md#validation-gates)
+
 ## 2026-12-09 — Alpha.41 block color palette
 
 Scope ([ADR 0017](decisions/0017-client-block-color-palette.md)):

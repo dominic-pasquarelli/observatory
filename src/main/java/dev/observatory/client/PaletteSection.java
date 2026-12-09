@@ -3,14 +3,19 @@ package dev.observatory.client;
 import dev.observatory.api.ObservatoryPalette.CopyFormat;
 import dev.observatory.api.ObservatoryPalette.Mode;
 import dev.observatory.api.ObservatoryPalette.Phase;
+import dev.observatory.api.ObservatoryPalette.View;
 import dev.observatory.client.gui.Availability;
 import dev.observatory.client.gui.ConfirmButton;
 import dev.observatory.client.gui.FittedText;
 import dev.observatory.client.gui.IconButton;
 import dev.observatory.client.gui.PanelStyle;
 import dev.observatory.client.gui.RowList;
+import dev.observatory.client.gui.TileGrid;
 import dev.observatory.client.palette.BlockColorCatalog;
+import dev.observatory.client.palette.BlockTiles;
+import dev.observatory.client.palette.BlockWall;
 import dev.observatory.client.palette.PalettePanel;
+import dev.observatory.client.palette.VariationMix;
 import dev.observatory.model.InspectionData.Snapshot;
 import dev.observatory.palette.BlockSwatch;
 import dev.observatory.palette.BlockSwatch.Face;
@@ -24,13 +29,19 @@ import dev.observatory.palette.SwatchFilter;
 import dev.observatory.palette.SwatchFilter.Pool;
 import dev.observatory.palette.SwatchFilter.Texture;
 import dev.observatory.palette.SwatchIndex;
+import dev.observatory.palette.SwatchIndex.Match;
+import dev.observatory.palette.Variation;
+import dev.observatory.palette.Variation.Material;
+import dev.observatory.palette.Variation.Spread;
+import dev.observatory.palette.WallPattern.Style;
 import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.stream.IntStream;
 import net.minecraft.Util;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractButton;
@@ -44,18 +55,18 @@ import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.narration.NarratedElementType;
 import net.minecraft.client.gui.narration.NarrationElementOutput;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.world.item.Item;
-import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import org.jetbrains.annotations.Nullable;
 import org.lwjgl.glfw.GLFW;
 
 /**
- * Palette: find blocks by color, build gradients and color schemes from blocks, and keep named
- * palettes. Reads only the client's own block textures; see {@link BlockColorCatalog}.
+ * Palette: find blocks by color, build gradients, texture mixes and color schemes from blocks, and
+ * keep named palettes. Results show as texture tiles or as a list, and Gradient, Variation, Harmony
+ * and Palettes can preview their blocks as a wall. Reads only the client's own block textures; see
+ * {@link BlockColorCatalog}.
  */
 final class PaletteSection extends AbstractSection {
     private static final int RESULT_LIMIT = 40;
@@ -63,6 +74,11 @@ final class PaletteSection extends AbstractSection {
     private static final int HARMONY_CHOICES = 3;
     private static final int STRIP_HEIGHT = 18;
     private static final int CHIP_WIDTH = 22;
+    private static final int TILE = 24;
+    private static final int MEMBER_TILE = 22;
+    private static final int WALL_CELL = 16;
+    private static final int TEXTURE_STRIP = 16;
+    private static final int DETAILS_HEIGHT = 11;
     private static final Component PICK = Component.translatable("observatory_debug.palette.pick");
     private static final Tooltip PICK_HELP = Tooltip.create(Component.translatable("observatory_debug.palette.pick.tooltip"));
     private static final Tooltip ADD_HELP = Tooltip.create(Component.translatable("observatory_debug.palette.add.tooltip"));
@@ -73,15 +89,18 @@ final class PaletteSection extends AbstractSection {
 
     private EditBox searchField;
     private EditBox nameField;
-    private SwatchList list;
+    private Results results;
+    private ResultTiles members;
+    private BlockWall wall;
+    private BlockWall textureStrip;
     private Button addButton;
     private Button secondButton;
     private Button removeButton, upButton, downButton, copyHexButton, copyIdsButton;
+    private Button lessButton, moreButton, swapButton, addMixButton, shuffleButton;
     private ConfirmButton deleteButton;
     private Button addStopButton, removeStopButton;
     private StepsSlider stepsSlider;
-    private final Map<String, ItemStack> icons = new HashMap<>();
-    private int inputY = -1, headerY, previewY = -1, stripY = -1;
+    private int inputY = -1, headerY, headerRight, previewY = -1, stripY = -1, detailsY = -1;
     private Layout layoutShown;
     private int shownRevision = -1;
     private SwatchIndex shownIndex;
@@ -90,6 +109,7 @@ final class PaletteSection extends AbstractSection {
     private int headerColor = PanelStyle.MUTED;
     private String emptyMessage = "";
     private Gradients.Result gradient;
+    private List<PaletteResult> harmonyHeads = List.of();
 
     PaletteSection(PanelHost host, PanelLayout layout) { super(host, layout); }
 
@@ -99,42 +119,67 @@ final class PaletteSection extends AbstractSection {
         BlockColorCatalog.request();
         layoutShown = Layout.current();
         Mode mode = PalettePanel.mode();
+        boolean showsWall = PalettePanel.showsWall();
+        int row = BUTTON_HEIGHT + GAP;
         int y = contentTop();
         addModeButtons(y);
-        y += BUTTON_HEIGHT + GAP;
+        y += row;
         switch (mode) {
             case MATCH -> {
                 addInputRow(y);
-                y += BUTTON_HEIGHT + GAP;
-            }
-            case HARMONY -> {
-                addInputRow(y);
-                y += BUTTON_HEIGHT + GAP;
-                addSchemeButtons(y);
-                y += BUTTON_HEIGHT + GAP;
+                y += row;
             }
             case GRADIENT -> {
                 addStopRow(y);
-                y += BUTTON_HEIGHT + GAP;
+                y += row;
                 addInputRow(y);
-                y += BUTTON_HEIGHT + GAP;
+                y += row;
+            }
+            case VARIATION -> {
+                addInputRow(y);
+                y += row;
+                addMixRow(y);
+                y += row;
+            }
+            case HARMONY -> {
+                addInputRow(y);
+                y += row;
+                addSchemeButtons(y);
+                y += row;
             }
             case PALETTES -> {
                 addPaletteRow(y);
-                y += BUTTON_HEIGHT + GAP;
+                y += row;
             }
         }
         headerY = y;
-        int listTop = y + 12;
+        headerRight = innerRight();
+        int top = y + 12;
+        if (showsWall && mode != Mode.VARIATION) {
+            headerRight = addWallControls(y) - GAP;
+            headerY = y + 6;
+            top = y + BUTTON_HEIGHT + 4;
+        }
         if (mode == Mode.GRADIENT) {
-            previewY = y + 11;
-            listTop = previewY + 14;
+            // The ideal colors as a thin bar, then the chosen blocks' textures edge to edge.
+            previewY = top - 1;
+            textureStrip = host.place(new BlockWall(innerLeft(), previewY + 6, innerWidth(), TEXTURE_STRIP, TEXTURE_STRIP,
+                    this::describeEntry).tooltips(host::showTooltip).onClick(entry -> highlightBlock(entry.block())));
+            top = previewY + 6 + TEXTURE_STRIP + 4;
+        }
+        if (mode == Mode.VARIATION) {
+            members = host.place(new ResultTiles(top, MEMBER_TILE + 6, MEMBER_TILE));
+            top += MEMBER_TILE + 8;
+            detailsY = top;
+            top += DETAILS_HEIGHT + 2;
         }
         boolean filters = mode != Mode.PALETTES;
+        boolean tiles = !showsWall && PalettePanel.view() == View.TILES;
         int bottom = footer() - 4;
         int filterRow = BUTTON_HEIGHT + 4;
+        int details = tiles ? DETAILS_HEIGHT + 2 : 0;
         // Show the palette strip whenever it leaves room for at least two rows of results.
-        boolean strip = bottom - STRIP_HEIGHT - 4 - (filters ? filterRow : 0) - listTop >= 2 * RowList.ROW_HEIGHT;
+        boolean strip = bottom - STRIP_HEIGHT - 4 - (filters ? filterRow : 0) - details - top >= 2 * RowList.ROW_HEIGHT;
         if (strip) {
             stripY = bottom - STRIP_HEIGHT;
             bottom = stripY - 4;
@@ -143,7 +188,19 @@ final class PaletteSection extends AbstractSection {
             addFilterRow(bottom - BUTTON_HEIGHT);
             bottom -= filterRow;
         }
-        list = host.place(new SwatchList(listTop, bottom - listTop));
+        if (tiles) {
+            detailsY = bottom - DETAILS_HEIGHT + 2;
+            bottom -= details;
+        }
+        if (showsWall) {
+            wall = host.place(new BlockWall(innerLeft(), top, innerWidth(), bottom - top, WALL_CELL, this::describeEntry)
+                    .tooltips(host::showTooltip).onClick(entry -> highlightBlock(entry.block())));
+        } else if (tiles) {
+            results = host.place(new ResultTiles(top, bottom - top, TILE));
+        } else {
+            results = host.place(new SwatchList(top, bottom - top));
+        }
+        if (mode == Mode.VARIATION) results = members;
         if (strip) host.place(new PaletteStrip(innerLeft(), stripY, innerWidth()));
         addFooter(mode);
         refreshResults();
@@ -151,7 +208,8 @@ final class PaletteSection extends AbstractSection {
 
     private void addModeButtons(int y) {
         Mode[] modes = Mode.values();
-        int width = (innerWidth() - (modes.length - 1) * GAP) / modes.length;
+        int viewWidth = 2 * BUTTON_HEIGHT + 2;
+        int width = (innerWidth() - viewWidth - modes.length * GAP) / modes.length;
         int x = innerLeft();
         for (Mode mode : modes) {
             boolean current = PalettePanel.mode() == mode;
@@ -161,6 +219,16 @@ final class PaletteSection extends AbstractSection {
                     + mode.name().toLowerCase(Locale.ROOT) + ".tooltip")));
             button.active = !current;
             x += width + GAP;
+        }
+        x = innerRight() - viewWidth;
+        for (View view : View.values()) {
+            boolean current = PalettePanel.view() == view;
+            String key = "observatory_debug.palette.view." + view.name().toLowerCase(Locale.ROOT);
+            var button = host.place(new IconButton(Component.translatable(key), view == View.TILES ? Items.ITEM_FRAME : Items.WRITABLE_BOOK,
+                    x, y, BUTTON_HEIGHT, () -> PalettePanel.setView(view), current, true).iconOnly());
+            button.setTooltip(Tooltip.create(Component.translatable(key + ".tooltip")));
+            button.active = !current;
+            x += BUTTON_HEIGHT + 2;
         }
     }
 
@@ -198,6 +266,65 @@ final class PaletteSection extends AbstractSection {
             button.active = PalettePanel.harmony() != scheme;
             x += width + GAP;
         }
+    }
+
+    /** How many blocks, how far they may stray, which materials, the wall pattern, and a new layout. */
+    private void addMixRow(int y) {
+        VariationMix mix = PalettePanel.mix();
+        Component shuffle = Component.translatable("observatory_debug.palette.shuffle");
+        int shuffleWidth = font.width(shuffle) + 16;
+        int width = (innerWidth() - shuffleWidth - 4 * GAP) / 4;
+        int x = innerLeft();
+        var sizes = IntStream.rangeClosed(Variation.MIN_BLOCKS, Variation.MAX_BLOCKS).boxed().toList();
+        host.place(CycleButton.<Integer>builder(count -> Component.translatable("observatory_debug.palette.mix.blocks.value", count))
+                .withValues(sizes).displayOnlyValue().withInitialValue(mix.count())
+                .withTooltip(value -> Tooltip.create(Component.translatable("observatory_debug.palette.mix.blocks.tooltip")))
+                .create(x, y, width, BUTTON_HEIGHT, Component.translatable("observatory_debug.palette.mix.blocks"),
+                        (button, value) -> PalettePanel.mix().setCount(value)));
+        x += width + GAP;
+        host.place(CycleButton.<Spread>builder(PaletteSection::spreadLabel).withValues(Spread.values()).displayOnlyValue()
+                .withInitialValue(mix.spread())
+                .withTooltip(value -> Tooltip.create(Component.translatable("observatory_debug.palette.spread.tooltip",
+                        String.format(Locale.ROOT, "%.0f", value.deltaE()))))
+                .create(x, y, width, BUTTON_HEIGHT, Component.translatable("observatory_debug.palette.spread"),
+                        (button, value) -> PalettePanel.mix().setSpread(value)));
+        x += width + GAP;
+        host.place(CycleButton.<Material>builder(PaletteSection::materialLabel).withValues(Material.values()).displayOnlyValue()
+                .withInitialValue(mix.material())
+                .withTooltip(value -> Tooltip.create(Component.translatable("observatory_debug.palette.material."
+                        + value.name().toLowerCase(Locale.ROOT) + ".tooltip")))
+                .create(x, y, width, BUTTON_HEIGHT, Component.translatable("observatory_debug.palette.material"),
+                        (button, value) -> PalettePanel.mix().setMaterial(value)));
+        x += width + GAP;
+        addStyleButton(x, y, width, Mode.VARIATION);
+        x += width + GAP;
+        shuffleButton = host.place(Button.builder(shuffle, b -> PalettePanel.shuffle())
+                .bounds(x, y, innerRight() - x, BUTTON_HEIGHT).build());
+        shuffleButton.setTooltip(Tooltip.create(Component.translatable("observatory_debug.palette.shuffle.tooltip")));
+    }
+
+    /** The wall pattern and shuffle buttons at the right of the header line; returns their left edge. */
+    private int addWallControls(int y) {
+        Mode mode = PalettePanel.mode();
+        Component shuffle = Component.translatable("observatory_debug.palette.shuffle");
+        int shuffleWidth = font.width(shuffle) + 16;
+        int styleWidth = PalettePanel.wallStyles(mode).stream().mapToInt(style -> font.width(styleLabel(style))).max().orElse(40) + 16;
+        int x = innerRight() - shuffleWidth;
+        shuffleButton = host.place(Button.builder(shuffle, b -> PalettePanel.shuffle()).bounds(x, y, shuffleWidth, BUTTON_HEIGHT).build());
+        shuffleButton.setTooltip(Tooltip.create(Component.translatable("observatory_debug.palette.shuffle.tooltip")));
+        shuffleButton.active = PalettePanel.wallStyle(mode) != Style.BANDS;
+        x -= styleWidth + GAP;
+        addStyleButton(x, y, styleWidth, mode);
+        return x;
+    }
+
+    private void addStyleButton(int x, int y, int width, Mode mode) {
+        host.place(CycleButton.<Style>builder(PaletteSection::styleLabel).withValues(PalettePanel.wallStyles(mode))
+                .displayOnlyValue().withInitialValue(PalettePanel.wallStyle(mode))
+                .withTooltip(value -> Tooltip.create(Component.translatable("observatory_debug.palette.pattern."
+                        + value.name().toLowerCase(Locale.ROOT) + ".tooltip")))
+                .create(x, y, width, BUTTON_HEIGHT, Component.translatable("observatory_debug.palette.pattern"),
+                        (button, value) -> PalettePanel.setWallStyle(mode, value)));
     }
 
     /** Stop chips, add and remove, the step count and the repeat choice. */
@@ -292,59 +419,100 @@ final class PaletteSection extends AbstractSection {
         x += width + GAP;
         host.place(CycleButton.booleanBuilder(Component.translatable("observatory_debug.palette.mods.vanilla"),
                         Component.translatable("observatory_debug.palette.mods.all")).displayOnlyValue()
-                .withInitialValue("minecraft".equals(filter.namespace()))
+                .withInitialValue(BlockSwatch.VANILLA.equals(filter.namespace()))
                 .withTooltip(value -> Tooltip.create(Component.translatable("observatory_debug.palette.mods.tooltip")))
                 .create(x, y, innerRight() - x, BUTTON_HEIGHT, Component.translatable("observatory_debug.palette.mods"),
-                        (button, value) -> PalettePanel.setFilter(PalettePanel.filter().withNamespace(value ? "minecraft" : null))));
+                        (button, value) -> PalettePanel.setFilter(PalettePanel.filter().withNamespace(value ? BlockSwatch.VANILLA : null))));
     }
 
     private void addFooter(Mode mode) {
         int right = innerRight() - 72 - GAP;
         int x = innerLeft();
-        if (mode == Mode.PALETTES) {
-            Component remove = Component.translatable("observatory_debug.palette.remove");
-            Component copyHex = Component.translatable("observatory_debug.palette.copy.hex");
-            Component copyIds = Component.translatable("observatory_debug.palette.copy.ids");
-            removeButton = host.place(Button.builder(remove, b -> removeHighlighted())
-                    .bounds(x, footer(), font.width(remove) + 12, BUTTON_HEIGHT).build());
-            x = removeButton.getRight() + GAP;
-            upButton = host.place(button("↑", x, footer(), BUTTON_HEIGHT, () -> moveHighlighted(-1)));
-            upButton.setTooltip(Tooltip.create(Component.translatable("observatory_debug.palette.up.tooltip")));
-            x += BUTTON_HEIGHT + 2;
-            downButton = host.place(button("↓", x, footer(), BUTTON_HEIGHT, () -> moveHighlighted(1)));
-            downButton.setTooltip(Tooltip.create(Component.translatable("observatory_debug.palette.down.tooltip")));
-            x += BUTTON_HEIGHT + GAP;
-            int copyWidth = Math.min((right - x - GAP) / 2, Math.max(font.width(copyHex), font.width(copyIds)) + 12);
-            copyHexButton = host.place(Button.builder(copyHex, b -> PalettePanel.copy(CopyFormat.HEX))
-                    .bounds(x, footer(), copyWidth, BUTTON_HEIGHT).build());
-            copyHexButton.setTooltip(Tooltip.create(Component.translatable("observatory_debug.palette.copy.hex.tooltip")));
-            copyIdsButton = host.place(Button.builder(copyIds, b -> PalettePanel.copy(CopyFormat.IDS))
-                    .bounds(x + copyWidth + GAP, footer(), copyWidth, BUTTON_HEIGHT).build());
-            copyIdsButton.setTooltip(Tooltip.create(Component.translatable("observatory_debug.palette.copy.ids.tooltip")));
-            return;
+        Component preview = Component.translatable(PalettePanel.preview()
+                ? "observatory_debug.palette.preview.off" : "observatory_debug.palette.preview.on");
+        int previewWidth = Math.max(font.width(Component.translatable("observatory_debug.palette.preview.on")),
+                font.width(Component.translatable("observatory_debug.palette.preview.off"))) + 12;
+        switch (mode) {
+            case PALETTES -> {
+                Component remove = Component.translatable("observatory_debug.palette.remove");
+                Component copyHex = Component.translatable("observatory_debug.palette.copy.hex");
+                Component copyIds = Component.translatable("observatory_debug.palette.copy.ids");
+                removeButton = host.place(Button.builder(remove, b -> removeHighlighted())
+                        .bounds(x, footer(), font.width(remove) + 12, BUTTON_HEIGHT).build());
+                x = removeButton.getRight() + GAP;
+                upButton = host.place(button("↑", x, footer(), BUTTON_HEIGHT, () -> moveHighlighted(-1)));
+                upButton.setTooltip(Tooltip.create(Component.translatable("observatory_debug.palette.up.tooltip")));
+                x += BUTTON_HEIGHT + 2;
+                downButton = host.place(button("↓", x, footer(), BUTTON_HEIGHT, () -> moveHighlighted(1)));
+                downButton.setTooltip(Tooltip.create(Component.translatable("observatory_debug.palette.down.tooltip")));
+                x += BUTTON_HEIGHT + GAP;
+                int copyWidth = Math.min((right - x - previewWidth - 2 * GAP) / 2, Math.max(font.width(copyHex), font.width(copyIds)) + 12);
+                copyHexButton = host.place(Button.builder(copyHex, b -> PalettePanel.copy(CopyFormat.HEX))
+                        .bounds(x, footer(), copyWidth, BUTTON_HEIGHT).build());
+                copyHexButton.setTooltip(Tooltip.create(Component.translatable("observatory_debug.palette.copy.hex.tooltip")));
+                x += copyWidth + GAP;
+                copyIdsButton = host.place(Button.builder(copyIds, b -> PalettePanel.copy(CopyFormat.IDS))
+                        .bounds(x, footer(), copyWidth, BUTTON_HEIGHT).build());
+                copyIdsButton.setTooltip(Tooltip.create(Component.translatable("observatory_debug.palette.copy.ids.tooltip")));
+                x += copyWidth + GAP;
+                addPreviewButton(x, previewWidth, preview);
+            }
+            case VARIATION -> {
+                lessButton = host.place(button("−", x, footer(), BUTTON_HEIGHT, () -> changeWeight(-1)));
+                lessButton.setTooltip(Tooltip.create(Component.translatable("observatory_debug.palette.weight.less.tooltip")));
+                x += BUTTON_HEIGHT + 2;
+                moreButton = host.place(button("+", x, footer(), BUTTON_HEIGHT, () -> changeWeight(1)));
+                moreButton.setTooltip(Tooltip.create(Component.translatable("observatory_debug.palette.weight.more.tooltip")));
+                x += BUTTON_HEIGHT + GAP;
+                Component swap = Component.translatable("observatory_debug.palette.swap");
+                swapButton = host.place(Button.builder(swap, b -> swapHighlighted())
+                        .bounds(x, footer(), font.width(swap) + 16, BUTTON_HEIGHT).build());
+                x = swapButton.getRight() + GAP;
+                Component addAll = Component.translatable("observatory_debug.palette.add_mix");
+                addMixButton = host.place(Button.builder(addAll, b -> addMix())
+                        .bounds(x, footer(), Math.min(right - x, font.width(addAll) + 16), BUTTON_HEIGHT).build());
+            }
+            default -> {
+                Component add = Component.translatable("observatory_debug.palette.add");
+                Component second = Component.translatable(mode == Mode.GRADIENT
+                        ? "observatory_debug.palette.add_all" : "observatory_debug.palette.use_source");
+                boolean previews = mode != Mode.MATCH;
+                int room = right - x - (previews ? previewWidth + GAP : 0);
+                int width = Math.min((room - GAP) / 2, Math.max(font.width(add), font.width(second)) + 16);
+                addButton = host.place(Button.builder(add, b -> addHighlighted()).bounds(x, footer(), width, BUTTON_HEIGHT).build());
+                secondButton = host.place(Button.builder(second, b -> {
+                    if (PalettePanel.mode() == Mode.GRADIENT) addAllSteps();
+                    else useHighlightedAsSource();
+                }).bounds(x + width + GAP, footer(), width, BUTTON_HEIGHT).build());
+                if (previews) addPreviewButton(x + 2 * (width + GAP), previewWidth, preview);
+            }
         }
-        Component add = Component.translatable("observatory_debug.palette.add");
-        Component second = Component.translatable(mode == Mode.GRADIENT
-                ? "observatory_debug.palette.add_all" : "observatory_debug.palette.use_source");
-        int width = Math.min((right - x - GAP) / 2, Math.max(font.width(add), font.width(second)) + 16);
-        addButton = host.place(Button.builder(add, b -> addHighlighted()).bounds(x, footer(), width, BUTTON_HEIGHT).build());
-        secondButton = host.place(Button.builder(second, b -> {
-            if (PalettePanel.mode() == Mode.GRADIENT) addAllSteps();
-            else useHighlightedAsSource();
-        }).bounds(x + width + GAP, footer(), width, BUTTON_HEIGHT).build());
+    }
+
+    private void addPreviewButton(int x, int width, Component label) {
+        var button = host.place(Button.builder(label, b -> PalettePanel.setPreview(!PalettePanel.preview()))
+                .bounds(x, footer(), width, BUTTON_HEIGHT).build());
+        button.setTooltip(Tooltip.create(Component.translatable(PalettePanel.preview()
+                ? "observatory_debug.palette.preview.off.tooltip" : "observatory_debug.palette.preview.on.tooltip")));
     }
 
     // Updates
 
     /** The panel state that decides which widgets exist; a change rebuilds the tab. */
-    private record Layout(Mode mode, Harmony harmony, int stops, int selectedStop, int palette, int palettes) {
+    private record Layout(Mode mode, Harmony harmony, int stops, int selectedStop, int palette, int palettes, View view,
+            boolean wall, Style style, int mixBlocks, Spread spread, Material material) {
         static Layout current() {
             Mode mode = PalettePanel.mode();
             var book = PalettePanel.book();
+            boolean variation = mode == Mode.VARIATION;
             return new Layout(mode, mode == Mode.HARMONY ? PalettePanel.harmony() : null,
                     mode == Mode.GRADIENT ? PalettePanel.stops().size() : 0,
                     mode == Mode.GRADIENT ? PalettePanel.selectedStop() : 0,
-                    mode == Mode.PALETTES ? book.active() : 0, mode == Mode.PALETTES ? book.palettes().size() : 0);
+                    mode == Mode.PALETTES ? book.active() : 0, mode == Mode.PALETTES ? book.palettes().size() : 0,
+                    PalettePanel.view(), PalettePanel.showsWall(),
+                    PalettePanel.showsWall() ? PalettePanel.wallStyle(mode) : null,
+                    variation ? PalettePanel.mix().count() : 0, variation ? PalettePanel.mix().spread() : null,
+                    variation ? PalettePanel.mix().material() : null);
         }
     }
 
@@ -378,7 +546,8 @@ final class PaletteSection extends AbstractSection {
         shownIndex = index;
         shownPhase = status.phase();
         gradient = null;
-        var rows = new ArrayList<RowData>();
+        harmonyHeads = List.of();
+        var rows = new ArrayList<PaletteResult>();
         Face face = PalettePanel.filter().face();
         switch (PalettePanel.mode()) {
             case MATCH -> {
@@ -387,9 +556,13 @@ final class PaletteSection extends AbstractSection {
                     ColorChoice source = PalettePanel.source();
                     Set<String> excluded = source.block() == null ? Set.of() : Set.of(source.block());
                     for (var match : index.nearest(source.color(face), PalettePanel.filter(), RESULT_LIMIT, excluded)) {
-                        rows.add(RowData.match(match.swatch().block(), match.swatch(), match.shownColor(), match.deltaE(), -1, ""));
+                        rows.add(PaletteResult.match(match.swatch().block(), match.swatch(), match.shownColor(), match.deltaE(), -1, ""));
                     }
                 }
+            }
+            case VARIATION -> {
+                if (PalettePanel.searchingNames()) nameRows(rows, PalettePanel.query());
+                else mixRows(rows, index);
             }
             case HARMONY -> {
                 if (PalettePanel.searchingNames()) nameRows(rows, PalettePanel.query());
@@ -404,44 +577,115 @@ final class PaletteSection extends AbstractSection {
                 for (int i = 0; i < entries.size(); i++) {
                     var entry = entries.get(i);
                     BlockSwatch swatch = index.find(entry.block()).orElse(null);
-                    rows.add(new RowData(i + ":" + entry.block(), entry.block(), swatch, entry.rgb(), Double.NaN, -1, (i + 1) + ".", false));
+                    float[] scale = swatch == null || !swatch.has(Trait.TINTED) ? null
+                            : BlockTiles.tintScale(entry.rgb(), swatch.color(face));
+                    rows.add(new PaletteResult(i + ":" + entry.block(), entry.block(), swatch, entry.rgb(), Double.NaN, -1,
+                            (i + 1) + ".", false, "", scale));
                 }
             }
         }
-        list.update(rows);
+        if (results != null) results.update(rows);
+        updateWalls(rows, index, face);
         updateHeader();
         updateButtons();
     }
 
-    private void nameRows(List<RowData> rows, String query) {
+    private void nameRows(List<PaletteResult> rows, String query) {
         for (BlockSwatch swatch : BlockColorCatalog.search(query, NAME_LIMIT)) {
-            rows.add(new RowData("name:" + swatch.block(), swatch.block(), swatch,
-                    swatch.color(PalettePanel.filter().face()), Double.NaN, -1, "", true));
+            rows.add(PaletteResult.named(swatch, swatch.color(PalettePanel.filter().face())));
         }
     }
 
-    private void harmonyRows(List<RowData> rows, SwatchIndex index, Face face) {
+    private void mixRows(List<PaletteResult> rows, SwatchIndex index) {
+        VariationMix mix = PalettePanel.mix();
+        mix.refresh(index, PalettePanel.source(), PalettePanel.filter());
+        var list = mix.members();
+        for (int i = 0; i < list.size(); i++) {
+            Match match = list.get(i);
+            rows.add(PaletteResult.match("mix:" + match.swatch().block(), match.swatch(), match.shownColor(), match.deltaE(), -1,
+                    i == 0 ? "Base" : "").withBadge(mix.percent(i) + "%"));
+        }
+    }
+
+    private void harmonyRows(List<PaletteResult> rows, SwatchIndex index, Face face) {
         ColorChoice source = PalettePanel.source();
         List<Integer> colors = PalettePanel.harmony().colors(source.color(face));
         Set<String> excluded = source.block() == null ? Set.of() : Set.of(source.block());
+        boolean heads = PalettePanel.view() == View.TILES;
+        var groupHeads = new ArrayList<PaletteResult>();
         // Index 0 is the base color itself, which Match already covers.
         for (int group = 1; group < colors.size(); group++) {
             int target = colors.get(group);
+            PaletteResult head = PaletteResult.color("color:" + group, target);
+            groupHeads.add(head);
+            if (heads) rows.add(head);
             for (var match : index.nearest(target, PalettePanel.filter(), HARMONY_CHOICES, excluded)) {
-                rows.add(RowData.match(group + ":" + match.swatch().block(), match.swatch(), match.shownColor(),
+                rows.add(PaletteResult.match(group + ":" + match.swatch().block(), match.swatch(), match.shownColor(),
                         match.deltaE(), target, ""));
             }
         }
+        harmonyHeads = List.copyOf(groupHeads);
     }
 
-    private void gradientRows(List<RowData> rows, SwatchIndex index, Face face) {
+    private void gradientRows(List<PaletteResult> rows, SwatchIndex index, Face face) {
         var stops = PalettePanel.stops().stream().map(stop -> stop.color(face)).toList();
         gradient = Gradients.match(index, stops, PalettePanel.steps(), PalettePanel.filter(), PalettePanel.eachOnce());
         for (int i = 0; i < gradient.steps().size(); i++) {
             var match = gradient.steps().get(i);
-            rows.add(RowData.match(i + ":" + match.swatch().block(), match.swatch(), match.shownColor(), match.deltaE(),
+            rows.add(PaletteResult.match(i + ":" + match.swatch().block(), match.swatch(), match.shownColor(), match.deltaE(),
                     gradient.targets().get(i), (i + 1) + "."));
         }
+    }
+
+    /** Fills the texture strip and the preview wall from the current results. */
+    private void updateWalls(List<PaletteResult> rows, SwatchIndex index, Face face) {
+        Mode mode = PalettePanel.mode();
+        if (textureStrip != null) {
+            var steps = gradient == null ? List.<BlockWall.Entry>of() : gradient.steps().stream()
+                    .map(match -> new BlockWall.Entry(match.swatch().block(), match.shownColor())).toList();
+            textureStrip.setContent(steps, Collections.nCopies(steps.size(), 1), Style.BANDS, 0, face);
+        }
+        if (wall == null) return;
+        var entries = new ArrayList<BlockWall.Entry>();
+        var weights = new ArrayList<Integer>();
+        switch (mode) {
+            case GRADIENT -> {
+                if (gradient != null) {
+                    for (Match match : gradient.steps()) entries.add(new BlockWall.Entry(match.swatch().block(), match.shownColor()));
+                }
+            }
+            case VARIATION -> {
+                VariationMix mix = PalettePanel.mix();
+                // Lighter to darker, so patches shade from one neighbor to the next.
+                var order = IntStream.range(0, mix.members().size()).boxed()
+                        .sorted(Comparator.comparingDouble(i -> -ColorMath.toOkLab(mix.members().get(i).shownColor()).l())).toList();
+                for (int i : order) {
+                    Match match = mix.members().get(i);
+                    entries.add(new BlockWall.Entry(match.swatch().block(), match.shownColor()));
+                    weights.add(mix.weights().get(i));
+                }
+            }
+            case HARMONY -> {
+                ColorChoice source = PalettePanel.source();
+                BlockSwatch base = source.swatch() != null ? source.swatch()
+                        : index.nearest(source.rgb(), PalettePanel.filter(), 1, Set.of()).stream().map(Match::swatch).findFirst().orElse(null);
+                if (base != null) entries.add(new BlockWall.Entry(base.block(), base.color(face)));
+                String group = null;
+                for (PaletteResult row : rows) {
+                    if (!row.isBlock()) continue;
+                    String prefix = row.key().substring(0, row.key().indexOf(':'));
+                    if (prefix.equals(group)) continue;
+                    group = prefix;
+                    entries.add(new BlockWall.Entry(row.block(), row.shown()));
+                }
+            }
+            case PALETTES -> {
+                for (PaletteResult row : rows) entries.add(new BlockWall.Entry(row.block(), row.shown(), row.tintScale()));
+            }
+            case MATCH -> {}
+        }
+        if (weights.isEmpty()) weights.addAll(Collections.nCopies(entries.size(), 1));
+        wall.setContent(entries, weights, PalettePanel.wallStyle(mode), PalettePanel.wallSeed(), face);
     }
 
     private void updateHeader() {
@@ -456,16 +700,18 @@ final class PaletteSection extends AbstractSection {
         Face face = PalettePanel.filter().face();
         emptyMessage = "No blocks pass these filters. Try All placeable, Any texture or All mods.";
         switch (mode) {
-            case MATCH, HARMONY -> {
+            case MATCH, HARMONY, VARIATION -> {
                 if (PalettePanel.searchingNames()) {
                     header = "Blocks named “" + PalettePanel.query().strip() + "” · click one to use its color";
                     emptyMessage = "No block name or ID contains that text. A color needs # and 3 or 6 hex digits.";
                 } else {
                     ColorChoice source = PalettePanel.source();
                     String color = ColorMath.hex(source.color(face));
-                    if (mode == Mode.MATCH) header = "Closest to " + source.label() + (source.swatch() == null ? "" : " " + color);
+                    String named = source.label() + (source.swatch() == null ? "" : " " + color);
+                    if (mode == Mode.MATCH) header = "Closest to " + named;
+                    else if (mode == Mode.VARIATION) mixHeader(named);
                     else {
-                        header = schemeName(PalettePanel.harmony()) + " of " + source.label() + (source.swatch() == null ? "" : " " + color);
+                        header = schemeName(PalettePanel.harmony()) + " of " + named;
                         if (Harmony.nearlyGrey(source.color(face)) && PalettePanel.harmony() != Harmony.TINTS_AND_SHADES) {
                             header += " · nearly grey, so hues barely change";
                             headerColor = PanelStyle.WARNING;
@@ -487,7 +733,7 @@ final class PaletteSection extends AbstractSection {
                     header = "Middle stops fall between steps · " + Math.min(Gradients.MAX_STEPS, suggested)
                             + " steps would land on each";
                 } else {
-                    header = PalettePanel.steps() + " steps through " + PalettePanel.stops().size() + " stops · top bar ideal, lower bar blocks";
+                    header = PalettePanel.steps() + " steps through " + PalettePanel.stops().size() + " stops · bar shows the ideal colors";
                 }
             }
             case PALETTES -> {
@@ -499,31 +745,61 @@ final class PaletteSection extends AbstractSection {
                     header = String.format(Locale.ROOT, "%d of %d blocks · palette %d of %d · saved to observatory/palettes.json",
                             book.current().entries().size(), PaletteBook.MAX_ENTRIES, book.active() + 1, book.palettes().size());
                 }
-                emptyMessage = "Empty. Add blocks from Match, Gradient or Harmony.";
+                emptyMessage = "Empty. Add blocks from Match, Gradient, Variation or Harmony.";
             }
         }
+    }
+
+    private void mixHeader(String named) {
+        VariationMix mix = PalettePanel.mix();
+        if (mix.members().isEmpty()) {
+            header = "No block passes these filters";
+            headerColor = PanelStyle.WARNING;
+            return;
+        }
+        if (!mix.complete()) {
+            header = "Only " + mix.members().size() + " of " + mix.count() + " blocks fit " + spreadLabel(mix.spread()).getString()
+                    + (mix.material() == Material.SAME ? " · try a wider spread, any material or other filters"
+                            : " · try a wider spread or other filters");
+            headerColor = PanelStyle.WARNING;
+            return;
+        }
+        var colors = mix.members().stream().map(Match::shownColor).toList();
+        header = "Mix for " + named + " · reads as " + ColorMath.hex(Variation.average(colors, mix.weights()));
     }
 
     private void updateButtons() {
         boolean ready = BlockColorCatalog.status().phase() == Phase.READY;
         String highlighted = PalettePanel.highlighted();
         PaletteBook book = PalettePanel.book();
+        Component full = Component.translatable("observatory_debug.palette.reason.full", book.current().name());
         if (addButton != null) {
             Component reason = !ready ? NOT_READY : highlighted == null ? NO_ROW
                     : book.current().contains(highlighted) ? Component.translatable("observatory_debug.palette.reason.present", book.current().name())
-                    : book.current().full() ? Component.translatable("observatory_debug.palette.reason.full", book.current().name())
+                    : book.current().full() ? full
                     : null;
             Availability.apply(addButton, reason, ADD_HELP);
         }
         if (secondButton != null) {
             if (PalettePanel.mode() == Mode.GRADIENT) {
                 boolean any = gradient != null && !gradient.steps().isEmpty();
-                Availability.apply(secondButton, !ready ? NOT_READY : !any ? NO_ROW
-                        : book.current().full() ? Component.translatable("observatory_debug.palette.reason.full", book.current().name())
-                        : null, Tooltip.create(Component.translatable("observatory_debug.palette.add_all.tooltip")));
+                Availability.apply(secondButton, !ready ? NOT_READY : !any ? NO_ROW : book.current().full() ? full : null,
+                        Tooltip.create(Component.translatable("observatory_debug.palette.add_all.tooltip")));
             } else {
                 Availability.apply(secondButton, !ready ? NOT_READY : highlighted == null ? NO_ROW : null, SOURCE_HELP);
             }
+        }
+        if (lessButton != null) {
+            VariationMix mix = PalettePanel.mix();
+            int position = highlighted == null ? -1 : mix.position(highlighted);
+            Component pick = Component.translatable("observatory_debug.palette.reason.no_member");
+            lessButton.active = mix.canChangeWeight(position, -1);
+            moreButton.active = mix.canChangeWeight(position, 1);
+            Availability.apply(swapButton, position < 0 ? pick
+                    : position == 0 ? Component.translatable("observatory_debug.palette.reason.base") : null,
+                    Tooltip.create(Component.translatable("observatory_debug.palette.swap.tooltip")));
+            Availability.apply(addMixButton, !ready ? NOT_READY : mix.members().isEmpty() ? NO_ROW : book.current().full() ? full : null,
+                    Tooltip.create(Component.translatable("observatory_debug.palette.add_mix.tooltip")));
         }
         if (removeButton != null) {
             int index = highlightedIndex();
@@ -556,6 +832,23 @@ final class PaletteSection extends AbstractSection {
         PalettePanel.addAllToPalette(gradient.steps().stream().map(match -> match.swatch().block()).toList());
     }
 
+    private void addMix() {
+        PalettePanel.addAllToPalette(PalettePanel.mix().members().stream().map(match -> match.swatch().block()).toList());
+    }
+
+    private void changeWeight(int delta) {
+        String block = PalettePanel.highlighted();
+        if (block != null) PalettePanel.mix().changeWeight(PalettePanel.mix().position(block), delta);
+    }
+
+    private void swapHighlighted() {
+        String block = PalettePanel.highlighted();
+        if (block == null) return;
+        VariationMix mix = PalettePanel.mix();
+        int position = mix.position(block);
+        if (mix.swap(position)) PalettePanel.highlight(mix.members().get(position).swatch().block());
+    }
+
     private void useHighlightedAsSource() {
         String block = PalettePanel.highlighted();
         if (block == null) return;
@@ -564,8 +857,26 @@ final class PaletteSection extends AbstractSection {
         PalettePanel.setMode(Mode.MATCH);
     }
 
+    /** Highlights a block clicked in a wall or strip, and its result if one is shown. */
+    private void highlightBlock(String block) {
+        PalettePanel.highlight(block);
+        if (results != null) results.selectBlock(block);
+        updateButtons();
+    }
+
+    private void choose(PaletteResult row) {
+        if (PalettePanel.mode() == Mode.GRADIENT) PalettePanel.chooseStop(row.block());
+        else PalettePanel.chooseSource(row.block());
+    }
+
+    /** What Enter or a double click does to a result. */
+    private void activate(PaletteResult row) {
+        if (row.chooses()) choose(row);
+        else if (row.isBlock() && PalettePanel.mode() != Mode.PALETTES) addHighlighted();
+    }
+
     private int highlightedIndex() {
-        String key = list == null ? null : list.highlightedKey();
+        String key = results == null ? null : results.highlightedKey();
         if (key == null || PalettePanel.mode() != Mode.PALETTES) return -1;
         int colon = key.indexOf(':');
         try {
@@ -587,7 +898,7 @@ final class PaletteSection extends AbstractSection {
         String block = PalettePanel.book().current().entries().get(index).block();
         if (PalettePanel.update(book -> book.move(index, offset))) {
             int moved = Math.max(0, Math.min(PalettePanel.book().current().entries().size() - 1, index + offset));
-            list.pendingKey = moved + ":" + block;
+            results.setPendingKey(moved + ":" + block);
         }
     }
 
@@ -607,7 +918,10 @@ final class PaletteSection extends AbstractSection {
         return false;
     }
 
-    @Override public GuiEventListener initialFocus() { return searchField != null ? searchField : list; }
+    @Override public GuiEventListener initialFocus() {
+        if (searchField != null) return searchField;
+        return results instanceof GuiEventListener listener ? listener : null;
+    }
 
     // Drawing
 
@@ -621,16 +935,37 @@ final class PaletteSection extends AbstractSection {
                 host.showTooltip(Component.literal(ColorMath.hex(color) + " · " + faceLabel(face).getString()));
             }
         }
-        graphics.drawString(font, fit(header, innerWidth()), innerLeft(), headerY, headerColor);
-        if (previewY >= 0 && gradient != null && !gradient.steps().isEmpty()) {
+        graphics.drawString(font, fit(header, headerRight - innerLeft()), innerLeft(), headerY, headerColor);
+        if (previewY >= 0 && gradient != null && !gradient.steps().isEmpty() && textureStrip != null) {
             int steps = gradient.targets().size();
+            int left = innerLeft() + (innerWidth() - textureStrip.columns() * stripCell()) / 2;
+            int width = textureStrip.columns() * stripCell();
             for (int i = 0; i < steps; i++) {
-                int left = innerLeft() + i * innerWidth() / steps, right = innerLeft() + (i + 1) * innerWidth() / steps;
-                graphics.fill(left, previewY, right, previewY + 5, 0xFF000000 | gradient.targets().get(i));
-                graphics.fill(left, previewY + 6, right, previewY + 11, 0xFF000000 | gradient.steps().get(i).shownColor());
+                int from = left + i * width / steps, to = left + (i + 1) * width / steps;
+                graphics.fill(from, previewY, to, previewY + 4, 0xFF000000 | gradient.targets().get(i));
             }
-            graphics.renderOutline(innerLeft() - 1, previewY - 1, innerWidth() + 2, 13, 0xFF000000);
         }
+        if (detailsY >= 0) {
+            String details = detailsText();
+            graphics.drawString(font, fit(details, innerWidth()), innerLeft(), detailsY, PanelStyle.MUTED);
+        }
+    }
+
+    private int stripCell() {
+        int columns = Math.max(1, textureStrip.columns());
+        return Math.min(TEXTURE_STRIP, innerWidth() / columns);
+    }
+
+    /** One line about the highlighted tile, so tiles need no text of their own. */
+    private String detailsText() {
+        PaletteResult row = results == null ? null : results.highlighted();
+        if (row == null) {
+            if (PalettePanel.mode() == Mode.VARIATION) return "Click a block to change its share or swap it";
+            return results instanceof ResultTiles grid && !grid.items().isEmpty() ? "Hover a tile for its name · click to select" : "";
+        }
+        if (!row.isBlock()) return "Ideal color " + ColorMath.hex(row.shown()) + " · the blocks after it are the closest to it";
+        return (row.prefix().isEmpty() || !Character.isLetter(row.prefix().charAt(0)) ? "" : row.prefix() + " · ")
+                + BlockColorCatalog.name(row.block()) + " · " + info(row);
     }
 
     static void swatch(GuiGraphics graphics, int x, int y, int width, int height, int rgb) {
@@ -638,13 +973,19 @@ final class PaletteSection extends AbstractSection {
         graphics.fill(x + 1, y + 1, x + width - 1, y + height - 1, 0xFF000000 | rgb);
     }
 
-    private ItemStack icon(String block) {
-        return icons.computeIfAbsent(block, id -> {
-            ResourceLocation location = ResourceLocation.tryParse(id);
-            Item item = location == null ? Items.AIR
-                    : BuiltInRegistries.BLOCK.getOptional(location).map(found -> found.asItem()).orElse(Items.AIR);
-            return item == Items.AIR ? ItemStack.EMPTY : new ItemStack(item);
-        });
+    private Component describeEntry(BlockWall.Entry entry) {
+        return Component.literal(BlockColorCatalog.name(entry.block()) + "\n" + ColorMath.hex(entry.rgb()) + " · " + entry.block());
+    }
+
+    /** Hex, distance, notes and, where blocks share names, the ID: the second line of a row. */
+    private static String info(PaletteResult row) {
+        String hex = ColorMath.hex(row.shown());
+        String distance = Double.isNaN(row.deltaE()) ? "" : String.format(Locale.ROOT, " · ΔE %.1f", row.deltaE());
+        String share = row.badge().isEmpty() ? "" : " · " + row.badge();
+        String notes = traits(row.swatch());
+        String id = PalettePanel.mode() == Mode.PALETTES || row.chooses() || !row.block().startsWith(BlockSwatch.VANILLA + ":")
+                ? " · " + row.block() : "";
+        return hex + distance + share + (notes.isEmpty() ? "" : " · " + notes) + id;
     }
 
     // Labels
@@ -657,6 +998,7 @@ final class PaletteSection extends AbstractSection {
         return switch (mode) {
             case MATCH -> Items.SPYGLASS;
             case GRADIENT -> Items.MAGENTA_DYE;
+            case VARIATION -> Items.MOSSY_COBBLESTONE;
             case HARMONY -> Items.NOTE_BLOCK;
             case PALETTES -> Items.CHEST;
         };
@@ -678,74 +1020,196 @@ final class PaletteSection extends AbstractSection {
         return Component.translatable("observatory_debug.palette.texture." + texture.name().toLowerCase(Locale.ROOT));
     }
 
+    static Component materialLabel(Material material) {
+        return Component.translatable("observatory_debug.palette.material." + material.name().toLowerCase(Locale.ROOT));
+    }
+
+    static Component spreadLabel(Spread spread) {
+        return Component.translatable("observatory_debug.palette.spread." + spread.name().toLowerCase(Locale.ROOT));
+    }
+
+    static Component styleLabel(Style style) {
+        return Component.translatable("observatory_debug.palette.pattern." + style.name().toLowerCase(Locale.ROOT));
+    }
+
     /** Short notes about a block, such as its biome tint, for the second line of a row. */
-    static String traits(BlockSwatch swatch) {
+    static String traits(@Nullable BlockSwatch swatch) {
         if (swatch == null) return "Not installed";
         var notes = new ArrayList<String>();
         if (swatch.has(Trait.TINTED)) notes.add("Biome tint");
         if (swatch.has(Trait.APPROXIMATE)) notes.add("Approximate");
         if (swatch.has(Trait.FALLS)) notes.add("Falls");
         if (swatch.has(Trait.LIGHT)) notes.add("Light");
+        if (swatch.has(Trait.INFESTED)) notes.add("Infested");
         if (!swatch.has(Trait.ITEM)) notes.add("No item");
         else if (!swatch.has(Trait.FULL_BLOCK)) notes.add(swatch.has(Trait.CUBE) ? "See-through" : "Partial");
         return String.join(" · ", notes);
     }
 
-    // Rows
+    // Results
 
-    /**
-     * One row of results.
-     *
-     * @param target the ideal color this block stands for, or -1 for none
-     * @param chooses true when a click chooses the block as the source or stop, as in a name search
-     */
-    private record RowData(String key, String block, BlockSwatch swatch, int shown, double deltaE, int target,
-            String prefix, boolean chooses) {
-        static RowData match(String key, BlockSwatch swatch, int shown, double deltaE, int target, String prefix) {
-            return new RowData(key, swatch.block(), swatch, shown, deltaE, target, prefix, false);
+    /** The results as a list or as tiles; either keeps its selection by key across refreshes. */
+    private interface Results {
+        void update(List<PaletteResult> rows);
+
+        @Nullable String highlightedKey();
+
+        @Nullable PaletteResult highlighted();
+
+        /** Selects this key after the next update, for example a palette entry that just moved. */
+        void setPendingKey(String key);
+
+        /** Selects the first result for {@code block}, without reporting a choice. */
+        void selectBlock(String block);
+    }
+
+    /** After the view kept what it could by key: fall back to the highlighted block, then report. */
+    private static void syncHighlight(List<PaletteResult> rows, @Nullable PaletteResult selected,
+            java.util.function.Consumer<String> select) {
+        if (selected == null && PalettePanel.highlighted() != null && PalettePanel.mode() != Mode.PALETTES) {
+            for (PaletteResult row : rows) {
+                if (row.block().equals(PalettePanel.highlighted()) && !row.chooses()) {
+                    select.accept(row.key());
+                    return;
+                }
+            }
+        }
+        if (selected == null) PalettePanel.highlight(null);
+    }
+
+    private final class ResultTiles extends TileGrid<PaletteResult> implements Results {
+        private String pendingKey;
+
+        ResultTiles(int y, int height, int tile) {
+            super(font, innerLeft(), y, innerWidth(), height, tile, PaletteResult::key, null, PaletteSection.this::describe);
+            startsLine(row -> !row.isBlock());
+            onSelect(row -> {
+                PalettePanel.highlight(row == null || !row.isBlock() || row.chooses() ? null : row.block());
+                if (row != null && row.chooses()) choose(row);
+                updateButtons();
+            });
+            onActivate(PaletteSection.this::activate);
+            tooltips(host::showTooltip);
+            emptyText(() -> emptyMessage);
+        }
+
+        @Override public void update(List<PaletteResult> rows) {
+            setItems(rows);
+            if (pendingKey != null) {
+                select(pendingKey);
+                pendingKey = null;
+            }
+            syncHighlight(rows, selected(), this::select);
+            if (selected() != null && selected().isBlock() && !selected().chooses()) PalettePanel.highlight(selected().block());
+        }
+
+        @Override public @Nullable String highlightedKey() {
+            Object key = selectedKey();
+            return key == null ? null : key.toString();
+        }
+
+        @Override public @Nullable PaletteResult highlighted() { return selected(); }
+
+        @Override public void setPendingKey(String key) { pendingKey = key; }
+
+        @Override public void selectBlock(String block) {
+            for (PaletteResult row : items()) {
+                if (row.block().equals(block)) {
+                    select(row.key());
+                    return;
+                }
+            }
+        }
+
+        @Override public boolean keyPressed(int key, int scanCode, int modifiers) {
+            if (selected() != null && PalettePanel.mode() == Mode.PALETTES
+                    && (key == GLFW.GLFW_KEY_DELETE || key == GLFW.GLFW_KEY_BACKSPACE)) {
+                removeHighlighted();
+                return true;
+            }
+            return super.keyPressed(key, scanCode, modifiers);
+        }
+
+        @Override protected void paint(GuiGraphics graphics, PaletteResult row, int x, int y, int size, boolean hovered) {
+            paintTile(graphics, row, x, y, size);
         }
     }
 
-    private final class SwatchList extends RowList<SwatchRow> {
+    private Component describe(PaletteResult row) {
+        if (!row.isBlock()) return Component.literal("Ideal color " + ColorMath.hex(row.shown()));
+        String action = row.chooses() ? PalettePanel.mode() == Mode.GRADIENT
+                ? "\nClick to use for stop " + (PalettePanel.selectedStop() + 1) : "\nClick to use its color" : "";
+        return Component.literal(BlockColorCatalog.name(row.block()) + "\n" + info(row) + action);
+    }
+
+    private void paintTile(GuiGraphics graphics, PaletteResult row, int x, int y, int size) {
+        Face face = PalettePanel.filter().face();
+        if (!row.isBlock()) {
+            swatch(graphics, x, y, size, size, row.shown());
+            return;
+        }
+        BlockTiles.draw(graphics, row.block(), face, row.shown(), x, y, size, row.tintScale());
+        if (row.target() >= 0) {
+            graphics.fill(x, y + size - 4, x + size, y + size, 0xFF000000);
+            graphics.fill(x, y + size - 3, x + size, y + size, 0xFF000000 | row.target());
+        }
+        if (PalettePanel.mode() != Mode.PALETTES && PalettePanel.book().current().contains(row.block())) {
+            graphics.fill(x + size - 6, y, x + size, y + 6, 0xFF000000);
+            graphics.fill(x + size - 5, y + 1, x + size - 1, y + 5, 0xFF000000 | PanelStyle.ACCENT);
+        }
+        if (!row.badge().isEmpty()) {
+            graphics.pose().pushPose();
+            graphics.pose().translate(0, 0, 200);
+            int width = font.width(row.badge());
+            graphics.fill(x + size - width - 1, y + size - 9, x + size, y + size, 0xA0000000);
+            graphics.drawString(font, row.badge(), x + size - width, y + size - 8, PanelStyle.WHITE, false);
+            graphics.pose().popPose();
+        }
+    }
+
+    private final class SwatchList extends RowList<SwatchRow> implements Results {
         private String pendingKey;
+        private String highlightedKey;
 
         SwatchList(int y, int height) { super(minecraft(), innerLeft(), y, innerWidth(), height); }
 
         @Override protected Object keyOf(SwatchRow row) { return row.data.key(); }
 
         @Override protected void onChosen(SwatchRow row) {
-            PalettePanel.highlight(row == null ? null : row.data.block());
+            PalettePanel.highlight(row == null || !row.data.isBlock() ? null : row.data.block());
             highlightedKey = row == null ? null : row.data.key();
             updateButtons();
         }
 
-        private String highlightedKey;
+        @Override public @Nullable String highlightedKey() { return highlightedKey; }
 
-        String highlightedKey() { return highlightedKey; }
+        @Override public @Nullable PaletteResult highlighted() { return getSelected() == null ? null : getSelected().data; }
 
-        void update(List<RowData> rows) {
-            reconcile(rows, RowData::key, SwatchRow::new, (row, data) -> row.data = data);
+        @Override public void setPendingKey(String key) { pendingKey = key; }
+
+        @Override public void selectBlock(String block) {
+            for (SwatchRow row : children()) {
+                if (row.data.block().equals(block)) {
+                    showSelected(row.data.key());
+                    highlightedKey = row.data.key();
+                    ensureVisible(row);
+                    return;
+                }
+            }
+        }
+
+        @Override public void update(List<PaletteResult> rows) {
+            reconcile(rows, PaletteResult::key, SwatchRow::new, (row, data) -> row.data = data);
             String keep = pendingKey != null ? pendingKey : highlightedKey;
             pendingKey = null;
             showSelected(keep);
+            syncHighlight(rows, highlighted(), key -> showSelected(key));
             highlightedKey = getSelected() == null ? null : getSelected().data.key();
-            if (getSelected() == null && PalettePanel.highlighted() != null && PalettePanel.mode() != Mode.PALETTES) {
-                for (SwatchRow row : children()) {
-                    if (row.data.block().equals(PalettePanel.highlighted()) && !row.data.chooses()) {
-                        showSelected(row.data.key());
-                        highlightedKey = row.data.key();
-                        break;
-                    }
-                }
-            }
-            if (getSelected() == null) PalettePanel.highlight(null);
             clampScrollAmount();
         }
 
         void choose(SwatchRow row) {
-            String block = row.data.block();
-            if (PalettePanel.mode() == Mode.GRADIENT) PalettePanel.chooseStop(block);
-            else PalettePanel.chooseSource(block);
+            PaletteSection.this.choose(row.data);
             setScrollAmount(0);
         }
 
@@ -763,8 +1227,7 @@ final class PaletteSection extends AbstractSection {
         @Override public boolean keyPressed(int key, int scanCode, int modifiers) {
             SwatchRow selected = getSelected();
             if (selected != null && (key == GLFW.GLFW_KEY_ENTER || key == GLFW.GLFW_KEY_KP_ENTER || key == GLFW.GLFW_KEY_SPACE)) {
-                if (selected.data.chooses()) choose(selected);
-                else if (PalettePanel.mode() != Mode.PALETTES) addHighlighted();
+                activate(selected.data);
                 return true;
             }
             if (selected != null && PalettePanel.mode() == Mode.PALETTES
@@ -777,55 +1240,46 @@ final class PaletteSection extends AbstractSection {
     }
 
     private final class SwatchRow extends ObjectSelectionList.Entry<SwatchRow> {
-        private RowData data;
+        private PaletteResult data;
         private long lastClick = -1;
         private final FittedText fittedName = new FittedText();
         private final FittedText fittedInfo = new FittedText();
 
-        SwatchRow(RowData data) { this.data = data; }
+        SwatchRow(PaletteResult data) { this.data = data; }
 
         private String name() { return BlockColorCatalog.name(data.block()); }
 
-        private String info() {
-            String hex = ColorMath.hex(data.shown());
-            String distance = Double.isNaN(data.deltaE()) ? "" : String.format(Locale.ROOT, " · ΔE %.1f", data.deltaE());
-            String notes = traits(data.swatch());
-            String id = PalettePanel.mode() == Mode.PALETTES || data.chooses() ? " · " + data.block() : "";
-            return hex + distance + (notes.isEmpty() ? "" : " · " + notes) + id;
-        }
-
         @Override public Component getNarration() {
-            return Component.literal(data.prefix() + " " + name() + ", " + info());
+            return Component.literal(data.prefix() + " " + name() + ", " + info(data));
         }
 
         @Override public boolean mouseClicked(double mouseX, double mouseY, int button) {
             if (button != 0) return false;
+            var list = (SwatchList) PaletteSection.this.results;
             long now = Util.getMillis();
-            boolean twice = PaletteSection.this.list.getSelected() == this && lastClick >= 0 && now - lastClick < 325;
+            boolean twice = list.getSelected() == this && lastClick >= 0 && now - lastClick < 325;
             lastClick = now;
-            PaletteSection.this.list.setSelected(this);
-            if (data.chooses()) PaletteSection.this.list.choose(this);
+            list.setSelected(this);
+            if (data.chooses()) list.choose(this);
             else if (twice && PalettePanel.mode() != Mode.PALETTES) addHighlighted();
             return true;
         }
 
         @Override public void render(GuiGraphics graphics, int index, int y, int x, int width, int height,
                 int mouseX, int mouseY, boolean hovered, float partialTick) {
-            if (hovered && PaletteSection.this.list.getSelected() != this) graphics.fill(x, y, x + width - 3, y + height, 0x32FFFFFF);
+            var list = (SwatchList) PaletteSection.this.results;
+            if (hovered && list.getSelected() != this) graphics.fill(x, y, x + width - 3, y + height, 0x32FFFFFF);
             int left = x + 1;
             if (!data.prefix().isEmpty()) {
                 graphics.drawString(font, data.prefix(), left, y + 8, PanelStyle.MUTED);
-                left += font.width("00.") + 2;
+                left += Math.max(font.width("00."), font.width(data.prefix())) + 2;
             }
             if (data.target() >= 0) {
-                swatch(graphics, left, y + 2, 8, height - 4, data.target());
-                left += 10;
+                swatch(graphics, left, y + 2, 6, height - 4, data.target());
+                left += 8;
             }
-            swatch(graphics, left, y + 2, 6, height - 4, data.shown());
-            left += 8;
-            ItemStack stack = icon(data.block());
-            if (!stack.isEmpty()) graphics.renderItem(stack, left, y + 3);
-            left += 19;
+            BlockTiles.draw(graphics, data.block(), PalettePanel.filter().face(), data.shown(), left, y + 2, height - 4, data.tintScale());
+            left += height - 1;
             boolean present = PalettePanel.mode() != Mode.PALETTES && PalettePanel.book().current().contains(data.block());
             int right = x + width - 6;
             if (present) {
@@ -834,8 +1288,8 @@ final class PaletteSection extends AbstractSection {
                 right -= font.width(mark) + 6;
             }
             graphics.drawString(font, fittedName.fit(font, name(), right - left), left, y + 2, PanelStyle.WHITE);
-            graphics.drawString(font, fittedInfo.fit(font, info(), x + width - 6 - left), left, y + 13, PanelStyle.MUTED);
-            if (hovered && mouseX >= x + 1 && mouseX < left - 19 && data.target() >= 0) {
+            graphics.drawString(font, fittedInfo.fit(font, info(data), x + width - 6 - left), left, y + 13, PanelStyle.MUTED);
+            if (hovered && mouseX >= x + 1 && mouseX < left && data.target() >= 0) {
                 host.showTooltip(Component.literal("Ideal " + ColorMath.hex(data.target()) + " · block " + ColorMath.hex(data.shown())));
             }
         }
@@ -891,7 +1345,7 @@ final class PaletteSection extends AbstractSection {
         }
     }
 
-    /** The active palette as a row of icons; clicking one uses it as the source or the selected stop. */
+    /** The active palette as a row of textures; clicking one uses it as the source or the selected stop. */
     private final class PaletteStrip extends AbstractWidget {
         PaletteStrip(int x, int y, int width) { super(x, y, width, STRIP_HEIGHT, Component.empty()); }
 
@@ -909,19 +1363,24 @@ final class PaletteSection extends AbstractSection {
             var entries = PalettePanel.book().current().entries();
             int x = getX() + labelWidth(label);
             int fits = Math.max(0, (getRight() - x - 22) / 18);
-            for (int i = 0; i < entries.size() && i < fits; i++) {
-                var entry = entries.get(i);
-                swatch(graphics, x, getY() + 15, 16, 3, entry.rgb());
-                ItemStack stack = icon(entry.block());
-                if (stack.isEmpty()) swatch(graphics, x, getY() + 1, 16, 14, entry.rgb());
-                else graphics.renderItem(stack, x, getY() + 0);
-                if (mouseX >= x && mouseX < x + 16 && mouseY >= getY() && mouseY < getBottom()) {
-                    host.showTooltip(Component.literal(BlockColorCatalog.name(entry.block()) + " · " + ColorMath.hex(entry.rgb())
-                            + (PalettePanel.mode() == Mode.PALETTES ? "" : PalettePanel.mode() == Mode.GRADIENT
-                                    ? " · click to use for stop " + (PalettePanel.selectedStop() + 1) : " · click to match it")));
+            Face face = PalettePanel.filter().face();
+            String hovered = null;
+            try (var batch = new BlockTiles.Batch(graphics)) {
+                for (int i = 0; i < entries.size() && i < fits; i++) {
+                    var entry = entries.get(i);
+                    float[] scale = BlockColorCatalog.index().find(entry.block())
+                            .filter(swatch -> swatch.has(Trait.TINTED))
+                            .map(swatch -> BlockTiles.tintScale(entry.rgb(), swatch.color(face))).orElse(null);
+                    batch.add(entry.block(), face, entry.rgb(), x, getY() + 1, 16, scale);
+                    if (mouseX >= x && mouseX < x + 16 && mouseY >= getY() && mouseY < getBottom()) {
+                        hovered = BlockColorCatalog.name(entry.block()) + " · " + ColorMath.hex(entry.rgb())
+                                + (PalettePanel.mode() == Mode.PALETTES ? "" : PalettePanel.mode() == Mode.GRADIENT
+                                        ? " · click to use for stop " + (PalettePanel.selectedStop() + 1) : " · click to use its color");
+                    }
+                    x += 18;
                 }
-                x += 18;
             }
+            if (hovered != null) host.showTooltip(Component.literal(hovered));
             if (entries.size() > fits) graphics.drawString(font, "+" + (entries.size() - fits), x + 2, getY() + 5, PanelStyle.MUTED);
             if (entries.isEmpty()) graphics.drawString(font, "Add blocks with Add to palette", x, getY() + 5, PanelStyle.MUTED);
         }
@@ -933,10 +1392,12 @@ final class PaletteSection extends AbstractSection {
             String block = entries.get(index).block();
             switch (PalettePanel.mode()) {
                 case GRADIENT -> PalettePanel.chooseStop(block);
-                case PALETTES -> list.pendingKey = index + ":" + block;
+                case PALETTES -> {
+                    if (results != null) results.setPendingKey(index + ":" + block);
+                    refreshResults();
+                }
                 default -> PalettePanel.chooseSource(block);
             }
-            if (PalettePanel.mode() == Mode.PALETTES) refreshResults();
         }
 
         @Override protected void updateWidgetNarration(NarrationElementOutput output) {
