@@ -106,6 +106,12 @@ export class AirfieldsPanel {
     return this.procedure ? this.host.state.procedures.find(procedure => procedure.id === this.procedure) ?? null : null;
   }
 
+  /** The landing zones of the airfield being edited, or else of the selected airfield, for the map to emphasise. */
+  highlightedZones() {
+    const ids = this.editor ? this.editor.draft.landingZoneIds : this.selectedAirfield()?.landingZoneIds;
+    return ids?.length ? new Set(ids) : null;
+  }
+
   /** Whether an airfield or procedure editor is open. */
   editing() {
     return !!this.editor || !!this.procedures.editor;

@@ -1,4 +1,4 @@
-# 0019. Palette pattern similarity and effort flags
+# 0020. Palette pattern similarity and effort flags
 
 Date: 2026-12-09
 
@@ -6,7 +6,7 @@ Status: Accepted
 
 ## Context
 
-Texture mixes ([0018](0018-palette-textures-walls-and-variation.md)) chose blocks by average color, tool tags and a few traits. With Chipped and Rechiseled installed, a stone mix took striped mossy cobblestone and gridded concrete: right color, wrong look. Average color cannot tell speckled stone from bricks.
+Texture mixes ([0019](0019-palette-textures-walls-and-variation.md)) chose blocks by average color, tool tags and a few traits. With Chipped and Rechiseled installed, a stone mix took striped mossy cobblestone and gridded concrete: right color, wrong look. Average color cannot tell speckled stone from bricks.
 
 Builders also asked to keep costly blocks, such as gold or diamond blocks, out of suggestions, or rank them lower, without losing them from search.
 
@@ -38,4 +38,4 @@ Builders also asked to keep costly blocks, such as gold or diamond blocks, out o
 - Pattern numbers are a coarse summary. Two very different textures can share one (a fine checkerboard and fine noise), and connected textures are measured unconnected. Tiles still show the real texture.
 - Strict looks can leave a mix short. The header then suggests **Any look** alongside a wider spread, **Any material** and the filters.
 - The starter list is opinionated. Players change it with the same controls; it is never reapplied once a file exists.
-- `ObservatoryPalette.State` replaces the separate mix spread and material with `mixRules`, and `variation(...)` takes `Variation.Rules`. Both changed within the unreleased alpha.41.
+- `ObservatoryPalette.State` replaces the separate mix spread and material with `mixRules`, and `variation(...)` takes `Variation.Rules`. Both changed before alpha.42 was released.

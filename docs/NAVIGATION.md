@@ -1,7 +1,7 @@
 ---
 title: Waypoints and airship approaches
 status: living
-updated: 2026-12-03
+updated: 2026-12-04
 ---
 
 # Waypoints and airship approaches
@@ -10,7 +10,7 @@ Observatory saves waypoints, airship approach charts, landing zones and obstruct
 
 ## Use the browser chart
 
-Open the map with `/observatory_map manage` to edit waypoints, approaches, landing zones, obstructions, airfields, SIDs and STARs. The regular map link can view the same data. Both links can see routes, zones, obstructions, airfields and waypoints in the selected dimension. [Browser map access](WORLD_MAP.md#open-the-map)
+The link that `/observatory_map` prints in game opens the map with editing for waypoints, approaches, landing zones, obstructions, airfields, SIDs and STARs. The dedicated console prints a view-only link; run `observatory_map manage` there for an editing link. The view-only link shows the same data. Both links can see routes, zones, obstructions, airfields and waypoints in the selected dimension. [Browser map access](WORLD_MAP.md#open-the-map)
 
 - In **Navigation → Waypoints**, choose **＋ Waypoint** and pick a point on the map, or enter its X, Y and Z directly. Name the waypoint, choose a category, and save. Select a saved entry to center the map on it. Use the category filter to find docks, landing pads, entrances, or bases.
 - In **Navigation → Approaches**, choose **＋ Approach** and give the route a name. Set each gate's position and desired nose direction. Use **Pick on map** and then adjust the Y field when the gate is above the terrain surface. Add and reorder gates for the entry, lineup, final, and dock. A route needs 2 to 32 gates. Choose a **Landing zone** for a route that ends at one.
@@ -18,6 +18,29 @@ Open the map with `/observatory_map manage` to edit waypoints, approaches, landi
 - Select an approach and an airship to see **Live guidance**. Choose the active gate as the craft moves along the chart. **Inside gate** means the latest observation meets that gate's position and nose tolerances and any speed cap. The altitude profile shows gate heights along the approach, measured along curved legs.
 - In **Navigation → Zones**, choose **＋ Zone** and pick the zone's centre on the map. The pick reads the sampled terrain height, which becomes the touchdown surface Y. Adjust X, Y and Z if needed, then set the radius, category, and optionally the preferred heading and a touchdown speed limit. The editor lists the approaches that use a zone.
 - In **Navigation → Obstructions**, choose **＋ Obstruction**. For a **Cylinder**, pick its centre on the map and enter its radius. For a **Box**, choose **Pick corner 1** and then click the opposite corner. The first pick sets the floor from the terrain height and the ceiling 16 blocks above it. Edit the floor, ceiling and warning buffer. An empty buffer uses the default of 4 blocks.
+
+### Edit on the map
+
+With the management link, you can move waypoints, approach gates, landing zones and obstructions directly on the map, in 2D and 3D.
+
+- **Select, then drag.** Click or tap an item to select it. Its details open in **Navigation**, and only the selected item shows handles: a round handle to move it, a square on the edge of a landing zone or cylinder for its radius, and a square at each corner of a box. Drag a handle to edit. A drag that starts anywhere else pans or orbits as usual, and two fingers still pinch and twist. Press **Esc** or choose **Deselect** to clear the selection. The view-only link can select and inspect items but shows no handles and saves nothing.
+- **Height.** New items still start on the terrain. To set the height, Shift+drag the round handle in either view, or in 3D drag the ◆ grip above the item. An obstruction's grip moves only its ceiling, and Shift+drag moves its floor and ceiling together. The drawer and the drag readout show the absolute Y and the height above the sampled ground, or **ground unknown** where no terrain is sampled. Moving an item sideways keeps its Y, except a landing zone, whose touchdown surface follows the terrain under its centre. Where that ground is unknown, the zone keeps its Y. An obstruction keeps its floor and ceiling.
+- **Snapping.** Positions and radii snap to whole blocks. Hold **Alt** while dragging for 0.1-block steps. The readout shows **Snap 1 b** or **Free (Alt)**.
+- **Keys.** With an item selected, the arrow keys move it 1 block, or 10 with Shift, along the world axis that points most nearly the same way on screen, so they follow a turned 3D camera. **Page Up** and **Page Down** change its height by 1 block, or 10 with Shift. With nothing selected, the keys pan and zoom as before. There is no keyboard delete.
+- **Readouts.** While a selected item can be edited, the readout beside the coordinates shows X and Z under the pointer and the ground Y there. In 3D the pointer reads the terrain point under it. During a drag the readout shows X, Y and Z, the height above ground and, for a gate or a fix with a route point before it, the course and distance from that point.
+- **Saving.** A drag saves when you let go, as one request. Key presses in a row save together about half a second after the last one. Keys pressed while the last change is still saving count too, and save after it. If the server refuses, the item returns to where it was saved, any changes made on top of the refused one are dropped, and the drawer shows the reason, for example `Approach changed. Reload its current revision.`
+- **Undo.** Press Ctrl+Z (⌘Z on a Mac) to undo the last map edit by saving the previous state, and Ctrl+Shift+Z or Ctrl+Y to redo it. Undo is refused, with a message, if someone else has saved the item since your edit. A waypoint has no revision, so the browser compares the waypoint as it last loaded it; a change it hasn't loaded yet isn't detected.
+- **Open forms.** While the form for a new or edited item is open, its handles and keys change the form instead, and the form's **Save** keeps the change. Ctrl+Z steps back through those changes.
+
+Routes stay buildable as their points move:
+
+- A point that starts or ends an arc slides along that arc's circle, shown dashed, so the arc keeps matching radii. Its position is kept to 0.001 block instead of snapping. This applies to approach gates, to a landing zone where a SID's first leg is an arc, and to waypoints that SIDs, STARs or approaches use as fixes. A point on arcs around two different centres moves only up and down, and the drawer names the routes that hold it. In the approach form, an arc built **From radius** follows its gates and doesn't hold them. The server still checks every save.
+- A gate that follows a fix: its round handle moves the fix's waypoint, and with it every route that uses the fix. The readout names the fix and those routes. Shift+drag or the 3D grip changes the gate's own Y.
+
+Build airfields and routes from the map:
+
+- While the airfield form is open, click a landing zone on the map to tick or untick it. A zone that belongs to another airfield is refused with that airfield's name. The selected or edited airfield's landing zones are drawn emphasised.
+- While a SID or STAR point or an approach gate is being edited, click a saved waypoint on the map to make it that point's or gate's fix.
 
 ### Edit curved legs
 

@@ -8,7 +8,7 @@ updated: 2026-12-09
 
 The **Palette** tab finds blocks by color. Type a hex color or a block name, take a color from a block in the world, blend a gradient, mix similar blocks for texture, or ask for colors that go with one you have. Results show as block textures, and a preview wall shows how blocks look side by side. Keep the blocks you like in saved palettes and copy them as hex colors or block IDs.
 
-The palette is client-only. It reads your own block models and textures, including resource packs and installed mods, and needs no server permission. It doesn't change the world, your inventory or the server. [Decision](decisions/0017-client-block-color-palette.md) · [Java calls](CLIENT_API.md#find-blocks-by-color)
+The palette is client-only. It reads your own block models and textures, including resource packs and installed mods, and needs no server permission. It doesn't change the world, your inventory or the server. [Decision](decisions/0018-client-block-color-palette.md) · [Java calls](CLIENT_API.md#find-blocks-by-color)
 
 ## Open the palette
 
@@ -187,10 +187,10 @@ When blocks tie exactly, as when a decorative mod reuses a vanilla texture, Mine
 
 ## Mods
 
-Every installed mod's blocks are read the same way as Minecraft's. The palette was checked in a test profile with Create 6.0.10, Create Aeronautics 1.3.2, Sable 2.0.6, Chipped 4.0.2 and Rechiseled 1.2.6 and their libraries: it read 12,348 blocks in about 8 to 9 seconds of play, with no block failing. See [Gate 50](TESTING_AND_UPDATES.md#validation-gates) and the [audit log](audit-log.md) for the counts by mod.
+Every installed mod's blocks are read the same way as Minecraft's. The palette was checked in a test profile with Create 6.0.10, Create Aeronautics 1.3.2, Sable 2.0.6, Chipped 4.0.2 and Rechiseled 1.2.6 and their libraries: it read 12,348 blocks in about 8 to 9 seconds of play, with no block failing. See [Gate 51](TESTING_AND_UPDATES.md#validation-gates) and the [audit log](audit-log.md) for the counts by mod.
 
 Chipped and Rechiseled add thousands of variants of vanilla textures. Use **Minecraft only** when you want vanilla blocks alone.
 
 ## Limits
 
-The palette was checked in integrated singleplayer worlds on Minecraft 1.21.1 and NeoForge 21.1.265, with vanilla resources and with the mods above. Resource packs and the owner's full pack still need checks. [Gate 50](TESTING_AND_UPDATES.md#validation-gates)
+The palette was checked in integrated singleplayer worlds on Minecraft 1.21.1 and NeoForge 21.1.265, with vanilla resources and with the mods above. Resource packs and the owner's full pack still need checks. [Gate 51](TESTING_AND_UPDATES.md#validation-gates)

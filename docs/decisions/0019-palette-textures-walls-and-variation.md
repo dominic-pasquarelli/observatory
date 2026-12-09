@@ -1,4 +1,4 @@
-# 0018. Palette texture tiles, preview walls and texture mixes
+# 0019. Palette texture tiles, preview walls and texture mixes
 
 Date: 2026-12-09
 
@@ -6,7 +6,7 @@ Status: Accepted
 
 ## Context
 
-The first palette ([0017](0017-client-block-color-palette.md)) listed blocks as text rows with an item icon and a color bar. Builders judge blocks by their texture, not their average color: planks and bricks can share a color and look nothing alike. They also want to see blocks side by side before building, and to mix several near-identical blocks so a surface looks weathered instead of flat.
+The first palette ([0018](0018-client-block-color-palette.md)) listed blocks as text rows with an item icon and a color bar. Builders judge blocks by their texture, not their average color: planks and bricks can share a color and look nothing alike. They also want to see blocks side by side before building, and to mix several near-identical blocks so a surface looks weathered instead of flat.
 
 Large decorative mods change the problem. Chipped and Rechiseled together add over 10,000 blocks, many of them reusing a vanilla texture with the same average color, and several with the same display name.
 
@@ -47,5 +47,5 @@ Large decorative mods change the problem. Chipped and Rechiseled together add ov
 - Tiles look like the block's texture, not like the block in the world: no lighting, no connected textures, no block entity models, no shaders.
 - A wall is a preview, not a placement plan. Observatory still never places blocks.
 - The vanilla-first tie order is a preference, not a measurement. It changes only exact ties.
-- Tool tags are a coarse proxy for material: blocks without a tool tag, or modded blocks tagged differently from their look, can still mix oddly. Pattern similarity followed in [0019](0019-palette-pattern-similarity-and-effort-flags.md).
+- Tool tags are a coarse proxy for material: blocks without a tool tag, or modded blocks tagged differently from their look, can still mix oddly. Pattern similarity followed in [0020](0020-palette-pattern-similarity-and-effort-flags.md).
 - The palette API gains `View`, preview, wall style, shuffle and mix controls, and `Mode.VARIATION` sits between `GRADIENT` and `HARMONY`. The enum order changed in an alpha release.

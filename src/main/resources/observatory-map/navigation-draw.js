@@ -89,10 +89,11 @@ export function drawRouteLegs(context, project, legs, { activeGate = -1 } = {}) 
 /**
  * Landing zones as rings on their touchdown surface, with a touchdown cross at the centre and a
  * tick toward the preferred heading. `routeZoneId` is the selected approach's zone, drawn in the
- * route colour. Records each centre in `hits` as `{type: "zone", id, x, y}`.
+ * route colour. `highlightIds` are zones drawn emphasised too, such as the selected airfield's.
+ * Records each centre in `hits` as `{type: "zone", id, x, y}`.
  */
 export function drawZones(context, project, view, zones, { selectedId = null, hoveredId = null, routeZoneId = null,
-  hits = [] } = {}) {
+  highlightIds = null, hits = [] } = {}) {
   context.save();
   context.lineCap = context.lineJoin = "round";
   for (const zone of zones) {
@@ -101,7 +102,7 @@ export function drawZones(context, project, view, zones, { selectedId = null, ho
     const near = ring.some(point => visible(point, view)) || visible(center, view);
     if (!near) continue;
     const color = zone.id === routeZoneId ? navigationColors.route : navigationColors.zone;
-    const emphasis = zone.id === selectedId || zone.id === hoveredId;
+    const emphasis = zone.id === selectedId || zone.id === hoveredId || !!highlightIds?.has(zone.id);
     trace(context, ring, true);
     context.fillStyle = rgba(color, emphasis ? .2 : .1);
     context.fill();

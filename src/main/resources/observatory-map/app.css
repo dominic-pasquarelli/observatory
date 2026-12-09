@@ -539,6 +539,16 @@ button:disabled, select:disabled { opacity: .55; }
    while the top row and the open Navigation panel on the right vary with the width. */
 .navigation-placement { position: absolute; z-index: 4; top: calc(var(--top) + 2 * var(--control) + 32px); left: var(--left); display: flex; align-items: center; gap: 8px; padding: 5px 5px 5px 11px; border: 1px solid #4a8a7d; border-radius: 9px; background: var(--floating); box-shadow: var(--shadow); max-width: calc(100% - var(--left) - var(--right)); font-size: .8rem; }
 #map.placing-navigation:not(.dragging) { cursor: crosshair; }
+/* Handles of the item selected for editing (map-editor.js). */
+#map[data-handle="move"]:not(.dragging) { cursor: move; }
+#map[data-handle="vertical"]:not(.dragging), #map[data-handle="ceiling"]:not(.dragging) { cursor: ns-resize; }
+#map[data-handle="radius"]:not(.dragging), #map[data-handle="corner"]:not(.dragging) { cursor: nwse-resize; }
+.map-edit-status { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 3px 8px;
+  padding: 8px 11px; border-bottom: 1px solid var(--divider); }
+.map-edit-title { grid-column: 1; margin: 0; color: #ffd23f; font: .7rem var(--mono); overflow-wrap: anywhere; }
+.map-edit-hint { grid-column: 1; }
+.map-edit-status > .button { grid-column: 2; grid-row: 1 / span 2; }
+.map-edit-readout { max-width: min(62vw, 460px); color: #ffd23f; white-space: normal; overflow-wrap: anywhere; }
 .navigation-delete-dialog { width: min(320px, calc(100vw - 32px)); padding: 16px; border: 1px solid var(--edge); border-radius: 10px; background: var(--surface); color: #eef3f4; box-shadow: var(--shadow); }
 .navigation-delete-dialog::backdrop { background: rgb(9 17 21 / .62); }
 .navigation-delete-dialog form { display: grid; gap: 14px; }

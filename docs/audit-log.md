@@ -8,9 +8,9 @@ updated: 2026-12-09
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
 
-## 2026-12-09 — Alpha.41 palette pattern similarity and effort flags
+## 2026-12-09 — Alpha.42 palette pattern similarity and effort flags
 
-Scope ([ADR 0019](decisions/0019-palette-pattern-similarity-and-effort-flags.md)):
+Scope ([ADR 0020](decisions/0020-palette-pattern-similarity-and-effort-flags.md)):
 
 - Each face gets a measured texture pattern. **Variation** gains a **Look** rule: **Similar look**, the default, admits only blocks whose pattern is alike the base's; **Any look** keeps the earlier behavior.
 - Effort flags: **Flag** cycles the selected block through avoid, hide and none. Avoided blocks rank as if ΔE 10 further away and join mixes only when nothing else fits; hidden blocks are never suggested. **Flags off** suggests every block for the session. Flags save to `observatory/block-flags.json`; a new profile starts from a starter list of vanilla blocks.
@@ -37,11 +37,11 @@ Problems the in-game runs found and fixed:
 - The smoke ran its flag check again after the resource reload and failed on the file it had itself written. It now runs once and checks the flags survive the reload.
 - Pattern measurement used boxed lists and maps: 36 µs per 16-pixel texture against 8.5 µs for its color. Plain arrays brought it to about 28 µs; the rest is three cube roots per cell for OKLab. The first read therefore takes about twice as long. Each tick still stops reading after 4 ms. The slowest tick includes the block being read when the time ran out, and varied from 2.3 to 5.9 ms across this round's runs, against 2.8 and 5.4 ms in the two runs before.
 
-Not covered: the owner's pack, resource packs, connected textures, shaders, real GPUs, a dedicated-server session with the Palette tab, and a person using the new controls. The smoke clicks **Flag**, **Flags on** and **Similar look** with xdotool; it sets the other flag cases through the API. [Gate 50](TESTING_AND_UPDATES.md#validation-gates)
+Not covered: the owner's pack, resource packs, connected textures, shaders, real GPUs, a dedicated-server session with the Palette tab, and a person using the new controls. The smoke clicks **Flag**, **Flags on** and **Similar look** with xdotool; it sets the other flag cases through the API. [Gate 51](TESTING_AND_UPDATES.md#validation-gates)
 
-## 2026-12-09 — Alpha.41 palette tiles, preview walls, texture mixes and mods
+## 2026-12-09 — Alpha.42 palette tiles, preview walls, texture mixes and mods
 
-Scope ([ADR 0018](decisions/0018-palette-textures-walls-and-variation.md)):
+Scope ([ADR 0019](decisions/0019-palette-textures-walls-and-variation.md)):
 
 - Results as flat texture tiles by default, with the list view kept; a gradient texture strip; **Preview** walls in Gradient, Harmony and Palettes with Bands, Noisy blend, Scatter and Patches patterns.
 - A **Variation** mode that builds a texture mix for one surface: 2–6 blocks, a spread, a material rule, weights and **Swap**, previewed as a wall.
@@ -66,11 +66,11 @@ Problems the in-game runs found and fixed:
 - With the mods, the mix only considered the 256 nearest blocks, all within ΔE 2 of stone, so every spread gave the same bunched mix. It now considers every block within the spread.
 - **Swap** offered Rechiseled's connecting twin of the block it replaced. It now skips blocks with exactly the color of a block already swapped out.
 
-Not covered: the owner's pack, resource packs, connected-texture rendering, shaders, a dedicated server session with the Palette tab, and real GPUs. Patterned decorative variants can still join a mix, because mixes judge color and material, not pattern. [Gate 50](TESTING_AND_UPDATES.md#validation-gates)
+Not covered: the owner's pack, resource packs, connected-texture rendering, shaders, a dedicated server session with the Palette tab, and real GPUs. Patterned decorative variants can still join a mix, because mixes judge color and material, not pattern. [Gate 51](TESTING_AND_UPDATES.md#validation-gates)
 
-## 2026-12-09 — Alpha.41 block color palette
+## 2026-12-09 — Alpha.42 block color palette
 
-Scope ([ADR 0017](decisions/0017-client-block-color-palette.md)):
+Scope ([ADR 0018](decisions/0018-client-block-color-palette.md)):
 
 - A client-only **Palette** tab with Match, Gradient, Harmony and Palettes modes, **Pick block**, an unbound **Pick block color into Palette** key, and saved palettes in `observatory/palettes.json`.
 - The pure `dev.observatory.palette` engine in the SDK jar, the `ObservatoryPalette` client API, and `scripts/palette-smoke.sh` with its job in the graphical smoke workflow.
@@ -91,7 +91,49 @@ Environment: Linux container, OpenJDK 21, Gradle wrapper, Minecraft 1.21.1 and N
 - The smoke found and fixed two interface problems: name search ranked letters inside a word (Oak Sapling) above whole words (Dark Oak Planks), and the search field's tooltip covered the first results while typing.
 - `scripts/client-smoke.sh` passed with seven tabs. At the 432-pixel maximum panel width the tab bar now shows labels without icons.
 
-Not covered: modded blocks, resource packs, the owner's pack, a dedicated server session with the Palette tab, Client view, and real GPUs. The hosted palette job runs only on the next `main` push. [Gate 50](TESTING_AND_UPDATES.md#validation-gates)
+Not covered: modded blocks, resource packs, the owner's pack, a dedicated server session with the Palette tab, Client view, and real GPUs. The hosted palette job runs only on the next `main` push. [Gate 51](TESTING_AND_UPDATES.md#validation-gates)
+
+## 2026-12-04 — Alpha.41 direct map editing and the in-game editing link
+
+Scope ([ADR 0017](decisions/0017-direct-map-editing.md)):
+
+- **In-game link:** `/observatory_map`, `start` and `link` give a player the editing link, with a clickable view-only link to copy. The console and RCON still print the view-only link unless they run `manage`.
+- **Map editing:** select a waypoint, approach gate, landing zone or obstruction on the browser map and drag its handles in 2D or 3D.
+  - Height: Shift+drag or the 3D grip, with the height above ground shown.
+  - Precision: whole-block snapping with Alt free, arrow and Page Up/Down nudges, and a readout.
+  - Saving: on release, with undo and redo that refuse to overwrite someone else's save.
+  - Routes: arc ends slide on their circles, and fix gates move their waypoint. New modules `map-edit.js` and `map-editor.js`.
+- The build identifies as alpha.41. The inspection protocol stays at 10.
+
+Environment as for alpha.39, with Node 22.23. Suites ran on the merged tree at `cf48683`. After the fix below, the Java, Node, Chromium and packaging checks ran again at `e8615cb`:
+
+- `./gradlew --no-daemon check build` passed 306 Java tests, including the chat link's lines. `./gradlew --no-daemon runGameTestServer` passed all 33 required GameTests.
+- `node --test "src/test/js/*.test.mjs"` passed 145 tests. `node --test --test-concurrency=1 "src/test/browser/*.test.cjs"` passed 45 Chromium tests, 16 of them for map editing against a mocked API.
+- `python3 -m unittest discover -s src/test/python` ran 31 tests and skipped 14 that need PowerShell.
+- `scripts/package_build.py` packaged alpha.41 and its checksums verified. The JAR and the 36-asset map-update bundle hold the final `map-editor.js`.
+- `scripts/client-smoke.sh` and `scripts/multiplayer-smoke.sh` passed under Xvfb on protocol 10. The fix below changed only browser code, which the smokes don't load.
+- **In game:** a singleplayer client from the client-smoke setup ran `/observatory_map`. Chat showed the editing link and **view-only link**, both underlined. The client log recorded both chat lines, as it did for `manage` before.
+- **Dedicated development server:** a fresh `run/` on seed `observatory-trail`.
+  - Over RCON, `start` and `link` printed only the view-only link, and `manage` printed the editing link. The server log held no management key.
+  - Seeded through the API: three waypoints, a landing zone, an obstruction, an airfield, a SID with an arc ending at a fix, and an approach. Driven in Chromium with the management link, the server stored:
+    - a drag of 5.3 and 2.4 blocks as 5 and 2;
+    - an Alt drag of 2.75 blocks as 2.8;
+    - a Shift+drag of 32 px at 4 px per block as 8 blocks up;
+    - three arrow presses and a Page Up as one save;
+    - undo and redo as the previous and next states.
+  - A fix dragged off its arc's circle was saved 19.9997 blocks from the centre, and the SID's geometry still answered `200`.
+  - A landing zone dragged 12 blocks took the ground height the browser had sampled under its new centre. Its radius snapped from 8.4 to 8.
+  - Saving the zone through the API mid-drag made the drag's save fail with `409`. The browser showed `Landing zone changed. Reload its current revision.` and put the zone back.
+  - A gate drag saved approach revision 2. After another save made it revision 3, undo was refused and sent nothing.
+  - In 3D, the grip raised a waypoint 6 blocks, and the drawer showed its height above ground. With the view-only link, the same waypoint showed no handles, and a drag, arrow keys, Page Up and Ctrl+Z sent no writes.
+  - The browser console showed no errors.
+- **Found and fixed:** on the real server, arrow keys pressed straight after a drag were dropped while the drag's save was in flight, so three presses moved a waypoint two blocks.
+  - Presses now continue from the unsaved position and save after it. The map keeps showing them when the earlier save is answered.
+  - A refused save drops the edits made on top of it, including any already queued.
+  - A Chromium test holds the mock server's answers to cover each of these orders. Removing any part of the fix fails it.
+  - Not covered: a drag started on an item whose save is queued but not yet sent.
+
+Not checked: a real GPU, real touch and pen input, a remote browser over a forwarded port, real craft, the owner's pack, and the Windows install scripts. Next: [gate 50](TESTING_AND_UPDATES.md#validation-gates).
 
 ## 2026-12-03 — Alpha.40 publication preparation
 

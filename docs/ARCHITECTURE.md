@@ -18,7 +18,7 @@ This is the architecture contract. [NEXT](NEXT.md) owns implementation coverage 
 | Client observation | Read bounded, synchronized state from entities Minecraft already tracks when server data is unavailable |
 | Client interface | Panel tabs, direct layer picker, nearby and enclosure lists, selection, timeline, legends, and display preferences |
 | Client renderer | Batched paths, terrain tiles, outlines, icons, labels, translucent volumes, and elevated perimeter curtains |
-| Block color palette | Read block face colors from the client's loaded models and textures, match them in OKLab, draw blocks as flat texture tiles and preview walls, and keep saved palettes in the client profile. Client-only, with a pure color, mix and wall-layout engine shared with the SDK. [ADR 0017](decisions/0017-client-block-color-palette.md) · [ADR 0018](decisions/0018-palette-textures-walls-and-variation.md) |
+| Block color palette | Read block face colors from the client's loaded models and textures, match them in OKLab, draw blocks as flat texture tiles and preview walls, and keep saved palettes in the client profile. Client-only, with a pure color, mix and wall-layout engine shared with the SDK. [ADR 0018](decisions/0018-client-block-color-palette.md) · [ADR 0019](decisions/0019-palette-textures-walls-and-variation.md) |
 | Browser map | Publish immutable terrain, marker and optional craft model frames over loopback HTTP. Render pixels overhead or sampled terrain and model geometry in a tilted browser view. |
 | Platform adapter | NeoForge lifecycle, commands, keybinds, render hooks, networking, and accessors; other loader adapters later |
 | Optional integrations | Mod-specific mechanics, alternate navigation, and moving coordinate frames |
