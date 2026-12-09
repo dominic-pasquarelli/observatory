@@ -1,7 +1,7 @@
 ---
 title: Testing and update workflow
 status: living
-updated: 2026-12-03
+updated: 2026-12-04
 ---
 
 # Testing and update workflow
@@ -67,6 +67,7 @@ Develop with a **64-bit JDK 21**. CI should build distributable JARs and record 
 47. Connect a ship controller, such as the CC: Tweaked `obs-control.lua` example, with its own token from `OBSERVATORY_CONTROLLERS`. Open the management link, select the craft, and use the ship control panel: switch the generator, run the winch, and step altitude. Check that each command is acknowledged and the reported value changes only after the controller reports. Confirm that the regular map link is view-only and that **All stop** reaches the controller. [Ship control relay](SHIP_CONTROL.md)
 48. On a real GPU, open the browser map over a large explored world. From close 3D, zoom out quickly to the whole world and check that the view fills with overview terrain without a coarse ring at its edges, and that the edge of finer terrain blends rather than steps. Zoom in and watch new detail fade in. Release a pan while still moving and check it glides briefly, then stops; with the system's reduced-motion setting there is no glide or fade. Close and reopen the tab: terrain seen before appears at once, and **Settings → Terrain in this browser** shows what is kept. Open a map link for another save and confirm the kept terrain is replaced. [Saved terrain detail](WORLD_MAP.md#saved-terrain-detail) · [Terrain kept in the browser](WORLD_MAP.md#terrain-kept-in-the-browser)
 49. With the management link, make an airfield from two landing zones. Build a SID from one zone with an arc and altitude and speed limits, an approach to the other zone, and a STAR whose last fix is the approach's first gate. Check the **SIDs and STARs** layer in 2D and 3D. Open each chart, print one to paper or PDF, and save one as SVG. Move a fix that two routes share and check that both routes and their charts follow; try to delete it while it's in use. Fly a real craft along the SID and the STAR and compare their reference paths and altitudes with what you see. Nothing checks the limits in flight yet. [Airfields, SIDs and STARs](NAVIGATION.md#airfields-sids-and-stars) · [Print or save a chart](NAVIGATION.md#print-or-save-a-chart)
+50. In game, run `/observatory_map` and open the chat link: it can edit, and **view-only link** copies a link that can't. On a dedicated server, check that `observatory_map start` in the console prints a view-only link. On a real mouse, trackpad and touch screen, select a waypoint, a gate, a landing zone and an obstruction on the map and drag their handles in 2D and 3D. Check that positions land on whole blocks, Alt moves freely, Shift+drag and the 3D grip set the height, and the drawer's height above ground matches the terrain. Nudge with the arrow keys and Page Up/Down, then undo and redo. Drag a fix that a SID arc ends on and check the route stays buildable and its chart follows. With the map on a remote computer through a forwarded port, press arrow keys straight after a drag and check that every press counts. [Edit on the map](NAVIGATION.md#edit-on-the-map) · [Open the map](WORLD_MAP.md#open-the-map)
 
 Only report checks actually run. Where diagnostics estimate reachability or future behavior, validate their labels and limits as well as their rendering.
 

@@ -20,5 +20,6 @@ Decisions record why the implementation should take a particular shape. Their ac
 | [0014](0014-landing-zones-curved-legs-and-obstructions.md) | Accepted | Add landing zones, curved legs, drawn obstructions and published reference geometry |
 | [0015](0015-ship-control-relay.md) | Accepted | Relay ship control commands to external controllers; Observatory never actuates |
 | [0016](0016-airfields-sids-stars-and-charts.md) | Accepted | Add airfields, SIDs and STARs built from shared fixes, and printable charts |
+| [0017](0017-direct-map-editing.md) | Accepted | Open the in-game map link with editing, and edit navigation by selecting and dragging on the map |
 
 Number new decisions sequentially. Preserve their history when superseded and link to the replacement. Proposed decisions name a revisit trigger in [NEXT](../NEXT.md).

@@ -1,12 +1,19 @@
 ---
 title: Current work and resume point
 status: living
-updated: 2026-12-03
+updated: 2026-12-04
 ---
 
 # Current work and resume point
 
 ## Active focus
+
+Alpha.41 adds editing directly on the browser map, and the in-game link now opens the map with editing.
+
+- **On the map:** select a waypoint, approach gate, landing zone or obstruction and drag its handles in 2D or 3D. Positions snap to whole blocks, and arrow keys nudge. Each change saves when you let go, and Ctrl+Z undoes it.
+- **Links:** the console still prints a view-only link.
+- **Protocol:** stays at 10.
+- **Test next:** run [gate 50](TESTING_AND_UPDATES.md#validation-gates) on a real mouse, trackpad and touch screen, and from a remote browser, then gate 49. [Edit on the map](NAVIGATION.md#edit-on-the-map)
 
 Alpha.40 adds the read-only [ComputerCraft winch observer](COMPATIBILITY.md#computercraft-rope-observations) and recognizes the Minecraft version fields used by CurseForge profile metadata. The protocol remains 10. The pinned mod stack still needs in-game verification of unloaded and attached winches and comparison with a measured jog.
 
@@ -16,6 +23,7 @@ Alpha.39 adds airfields, SIDs and STARs built from shared fixes, with altitude a
 
 | Area | State |
 | --- | --- |
+| Alpha.41 direct map editing and in-game editing link | 306 Java tests, 33 required GameTests, 145 Node tests, 45 Chromium tests and 31 distribution tests passed (14 Windows-only skips). Both smokes passed. In game, `/observatory_map` showed the editing link and a view-only link to copy. On a dedicated server, the console printed only the view-only link. Chromium against that server saved whole-block drags, Alt and Shift edits, grouped nudges, undo and redo. It also checked the 3D grip, an arc fix sliding on its circle, and a zone following the ground. Refused saves and refused undos left the other change in place. The view-only link wrote nothing. A bug that dropped key presses during a save was found there and fixed. Real GPUs, touch, remote browsers and the pack are untested. [Edit on the map](NAVIGATION.md#edit-on-the-map) · [Audit log](audit-log.md#2026-12-04--alpha41-direct-map-editing-and-the-in-game-editing-link) |
 | Alpha.39 airfields, SIDs, STARs and charts | 299 Java tests, 33 required GameTests, 129 Node tests, 29 Chromium browser tests and 29 distribution tests passed (12 Windows-only skips). Both smokes passed on protocol 10. On a dedicated development server, the browser editor built an airfield, a SID with an arc, a STAR with a fix placed on the map, and an approach that the STAR feeds. The server refused deleting a fix in use and a move that would break the arc. Both routes drew in 2D and 3D, an idle map requested no frames, and the browser's geometry matched the server's exactly. Charts printed to one A4 page and saved as SVG. Real craft and the full pack are untested. [Waypoints and approaches](NAVIGATION.md#airfields-sids-and-stars) · [Audit log](audit-log.md#2026-12-03--alpha39-airfields-sids-stars-and-charts) |
 | Alpha.38 map zoom and traversal | 279 Java tests, 102 Node tests, 20 Chromium browser tests and 29 distribution tests passed (12 Windows-only skips). The map-update bundle holds all 26 browser assets. On a dedicated development server, a reopened map downloaded no terrain: every kept page answered `304`. The kept terrain held no map key, and a rejected key cleared it. In a mocked world, the view still coarse after a fast zoom out fell from 41% to 1%. A zoom in and back out was busy for 0.22 s instead of 5.1 s. Real GPUs are untested. [Browser map](WORLD_MAP.md#saved-terrain-detail) · [Audit log](audit-log.md#2026-12-03--alpha38-map-zoom-and-traversal) |
 | Alpha.38 approaches, obstructions, Trail and ship control | At `843c6dd`, 279 Java tests, 33 required GameTests, 72 Node tests, 18 Chromium browser tests and 29 distribution tests passed (12 Windows-only skips). Both smokes passed on protocol 10. A dedicated development server served every new route and all 21 browser assets without console errors. Mocked loading reached full detail after a fast zoom in 1.5 s instead of 5.6 s. Real craft, controllers and the full pack are untested. [Waypoints and approaches](NAVIGATION.md) · [Ship control](SHIP_CONTROL.md) · [Audit log](audit-log.md#2026-12-03--alpha38-approaches-obstructions-trail-and-ship-control) |
@@ -90,6 +98,7 @@ Build and install commands are in [onboarding](ONBOARDING.md) and [testing and u
 | Fabric port; Forge/Quilt qualification | NeoForge's useful inspector is stable |
 | Moving-structure adapter | Exact Aeronautics/Sable versions and an in-pack test case are available |
 | A pinnable ship control panel shown beside approach guidance, coordinate entry for **Go to**, and turning predictions for conflicts | Gates 44–47 with a real craft show which matters most. [ADR 0014](decisions/0014-landing-zones-curved-legs-and-obstructions.md) · [ADR 0015](decisions/0015-ship-control-relay.md) |
+| Multi-select and group moves, a keyboard delete on the map, and drags on an item whose save is queued but not yet sent | Gate 50 shows which matters most. [ADR 0017](decisions/0017-direct-map-editing.md) |
 | Named transitions, live guidance along SIDs and STARs, ship-control intents to fly them, Radar and JourneyMap drawing, short fix idents, and specific reasons when the server rejects navigation data (it answers `400` with a general message) | Gate 49 with a real craft shows which matters most. [ADR 0016](decisions/0016-airfields-sids-stars-and-charts.md) |
 | Remaining backlog items: overlay vertex caching (C12), map index and survey eviction (M9, M10), hull meshing off the tick thread (M3), and decoding terrain profiles in the worker to remove the remaining 52–138 ms long tasks (B12) | Gates 41–43 show where alpha.37 still costs frame or tick time. [Backlog](IMPROVEMENT_BACKLOG.md) |
 | Open-source licensing and public binary release | Owner separately chooses licensing and publishes a reviewed release; public source does not itself grant a license |
