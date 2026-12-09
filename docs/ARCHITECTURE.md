@@ -1,7 +1,7 @@
 ---
 title: Architecture and extension model
 status: living
-updated: 2026-12-03
+updated: 2026-12-09
 ---
 
 # Architecture and extension model
@@ -16,8 +16,9 @@ This is the architecture contract. [NEXT](NEXT.md) owns implementation coverage 
 | Server diagnostics | Observe authoritative state, authorize subscriptions, run budgeted analysis, and emit snapshots |
 | Integration API | Expose client controls, immutable observations, server scan jobs, and optional diagnostic providers to NeoForge mods |
 | Client observation | Read bounded, synchronized state from entities Minecraft already tracks when server data is unavailable |
-| Client interface | Icon tabs, direct layer picker, nearby and enclosure lists, selection, timeline, legends, and display preferences |
+| Client interface | Panel tabs, direct layer picker, nearby and enclosure lists, selection, timeline, legends, and display preferences |
 | Client renderer | Batched paths, terrain tiles, outlines, icons, labels, translucent volumes, and elevated perimeter curtains |
+| Block color palette | Read block face colors from the client's loaded models and textures, match them in OKLab, draw blocks as flat texture tiles and preview walls, and keep saved palettes in the client profile. Client-only, with a pure color, mix and wall-layout engine shared with the SDK. [ADR 0018](decisions/0018-client-block-color-palette.md) · [ADR 0019](decisions/0019-palette-textures-walls-and-variation.md) |
 | Browser map | Publish immutable terrain, marker and optional craft model frames over loopback HTTP. Render pixels overhead or sampled terrain and model geometry in a tilted browser view. |
 | Platform adapter | NeoForge lifecycle, commands, keybinds, render hooks, networking, and accessors; other loader adapters later |
 | Optional integrations | Mod-specific mechanics, alternate navigation, and moving coordinate frames |
@@ -78,7 +79,7 @@ An enclosure request names a boundary block and its clicked face. The server che
 
 ## Interface
 
-The `/observatory` command and keybind open the same compact screen in any game mode. Icon tabs, direct layer selection and contextual actions keep controls beside the results they affect. Dedicated inspect mode intercepts the usual click action for mob selection or a fence inspection. Server authorization applies regardless of game mode.
+The `/observatory` command and keybind open the same compact screen in any game mode. Tabs, direct layer selection and contextual actions keep controls beside the results they affect. Dedicated inspect mode intercepts the usual click action for mob selection or a fence inspection. Server authorization applies regardless of game mode.
 
 The screen and SDK share client session, presentation, and display state. An SDK caller can prepare controls with the panel closed, then open a tab to show the same state. The owning client thread applies these actions and the logical server remains the authority for diagnostic queries. [Client controls](CLIENT_API.md)
 

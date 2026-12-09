@@ -1,12 +1,14 @@
 ---
 title: Current work and resume point
 status: living
-updated: 2026-12-04
+updated: 2026-12-09
 ---
 
 # Current work and resume point
 
 ## Active focus
+
+Alpha.42 adds the client-only [block color palette](PALETTE.md): a **Palette** tab that finds blocks by hex color or by another block, blends multi-stop gradients, builds texture mixes for one surface (**Variation**) that keep to one kind of texture pattern, lets players flag costly blocks to avoid or hide, suggests color harmonies, takes a placed block's color with its biome tint, and keeps saved palettes. Results show as texture tiles, and **Preview** lays blocks out as a wall. The protocol remains 10 and servers need no change. Scripted graphical runs passed in a vanilla world and in a test profile with Create, Create Aeronautics, Sable, Chipped and Rechiseled; the owner's pack and resource packs need [gate 51](TESTING_AND_UPDATES.md#validation-gates).
 
 Alpha.41 adds editing directly on the browser map, and the in-game link now opens the map with editing.
 
@@ -23,6 +25,7 @@ Alpha.39 adds airfields, SIDs and STARs built from shared fixes, with altitude a
 
 | Area | State |
 | --- | --- |
+| Alpha.42 block color palette | Combined with alpha.41 map editing: 383 Java tests, the SDK consumer, 33 required GameTests and both graphical smokes passed. `scripts/palette-smoke.sh` drove the Palette tab with real clicks and typing in integrated Survival, including **Flag**, **Flags** and **Look**. Vanilla: 960 blocks read in 1.07 s, face colors matched textures averaged outside the game, and tiles, preview walls and texture mixes rendered; Minecraft alone has few look-alikes, so its **Similar look** mixes are subtle. Before the merge, with Create, Create Aeronautics, Sable, Chipped and Rechiseled: 12,348 blocks read in 8.23 s with none failing, and a **Similar look** stone mix kept to weathered stone textures. Measuring patterns roughly doubled the first read. The owner's pack, resource packs, shaders and real GPUs are untested. [Palette](PALETTE.md) · [Audit log](audit-log.md#2026-12-09--alpha42-palette-combined-with-alpha41-map-editing) |
 | Alpha.41 direct map editing and in-game editing link | 306 Java tests, 33 required GameTests, 145 Node tests, 45 Chromium tests and 31 distribution tests passed (14 Windows-only skips). Both smokes passed. In game, `/observatory_map` showed the editing link and a view-only link to copy. On a dedicated server, the console printed only the view-only link. Chromium against that server saved whole-block drags, Alt and Shift edits, grouped nudges, undo and redo. It also checked the 3D grip, an arc fix sliding on its circle, and a zone following the ground. Refused saves and refused undos left the other change in place. The view-only link wrote nothing. A bug that dropped key presses during a save was found there and fixed. Real GPUs, touch, remote browsers and the pack are untested. [Edit on the map](NAVIGATION.md#edit-on-the-map) · [Audit log](audit-log.md#2026-12-04--alpha41-direct-map-editing-and-the-in-game-editing-link) |
 | Alpha.39 airfields, SIDs, STARs and charts | 299 Java tests, 33 required GameTests, 129 Node tests, 29 Chromium browser tests and 29 distribution tests passed (12 Windows-only skips). Both smokes passed on protocol 10. On a dedicated development server, the browser editor built an airfield, a SID with an arc, a STAR with a fix placed on the map, and an approach that the STAR feeds. The server refused deleting a fix in use and a move that would break the arc. Both routes drew in 2D and 3D, an idle map requested no frames, and the browser's geometry matched the server's exactly. Charts printed to one A4 page and saved as SVG. Real craft and the full pack are untested. [Waypoints and approaches](NAVIGATION.md#airfields-sids-and-stars) · [Audit log](audit-log.md#2026-12-03--alpha39-airfields-sids-stars-and-charts) |
 | Alpha.38 map zoom and traversal | 279 Java tests, 102 Node tests, 20 Chromium browser tests and 29 distribution tests passed (12 Windows-only skips). The map-update bundle holds all 26 browser assets. On a dedicated development server, a reopened map downloaded no terrain: every kept page answered `304`. The kept terrain held no map key, and a rejected key cleared it. In a mocked world, the view still coarse after a fast zoom out fell from 41% to 1%. A zoom in and back out was busy for 0.22 s instead of 5.1 s. Real GPUs are untested. [Browser map](WORLD_MAP.md#saved-terrain-detail) · [Audit log](audit-log.md#2026-12-03--alpha38-map-zoom-and-traversal) |
@@ -74,14 +77,16 @@ Alpha.39 adds airfields, SIDs and STARs built from shared fixes, with altitude a
 
 ## Resume in order
 
-1. Qualify the [ComputerCraft winch observations](COMPATIBILITY.md#computercraft-rope-observations)
+1. Run [gate 51](TESTING_AND_UPDATES.md#validation-gates) in a cloned profile of the current pack: time the palette's first read, compare suggested modded blocks and a **Variation** wall with **Similar look** against the same blocks placed side by side, flag a few costly modded blocks and restart, and pick grass in two biomes. To repeat the mod profile check first, use `scripts/fetch_test_mods.py` as [testing](TESTING_AND_UPDATES.md) describes.
+2. Run [gate 50](TESTING_AND_UPDATES.md#validation-gates) for map editing on a real mouse, trackpad and touch screen, and from a remote browser. [Edit on the map](NAVIGATION.md#edit-on-the-map)
+3. Qualify the [ComputerCraft winch observations](COMPATIBILITY.md#computercraft-rope-observations)
    in a closed-world copy of World 5 with the pinned mods. Verify the ordinary
    Create Avionics peripheral, compare rest length before and after one
    measured jog, and compare the loaded payload pose with the map. Verify
    a disconnected or unloaded endpoint omits the payload. Review the latest
    [audit entry](audit-log.md) before changing the loaded game profile.
-2. Review the [visual and connected-server checks](TESTING_AND_UPDATES.md#validation-gates). Include a closed pen with two eligible horses, an open gate followed by a rescan, and a client without an authorized Observatory channel.
-3. Repeat in a cloned CurseForge profile with the current pack. Use the [enclosure playtest](MOB_TERRAIN.md) to check a gate and a trench on stationary terrain before investigating moving structures.
+4. Review the [visual and connected-server checks](TESTING_AND_UPDATES.md#validation-gates). Include a closed pen with two eligible horses, an open gate followed by a rescan, and a client without an authorized Observatory channel.
+5. Repeat in a cloned CurseForge profile with the current pack. Use the [enclosure playtest](MOB_TERRAIN.md) to check a gate and a trench on stationary terrain before investigating moving structures.
 
 Build and install commands are in [onboarding](ONBOARDING.md) and [testing and updates](TESTING_AND_UPDATES.md). The [audit log](audit-log.md) records which version and environment each check covered.
 
@@ -101,6 +106,7 @@ Build and install commands are in [onboarding](ONBOARDING.md) and [testing and u
 | Multi-select and group moves, a keyboard delete on the map, and drags on an item whose save is queued but not yet sent | Gate 50 shows which matters most. [ADR 0017](decisions/0017-direct-map-editing.md) |
 | Named transitions, live guidance along SIDs and STARs, ship-control intents to fly them, Radar and JourneyMap drawing, short fix idents, and specific reasons when the server rejects navigation data (it answers `400` with a general message) | Gate 49 with a real craft shows which matters most. [ADR 0016](decisions/0016-airfields-sids-stars-and-charts.md) |
 | Remaining backlog items: overlay vertex caching (C12), map index and survey eviction (M9, M10), hull meshing off the tick thread (M3), and decoding terrain profiles in the worker to remove the remaining 52–138 ms long tasks (B12) | Gates 41–43 show where alpha.37 still costs frame or tick time. [Backlog](IMPROVEMENT_BACKLOG.md) |
+| Palette follow-ups: picking a single face; connected-texture and shader awareness; palette import; a view listing every flagged block; modded blocks in the starter flags; and a faster first read, since pattern measurement roughly doubled it | Gate 51 in the owner's pack shows where colors, patterns and the material rule mislead, which costly modded blocks players flag, and whether the first read is too slow. [ADR 0018](decisions/0018-client-block-color-palette.md) · [ADR 0019](decisions/0019-palette-textures-walls-and-variation.md) · [ADR 0020](decisions/0020-palette-pattern-similarity-and-effort-flags.md) |
 | Open-source licensing and public binary release | Owner separately chooses licensing and publishes a reviewed release; public source does not itself grant a license |
 
 Move completed one-off work out of the active list; retain dated evidence in the audit log or git history. [ROADMAP](ROADMAP.md) owns the broader acceptance criteria.

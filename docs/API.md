@@ -1,7 +1,7 @@
 ---
 title: Observatory integration API
 status: living
-updated: 2026-12-03
+updated: 2026-12-09
 ---
 
 # Observatory integration API
@@ -46,7 +46,7 @@ result.observation().ifPresent(observation ->
         }));
 ```
 
-Once acquired, `Observation` and the records it holds may be passed to a worker thread. The SDK exposes `dev.observatory.api` and its integration package, the `InspectionData` records, and the `HorseBreeding` and `HorsePairing` result types. The game-facing methods require the matching NeoForge environment. The observation records can be used in plain Java 21.
+Once acquired, `Observation` and the records it holds may be passed to a worker thread. The SDK exposes `dev.observatory.api` and its integration package, the `InspectionData` records, the `HorseBreeding` and `HorsePairing` result types, and the `dev.observatory.palette` color tools. The game-facing methods require the matching NeoForge environment. The observation records and the palette color tools can be used in plain Java 21. [Block colors](CLIENT_API.md#find-blocks-by-color)
 
 ## Read navigation charts
 

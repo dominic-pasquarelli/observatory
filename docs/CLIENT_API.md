@@ -1,7 +1,7 @@
 ---
 title: Client inspection and panel API
 status: living
-updated: 2026-12-02
+updated: 2026-12-09
 ---
 
 # Client inspection and panel API
@@ -84,3 +84,44 @@ Use `ObservatoryClient.recordRoute()` to record the current selection or replace
  `route()` exposes the recording and visit data. `setRoutePlayback(index)` selects a sample. Pass `-1` to follow the latest observation, matching the right end of the timeline. Set the trail or heatmap display with `setRouteDisplay(display)`.
 
 The capture belongs to its observed dimension and mob. Samples contain activity, position, and whether each sample connects to the previous one. `heatmap()` describes visit counts through the selected playback index. Recording and playback use observed movement. [Route behavior](ONBOARDING.md#route-recording-controls)
+
+## Find blocks by color
+
+`ObservatoryPalette` drives the panel's [Palette tab](PALETTE.md) and reads its block color catalog. It runs on the client thread, needs no server and changes nothing in the world. Colors are packed `0xRRGGBB` integers. The color math, matching and palette types in `dev.observatory.palette` have no Minecraft dependency and are in the SDK jar, so a desktop tool can use them on colors it already has.
+
+The catalog is built only when asked for. Call `buildCatalog()`, then wait until `catalog().phase()` is `READY` on a later tick. Until then, the lookups below return nothing. A resource reload discards the catalog, and it rebuilds when next wanted.
+
+| GUI action | Java entry point |
+| --- | --- |
+| Read a block's face colors, variation, pattern and notes | `ObservatoryPalette.colorOf(blockId)` returns a `BlockSwatch`; `face(face).pattern()` is its `TexturePattern` |
+| Search block names and IDs | `search(text, limit)` |
+| List the blocks closest to a color | `similar(rgb, filter, limit)`. Each `SwatchIndex.Match` has the block, the color compared and its ΔE. |
+| Match a gradient | `gradient(stops, steps, filter, eachOnce)`. `Result.eachOnce()` is false when it had to repeat blocks. |
+| Read the colors of a harmony | `Harmony.TRIADIC.colors(rgb)`, with the base color first |
+| Suggest a texture mix | `variation(source, blocks, rules, filter)`, where `Variation.Rules` holds the spread, material and look (`Rules.DEFAULT` is Medium, Same material, Similar look). `Result.members()` lists the base first; `complete()` is false when fewer blocks fit. `Variation.fits(base, candidate, rules, face)` tells whether a block may join regardless of color. |
+| Lay out a preview wall | `WallPattern.layout(weights, width, height, style, seed)` returns each cell's entry, row by row |
+| Read the aimed block's color, biome tint included | `aimedBlock()` |
+| Set the mode, filters, search text, source, stops, steps and harmony | `setMode`, `setFilter`, `setQuery`, `chooseSource(blockId)` or `setSourceColor(rgb)`, `setStops`, `setSteps`, `setEachOnce` and `setHarmony` |
+| Show tiles or a list, and preview a wall | `setView(View.TILES)` or `setView(View.LIST)`, `setPreview(true)`, `setWallStyle(mode, style)` and `shuffleWall()` |
+| Change the Variation mix | `setMixBlocks(count)`, `setSpread(spread)`, `setMixMaterial(material)`, `setMixLook(look)`, `changeMixWeight(position, delta)` and `swapMixBlock(position)`; read it with `mix()` and `state().mixRules()` |
+| Flag high-effort blocks | `flags()` returns the saved `EffortFlags`; `setEffort(blockId, Effort.AVOID)`, `Effort.HIDE` or `null` changes one and saves; `setFlagsOn(false)` suggests every block for the session |
+| Read the tab's current choices | `state()` |
+| Pick a block in the world, or take the aimed block now | `pickInWorld()` and `useAimedBlock()` |
+| Read and change saved palettes | `palettes()`, `addToPalette(blockId)`, `removeFromPalette(index)`, `movePaletteEntry(index, offset)`, `newPalette()`, `renamePalette(name)`, `deletePalette()` and `selectPalette(index)` |
+| Copy the active palette | `copyPalette(CopyFormat.HEX)` or `copyPalette(CopyFormat.IDS)` |
+
+`Mode.VARIATION` sits between `GRADIENT` and `HARMONY`. `wallStyles(mode)` lists the patterns each mode's wall accepts. View, preview, wall and mix settings last for the session.
+
+`SwatchFilter.DEFAULT` compares all faces of opaque full blocks from every mod, with no effort flags. Change it with `withFace`, `withPool`, `withTexture`, `withNamespace`, `withFlags` and `withFlagsOn`. To honor the player's flags, start from `state().filter()`, which carries them; `setFilter` keeps the saved flags whatever filter it is given. Flag changes save to `observatory/block-flags.json`. Palette changes save to `observatory/palettes.json` immediately and return false when nothing changed, such as adding a block that is already there. Changes made through the API appear in the open panel.
+
+```java
+import dev.observatory.api.ObservatoryPalette;
+import dev.observatory.palette.SwatchFilter;
+
+if (ObservatoryPalette.catalog().phase() == ObservatoryPalette.Phase.READY) {
+    var even = SwatchFilter.DEFAULT.withTexture(SwatchFilter.Texture.EVEN);
+    for (var match : ObservatoryPalette.similar(0xA2834F, even, 5)) {
+        System.out.println(match.swatch().block() + " ΔE " + match.deltaE());
+    }
+}
+```

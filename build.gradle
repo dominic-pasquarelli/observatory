@@ -66,7 +66,8 @@ def apiJar = tasks.register('apiJar', Jar) {
     destinationDirectory = layout.buildDirectory.dir('sdk')
     from(sourceSets.main.output) {
         include 'dev/observatory/api/**', 'dev/observatory/model/InspectionData*.class',
-                'dev/observatory/model/HorseBreeding*.class', 'dev/observatory/model/HorsePairing*.class'
+                'dev/observatory/model/HorseBreeding*.class', 'dev/observatory/model/HorsePairing*.class',
+                'dev/observatory/palette/**'
     }
     manifest {
         attributes 'Implementation-Title': 'Observatory Java API',
@@ -80,7 +81,8 @@ def apiSourcesJar = tasks.register('apiSourcesJar', Jar) {
     destinationDirectory = layout.buildDirectory.dir('sdk')
     from(sourceSets.main.allJava) {
         include 'dev/observatory/api/**', 'dev/observatory/model/InspectionData.java',
-                'dev/observatory/model/HorseBreeding.java', 'dev/observatory/model/HorsePairing.java'
+                'dev/observatory/model/HorseBreeding.java', 'dev/observatory/model/HorsePairing.java',
+                'dev/observatory/palette/**'
     }
 }
 

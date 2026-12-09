@@ -1,5 +1,7 @@
 package dev.observatory.client;
 
+import dev.observatory.client.palette.BlockColorCatalog;
+import dev.observatory.client.palette.PalettePanel;
 import net.minecraft.client.Minecraft;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
@@ -20,6 +22,7 @@ import net.neoforged.neoforge.client.event.InputEvent;
 import net.neoforged.neoforge.client.event.RegisterClientCommandsEvent;
 import net.neoforged.neoforge.client.event.RenderGuiEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
+import net.neoforged.neoforge.event.TagsUpdatedEvent;
 import org.lwjgl.glfw.GLFW;
 
 @EventBusSubscriber(modid = "observatory_debug", value = Dist.CLIENT)
@@ -47,6 +50,13 @@ public final class ClientGameEvents {
     public static void tick(ClientTickEvent.Post event) {
         while (ClientModEvents.OPEN.consumeClick()) ClientState.openScreen();
         while (ClientModEvents.NAVIGATION.consumeClick()) NavigationClient.open();
+        while (ClientModEvents.PICK_COLOR.consumeClick()) {
+            if (Minecraft.getInstance().player != null && Minecraft.getInstance().screen == null
+                    && !PalettePanel.useAimedBlock()) {
+                Minecraft.getInstance().player.displayClientMessage(
+                        Component.translatable("observatory_debug.palette.pick.none"), true);
+            }
+        }
         while (ClientModEvents.NEXT_GATE.consumeClick()) {
             if (Minecraft.getInstance().screen == null) NavigationClient.changeGate(1);
         }
@@ -58,6 +68,13 @@ public final class ClientGameEvents {
         ClientState.tick();
         AimedTileReadout.tick(Minecraft.getInstance());
         NavigationClient.tick();
+        BlockColorCatalog.tick();
+    }
+
+    /** Block traits such as ores and tools come from tags, which each server sends on joining. */
+    @SubscribeEvent
+    public static void tags(TagsUpdatedEvent event) {
+        if (event.getUpdateCause() == TagsUpdatedEvent.UpdateCause.CLIENT_PACKET_RECEIVED) BlockColorCatalog.invalidate();
     }
 
     @SubscribeEvent
@@ -66,11 +83,16 @@ public final class ClientGameEvents {
         OverlayRenderer.reset();
         AimedTileReadout.reset();
         NavigationClient.reset();
+        PalettePanel.reset();
     }
 
     @SubscribeEvent
     public static void mouse(InputEvent.MouseButton.Pre event) {
         Minecraft game = Minecraft.getInstance();
+        if (PalettePanel.picking() && game.screen == null && game.player != null) {
+            pickColor(event, game);
+            return;
+        }
         if (!ClientState.enabled || !ClientState.inspect || game.screen != null
                 || game.player == null || game.level == null || event.getButton() != GLFW.GLFW_MOUSE_BUTTON_LEFT) return;
         // Suppress both edges so inspection never becomes attack, trade, or spectator possession.
@@ -106,8 +128,29 @@ public final class ClientGameEvents {
                 ? "Aim at a mob, fence, gate or wall." : "Aim at a visible mob."), true);
     }
 
+    /** A palette pick takes the next click: left takes the aimed block's color, right cancels. */
+    private static void pickColor(InputEvent.MouseButton.Pre event, Minecraft game) {
+        int button = event.getButton();
+        if (button != GLFW.GLFW_MOUSE_BUTTON_LEFT && button != GLFW.GLFW_MOUSE_BUTTON_RIGHT) return;
+        // Suppress both edges so a pick never breaks, attacks, places or uses anything.
+        event.setCanceled(true);
+        ClientState.releaseAttack();
+        game.options.keyUse.setDown(false);
+        if (event.getAction() != GLFW.GLFW_PRESS) return;
+        if (button == GLFW.GLFW_MOUSE_BUTTON_RIGHT) PalettePanel.cancelPick();
+        else if (!PalettePanel.completePick()) {
+            game.player.displayClientMessage(Component.translatable("observatory_debug.palette.pick.none"), true);
+        }
+    }
+
     @SubscribeEvent
     public static void interaction(InputEvent.InteractionKeyMappingTriggered event) {
+        if (PalettePanel.picking() && (event.isAttack() || event.isUseItem() || event.isPickBlock())) {
+            event.setCanceled(true);
+            event.setSwingHand(false);
+            ClientState.releaseAttack();
+            return;
+        }
         if (!ClientState.enabled || !ClientState.inspect || !event.isAttack()) return;
         // Covers remapped attack keys as well as mouse input and prevents held
         // attacks from surviving entry into inspect mode.
@@ -123,6 +166,11 @@ public final class ClientGameEvents {
     public static void hud(RenderGuiEvent.Post event) {
         Minecraft game = Minecraft.getInstance();
         NavigationHud.render(event.getGuiGraphics(), game);
+        if (PalettePanel.picking() && game.screen == null && !game.options.hideGui) {
+            event.getGuiGraphics().drawString(game.font, Component.translatable("observatory_debug.palette.pick.hint"),
+                    8, 8, 0xFFFFFF, true);
+            return;
+        }
         if (!ClientState.enabled || game.screen != null || game.options.hideGui) return;
         if (ClientState.inspect) {
             Component key = ClientModEvents.INSPECT.getTranslatedKeyMessage();

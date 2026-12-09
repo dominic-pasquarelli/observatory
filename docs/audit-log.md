@@ -1,12 +1,114 @@
 ---
 title: Validation and audit evidence
 status: living
-updated: 2026-12-04
+updated: 2026-12-09
 ---
 
 # Validation and audit evidence
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
+
+## 2026-12-09 — Alpha.42 palette combined with alpha.41 map editing
+
+Scope: alpha.41 map editing was merged to `main` first, then `main` was merged into the palette branch. The palette became alpha.42, its decisions became [ADR 0018](decisions/0018-client-block-color-palette.md)–[0020](decisions/0020-palette-pattern-similarity-and-effort-flags.md), and its playtest became gate 51. The code merged without conflicts, and the browser map files are identical to `main`. The protocol stays at 10. The three palette entries below were run on the palette branch before this merge, when it was numbered alpha.41 and had no map editing.
+
+Environment: as the entries below.
+
+Combined tree:
+
+- `python3 -m unittest discover -s src/test/python`: 31 distribution tests ran, 14 Windows-only skips, none failed.
+- `./gradlew --no-daemon check build`: passed, with 383 Java tests (none failed or skipped) and the SDK consumer check.
+- `./gradlew --no-daemon runGameTestServer`: all 33 required GameTests passed.
+- `scripts/package_build.py`: packaged `0.1.0-alpha.42`. Locally it needed `--jar`, because `build/libs` still held an alpha.41 JAR from an earlier build.
+- `scripts/client-smoke.sh`: passed, with Survival overlays, SDK controls and both JSON export sources.
+- `scripts/palette-smoke.sh`, vanilla: passed. 960 blocks read in 1.10 s; **Flag**, **Flags on** and **Similar look** were clicked, and **Swap** replaced mossy cobblestone with andesite.
+
+Not run on the combined tree: the Node and Chromium map tests (the map files equal `main`, where the alpha.41 entry records them passing), the multiplayer smoke and the modded palette smoke.
+
+## 2026-12-09 — Alpha.42 palette pattern similarity and effort flags
+
+Scope ([ADR 0020](decisions/0020-palette-pattern-similarity-and-effort-flags.md)):
+
+- Each face gets a measured texture pattern. **Variation** gains a **Look** rule: **Similar look**, the default, admits only blocks whose pattern is alike the base's; **Any look** keeps the earlier behavior.
+- Effort flags: **Flag** cycles the selected block through avoid, hide and none. Avoided blocks rank as if ΔE 10 further away and join mixes only when nothing else fits; hidden blocks are never suggested. **Flags off** suggests every block for the session. Flags save to `observatory/block-flags.json`; a new profile starts from a starter list of vanilla blocks.
+- `SafeTextFile` now holds the atomic-write and keep-unreadable logic that `palettes.json` and `block-flags.json` share.
+- **Swap** says when no other block fits instead of doing nothing.
+- **Flag** keeps acting on the block it just flagged after that block drops out of the results.
+- No protocol or server change; the protocol stays at 10.
+
+Environment: as the entry below, with the same mod profile.
+
+Final tree, before commit:
+
+- `./gradlew --no-daemon check build` on the final tree: passed, with 379 Java tests (none failed or skipped) and the SDK consumer check.
+- `./gradlew --no-daemon runGameTestServer`, before the **Flag** fix below (it changed only the client's Palette tab): all 33 required GameTests passed.
+- `scripts/client-smoke.sh`, at the same point: passed, with Survival overlays, SDK controls and both JSON export sources.
+- `scripts/palette-smoke.sh`, vanilla: 960 blocks in 1.07 s over 22 ticks, slowest tick 3.41 ms (0.69 s over 14 ticks before patterns were measured; runs this round took 1.02–1.39 s). The smoke clicked **Flag** on beehive three times, through avoid, hide and none, then **Flags on** and **Similar look**, and each click took effect. Measured stone patterns: andesite 0.04, polished tuff 0.06, stone bricks 0.10, cobblestone 0.11, oak planks 0.13 from stone; the threshold is 0.055. A new profile had no `block-flags.json` and 46 starter flags. Gold block, avoided, ranked 13th for its own color, after 12 unflagged blocks within ΔE 10 and before every unflagged block further away, and reported ΔE 0. Hiding it removed it from 400 results and wrote `"minecraft:gold_block":"hide"`; **Flags off** put it first again; the flag survived a resource reload. The Similar-look stone mix was stone, andesite (ΔE 3.73), dead bubble coral block (1.18) and dead fire coral block (1.23), and **Swap** found nothing else. With Any look the mix was stone, mossy cobblestone, polished tuff and light grey concrete, and **Swap** replaced mossy cobblestone with andesite. A Similar-look oak planks mix found no other block.
+- The same smoke with the mod profile: 12,348 blocks (104 skipped) in 8.23 s over 165 ticks, slowest tick 5.94 ms (4.42 s over 88 ticks and 5.38 ms before; 8.87 s in the previous run). The **Flag** clicks cycled Chipped's vertical oak planks the same way. Gold block ranked 305th, after 304 unflagged blocks within ΔE 10. The Similar-look stone mix was stone, Chipped sanded andesite (ΔE 7.66), trodden mossy stone bricks (2.87) and cobbled stone (5.14); the Any-look mix kept Rechiseled mossy cobblestone stripes, Chipped grid light grey concrete and eroded mossy cobblestone. A Similar-look oak planks mix was oak planks with Chipped basket woven, smooth and railed oak planks.
+
+Problems the in-game runs found and fixed:
+
+- At a first threshold of 0.06, stone mixes took polished tuff and Chipped's blank mossy stone bricks carving, both 0.060 from stone and tiled or outlined. Most textures between 0.055 and 0.06 of stone, white concrete, bricks, sandstone and spruce planks were tiles, scales, carvings or bricks, so the threshold is 0.055.
+- The smoke's check that a mix reaches half its spread failed for the vanilla Similar-look stone mix (widest ΔE 3.73 of 4.5): vanilla has only three blocks that look like stone and fit. The check guards the earlier bug where the search stopped at the 256 nearest blocks, so it now runs on the Any-look mix, which has enough candidates. Likewise **Swap** is now exercised with Any look, and the Similar-look attempt is logged.
+- After **Flag** avoided beehive, it fell out of the oak planks results, the selection cleared, and **Flag** went back to a disabled **Flag: none**: the block could be neither hidden nor cleared without finding it again. **Flag** now keeps acting on the block it just flagged while its notice shows, and selects it again if it returns. The smoke now clicks through all three steps.
+- The smoke ran its flag check again after the resource reload and failed on the file it had itself written. It now runs once and checks the flags survive the reload.
+- Pattern measurement used boxed lists and maps: 36 µs per 16-pixel texture against 8.5 µs for its color. Plain arrays brought it to about 28 µs; the rest is three cube roots per cell for OKLab. The first read therefore takes about twice as long. Each tick still stops reading after 4 ms. The slowest tick includes the block being read when the time ran out, and varied from 2.3 to 5.9 ms across this round's runs, against 2.8 and 5.4 ms in the two runs before.
+
+Not covered: the owner's pack, resource packs, connected textures, shaders, real GPUs, a dedicated-server session with the Palette tab, and a person using the new controls. The smoke clicks **Flag**, **Flags on** and **Similar look** with xdotool; it sets the other flag cases through the API. [Gate 51](TESTING_AND_UPDATES.md#validation-gates)
+
+## 2026-12-09 — Alpha.42 palette tiles, preview walls, texture mixes and mods
+
+Scope ([ADR 0019](decisions/0019-palette-textures-walls-and-variation.md)):
+
+- Results as flat texture tiles by default, with the list view kept; a gradient texture strip; **Preview** walls in Gradient, Harmony and Palettes with Bands, Noisy blend, Scatter and Patches patterns.
+- A **Variation** mode that builds a texture mix for one surface: 2–6 blocks, a spread, a material rule, weights and **Swap**, previewed as a wall.
+- Exact color ties list Minecraft's block before mod copies, and infested blocks after the block they copy. Operator-only blocks no longer count as having an item.
+- `scripts/fetch_test_mods.py` downloads pinned test mods from Modrinth with SHA-512 checks, and `OBSERVATORY_TEST_MODS` adds them to the palette smoke's disposable profile. No mod JAR is committed.
+- No protocol or server change; the protocol stays at 10.
+
+Environment: Linux container, OpenJDK 21, Gradle wrapper, Minecraft 1.21.1 and NeoForge 21.1.265, Xvfb with Mesa software rendering. Mod profile: Create 6.0.10, Create Aeronautics 1.3.2 (bundled Offroad and Simulated), Sable 2.0.6, Chipped 4.0.2, Rechiseled 1.2.6, Athena 4.0.6, Resourceful Lib 3.0.12, SuperMartijn642's Config Lib 1.1.8 and Core Lib 1.1.27, and Fusion 1.3.17.
+
+Final tree, before commit:
+
+- `./gradlew --no-daemon check build` passed 361 Java tests, including 14 for texture mixes and wall layouts, and `checkApiConsumer` matched the consumer's new `mix 1 · wall 8/12` line.
+- `./gradlew --no-daemon runGameTestServer` passed 33 required GameTests on a headless dedicated server.
+- `scripts/palette-smoke.sh` in a vanilla integrated Survival flat world: 960 blocks in 0.69 s over 14 ticks, slowest tick 2.81 ms. Tiles drew each block's texture; the list view, a gradient strip and Noisy blend wall (26×5), Harmony and Palettes walls and a Variation wall all rendered. The Medium stone mix was stone, mossy cobblestone (ΔE 4.00), polished tuff (7.94) and light grey concrete (1.62); **Swap** replaced mossy cobblestone with andesite. Looks were checked for stone, furnace (side and top sprites), tinted grass, oak log, carpet, chest, water, poppy and air.
+- The same smoke with the mod profile: 12,348 blocks (104 skipped) in 4.42 s over 88 ticks, slowest tick 5.38 ms, and no block failed. By mod: Aeronautics 43, Chipped 6,981, Create 640, Minecraft 960, Offroad 3, Rechiseled 3,627, Simulated 94. Oak planks tied exactly with Chipped's vertical oak planks and Rechiseled's mosaic, and Minecraft's block came first. The stone mix was stone, Rechiseled mossy cobblestone stripes (ΔE 3.31), Chipped grid light grey concrete (8.22) and Chipped eroded mossy cobblestone (7.85); **Swap** gave Chipped tiled mossy stone bricks.
+- `scripts/client-smoke.sh` passed in integrated Survival: overlays, SDK controls and both JSON export sources.
+
+Problems the in-game runs found and fixed:
+
+- Chipped's vertical oak planks tied with oak planks at ΔE 0.00 and sorted first by ID, so oak planks didn't match itself first. Ties now list vanilla blocks first.
+- Successive stone mixes picked dirt, a stripped jungle log and a command block; then diamond and iron ore; then a crafter; then a piston, with infested mossy stone bricks offered by **Swap**; then, after a swap, grey wool. Mixes now weight hue and saturation three times, leave out ores, block-entity blocks, blocks with a `facing` property and infested blocks unless the base is one, keep to the base's tool tag by default (**Same material**), and leave operator-only blocks out of every mode.
+- With the mods, the mix only considered the 256 nearest blocks, all within ΔE 2 of stone, so every spread gave the same bunched mix. It now considers every block within the spread.
+- **Swap** offered Rechiseled's connecting twin of the block it replaced. It now skips blocks with exactly the color of a block already swapped out.
+
+Not covered: the owner's pack, resource packs, connected-texture rendering, shaders, a dedicated server session with the Palette tab, and real GPUs. Patterned decorative variants can still join a mix, because mixes judge color and material, not pattern. [Gate 51](TESTING_AND_UPDATES.md#validation-gates)
+
+## 2026-12-09 — Alpha.42 block color palette
+
+Scope ([ADR 0018](decisions/0018-client-block-color-palette.md)):
+
+- A client-only **Palette** tab with Match, Gradient, Harmony and Palettes modes, **Pick block**, an unbound **Pick block color into Palette** key, and saved palettes in `observatory/palettes.json`.
+- The pure `dev.observatory.palette` engine in the SDK jar, the `ObservatoryPalette` client API, and `scripts/palette-smoke.sh` with its job in the graphical smoke workflow.
+- No protocol or server change; the protocol stays at 10.
+
+Environment: Linux container, OpenJDK 21, Gradle wrapper, Minecraft 1.21.1 and NeoForge 21.1.265, Xvfb with Mesa software rendering. All checks ran on the final tree before commit:
+
+- `./gradlew --no-daemon check build` passed 345 Java tests, including 43 palette tests for color math, sprite sampling, matching, gradient assignment against brute force, harmonies, palette limits, search ranking and `palettes.json` recovery. `checkApiConsumer` compiled the desktop consumer against the SDK jar alone and matched its palette line.
+- `./gradlew --no-daemon runGameTestServer` passed all 33 required GameTests on a headless dedicated server.
+- `scripts/palette-smoke.sh` passed under Xvfb in an integrated Survival flat world, driving the panel with xdotool clicks and typing:
+  - The catalog read 960 of 1,060 registered blocks (100 skipped, such as air) in 0.74–0.95 s over 15–20 ticks across runs. The slowest whole client tick during reading was 2.3–4.9 ms.
+  - White concrete, red wool, stone, oak planks, bricks, and the oak log's sides and top matched the same vanilla textures averaged outside the game (ΔE 0.00). Grass was tinted green; glass, sand, glowstone, chest and water carried the expected notes; air had no color.
+  - Typed `#2E6B5A` became the source. `oak pl` listed Oak Planks, Dark Oak Planks and Oak Pressure Plate first, and a click on Oak Planks chose it. A row click and **Add to palette** saved the first match.
+  - **Pick block** and a left click on a placed grass block left the block intact in Survival. Its top was #546E33 against the catalog's #486E3E, which is the plains tint #91BD59 over the default #7CBD6B, channel for channel.
+  - A 3-stop, 9-step gradient with **Each block once** used 9 different blocks. Harmony, Palettes, renaming, the duplicate refusal and **Copy hex** (5 lines read back from the clipboard) worked.
+  - After `reloadResourcePacks`, the catalog rebuilt the same 960 blocks with the same colors. The bound pick key took the aimed block, and **7** opened the tab from the Inspector.
+  - The run wrote the screenshots `palette-open`, `match-hex`, `name-search`, `match-block`, `pick-hint`, `picked`, `gradient`, `harmony` and `palettes`.
+- The smoke found and fixed two interface problems: name search ranked letters inside a word (Oak Sapling) above whole words (Dark Oak Planks), and the search field's tooltip covered the first results while typing.
+- `scripts/client-smoke.sh` passed with seven tabs. At the 432-pixel maximum panel width the tab bar now shows labels without icons.
+
+Not covered: modded blocks, resource packs, the owner's pack, a dedicated server session with the Palette tab, Client view, and real GPUs. The hosted palette job runs only on the next `main` push. [Gate 51](TESTING_AND_UPDATES.md#validation-gates)
 
 ## 2026-12-04 — Alpha.41 direct map editing and the in-game editing link
 

@@ -41,6 +41,7 @@ final class PanelIcons {
             case WORLD -> Items.MAP;
             case ROUTES -> Items.COMPASS;
             case ENCLOSURE -> Items.OAK_FENCE;
+            case PALETTE -> Items.PAINTING;
         };
     }
 

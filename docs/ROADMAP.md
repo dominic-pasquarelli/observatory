@@ -1,7 +1,7 @@
 ---
 title: Implementation milestones
 status: living
-updated: 2026-11-28
+updated: 2026-12-09
 ---
 
 # Observatory roadmap
@@ -51,3 +51,9 @@ For tool semantics and primary API references, see [Villager tools](VILLAGER_TOO
 ## 7. Browser world map
 
 Render observed terrain, players and optional Aeronautics craft in a browser. Acceptance requires the same map on integrated and dedicated servers, access-key enforcement, and a real moved Sable sub-level appearing at its parent-world destination. The tilted view uses terrain heights and local craft geometry, with an overhead option. A bounded explored terrain cache provides wider coverage across sessions. The fullscreen map supports optional live navigation and generated structure overlays, with selectable mobs and bounds. Browser actions leave terrain loading and simulation untouched. Additional inspection types can reuse the separate diagnostic frame contract. [Browser world map](WORLD_MAP.md)
+
+## 8. Block color palette
+
+Find blocks by color in the panel: nearest blocks to a hex color or another block, multi-stop gradients, texture mixes kept to one look, harmonies, high-effort blocks avoided or hidden, picking a placed block with its biome tint, and saved palettes copied as hex or block IDs. Results show as texture tiles, and preview walls show blocks side by side. Colors and tiles come from the client's loaded models and textures, so resource packs and mods count. [Block color palette](PALETTE.md)
+
+Acceptance: face colors read in game match the same textures averaged outside it; picking leaves the aimed block, the player's inventory and the server untouched; catalog building keeps each tick within its budget and restarts after a resource reload; an unreadable palette file is kept rather than overwritten; tiles show the side the face filter names; walls give each block its share; a mix stays within its spread and, by default, its base's look; hidden blocks are never suggested and avoided blocks rank lower, with flags kept across restarts. Modded blocks and resource packs in the owner's pack are checked separately from vanilla.
