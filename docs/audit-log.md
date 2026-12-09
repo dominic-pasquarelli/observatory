@@ -8,6 +8,23 @@ updated: 2026-12-09
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
 
+## 2026-12-09 — Alpha.42 palette combined with alpha.41 map editing
+
+Scope: alpha.41 map editing was merged to `main` first, then `main` was merged into the palette branch. The palette became alpha.42, its decisions became [ADR 0018](decisions/0018-client-block-color-palette.md)–[0020](decisions/0020-palette-pattern-similarity-and-effort-flags.md), and its playtest became gate 51. The code merged without conflicts, and the browser map files are identical to `main`. The protocol stays at 10. The three palette entries below were run on the palette branch before this merge, when it was numbered alpha.41 and had no map editing.
+
+Environment: as the entries below.
+
+Combined tree:
+
+- `python3 -m unittest discover -s src/test/python`: 31 distribution tests ran, 14 Windows-only skips, none failed.
+- `./gradlew --no-daemon check build`: passed, with 383 Java tests (none failed or skipped) and the SDK consumer check.
+- `./gradlew --no-daemon runGameTestServer`: all 33 required GameTests passed.
+- `scripts/package_build.py`: packaged `0.1.0-alpha.42`. Locally it needed `--jar`, because `build/libs` still held an alpha.41 JAR from an earlier build.
+- `scripts/client-smoke.sh`: passed, with Survival overlays, SDK controls and both JSON export sources.
+- `scripts/palette-smoke.sh`, vanilla: passed. 960 blocks read in 1.10 s; **Flag**, **Flags on** and **Similar look** were clicked, and **Swap** replaced mossy cobblestone with andesite.
+
+Not run on the combined tree: the Node and Chromium map tests (the map files equal `main`, where the alpha.41 entry records them passing), the multiplayer smoke and the modded palette smoke.
+
 ## 2026-12-09 — Alpha.42 palette pattern similarity and effort flags
 
 Scope ([ADR 0020](decisions/0020-palette-pattern-similarity-and-effort-flags.md)):
