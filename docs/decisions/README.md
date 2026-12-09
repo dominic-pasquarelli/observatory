@@ -22,5 +22,6 @@ Decisions record why the implementation should take a particular shape. Their ac
 | [0016](0016-airfields-sids-stars-and-charts.md) | Accepted | Add airfields, SIDs and STARs built from shared fixes, and printable charts |
 | [0017](0017-client-block-color-palette.md) | Accepted | Read block colors on the client from loaded models and textures, match in OKLab, and save palettes per profile |
 | [0018](0018-palette-textures-walls-and-variation.md) | Accepted | Show palette blocks as flat texture tiles and preview walls, add texture mixes, and list vanilla blocks first on ties |
+| [0019](0019-palette-pattern-similarity-and-effort-flags.md) | Accepted | Keep texture mixes to one look with a measured pattern summary, and let players avoid or hide high-effort blocks |
 
 Number new decisions sequentially. Preserve their history when superseded and link to the replacement. Proposed decisions name a revisit trigger in [NEXT](../NEXT.md).

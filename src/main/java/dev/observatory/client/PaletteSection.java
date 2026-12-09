@@ -22,6 +22,7 @@ import dev.observatory.palette.BlockSwatch.Face;
 import dev.observatory.palette.BlockSwatch.Trait;
 import dev.observatory.palette.ColorChoice;
 import dev.observatory.palette.ColorMath;
+import dev.observatory.palette.EffortFlags.Effort;
 import dev.observatory.palette.Gradients;
 import dev.observatory.palette.Harmony;
 import dev.observatory.palette.PaletteBook;
@@ -31,10 +32,12 @@ import dev.observatory.palette.SwatchFilter.Texture;
 import dev.observatory.palette.SwatchIndex;
 import dev.observatory.palette.SwatchIndex.Match;
 import dev.observatory.palette.Variation;
+import dev.observatory.palette.Variation.Look;
 import dev.observatory.palette.Variation.Material;
 import dev.observatory.palette.Variation.Spread;
 import dev.observatory.palette.WallPattern.Style;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
@@ -42,6 +45,7 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 import net.minecraft.Util;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractButton;
@@ -86,6 +90,9 @@ final class PaletteSection extends AbstractSection {
     private static final Tooltip SEARCH_HELP = Tooltip.create(Component.translatable("observatory_debug.palette.search.tooltip"));
     private static final Component NO_ROW = Component.translatable("observatory_debug.palette.reason.no_row");
     private static final Component NOT_READY = Component.translatable("observatory_debug.palette.reason.not_ready");
+    private static final Tooltip EFFORT_HELP = Tooltip.create(Component.translatable("observatory_debug.palette.effort.tooltip"));
+    /** Corner marks on tiles of flagged blocks: amber for avoided, red for hidden. */
+    private static final int AVOID_MARK = 0xFFB347, HIDE_MARK = 0xFF6B6B;
 
     private EditBox searchField;
     private EditBox nameField;
@@ -99,6 +106,13 @@ final class PaletteSection extends AbstractSection {
     private Button lessButton, moreButton, swapButton, addMixButton, shuffleButton;
     private ConfirmButton deleteButton;
     private Button addStopButton, removeStopButton;
+    private Button effortButton;
+    /** A message that replaces the header until another block is selected, such as after hiding one. */
+    private String notice;
+    private int noticeColor;
+    private String noticeBlock;
+    /** The block Flag last changed. Flag keeps acting on it while its notice shows, even once it leaves the results. */
+    private String flagged;
     private StepsSlider stepsSlider;
     private int inputY = -1, headerY, headerRight, previewY = -1, stripY = -1, detailsY = -1;
     private Layout layoutShown;
@@ -117,6 +131,7 @@ final class PaletteSection extends AbstractSection {
 
     @Override public void init() {
         BlockColorCatalog.request();
+        notice = null;
         layoutShown = Layout.current();
         Mode mode = PalettePanel.mode();
         boolean showsWall = PalettePanel.showsWall();
@@ -268,36 +283,48 @@ final class PaletteSection extends AbstractSection {
         }
     }
 
-    /** How many blocks, how far they may stray, which materials, the wall pattern, and a new layout. */
+    /** How many blocks, how far they may stray, which materials and looks, the wall pattern, and a new layout. */
     private void addMixRow(int y) {
         VariationMix mix = PalettePanel.mix();
         Component shuffle = Component.translatable("observatory_debug.palette.shuffle");
-        int shuffleWidth = font.width(shuffle) + 16;
-        int width = (innerWidth() - shuffleWidth - 4 * GAP) / 4;
-        int x = innerLeft();
         var sizes = IntStream.rangeClosed(Variation.MIN_BLOCKS, Variation.MAX_BLOCKS).boxed().toList();
-        host.place(CycleButton.<Integer>builder(count -> Component.translatable("observatory_debug.palette.mix.blocks.value", count))
+        int[] widths = shareWidths(innerWidth(),
+                widest(sizes.stream().map(PaletteSection::blocksLabel)),
+                widest(Arrays.stream(Spread.values()).map(PaletteSection::spreadLabel)),
+                widest(Arrays.stream(Material.values()).map(PaletteSection::materialLabel)),
+                widest(Arrays.stream(Look.values()).map(PaletteSection::lookLabel)),
+                widest(PalettePanel.wallStyles(Mode.VARIATION).stream().map(PaletteSection::styleLabel)),
+                widest(Stream.of(shuffle)));
+        int x = innerLeft();
+        host.place(CycleButton.<Integer>builder(PaletteSection::blocksLabel)
                 .withValues(sizes).displayOnlyValue().withInitialValue(mix.count())
                 .withTooltip(value -> Tooltip.create(Component.translatable("observatory_debug.palette.mix.blocks.tooltip")))
-                .create(x, y, width, BUTTON_HEIGHT, Component.translatable("observatory_debug.palette.mix.blocks"),
+                .create(x, y, widths[0], BUTTON_HEIGHT, Component.translatable("observatory_debug.palette.mix.blocks"),
                         (button, value) -> PalettePanel.mix().setCount(value)));
-        x += width + GAP;
+        x += widths[0] + GAP;
         host.place(CycleButton.<Spread>builder(PaletteSection::spreadLabel).withValues(Spread.values()).displayOnlyValue()
                 .withInitialValue(mix.spread())
                 .withTooltip(value -> Tooltip.create(Component.translatable("observatory_debug.palette.spread.tooltip",
                         String.format(Locale.ROOT, "%.0f", value.deltaE()))))
-                .create(x, y, width, BUTTON_HEIGHT, Component.translatable("observatory_debug.palette.spread"),
+                .create(x, y, widths[1], BUTTON_HEIGHT, Component.translatable("observatory_debug.palette.spread"),
                         (button, value) -> PalettePanel.mix().setSpread(value)));
-        x += width + GAP;
+        x += widths[1] + GAP;
         host.place(CycleButton.<Material>builder(PaletteSection::materialLabel).withValues(Material.values()).displayOnlyValue()
                 .withInitialValue(mix.material())
                 .withTooltip(value -> Tooltip.create(Component.translatable("observatory_debug.palette.material."
                         + value.name().toLowerCase(Locale.ROOT) + ".tooltip")))
-                .create(x, y, width, BUTTON_HEIGHT, Component.translatable("observatory_debug.palette.material"),
+                .create(x, y, widths[2], BUTTON_HEIGHT, Component.translatable("observatory_debug.palette.material"),
                         (button, value) -> PalettePanel.mix().setMaterial(value)));
-        x += width + GAP;
-        addStyleButton(x, y, width, Mode.VARIATION);
-        x += width + GAP;
+        x += widths[2] + GAP;
+        host.place(CycleButton.<Look>builder(PaletteSection::lookLabel).withValues(Look.values()).displayOnlyValue()
+                .withInitialValue(mix.look())
+                .withTooltip(value -> Tooltip.create(Component.translatable("observatory_debug.palette.look."
+                        + value.name().toLowerCase(Locale.ROOT) + ".tooltip")))
+                .create(x, y, widths[3], BUTTON_HEIGHT, Component.translatable("observatory_debug.palette.look"),
+                        (button, value) -> PalettePanel.mix().setLook(value)));
+        x += widths[3] + GAP;
+        addStyleButton(x, y, widths[4], Mode.VARIATION);
+        x += widths[4] + GAP;
         shuffleButton = host.place(Button.builder(shuffle, b -> PalettePanel.shuffle())
                 .bounds(x, y, innerRight() - x, BUTTON_HEIGHT).build());
         shuffleButton.setTooltip(Tooltip.create(Component.translatable("observatory_debug.palette.shuffle.tooltip")));
@@ -395,34 +422,75 @@ final class PaletteSection extends AbstractSection {
     }
 
     private void addFilterRow(int y) {
-        int width = (innerWidth() - 3 * GAP) / 4;
+        Component vanilla = Component.translatable("observatory_debug.palette.mods.vanilla");
+        Component allMods = Component.translatable("observatory_debug.palette.mods.all");
+        Component flagsOn = Component.translatable("observatory_debug.palette.flags.on");
+        Component flagsOff = Component.translatable("observatory_debug.palette.flags.off");
+        int[] widths = shareWidths(innerWidth(),
+                widest(Arrays.stream(Face.values()).map(PaletteSection::faceLabel)),
+                widest(Arrays.stream(Pool.values()).map(PaletteSection::poolLabel)),
+                widest(Arrays.stream(Texture.values()).map(PaletteSection::textureLabel)),
+                widest(Stream.of(vanilla, allMods)),
+                widest(Stream.of(flagsOn, flagsOff)));
         int x = innerLeft();
         SwatchFilter filter = PalettePanel.filter();
         host.place(CycleButton.<Face>builder(PaletteSection::faceLabel).withValues(Face.values()).displayOnlyValue()
                 .withInitialValue(filter.face())
                 .withTooltip(value -> Tooltip.create(Component.translatable("observatory_debug.palette.face.tooltip")))
-                .create(x, y, width, BUTTON_HEIGHT, Component.translatable("observatory_debug.palette.face"),
+                .create(x, y, widths[0], BUTTON_HEIGHT, Component.translatable("observatory_debug.palette.face"),
                         (button, value) -> PalettePanel.setFilter(PalettePanel.filter().withFace(value))));
-        x += width + GAP;
+        x += widths[0] + GAP;
         host.place(CycleButton.<Pool>builder(PaletteSection::poolLabel).withValues(Pool.values()).displayOnlyValue()
                 .withInitialValue(filter.pool())
                 .withTooltip(value -> Tooltip.create(Component.translatable("observatory_debug.palette.pool."
                         + value.name().toLowerCase(Locale.ROOT) + ".tooltip")))
-                .create(x, y, width, BUTTON_HEIGHT, Component.translatable("observatory_debug.palette.pool"),
+                .create(x, y, widths[1], BUTTON_HEIGHT, Component.translatable("observatory_debug.palette.pool"),
                         (button, value) -> PalettePanel.setFilter(PalettePanel.filter().withPool(value))));
-        x += width + GAP;
+        x += widths[1] + GAP;
         host.place(CycleButton.<Texture>builder(PaletteSection::textureLabel).withValues(Texture.values()).displayOnlyValue()
                 .withInitialValue(filter.texture())
                 .withTooltip(value -> Tooltip.create(Component.translatable("observatory_debug.palette.texture.tooltip")))
-                .create(x, y, width, BUTTON_HEIGHT, Component.translatable("observatory_debug.palette.texture"),
+                .create(x, y, widths[2], BUTTON_HEIGHT, Component.translatable("observatory_debug.palette.texture"),
                         (button, value) -> PalettePanel.setFilter(PalettePanel.filter().withTexture(value))));
-        x += width + GAP;
-        host.place(CycleButton.booleanBuilder(Component.translatable("observatory_debug.palette.mods.vanilla"),
-                        Component.translatable("observatory_debug.palette.mods.all")).displayOnlyValue()
+        x += widths[2] + GAP;
+        host.place(CycleButton.booleanBuilder(vanilla, allMods).displayOnlyValue()
                 .withInitialValue(BlockSwatch.VANILLA.equals(filter.namespace()))
                 .withTooltip(value -> Tooltip.create(Component.translatable("observatory_debug.palette.mods.tooltip")))
-                .create(x, y, innerRight() - x, BUTTON_HEIGHT, Component.translatable("observatory_debug.palette.mods"),
+                .create(x, y, widths[3], BUTTON_HEIGHT, Component.translatable("observatory_debug.palette.mods"),
                         (button, value) -> PalettePanel.setFilter(PalettePanel.filter().withNamespace(value ? BlockSwatch.VANILLA : null))));
+        x += widths[3] + GAP;
+        host.place(CycleButton.booleanBuilder(flagsOn, flagsOff).displayOnlyValue()
+                .withInitialValue(filter.flagsOn())
+                .withTooltip(value -> Tooltip.create(flagsHelp()))
+                .create(x, y, innerRight() - x, BUTTON_HEIGHT, Component.translatable("observatory_debug.palette.flags"),
+                        (button, value) -> PalettePanel.setFlagsOn(value)));
+    }
+
+    private static Component flagsHelp() {
+        var flags = PalettePanel.flags().blocks().values();
+        long hidden = flags.stream().filter(effort -> effort == Effort.HIDE).count();
+        var help = Component.translatable("observatory_debug.palette.flags.tooltip", flags.size() - hidden, hidden);
+        String problem = PalettePanel.flagProblem();
+        return problem == null ? help : help.copy().append("\n" + problem);
+    }
+
+    /** The widest label plus button padding. */
+    private int widest(Stream<Component> labels) {
+        return labels.mapToInt(font::width).max().orElse(0) + 12;
+    }
+
+    /**
+     * Widths for a row of buttons with {@link #GAP} between them that fills {@code total}: each gets its
+     * wanted width and an equal share of what is left, or a proportional part when they do not fit.
+     */
+    private static int[] shareWidths(int total, int... wanted) {
+        int room = total - (wanted.length - 1) * GAP;
+        int sum = IntStream.of(wanted).sum();
+        int[] widths = new int[wanted.length];
+        for (int i = 0; i < wanted.length; i++) {
+            widths[i] = sum <= room ? wanted[i] + (room - sum) / wanted.length : wanted[i] * room / sum;
+        }
+        return widths;
     }
 
     private void addFooter(Mode mode) {
@@ -469,24 +537,39 @@ final class PaletteSection extends AbstractSection {
                         .bounds(x, footer(), font.width(swap) + 16, BUTTON_HEIGHT).build());
                 x = swapButton.getRight() + GAP;
                 Component addAll = Component.translatable("observatory_debug.palette.add_mix");
+                int effortWidth = effortWidth();
                 addMixButton = host.place(Button.builder(addAll, b -> addMix())
-                        .bounds(x, footer(), Math.min(right - x, font.width(addAll) + 16), BUTTON_HEIGHT).build());
+                        .bounds(x, footer(), Math.min(right - x - effortWidth - GAP, font.width(addAll) + 16), BUTTON_HEIGHT).build());
+                addEffortButton(addMixButton.getRight() + GAP, effortWidth);
             }
             default -> {
                 Component add = Component.translatable("observatory_debug.palette.add");
                 Component second = Component.translatable(mode == Mode.GRADIENT
                         ? "observatory_debug.palette.add_all" : "observatory_debug.palette.use_source");
                 boolean previews = mode != Mode.MATCH;
-                int room = right - x - (previews ? previewWidth + GAP : 0);
+                int effortWidth = effortWidth();
+                int room = right - x - (previews ? previewWidth + GAP : 0) - effortWidth - GAP;
                 int width = Math.min((room - GAP) / 2, Math.max(font.width(add), font.width(second)) + 16);
                 addButton = host.place(Button.builder(add, b -> addHighlighted()).bounds(x, footer(), width, BUTTON_HEIGHT).build());
                 secondButton = host.place(Button.builder(second, b -> {
                     if (PalettePanel.mode() == Mode.GRADIENT) addAllSteps();
                     else useHighlightedAsSource();
                 }).bounds(x + width + GAP, footer(), width, BUTTON_HEIGHT).build());
-                if (previews) addPreviewButton(x + 2 * (width + GAP), previewWidth, preview);
+                x += 2 * (width + GAP);
+                if (previews) {
+                    addPreviewButton(x, previewWidth, preview);
+                    x += previewWidth + GAP;
+                }
+                addEffortButton(x, effortWidth);
             }
         }
+    }
+
+    private int effortWidth() { return widest(Stream.of((Effort) null, Effort.AVOID, Effort.HIDE).map(PaletteSection::effortLabel)); }
+
+    /** Cycles the selected block's flag: none, avoid, hide. */
+    private void addEffortButton(int x, int width) {
+        effortButton = host.place(Button.builder(effortLabel(null), b -> cycleEffort()).bounds(x, footer(), width, BUTTON_HEIGHT).build());
     }
 
     private void addPreviewButton(int x, int width, Component label) {
@@ -500,7 +583,7 @@ final class PaletteSection extends AbstractSection {
 
     /** The panel state that decides which widgets exist; a change rebuilds the tab. */
     private record Layout(Mode mode, Harmony harmony, int stops, int selectedStop, int palette, int palettes, View view,
-            boolean wall, Style style, int mixBlocks, Spread spread, Material material) {
+            boolean wall, Style style, int mixBlocks, Variation.Rules rules) {
         static Layout current() {
             Mode mode = PalettePanel.mode();
             var book = PalettePanel.book();
@@ -511,8 +594,7 @@ final class PaletteSection extends AbstractSection {
                     mode == Mode.PALETTES ? book.active() : 0, mode == Mode.PALETTES ? book.palettes().size() : 0,
                     PalettePanel.view(), PalettePanel.showsWall(),
                     PalettePanel.showsWall() ? PalettePanel.wallStyle(mode) : null,
-                    variation ? PalettePanel.mix().count() : 0, variation ? PalettePanel.mix().spread() : null,
-                    variation ? PalettePanel.mix().material() : null);
+                    variation ? PalettePanel.mix().count() : 0, variation ? PalettePanel.mix().rules() : null);
         }
     }
 
@@ -588,6 +670,14 @@ final class PaletteSection extends AbstractSection {
         updateWalls(rows, index, face);
         updateHeader();
         updateButtons();
+    }
+
+    /** Shows {@code text} in place of the header until a block other than {@code block} is selected. */
+    private void notice(String text, int color, String block) {
+        notice = text;
+        noticeColor = color;
+        noticeBlock = block;
+        updateHeader();
     }
 
     private void nameRows(List<PaletteResult> rows, String query) {
@@ -689,6 +779,11 @@ final class PaletteSection extends AbstractSection {
     }
 
     private void updateHeader() {
+        if (notice != null) {
+            header = notice;
+            headerColor = noticeColor;
+            return;
+        }
         var status = BlockColorCatalog.status();
         headerColor = PanelStyle.MUTED;
         Mode mode = PalettePanel.mode();
@@ -759,8 +854,7 @@ final class PaletteSection extends AbstractSection {
         }
         if (!mix.complete()) {
             header = "Only " + mix.members().size() + " of " + mix.count() + " blocks fit " + spreadLabel(mix.spread()).getString()
-                    + (mix.material() == Material.SAME ? " · try a wider spread, any material or other filters"
-                            : " · try a wider spread or other filters");
+                    + " · try " + looser(mix);
             headerColor = PanelStyle.WARNING;
             return;
         }
@@ -768,9 +862,30 @@ final class PaletteSection extends AbstractSection {
         header = "Mix for " + named + " · reads as " + ColorMath.hex(Variation.average(colors, mix.weights()));
     }
 
+    /** The mix rules that could be loosened, as "a wider spread, any look or other filters". */
+    private static String looser(VariationMix mix) {
+        var tries = new ArrayList<String>();
+        if (mix.spread() != Spread.BOLD) tries.add("a wider spread");
+        if (mix.look() == Look.SIMILAR) tries.add("any look");
+        if (mix.material() == Material.SAME) tries.add("any material");
+        tries.add("other filters");
+        String last = tries.removeLast();
+        return tries.isEmpty() ? last : String.join(", ", tries) + " or " + last;
+    }
+
     private void updateButtons() {
         boolean ready = BlockColorCatalog.status().phase() == Phase.READY;
         String highlighted = PalettePanel.highlighted();
+        if (notice != null && highlighted != null && !highlighted.equals(noticeBlock)) {
+            notice = null;
+            updateHeader();
+        }
+        if (effortButton != null) {
+            String target = flagTarget();
+            Effort effort = target == null ? null : PalettePanel.flags().effort(target);
+            effortButton.setMessage(effortLabel(effort));
+            Availability.apply(effortButton, !ready ? NOT_READY : target == null ? NO_ROW : null, EFFORT_HELP);
+        }
         PaletteBook book = PalettePanel.book();
         Component full = Component.translatable("observatory_debug.palette.reason.full", book.current().name());
         if (addButton != null) {
@@ -847,6 +962,42 @@ final class PaletteSection extends AbstractSection {
         VariationMix mix = PalettePanel.mix();
         int position = mix.position(block);
         if (mix.swap(position)) PalettePanel.highlight(mix.members().get(position).swatch().block());
+        else if (position > 0) notice("No other block fits this mix · try " + looser(mix), PanelStyle.WARNING, block);
+    }
+
+    /**
+     * The block Flag acts on: the selected block, or else the block it just flagged. Avoiding or hiding a block can
+     * push it out of the results, and Flag must still be able to take it to the next step or back.
+     */
+    private @Nullable String flagTarget() {
+        String highlighted = PalettePanel.highlighted();
+        if (highlighted != null) return highlighted;
+        return notice != null && flagged != null && flagged.equals(noticeBlock) ? flagged : null;
+    }
+
+    private void cycleEffort() {
+        String block = flagTarget();
+        if (block == null) return;
+        Effort next = switch (PalettePanel.flags().effort(block)) {
+            case null -> Effort.AVOID;
+            case AVOID -> Effort.HIDE;
+            case HIDE -> null;
+        };
+        PalettePanel.setEffort(block, next);
+        // Selected again if it is still, or once more, among the results.
+        PalettePanel.highlight(block);
+        flagged = block;
+        String name = BlockColorCatalog.name(block);
+        if (PalettePanel.flagProblem() != null) {
+            notice(PalettePanel.flagProblem(), PanelStyle.WARNING, block);
+        } else if (next == Effort.HIDE) {
+            notice(PalettePanel.filter().flagsOn() ? "Hid " + name + " · click Flag again to clear it, or turn Flags off to see hidden blocks"
+                    : name + " is hidden while flags are on", PanelStyle.WARNING, block);
+        } else {
+            notice(next == null ? name + " is no longer flagged"
+                    : "Avoiding " + name + " · it ranks lower and joins mixes only when nothing else fits", PanelStyle.MUTED, block);
+        }
+        updateButtons();
     }
 
     private void useHighlightedAsSource() {
@@ -983,6 +1134,8 @@ final class PaletteSection extends AbstractSection {
         String distance = Double.isNaN(row.deltaE()) ? "" : String.format(Locale.ROOT, " · ΔE %.1f", row.deltaE());
         String share = row.badge().isEmpty() ? "" : " · " + row.badge();
         String notes = traits(row.swatch());
+        Effort effort = PalettePanel.flags().effort(row.block());
+        if (effort != null) notes = (effort == Effort.HIDE ? "Hidden" : "Avoided") + (notes.isEmpty() ? "" : " · " + notes);
         String id = PalettePanel.mode() == Mode.PALETTES || row.chooses() || !row.block().startsWith(BlockSwatch.VANILLA + ":")
                 ? " · " + row.block() : "";
         return hex + distance + share + (notes.isEmpty() ? "" : " · " + notes) + id;
@@ -1022,6 +1175,18 @@ final class PaletteSection extends AbstractSection {
 
     static Component materialLabel(Material material) {
         return Component.translatable("observatory_debug.palette.material." + material.name().toLowerCase(Locale.ROOT));
+    }
+
+    static Component lookLabel(Look look) {
+        return Component.translatable("observatory_debug.palette.look." + look.name().toLowerCase(Locale.ROOT));
+    }
+
+    static Component blocksLabel(int count) {
+        return Component.translatable("observatory_debug.palette.mix.blocks.value", count);
+    }
+
+    static Component effortLabel(@Nullable Effort effort) {
+        return Component.translatable("observatory_debug.palette.effort." + (effort == null ? "none" : effort.name().toLowerCase(Locale.ROOT)));
     }
 
     static Component spreadLabel(Spread spread) {
@@ -1156,6 +1321,11 @@ final class PaletteSection extends AbstractSection {
         if (PalettePanel.mode() != Mode.PALETTES && PalettePanel.book().current().contains(row.block())) {
             graphics.fill(x + size - 6, y, x + size, y + 6, 0xFF000000);
             graphics.fill(x + size - 5, y + 1, x + size - 1, y + 5, 0xFF000000 | PanelStyle.ACCENT);
+        }
+        Effort effort = PalettePanel.flags().effort(row.block());
+        if (effort != null) {
+            graphics.fill(x, y, x + 6, y + 6, 0xFF000000);
+            graphics.fill(x + 1, y + 1, x + 5, y + 5, 0xFF000000 | (effort == Effort.HIDE ? HIDE_MARK : AVOID_MARK));
         }
         if (!row.badge().isEmpty()) {
             graphics.pose().pushPose();

@@ -47,5 +47,5 @@ Large decorative mods change the problem. Chipped and Rechiseled together add ov
 - Tiles look like the block's texture, not like the block in the world: no lighting, no connected textures, no block entity models, no shaders.
 - A wall is a preview, not a placement plan. Observatory still never places blocks.
 - The vanilla-first tie order is a preference, not a measurement. It changes only exact ties.
-- Tool tags are a coarse proxy for material: blocks without a tool tag, or modded blocks tagged differently from their look, can still mix oddly. Pattern similarity remains future work.
+- Tool tags are a coarse proxy for material: blocks without a tool tag, or modded blocks tagged differently from their look, can still mix oddly. Pattern similarity followed in [0019](0019-palette-pattern-similarity-and-effort-flags.md).
 - The palette API gains `View`, preview, wall style, shuffle and mix controls, and `Mode.VARIATION` sits between `GRADIENT` and `HARMONY`. The enum order changed in an alpha release.

@@ -41,7 +41,7 @@ Use the **Open Observatory** shortcut or enter `/observatory` to open the non-pa
 | Check a pen and choose horses | In inspect mode, left-click a fence, wall, or closed gate. Choose a goal and use **Highlight pair**. [Enclosure controls](docs/MOB_TERRAIN.md#inspect-a-pen) |
 | Map a farm, structure, or terrain layer | Open **World**, click the layer name to pick a layer, and use **Scan area**. [World layers](docs/ONBOARDING.md#world-overlay-controls) |
 | Review movement | Select a mob and use **Routes** to record its trail or visit heatmap. [Route controls](docs/ONBOARDING.md#route-recording-controls) |
-| Find blocks by color | Open **Palette** and type a hex color or a block name, use **Pick block**, blend a gradient or mix similar blocks for texture. Results show as block textures; **Preview** shows them as a wall. Save the blocks you choose in a palette. [Block color palette](docs/PALETTE.md) |
+| Find blocks by color | Open **Palette** and type a hex color or a block name, use **Pick block**, blend a gradient or mix similar-looking blocks for texture. Flag costly blocks to rank them lower or hide them. Results show as block textures; **Preview** shows them as a wall. Save the blocks you choose in a palette. [Block color palette](docs/PALETTE.md) |
 | Use an observation in another tool | Choose **Export JSON** or run `/observatory export`. [Export and Java SDK](docs/API.md) |
 
 Servers control authorization in every game mode. Normal observation leaves AI behavior, POI reservations and the world clock unchanged.

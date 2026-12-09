@@ -8,6 +8,7 @@ import dev.observatory.client.ClientPanel;
 import dev.observatory.palette.BlockSwatch;
 import dev.observatory.palette.ColorChoice;
 import dev.observatory.palette.ColorMath;
+import dev.observatory.palette.EffortFlags;
 import dev.observatory.palette.Gradients;
 import dev.observatory.palette.Harmony;
 import dev.observatory.palette.PaletteBook;
@@ -54,6 +55,9 @@ public final class PalettePanel {
     private static PaletteBook book;
     private static PaletteStorage storage;
     private static String saveProblem;
+    private static EffortFlags flags;
+    private static EffortFlagStorage flagStorage;
+    private static String flagProblem;
     private static View view = View.TILES;
     private static boolean preview;
     private static final Map<Mode, Style> wallStyles = new EnumMap<>(Map.of(
@@ -84,13 +88,68 @@ public final class PalettePanel {
         changed();
     }
 
-    public static SwatchFilter filter() { return filter; }
+    /** The current filter, including the saved effort flags and whether they are on. */
+    public static SwatchFilter filter() {
+        if (flags == null) loadFlags();
+        return filter;
+    }
 
+    /** Sets the face, pool, texture and mod filters; the effort flags and their switch are kept. */
     public static void setFilter(SwatchFilter value) {
         game();
-        if (filter.equals(Objects.requireNonNull(value, "filter"))) return;
-        filter = value;
+        SwatchFilter current = filter();
+        SwatchFilter next = Objects.requireNonNull(value, "filter").withFlags(flags).withFlagsOn(current.flagsOn());
+        if (current.equals(next)) return;
+        filter = next;
         changed();
+    }
+
+    // Effort flags
+
+    public static EffortFlags flags() {
+        filter();
+        return flags;
+    }
+
+    /** The last failure to read or save the flags, or null when the latest attempt worked. */
+    public static String flagProblem() { return flagProblem; }
+
+    /** Flags a block, or clears its flag when {@code effort} is null, and saves every flag. */
+    public static void setEffort(String block, EffortFlags.Effort effort) {
+        game();
+        EffortFlags next = flags().with(Objects.requireNonNull(block, "block"), effort);
+        if (next == flags) return;
+        flags = next;
+        filter = filter.withFlags(next);
+        try {
+            flagStorage.save(next);
+            flagProblem = null;
+        } catch (IOException | SecurityException exception) {
+            flagProblem = "Could not save block flags: "
+                    + (exception.getMessage() == null ? exception.getClass().getSimpleName() : exception.getMessage());
+            LOGGER.warn("Could not save Observatory block flags to {}", flagStorage.file(), exception);
+        }
+        changed();
+    }
+
+    /** False to suggest flagged blocks like any other, without forgetting the flags. Lasts for the session. */
+    public static void setFlagsOn(boolean on) {
+        game();
+        if (filter().flagsOn() == on) return;
+        filter = filter.withFlagsOn(on);
+        changed();
+    }
+
+    private static void loadFlags() {
+        flagStorage = new EffortFlagStorage(game().gameDirectory.toPath().resolve("observatory").resolve("block-flags.json"));
+        try {
+            flags = flagStorage.load();
+        } catch (IOException | SecurityException exception) {
+            flags = EffortFlags.STARTER;
+            flagProblem = "Could not read " + flagStorage.file().getFileName() + "; it will be kept beside your next change";
+            LOGGER.warn("Could not read Observatory block flags from {}", flagStorage.file(), exception);
+        }
+        filter = filter.withFlags(flags);
     }
 
     public static String query() { return query; }

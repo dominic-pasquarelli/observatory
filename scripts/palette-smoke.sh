@@ -102,7 +102,7 @@ wait_for_marker PALETTE_READY 600
 window=$(xdotool search --onlyvisible --name '^Minecraft.*1\.21\.1' | sed -n '1p')
 xdotool windowfocus --sync "$window"
 wait_for_marker PALETTE_COLORS_OK 120
-grep -E "Observatory smoke PALETTE_INDEXED|Palette smoke (color|similar)" "$log" | sed -E 's/.*(Observatory smoke |Palette smoke )//'
+grep -E "Observatory smoke PALETTE_(INDEXED|FLAGS)|Palette smoke (color|similar|pattern)" "$log" | sed -E 's/.*(Observatory smoke |Palette smoke )//'
 wait_for_marker PALETTE_TAB 45
 click_marker PALETTE_TAB
 wait_for_marker PALETTE_FIELD 45
@@ -122,6 +122,19 @@ wait_for_marker PALETTE_ADD 45
 shot match-block
 click_marker PALETTE_ADD
 wait_for_marker PALETTE_ADDED 45
+wait_for_marker PALETTE_FLAG 45
+click_marker PALETTE_FLAG
+wait_for_marker PALETTE_FLAGGED 45
+shot flagged
+wait_for_marker PALETTE_FLAG_AVOID 45
+click_marker PALETTE_FLAG_AVOID
+wait_for_marker PALETTE_FLAG_HIDDEN 45
+wait_for_marker PALETTE_FLAG_HIDE 45
+click_marker PALETTE_FLAG_HIDE
+wait_for_marker PALETTE_FLAG_CLEARED 45
+wait_for_marker PALETTE_FLAGS_ON 45
+click_marker PALETTE_FLAGS_ON
+wait_for_marker PALETTE_FLAGS_OFF 45
 wait_for_marker PALETTE_PICK 45
 click_marker PALETTE_PICK
 wait_for_marker PALETTE_PICK_WORLD 45
@@ -137,6 +150,9 @@ wait_for_marker PALETTE_GRADIENT_WALL_SHOWN 60
 shot gradient-wall
 wait_for_marker PALETTE_VARIATION_SHOWN 60
 shot variation
+wait_for_marker PALETTE_LOOK 60
+click_marker PALETTE_LOOK
+wait_for_marker PALETTE_LOOK_CHANGED 45
 wait_for_marker PALETTE_VARIATION_SCATTER_SHOWN 60
 shot variation-scatter
 wait_for_marker PALETTE_HARMONY_SHOWN 60
@@ -155,6 +171,6 @@ wait_for_marker PALETTE_TAB_KEY_READY 45
 xdotool key --clearmodifiers 7
 wait_for_marker PALETTE_TAB_KEY_OPEN 45
 wait_for_marker PALETTE_COMPLETE 45
-grep -E "Observatory smoke PALETTE_(ADDED|PICKED|WALL|SWAPPED|RELOADED)|Palette smoke (gradient|mix|clipboard|file)" "$log" \
+grep -E "Observatory smoke PALETTE_(ADDED|FLAGGED|FLAG_HIDDEN|FLAG_CLEARED|PICKED|WALL|SIMILAR_SWAP|SWAPPED|RELOADED)|Palette smoke (gradient|mix|clipboard|file)" "$log" \
     | sed -E 's/.*(Observatory smoke |Palette smoke )//'
 echo "Palette searches, picking, gradients, harmonies, saved palettes and reload verified. Evidence: $output"

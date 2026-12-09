@@ -24,7 +24,7 @@ Start with [NEXT](NEXT.md) to resume work. This small index is maintained by han
 | [Villager tools](VILLAGER_TOOLS.md) | Intended user behavior and overlay interpretation |
 | [Mob terrain and enclosures](MOB_TERRAIN.md) | Fence selection, enclosure rosters and horse pairing, gate comparisons and path design |
 | [Farm diagnostics](FARM_DIAGNOSTICS.md) | Species spawn overlays, monster spawner data, horse comparison, and allay diagnostics |
-| [Block color palette](PALETTE.md) | Finding blocks by color, texture tiles and preview walls, gradients, texture mixes, harmonies, saved palettes and how block colors are read |
+| [Block color palette](PALETTE.md) | Finding blocks by color, texture tiles and preview walls, gradients, texture mixes, harmonies, effort flags, saved palettes and how block colors and patterns are read |
 | [Compatibility](COMPATIBILITY.md) | Supported-environment policy and limits |
 | [Testing and updates](TESTING_AND_UPDATES.md) | Validation levels, evidence and installation contract |
 | [Roadmap](ROADMAP.md) | Milestone goals and acceptance criteria |

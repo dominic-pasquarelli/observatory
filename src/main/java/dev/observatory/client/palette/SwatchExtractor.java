@@ -5,7 +5,9 @@ import dev.observatory.palette.BlockSwatch;
 import dev.observatory.palette.BlockSwatch.Trait;
 import dev.observatory.palette.SpriteSampler;
 import dev.observatory.palette.SpriteSampler.PixelRect;
+import dev.observatory.palette.PatternSampler;
 import dev.observatory.palette.SwatchBuilder;
+import dev.observatory.palette.TexturePattern;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.Map;
@@ -46,6 +48,7 @@ final class SwatchExtractor {
     private static final Direction[] SIDES_AND_GENERAL = {
             Direction.DOWN, Direction.UP, Direction.NORTH, Direction.SOUTH, Direction.WEST, Direction.EAST, null};
     private final Map<SpriteKey, SpriteSampler.Sample> samples = new HashMap<>();
+    private final Map<SpriteKey, TexturePattern> patterns = new HashMap<>();
     private final RandomSource random = RandomSource.create();
 
     private record SpriteKey(ResourceLocation atlas, ResourceLocation sprite, PixelRect rect, int tint) {}
@@ -81,7 +84,9 @@ final class SwatchExtractor {
                         traits.add(Trait.TINTED);
                         tint = tint(state, level, position, quad.getTintIndex());
                     }
-                    builder.add(side(quad.getDirection()), sample(sprite, rect(quad, sprite), tint), area(quad.getVertices()));
+                    PixelRect rect = rect(quad, sprite);
+                    builder.add(side(quad.getDirection()), sample(sprite, rect, tint), pattern(sprite, rect, tint),
+                            area(quad.getVertices()));
                 }
             }
             if (shape != RenderShape.MODEL) traits.add(Trait.APPROXIMATE);
@@ -90,7 +95,7 @@ final class SwatchExtractor {
                 TextureAtlasSprite particle = model.getParticleIcon(ModelData.EMPTY);
                 if (missing(particle)) return null;
                 var whole = PixelRect.whole(particle.contents().width(), particle.contents().height());
-                builder.add(SwatchBuilder.Side.HORIZONTAL, sample(particle, whole, 0xFFFFFF), 1);
+                builder.add(SwatchBuilder.Side.HORIZONTAL, sample(particle, whole, 0xFFFFFF), pattern(particle, whole, 0xFFFFFF), 1);
                 traits.add(Trait.APPROXIMATE);
             }
         }
@@ -128,7 +133,7 @@ final class SwatchExtractor {
         int tint = level != null && position != null
                 ? extensions.getTintColor(fluid, level, position) : extensions.getTintColor();
         var whole = PixelRect.whole(sprite.contents().width(), sprite.contents().height());
-        builder.add(SwatchBuilder.Side.UP, sample(sprite, whole, tint & 0xFFFFFF), 1);
+        builder.add(SwatchBuilder.Side.UP, sample(sprite, whole, tint & 0xFFFFFF), pattern(sprite, whole, tint & 0xFFFFFF), 1);
         return true;
     }
 
@@ -201,6 +206,18 @@ final class SwatchExtractor {
                 : SpriteSampler.sample(new NativePixels(image), contents.width(), contents.height(), rect, tint);
         samples.put(key, sample);
         return sample;
+    }
+
+    private TexturePattern pattern(TextureAtlasSprite sprite, PixelRect rect, int tint) {
+        var key = new SpriteKey(sprite.atlasLocation(), sprite.contents().name(), rect, tint);
+        var cached = patterns.get(key);
+        if (cached != null) return cached;
+        var contents = sprite.contents();
+        NativeImage image = contents.getOriginalImage();
+        TexturePattern pattern = image.format() != NativeImage.Format.RGBA ? TexturePattern.UNKNOWN
+                : PatternSampler.measure(new NativePixels(image), contents.width(), contents.height(), rect, tint);
+        patterns.put(key, pattern);
+        return pattern;
     }
 
     private record NativePixels(NativeImage image) implements SpriteSampler.PixelImage {

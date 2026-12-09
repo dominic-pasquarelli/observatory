@@ -31,8 +31,16 @@ public record BlockSwatch(String block, FaceColor all, FaceColor top, FaceColor 
      * @param rgb the average color as {@code 0xRRGGBB}
      * @param variation how far the texture's pixels spread from that average; see
      *     {@link ColorAccumulator#variation()}
+     * @param pattern how the texture is arranged; {@link TexturePattern#UNKNOWN} when not measured
      */
-    public record FaceColor(int rgb, double variation) {}
+    public record FaceColor(int rgb, double variation, TexturePattern pattern) {
+        public FaceColor {
+            Objects.requireNonNull(pattern, "pattern");
+        }
+
+        /** A face whose pattern was not measured. */
+        public FaceColor(int rgb, double variation) { this(rgb, variation, TexturePattern.UNKNOWN); }
+    }
 
     public enum Trait {
         /** Opaque full cube, such as stone or planks. */

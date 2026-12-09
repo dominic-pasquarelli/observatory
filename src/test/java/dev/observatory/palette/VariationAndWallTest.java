@@ -8,7 +8,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.observatory.palette.BlockSwatch.Trait;
 import dev.observatory.palette.SwatchIndex.Match;
+import dev.observatory.palette.Variation.Look;
 import dev.observatory.palette.Variation.Material;
+import dev.observatory.palette.Variation.Rules;
 import dev.observatory.palette.Variation.Spread;
 import dev.observatory.palette.WallPattern.Style;
 import java.util.ArrayList;
@@ -34,7 +36,7 @@ class VariationAndWallTest {
 
     @Test void aMixSpreadsAcrossTheAllowedRangeInsteadOfCollectingNearCopies() {
         var stone = GREYS.find("minecraft:stone").orElseThrow();
-        var result = Variation.suggest(GREYS, ColorChoice.block(stone, "Stone"), 3, Spread.MEDIUM, Material.SAME, SwatchFilter.DEFAULT, Set.of());
+        var result = Variation.suggest(GREYS, ColorChoice.block(stone, "Stone"), 3, new Rules(Spread.MEDIUM, Material.SAME, Look.ANY), SwatchFilter.DEFAULT, Set.of());
         // The lighter and darker greys sit either side of stone (ΔE 6.3 and 6.2, and 12.5 apart); the
         // identical copy and the one a hair darker add nothing, and the much darker grey (ΔE 22.8)
         // is outside the spread.
@@ -50,7 +52,7 @@ class VariationAndWallTest {
         var stone = ColorMath.toOkLab(0x808080);
         assertTrue(brown.distance(stone) < Spread.MEDIUM.radius());
         assertTrue(Variation.difference(brown, stone) > Spread.MEDIUM.radius());
-        var result = Variation.suggest(GREYS, ColorChoice.hex(0x808080), 5, Spread.MEDIUM, Material.SAME, SwatchFilter.DEFAULT, Set.of());
+        var result = Variation.suggest(GREYS, ColorChoice.hex(0x808080), 5, new Rules(Spread.MEDIUM, Material.SAME, Look.ANY), SwatchFilter.DEFAULT, Set.of());
         assertFalse(ids(result.members()).contains("test:brown"));
     }
 
@@ -62,11 +64,11 @@ class VariationAndWallTest {
                 block("test:andesite", 0x8E8E8E, Trait.FULL_BLOCK, Trait.PICKAXE),
                 block("test:crafter", 0x747474, Trait.FULL_BLOCK, Trait.PICKAXE, Trait.BLOCK_ENTITY)));
         var stone = index.find("test:stone").orElseThrow();
-        var same = Variation.suggest(index, ColorChoice.block(stone, "Stone"), 3, Spread.MEDIUM, Material.SAME,
+        var same = Variation.suggest(index, ColorChoice.block(stone, "Stone"), 3, new Rules(Spread.MEDIUM, Material.SAME, Look.ANY),
                 SwatchFilter.DEFAULT, Set.of());
         assertEquals(List.of("test:stone", "test:andesite"), ids(same.members()));
         assertFalse(same.complete());
-        var any = Variation.suggest(index, ColorChoice.block(stone, "Stone"), 4, Spread.MEDIUM, Material.ANY,
+        var any = Variation.suggest(index, ColorChoice.block(stone, "Stone"), 4, new Rules(Spread.MEDIUM, Material.ANY, Look.ANY),
                 SwatchFilter.DEFAULT, Set.of());
         assertEquals(Set.of("test:stone", "test:wool", "test:gravel", "test:andesite"), Set.copyOf(ids(any.members())));
         var wool = index.find("test:wool").orElseThrow();
@@ -94,22 +96,22 @@ class VariationAndWallTest {
         blocks.add(block("test:lighter", 0x939393, Trait.FULL_BLOCK));
         var index = new SwatchIndex(blocks);
         var stone = index.find("minecraft:stone").orElseThrow();
-        var mix = Variation.suggest(index, ColorChoice.block(stone, "Stone"), 2, Spread.MEDIUM, Material.SAME,
+        var mix = Variation.suggest(index, ColorChoice.block(stone, "Stone"), 2, new Rules(Spread.MEDIUM, Material.SAME, Look.ANY),
                 SwatchFilter.DEFAULT, Set.of());
         assertEquals(List.of("minecraft:stone", "test:lighter"), ids(mix.members()));
     }
 
     @Test void oresStayOutOfMixesUnlessTheBaseIsOne() {
-        var stone = Variation.suggest(GREYS, ColorChoice.hex(0x808080), 6, Spread.MEDIUM, Material.SAME, SwatchFilter.DEFAULT, Set.of());
+        var stone = Variation.suggest(GREYS, ColorChoice.hex(0x808080), 6, new Rules(Spread.MEDIUM, Material.SAME, Look.ANY), SwatchFilter.DEFAULT, Set.of());
         assertFalse(ids(stone.members()).contains("test:ore"));
         var ore = GREYS.find("test:ore").orElseThrow();
-        var fromOre = Variation.suggest(GREYS, ColorChoice.block(ore, "Ore"), 2, Spread.MEDIUM, Material.SAME, SwatchFilter.DEFAULT, Set.of());
+        var fromOre = Variation.suggest(GREYS, ColorChoice.block(ore, "Ore"), 2, new Rules(Spread.MEDIUM, Material.SAME, Look.ANY), SwatchFilter.DEFAULT, Set.of());
         assertEquals("test:ore", fromOre.members().getFirst().swatch().block());
         assertTrue(fromOre.complete());
     }
 
     @Test void aMixReportsWhenTooFewBlocksFitTheSpread() {
-        var result = Variation.suggest(GREYS, ColorChoice.hex(0x808080), 6, Spread.SUBTLE, Material.SAME, SwatchFilter.DEFAULT, Set.of());
+        var result = Variation.suggest(GREYS, ColorChoice.hex(0x808080), 6, new Rules(Spread.SUBTLE, Material.SAME, Look.ANY), SwatchFilter.DEFAULT, Set.of());
         assertEquals("minecraft:stone", result.members().getFirst().swatch().block());
         assertFalse(result.complete());
         assertFalse(ids(result.members()).contains("test:much_darker"));
@@ -118,12 +120,12 @@ class VariationAndWallTest {
 
     @Test void swappingNeverTouchesTheBaseAndSkipsBlocksAlreadySwappedOut() {
         var stone = GREYS.find("minecraft:stone").orElseThrow();
-        var members = Variation.suggest(GREYS, ColorChoice.block(stone, "Stone"), 3, Spread.MEDIUM, Material.SAME, SwatchFilter.DEFAULT, Set.of())
+        var members = Variation.suggest(GREYS, ColorChoice.block(stone, "Stone"), 3, new Rules(Spread.MEDIUM, Material.SAME, Look.ANY), SwatchFilter.DEFAULT, Set.of())
                 .members().stream().map(Match::swatch).toList();
-        assertTrue(Variation.replace(GREYS, members, 0, Spread.MEDIUM, Material.SAME, SwatchFilter.DEFAULT, Set.of()).isEmpty());
-        var swapped = Variation.replace(GREYS, members, 1, Spread.MEDIUM, Material.SAME, SwatchFilter.DEFAULT, Set.of()).orElseThrow();
+        assertTrue(Variation.replace(GREYS, members, 0, new Rules(Spread.MEDIUM, Material.SAME, Look.ANY), SwatchFilter.DEFAULT, Set.of()).isEmpty());
+        var swapped = Variation.replace(GREYS, members, 1, new Rules(Spread.MEDIUM, Material.SAME, Look.ANY), SwatchFilter.DEFAULT, Set.of()).orElseThrow();
         assertEquals("test:a_hair_darker", swapped.swatch().block());
-        assertTrue(Variation.replace(GREYS, members, 1, Spread.MEDIUM, Material.SAME, SwatchFilter.DEFAULT, Set.of("test:a_hair_darker"))
+        assertTrue(Variation.replace(GREYS, members, 1, new Rules(Spread.MEDIUM, Material.SAME, Look.ANY), SwatchFilter.DEFAULT, Set.of("test:a_hair_darker"))
                 .isEmpty(), "Only identical copies of chosen blocks remain");
     }
 
@@ -136,10 +138,10 @@ class VariationAndWallTest {
                 block("test:slightly_lighter", 0x8A8A8A, Trait.FULL_BLOCK),
                 block("test:darker", 0x6E6E6E, Trait.FULL_BLOCK)));
         var stone = index.find("minecraft:stone").orElseThrow();
-        var members = Variation.suggest(index, ColorChoice.block(stone, "Stone"), 3, Spread.MEDIUM, Material.SAME,
+        var members = Variation.suggest(index, ColorChoice.block(stone, "Stone"), 3, new Rules(Spread.MEDIUM, Material.SAME, Look.ANY),
                 SwatchFilter.DEFAULT, Set.of()).members().stream().map(Match::swatch).toList();
         assertEquals("test:lighter", members.get(1).block());
-        var swapped = Variation.replace(index, members, 1, Spread.MEDIUM, Material.SAME, SwatchFilter.DEFAULT, Set.of());
+        var swapped = Variation.replace(index, members, 1, new Rules(Spread.MEDIUM, Material.SAME, Look.ANY), SwatchFilter.DEFAULT, Set.of());
         assertEquals("test:slightly_lighter", swapped.orElseThrow().swatch().block());
     }
 

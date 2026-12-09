@@ -77,10 +77,13 @@ public final class Gradients {
             if (columns.size() >= steps) {
                 var blocks = new ArrayList<>(columns.values());
                 double[][] cost = new double[steps][blocks.size()];
+                // Costs rank avoided blocks further away, as nearest() does, so both agree on which
+                // blocks are candidates; the result reports the true ΔE.
                 for (int i = 0; i < steps; i++) {
                     for (int j = 0; j < blocks.size(); j++) {
-                        double distance = labs.get(i).distance(ColorMath.toOkLab(blocks.get(j).color(filter.face())));
-                        cost[i][j] = distance * distance;
+                        BlockSwatch block = blocks.get(j);
+                        double rank = labs.get(i).distance(ColorMath.toOkLab(block.color(filter.face()))) + filter.penalty(block);
+                        cost[i][j] = rank * rank;
                     }
                 }
                 int[] chosen = Assignment.solve(cost);
@@ -88,7 +91,7 @@ public final class Gradients {
                 for (int i = 0; i < steps; i++) {
                     BlockSwatch swatch = blocks.get(chosen[i]);
                     int shown = swatch.color(filter.face());
-                    result.add(new Match(swatch, shown, Math.sqrt(cost[i][chosen[i]]) * 100));
+                    result.add(new Match(swatch, shown, labs.get(i).distance(ColorMath.toOkLab(shown)) * 100));
                 }
                 return new Result(targets, List.copyOf(result), true);
             }

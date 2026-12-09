@@ -1,11 +1,13 @@
 package dev.observatory.palette;
 
+import dev.observatory.palette.BlockSwatch.Face;
 import dev.observatory.palette.ColorMath.OkLab;
 import dev.observatory.palette.SwatchIndex.Match;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 
@@ -55,6 +57,33 @@ public final class Variation {
         ANY
     }
 
+    /** Whether the blocks of a mix must also share the base's texture pattern. */
+    public enum Look {
+        /**
+         * Only blocks whose texture is {@linkplain TexturePattern#alike alike}: about as busy, and
+         * striped, tiled or plain in the same way, so a speckled stone wall does not gain bricks.
+         * Blocks whose pattern could not be measured always count as alike.
+         */
+        SIMILAR,
+        /** Any texture, as long as the color and material fit. */
+        ANY
+    }
+
+    /** Everything besides the source, size and filter that decides which blocks join a mix. */
+    public record Rules(Spread spread, Material material, Look look) {
+        public static final Rules DEFAULT = new Rules(Spread.MEDIUM, Material.SAME, Look.SIMILAR);
+
+        public Rules {
+            Objects.requireNonNull(spread, "spread");
+            Objects.requireNonNull(material, "material");
+            Objects.requireNonNull(look, "look");
+        }
+
+        public Rules withSpread(Spread value) { return new Rules(value, material, look); }
+        public Rules withMaterial(Material value) { return new Rules(spread, value, look); }
+        public Rules withLook(Look value) { return new Rules(spread, material, value); }
+    }
+
     /**
      * Traits a block may only bring into a mix whose base has them too: an ore's speckles read as
      * noise in a surface; chests, furnaces, crafters, machines, pistons and observers read as objects;
@@ -79,10 +108,11 @@ public final class Variation {
      * collecting near-copies of the base. Both the spread and "furthest" use {@link #difference},
      * so a mix varies mostly in lightness. Mods often add blocks with an identical texture; those
      * are never chosen together because they add nothing to the look. Every block must also
-     * {@linkplain #fits fit} the base's material.
+     * {@linkplain #fits fit} the base's material and look. A block the filter's flags avoid joins
+     * only when no unflagged block fits.
      */
-    public static Result suggest(SwatchIndex index, ColorChoice source, int count, Spread spread, Material material,
-            SwatchFilter filter, Set<String> excluded) {
+    public static Result suggest(SwatchIndex index, ColorChoice source, int count, Rules rules, SwatchFilter filter,
+            Set<String> excluded) {
         validate(count);
         BlockSwatch base = source.swatch();
         Match baseMatch;
@@ -99,7 +129,7 @@ public final class Variation {
         var result = new ArrayList<Match>(count);
         result.add(baseMatch);
         while (members.size() < count) {
-            Optional<Match> next = furthest(index, members, spread, material, filter, excluded, List.of());
+            Optional<Match> next = furthest(index, members, rules, filter, excluded, List.of());
             if (next.isEmpty()) break;
             members.add(next.get().swatch());
             result.add(next.get());
@@ -113,8 +143,8 @@ public final class Variation {
      * connected-texture twin. Empty for the base (position 0) or when no other block fits. Add
      * swapped-out blocks to {@code excluded} so that repeated swaps keep offering new looks.
      */
-    public static Optional<Match> replace(SwatchIndex index, List<BlockSwatch> members, int position, Spread spread,
-            Material material, SwatchFilter filter, Set<String> excluded) {
+    public static Optional<Match> replace(SwatchIndex index, List<BlockSwatch> members, int position, Rules rules,
+            SwatchFilter filter, Set<String> excluded) {
         if (position <= 0 || position >= members.size()) return Optional.empty();
         var kept = new ArrayList<>(members);
         BlockSwatch replaced = kept.remove(position);
@@ -122,7 +152,7 @@ public final class Variation {
         skip.add(replaced.block());
         var tried = new ArrayList<OkLab>();
         for (String block : skip) index.find(block).ifPresent(swatch -> tried.add(ColorMath.toOkLab(swatch.color(filter.face()))));
-        return furthest(index, kept, spread, material, filter, skip, tried);
+        return furthest(index, kept, rules, filter, skip, tried);
     }
 
     /**
@@ -139,12 +169,23 @@ public final class Variation {
         return !Collections.disjoint(baseTools, candidateTools);
     }
 
+    /**
+     * Whether {@code candidate} may join a mix around {@code base} regardless of color: it
+     * {@linkplain #fits(BlockSwatch, BlockSwatch, Material) fits the material}, and for
+     * {@link Look#SIMILAR} its texture on {@code face} is alike the base's.
+     */
+    public static boolean fits(BlockSwatch base, BlockSwatch candidate, Rules rules, Face face) {
+        if (!fits(base, candidate, rules.material())) return false;
+        return rules.look() == Look.ANY || base.face(face).pattern().alike(candidate.face(face).pattern());
+    }
+
     /** Colors closer than this to a tried block count as the same look. */
     private static final double SAME_LOOK = 1e-6;
 
-    private static Optional<Match> furthest(SwatchIndex index, List<BlockSwatch> chosen, Spread spread, Material material,
-            SwatchFilter filter, Set<String> excluded, List<OkLab> tried) {
+    private static Optional<Match> furthest(SwatchIndex index, List<BlockSwatch> chosen, Rules rules, SwatchFilter filter,
+            Set<String> excluded, List<OkLab> tried) {
         var face = filter.face();
+        double radius = rules.spread().radius();
         OkLab base = ColorMath.toOkLab(chosen.getFirst().color(face));
         var skip = new HashSet<>(excluded);
         var chosenLabs = new ArrayList<OkLab>(chosen.size());
@@ -152,25 +193,27 @@ public final class Variation {
             skip.add(swatch.block());
             chosenLabs.add(ColorMath.toOkLab(swatch.color(face)));
         }
-        Match best = null;
-        double bestScore = 0;
+        // Index 0 is the best unflagged block, 1 the best avoided one.
+        Match[] best = new Match[2];
+        double[] bestScore = new double[2];
         // within() lists ties in BlockSwatch.TIE_ORDER, and only a strictly better score replaces
         // the best so far, so the vanilla block wins among blocks with the same texture. Plain
         // distance is never more than difference(), so the plain radius holds every block that fits.
         // With large decorative mods, hundreds of blocks can sit within ΔE 2 of the base; a capped
         // nearest() list would never reach the edge of the spread.
-        for (Match candidate : index.within(base, filter, spread.radius, skip)) {
-            if (!fits(chosen.getFirst(), candidate.swatch(), material)) continue;
+        for (Match candidate : index.within(base, filter, radius, skip)) {
+            if (!fits(chosen.getFirst(), candidate.swatch(), rules, face)) continue;
             OkLab lab = ColorMath.toOkLab(candidate.shownColor());
-            if (difference(base, lab) > spread.radius || looksLikeAny(lab, tried)) continue;
+            if (difference(base, lab) > radius || looksLikeAny(lab, tried)) continue;
             double score = Double.MAX_VALUE;
             for (OkLab other : chosenLabs) score = Math.min(score, difference(lab, other));
-            if (score > bestScore + 1e-9) {
-                best = candidate;
-                bestScore = score;
+            int tier = filter.penalty(candidate.swatch()) > 0 ? 1 : 0;
+            if (score > bestScore[tier] + 1e-9) {
+                best[tier] = candidate;
+                bestScore[tier] = score;
             }
         }
-        return Optional.ofNullable(best);
+        return Optional.ofNullable(best[0] != null ? best[0] : best[1]);
     }
 
     private static boolean looksLikeAny(OkLab lab, List<OkLab> others) {

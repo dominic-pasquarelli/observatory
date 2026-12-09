@@ -4,6 +4,7 @@ import dev.observatory.client.palette.BlockColorCatalog;
 import dev.observatory.client.palette.PalettePanel;
 import dev.observatory.palette.BlockSwatch;
 import dev.observatory.palette.ColorChoice;
+import dev.observatory.palette.EffortFlags;
 import dev.observatory.palette.Gradients;
 import dev.observatory.palette.Harmony;
 import dev.observatory.palette.PaletteBook;
@@ -42,12 +43,13 @@ public final class ObservatoryPalette {
     /**
      * The Palette tab's current choices. View, preview and the mix settings last for the session.
      *
+     * @param filter includes the effort flags and whether they are on
      * @param preview true when Gradient, Harmony or Palettes show a wall instead of the results;
      *     Variation always shows its wall
      */
     public record State(Mode mode, SwatchFilter filter, String query, ColorChoice source, List<ColorChoice> stops,
             int selectedStop, int steps, boolean eachOnce, Harmony harmony, boolean picking, View view, boolean preview,
-            int mixBlocks, Variation.Spread spread, Variation.Material material) {}
+            int mixBlocks, Variation.Rules mixRules) {}
 
     /**
      * The Variation mode's mix.
@@ -86,9 +88,8 @@ public final class ObservatoryPalette {
     public static Optional<BlockSwatch> aimedBlock() { return BlockColorCatalog.aimed(); }
 
     /** Blocks that look like {@code source} for a texture mix; see {@link Variation#suggest}. */
-    public static Variation.Result variation(ColorChoice source, int blocks, Variation.Spread spread,
-            Variation.Material material, SwatchFilter filter) {
-        return Variation.suggest(BlockColorCatalog.index(), source, blocks, spread, material, filter, Set.of());
+    public static Variation.Result variation(ColorChoice source, int blocks, Variation.Rules rules, SwatchFilter filter) {
+        return Variation.suggest(BlockColorCatalog.index(), source, blocks, rules, filter, Set.of());
     }
 
     // The Palette tab
@@ -97,7 +98,7 @@ public final class ObservatoryPalette {
         return new State(PalettePanel.mode(), PalettePanel.filter(), PalettePanel.query(),
                 PalettePanel.source(), PalettePanel.stops(), PalettePanel.selectedStop(), PalettePanel.steps(),
                 PalettePanel.eachOnce(), PalettePanel.harmony(), PalettePanel.picking(), PalettePanel.view(),
-                PalettePanel.preview(), PalettePanel.mix().count(), PalettePanel.mix().spread(), PalettePanel.mix().material());
+                PalettePanel.preview(), PalettePanel.mix().count(), PalettePanel.mix().rules());
     }
 
     /** The current mix, as the Variation mode shows it; empty until that mode has been shown once. */
@@ -121,6 +122,7 @@ public final class ObservatoryPalette {
     public static void setMixBlocks(int blocks) { PalettePanel.mix().setCount(blocks); }
     public static void setSpread(Variation.Spread spread) { PalettePanel.mix().setSpread(spread); }
     public static void setMixMaterial(Variation.Material material) { PalettePanel.mix().setMaterial(material); }
+    public static void setMixLook(Variation.Look look) { PalettePanel.mix().setLook(look); }
 
     /** Adds or removes parts of a mix member's weight, from 1 to {@link Variation#MAX_WEIGHT}. */
     public static void changeMixWeight(int position, int delta) { PalettePanel.mix().changeWeight(position, delta); }
@@ -129,7 +131,19 @@ public final class ObservatoryPalette {
     public static boolean swapMixBlock(int position) { return PalettePanel.mix().swap(position); }
 
     public static void setMode(Mode mode) { PalettePanel.setMode(mode); }
+    /** Sets the face, pool, texture and mod filters; the effort flags and their switch are kept. */
     public static void setFilter(SwatchFilter filter) { PalettePanel.setFilter(filter); }
+
+    // Effort flags, saved in observatory/block-flags.json in the game directory
+
+    /** The blocks flagged as high effort; a new profile starts with {@link EffortFlags#STARTER}. */
+    public static EffortFlags flags() { return PalettePanel.flags(); }
+
+    /** Flags a block, or clears its flag when {@code effort} is null, and saves the flags. */
+    public static void setEffort(String block, EffortFlags.Effort effort) { PalettePanel.setEffort(block, effort); }
+
+    /** False to suggest flagged blocks like any other for now, without forgetting the flags. */
+    public static void setFlagsOn(boolean on) { PalettePanel.setFlagsOn(on); }
 
     /** Types into the search field: a hex color becomes the source, other text searches block names. */
     public static void setQuery(String text) { PalettePanel.setQuery(text); }

@@ -7,7 +7,9 @@ import dev.observatory.palette.SwatchFilter;
 import dev.observatory.palette.SwatchIndex;
 import dev.observatory.palette.SwatchIndex.Match;
 import dev.observatory.palette.Variation;
+import dev.observatory.palette.Variation.Look;
 import dev.observatory.palette.Variation.Material;
+import dev.observatory.palette.Variation.Rules;
 import dev.observatory.palette.Variation.Spread;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -17,17 +19,15 @@ import java.util.Set;
 
 /**
  * The Variation mode's mix: which blocks, how much of each, and which blocks were swapped out.
- * The blocks are suggested again whenever the source, filter, size, spread or material changes; swaps and
- * weights last until then.
+ * The blocks are suggested again whenever the source, filter, size or {@linkplain Rules rules} change;
+ * swaps and weights last until then.
  */
 public final class VariationMix {
-    private record Inputs(SwatchIndex index, ColorChoice source, SwatchFilter filter, int count, Spread spread,
-            Material material) {}
+    private record Inputs(SwatchIndex index, ColorChoice source, SwatchFilter filter, int count, Rules rules) {}
 
     private final Runnable changed;
     private int count = Variation.DEFAULT_BLOCKS;
-    private Spread spread = Spread.MEDIUM;
-    private Material material = Material.SAME;
+    private Rules rules = Rules.DEFAULT;
     private Inputs built;
     private List<Match> members = List.of();
     private List<Integer> weights = List.of();
@@ -45,25 +45,24 @@ public final class VariationMix {
         changed.run();
     }
 
-    public Spread spread() { return spread; }
+    public Rules rules() { return rules; }
+    public Spread spread() { return rules.spread(); }
+    public Material material() { return rules.material(); }
+    public Look look() { return rules.look(); }
 
-    public void setSpread(Spread value) {
-        if (spread == Objects.requireNonNull(value, "spread")) return;
-        spread = value;
-        changed.run();
-    }
+    public void setSpread(Spread value) { setRules(rules.withSpread(value)); }
+    public void setMaterial(Material value) { setRules(rules.withMaterial(value)); }
+    public void setLook(Look value) { setRules(rules.withLook(value)); }
 
-    public Material material() { return material; }
-
-    public void setMaterial(Material value) {
-        if (material == Objects.requireNonNull(value, "material")) return;
-        material = value;
+    public void setRules(Rules value) {
+        if (rules.equals(Objects.requireNonNull(value, "rules"))) return;
+        rules = value;
         changed.run();
     }
 
     /** Suggests the blocks again if anything they depend on changed. Does not count as a change. */
     public void refresh(SwatchIndex index, ColorChoice source, SwatchFilter filter) {
-        var inputs = new Inputs(index, source, filter, count, spread, material);
+        var inputs = new Inputs(index, source, filter, count, rules);
         if (inputs.equals(built)) return;
         built = inputs;
         swappedOut.clear();
@@ -73,7 +72,7 @@ public final class VariationMix {
             complete = true;
             return;
         }
-        var result = Variation.suggest(index, source, count, spread, material, filter, Set.of());
+        var result = Variation.suggest(index, source, count, rules, filter, Set.of());
         members = result.members();
         complete = result.complete();
         // A mix of one, when nothing else fits the spread, still gets the base's weight.
@@ -118,11 +117,11 @@ public final class VariationMix {
     public boolean swap(int position) {
         if (built == null || position <= 0 || position >= members.size()) return false;
         var blocks = members.stream().map(Match::swatch).toList();
-        var replacement = Variation.replace(built.index(), blocks, position, spread, material, built.filter(), swappedOut);
+        var replacement = Variation.replace(built.index(), blocks, position, built.rules(), built.filter(), swappedOut);
         if (replacement.isEmpty() && !swappedOut.isEmpty()) {
             // Every alternative was tried: start the rotation again.
             swappedOut.clear();
-            replacement = Variation.replace(built.index(), blocks, position, spread, material, built.filter(), swappedOut);
+            replacement = Variation.replace(built.index(), blocks, position, built.rules(), built.filter(), swappedOut);
         }
         if (replacement.isEmpty()) return false;
         swappedOut.add(blocks.get(position).block());

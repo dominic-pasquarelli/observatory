@@ -10,70 +10,27 @@ import dev.observatory.palette.PaletteBook;
 import dev.observatory.palette.PaletteBook.Entry;
 import dev.observatory.palette.PaletteBook.Palette;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.AtomicMoveNotSupportedException;
-import java.nio.file.Files;
-import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import net.minecraft.resources.ResourceLocation;
 
 /**
  * Reads and writes {@code observatory/palettes.json} in the game profile. A file this version cannot
- * read is never silently replaced: the first save copies it aside, next to the new file.
+ * read is never silently replaced; see {@link SafeTextFile}.
  */
 public final class PaletteStorage {
     public static final int FORMAT = 1;
     static final int MAX_BYTES = 1 << 20;
-    private final Path file;
-    private boolean keepUnreadable;
+    private final SafeTextFile file;
 
-    public PaletteStorage(Path file) { this.file = file; }
+    public PaletteStorage(Path file) { this.file = new SafeTextFile(file, MAX_BYTES); }
 
-    public Path file() { return file; }
+    public Path file() { return file.file(); }
 
-    /** Returns an empty book when there is no file yet or it cannot be read. */
-    public PaletteBook load() throws IOException {
-        keepUnreadable = false;
-        String text;
-        try {
-            if (Files.size(file) > MAX_BYTES) {
-                keepUnreadable = true;
-                throw new IOException("Palette file is larger than " + MAX_BYTES + " bytes");
-            }
-            text = Files.readString(file, StandardCharsets.UTF_8);
-        } catch (NoSuchFileException exception) {
-            return PaletteBook.empty();
-        }
-        try {
-            return decode(text);
-        } catch (RuntimeException exception) {
-            keepUnreadable = true;
-            throw new IOException("Unreadable palette file " + file, exception);
-        }
-    }
+    /** Returns an empty book when there is no file yet; throws when it cannot be read. */
+    public PaletteBook load() throws IOException { return file.read(PaletteStorage::decode, PaletteBook.empty()); }
 
-    public void save(PaletteBook book) throws IOException {
-        Path folder = file.getParent();
-        Files.createDirectories(folder);
-        if (keepUnreadable && Files.exists(file)) {
-            Path aside = folder.resolve(file.getFileName() + ".unreadable-" + System.currentTimeMillis());
-            Files.copy(file, aside, StandardCopyOption.COPY_ATTRIBUTES);
-        }
-        keepUnreadable = false;
-        Path temporary = Files.createTempFile(folder, "palettes-", ".tmp");
-        try {
-            Files.writeString(temporary, encode(book), StandardCharsets.UTF_8);
-            try {
-                Files.move(temporary, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-            } catch (AtomicMoveNotSupportedException exception) {
-                Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING);
-            }
-        } finally {
-            Files.deleteIfExists(temporary);
-        }
-    }
+    public void save(PaletteBook book) throws IOException { file.write(encode(book)); }
 
     static String encode(PaletteBook book) {
         var root = new JsonObject();

@@ -8,6 +8,37 @@ updated: 2026-12-09
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
 
+## 2026-12-09 — Alpha.41 palette pattern similarity and effort flags
+
+Scope ([ADR 0019](decisions/0019-palette-pattern-similarity-and-effort-flags.md)):
+
+- Each face gets a measured texture pattern. **Variation** gains a **Look** rule: **Similar look**, the default, admits only blocks whose pattern is alike the base's; **Any look** keeps the earlier behavior.
+- Effort flags: **Flag** cycles the selected block through avoid, hide and none. Avoided blocks rank as if ΔE 10 further away and join mixes only when nothing else fits; hidden blocks are never suggested. **Flags off** suggests every block for the session. Flags save to `observatory/block-flags.json`; a new profile starts from a starter list of vanilla blocks.
+- `SafeTextFile` now holds the atomic-write and keep-unreadable logic that `palettes.json` and `block-flags.json` share.
+- **Swap** says when no other block fits instead of doing nothing.
+- **Flag** keeps acting on the block it just flagged after that block drops out of the results.
+- No protocol or server change; the protocol stays at 10.
+
+Environment: as the entry below, with the same mod profile.
+
+Final tree, before commit:
+
+- `./gradlew --no-daemon check build` on the final tree: passed, with 379 Java tests (none failed or skipped) and the SDK consumer check.
+- `./gradlew --no-daemon runGameTestServer`, before the **Flag** fix below (it changed only the client's Palette tab): all 33 required GameTests passed.
+- `scripts/client-smoke.sh`, at the same point: passed, with Survival overlays, SDK controls and both JSON export sources.
+- `scripts/palette-smoke.sh`, vanilla: 960 blocks in 1.07 s over 22 ticks, slowest tick 3.41 ms (0.69 s over 14 ticks before patterns were measured; runs this round took 1.02–1.39 s). The smoke clicked **Flag** on beehive three times, through avoid, hide and none, then **Flags on** and **Similar look**, and each click took effect. Measured stone patterns: andesite 0.04, polished tuff 0.06, stone bricks 0.10, cobblestone 0.11, oak planks 0.13 from stone; the threshold is 0.055. A new profile had no `block-flags.json` and 46 starter flags. Gold block, avoided, ranked 13th for its own color, after 12 unflagged blocks within ΔE 10 and before every unflagged block further away, and reported ΔE 0. Hiding it removed it from 400 results and wrote `"minecraft:gold_block":"hide"`; **Flags off** put it first again; the flag survived a resource reload. The Similar-look stone mix was stone, andesite (ΔE 3.73), dead bubble coral block (1.18) and dead fire coral block (1.23), and **Swap** found nothing else. With Any look the mix was stone, mossy cobblestone, polished tuff and light grey concrete, and **Swap** replaced mossy cobblestone with andesite. A Similar-look oak planks mix found no other block.
+- The same smoke with the mod profile: 12,348 blocks (104 skipped) in 8.23 s over 165 ticks, slowest tick 5.94 ms (4.42 s over 88 ticks and 5.38 ms before; 8.87 s in the previous run). The **Flag** clicks cycled Chipped's vertical oak planks the same way. Gold block ranked 305th, after 304 unflagged blocks within ΔE 10. The Similar-look stone mix was stone, Chipped sanded andesite (ΔE 7.66), trodden mossy stone bricks (2.87) and cobbled stone (5.14); the Any-look mix kept Rechiseled mossy cobblestone stripes, Chipped grid light grey concrete and eroded mossy cobblestone. A Similar-look oak planks mix was oak planks with Chipped basket woven, smooth and railed oak planks.
+
+Problems the in-game runs found and fixed:
+
+- At a first threshold of 0.06, stone mixes took polished tuff and Chipped's blank mossy stone bricks carving, both 0.060 from stone and tiled or outlined. Most textures between 0.055 and 0.06 of stone, white concrete, bricks, sandstone and spruce planks were tiles, scales, carvings or bricks, so the threshold is 0.055.
+- The smoke's check that a mix reaches half its spread failed for the vanilla Similar-look stone mix (widest ΔE 3.73 of 4.5): vanilla has only three blocks that look like stone and fit. The check guards the earlier bug where the search stopped at the 256 nearest blocks, so it now runs on the Any-look mix, which has enough candidates. Likewise **Swap** is now exercised with Any look, and the Similar-look attempt is logged.
+- After **Flag** avoided beehive, it fell out of the oak planks results, the selection cleared, and **Flag** went back to a disabled **Flag: none**: the block could be neither hidden nor cleared without finding it again. **Flag** now keeps acting on the block it just flagged while its notice shows, and selects it again if it returns. The smoke now clicks through all three steps.
+- The smoke ran its flag check again after the resource reload and failed on the file it had itself written. It now runs once and checks the flags survive the reload.
+- Pattern measurement used boxed lists and maps: 36 µs per 16-pixel texture against 8.5 µs for its color. Plain arrays brought it to about 28 µs; the rest is three cube roots per cell for OKLab. The first read therefore takes about twice as long. Each tick still stops reading after 4 ms. The slowest tick includes the block being read when the time ran out, and varied from 2.3 to 5.9 ms across this round's runs, against 2.8 and 5.4 ms in the two runs before.
+
+Not covered: the owner's pack, resource packs, connected textures, shaders, real GPUs, a dedicated-server session with the Palette tab, and a person using the new controls. The smoke clicks **Flag**, **Flags on** and **Similar look** with xdotool; it sets the other flag cases through the API. [Gate 50](TESTING_AND_UPDATES.md#validation-gates)
+
 ## 2026-12-09 — Alpha.41 palette tiles, preview walls, texture mixes and mods
 
 Scope ([ADR 0018](decisions/0018-palette-textures-walls-and-variation.md)):

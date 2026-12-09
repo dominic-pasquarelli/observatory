@@ -120,6 +120,10 @@
   "observatory_debug.palette.mods.all": "All mods",
   "observatory_debug.palette.mods.vanilla": "Minecraft only",
   "observatory_debug.palette.mods.tooltip": "Suggest blocks from every installed mod, or only Minecraft's own blocks.",
+  "observatory_debug.palette.flags": "Effort flags",
+  "observatory_debug.palette.flags.on": "Flags on",
+  "observatory_debug.palette.flags.off": "Flags off",
+  "observatory_debug.palette.flags.tooltip": "Blocks you flag as high effort: %s avoided, which rank lower and join mixes only when nothing else fits, and %s hidden, which are never suggested. Turn flags off to suggest every block for now; the flags are kept in observatory/block-flags.json. Finding a block by name always lists it.",
   "observatory_debug.palette.harmony.complementary": "Complement",
   "observatory_debug.palette.harmony.complementary.tooltip": "The hue opposite this color.",
   "observatory_debug.palette.harmony.analogous": "Analogous",
@@ -185,6 +189,11 @@
   "observatory_debug.palette.material.same.tooltip": "Only blocks mined with the same tool as the base: pickaxe, axe, shovel, hoe, or none for blocks like wool. Stone mixes with stone and wood with wood. Ores, infested blocks, and blocks with a front or a block entity, such as pistons, chests and machines, join only if the base is one.",
   "observatory_debug.palette.material.any": "Any material",
   "observatory_debug.palette.material.any.tooltip": "Any block whose color fits, such as gravel in a stone path. Ores, infested blocks, and blocks with a front or a block entity still join only if the base is one.",
+  "observatory_debug.palette.look": "Look",
+  "observatory_debug.palette.look.similar": "Similar look",
+  "observatory_debug.palette.look.similar.tooltip": "Only blocks whose texture pattern resembles the base's: about as busy, and striped, tiled or plain in the same way, so a speckled stone wall does not gain bricks or planks. Blocks whose pattern could not be measured count as similar.",
+  "observatory_debug.palette.look.any": "Any look",
+  "observatory_debug.palette.look.any.tooltip": "Any texture pattern whose color and material fit, such as stone bricks in a stone wall. Vanilla planks have no similar-looking blocks within a spread, so wood mixes need Any look.",
   "observatory_debug.palette.spread": "Spread",
   "observatory_debug.palette.spread.subtle": "Subtle",
   "observatory_debug.palette.spread.medium": "Medium",
@@ -197,5 +206,9 @@
   "observatory_debug.palette.add_mix": "Add mix to palette",
   "observatory_debug.palette.add_mix.tooltip": "Add every block in the mix to the active palette, skipping ones already there.",
   "observatory_debug.palette.reason.no_member": "Select a block in the mix first.",
-  "observatory_debug.palette.reason.base": "The base stays; choose another color or block above to change it."
+  "observatory_debug.palette.reason.base": "The base stays; choose another color or block above to change it.",
+  "observatory_debug.palette.effort.none": "Flag: none",
+  "observatory_debug.palette.effort.avoid": "Flag: avoid",
+  "observatory_debug.palette.effort.hide": "Flag: hide",
+  "observatory_debug.palette.effort.tooltip": "Flag the selected block as high effort, such as one made from rare materials. Click to cycle: avoid ranks it lower and uses it in mixes only when nothing else fits; hide never suggests it while flags are on; none clears the flag. Saved for this game profile."
 }

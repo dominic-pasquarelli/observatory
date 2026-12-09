@@ -90,7 +90,8 @@ public final class ObservationConsumer {
         var ramp = Gradients.match(catalog, List.of(0x000000, 0xFFFFFF), 3, SwatchFilter.DEFAULT, true);
         String steps = String.join(" ", ramp.steps().stream().map(match -> match.swatch().block()).toList());
         // A texture mix around white concrete, laid out as a 4 by 3 wall with exact shares.
-        var mix = Variation.suggest(catalog, ColorChoice.hex(0xCFD5D6), 2, Variation.Spread.BOLD, Variation.Material.ANY, SwatchFilter.DEFAULT, Set.of());
+        var mix = Variation.suggest(catalog, ColorChoice.hex(0xCFD5D6), 2,
+                new Variation.Rules(Variation.Spread.BOLD, Variation.Material.ANY, Variation.Look.ANY), SwatchFilter.DEFAULT, Set.of());
         int[] wall = WallPattern.layout(List.of(2, 1), 4, 3, WallPattern.Style.PATCHES, 1);
         long base = java.util.Arrays.stream(wall).filter(cell -> cell == 0).count();
         String summary = "Palette · " + nearest + " · " + steps + " · mix " + mix.members().size() + " · wall " + base + "/" + wall.length;

@@ -12,7 +12,9 @@ import dev.observatory.client.palette.BlockWall;
 import dev.observatory.client.palette.PalettePanel;
 import dev.observatory.palette.BlockSwatch;
 import dev.observatory.palette.BlockSwatch.Trait;
+import dev.observatory.palette.ColorChoice;
 import dev.observatory.palette.ColorMath;
+import dev.observatory.palette.EffortFlags.Effort;
 import dev.observatory.palette.Harmony;
 import dev.observatory.palette.SwatchFilter;
 import dev.observatory.palette.SwatchIndex;
@@ -77,13 +79,16 @@ public final class PaletteSmoke {
     private static int indexTicks;
     private static int indexedBlocks;
     private static int wait;
+    private static String flagged;
 
     private PaletteSmoke() {}
 
     private enum Stage {
         TITLE, WORLD, FIXTURE, AIM, INDEX, COLORS, TAB_CLICK, TAB_OPEN, TYPE_HEX, HEX_RESULTS, NAME_ROW, NAME_CHOSEN,
-        RESULT_ROW, ADD_CLICK, ADDED, PICK_CLICK, WORLD_CLICK, PICKED, LIST_VIEW, LIST_SHOWN, GRADIENT, GRADIENT_SHOWN,
-        GRADIENT_WALL, GRADIENT_WALL_SHOWN, VARIATION, VARIATION_SHOWN, VARIATION_SCATTER, VARIATION_SCATTER_SHOWN, HARMONY,
+        RESULT_ROW, ADD_CLICK, ADDED, FLAG_CLICK, FLAGGED, FLAG_SHOWN, FLAG_AVOID_CLICK, FLAG_HIDDEN, FLAG_HIDE_CLICK, FLAG_CLEARED,
+        FLAGS_CLICK, FLAGS_OFF, PICK_CLICK, WORLD_CLICK, PICKED,
+        LIST_VIEW, LIST_SHOWN, GRADIENT, GRADIENT_SHOWN, GRADIENT_WALL, GRADIENT_WALL_SHOWN, VARIATION, VARIATION_SHOWN,
+        VARIATION_SIMILAR_SWAP, LOOK_CLICK, LOOK_CHANGED, VARIATION_SCATTER, VARIATION_SCATTER_SHOWN, HARMONY,
         HARMONY_SHOWN, HARMONY_WALL, HARMONY_WALL_SHOWN, PALETTES, PALETTES_SHOWN, PALETTES_WALL, PALETTES_WALL_SHOWN,
         RELOAD, RELOADED, KEY_PICK, KEY_PICKED, TAB_KEY, TAB_KEY_OPEN, COMPLETE, DONE
     }
@@ -139,6 +144,7 @@ public final class PaletteSmoke {
             }
             case COLORS -> {
                 checkColors();
+                checkFlags();
                 ObservatoryPanel.open(ObservatoryPanel.Tab.NEARBY);
                 stage = Stage.TAB_CLICK;
             }
@@ -160,6 +166,29 @@ public final class PaletteSmoke {
                 require(entries.size() == 1, "Add to palette added more than one block: " + entries);
                 require(Files.exists(paletteFile(game)), "palettes.json was not written");
                 mark("PALETTE_ADDED " + entries.getFirst().block() + " " + ColorMath.hex(entries.getFirst().rgb()));
+                stage = Stage.FLAG_CLICK;
+            }
+            case FLAGGED -> {
+                if (ObservatoryPalette.flags().effort(flagged) != Effort.AVOID) return;
+                require(PalettePanel.filter().effort(BlockColorCatalog.index().find(flagged).orElseThrow()) == Effort.AVOID,
+                        "The panel's filter does not carry the new flag");
+                shown("PALETTE_FLAGGED " + flagged, Stage.FLAG_SHOWN);
+            }
+            case FLAG_SHOWN -> stage = Stage.FLAG_AVOID_CLICK;
+            case FLAG_HIDDEN -> {
+                if (ObservatoryPalette.flags().effort(flagged) != Effort.HIDE) return;
+                mark("PALETTE_FLAG_HIDDEN " + flagged);
+                stage = Stage.FLAG_HIDE_CLICK;
+            }
+            case FLAG_CLEARED -> {
+                if (ObservatoryPalette.flags().effort(flagged) != null) return;
+                mark("PALETTE_FLAG_CLEARED " + flagged);
+                stage = Stage.FLAGS_CLICK;
+            }
+            case FLAGS_OFF -> {
+                if (ObservatoryPalette.state().filter().flagsOn()) return;
+                mark("PALETTE_FLAGS_OFF");
+                ObservatoryPalette.setFlagsOn(true);
                 stage = Stage.PICK_CLICK;
             }
             case WORLD_CLICK -> {
@@ -249,18 +278,41 @@ public final class PaletteSmoke {
                         .map(match -> match.swatch().block() + " " + format(match.deltaE())).toList(), mix.weights());
                 require(mix.complete() && blocks.size() == 4 && new HashSet<>(blocks).size() == 4, "Stone mix " + blocks);
                 require(blocks.getFirst().equals("minecraft:stone"), "The mix base is not stone: " + blocks);
+                var rules = ObservatoryPalette.state().mixRules();
+                require(rules.equals(Variation.Rules.DEFAULT), "The mix does not start with the default rules: " + rules);
                 for (int i = 1; i < 4; i++) {
                     require(mix.members().get(i).deltaE() <= Variation.Spread.MEDIUM.deltaE(), "A mix block strays too far: " + blocks);
-                    require(Variation.fits(mix.members().getFirst().swatch(), mix.members().get(i).swatch(), Variation.Material.SAME),
-                            "A block of another material joined the stone mix: " + blocks);
+                    require(Variation.fits(mix.members().getFirst().swatch(), mix.members().get(i).swatch(), rules, BlockSwatch.Face.ALL),
+                            "A block of another material or look joined the stone mix: " + blocks);
                 }
-                double widest = mix.members().stream().mapToDouble(SwatchIndex.Match::deltaE).max().orElse(0);
-                require(widest >= Variation.Spread.MEDIUM.deltaE() / 2, "The mix stays bunched near its base: " + blocks);
+                var filter = ObservatoryPalette.state().filter();
+                var anyLook = ObservatoryPalette.variation(ColorChoice.block(swatch("minecraft:stone"), "Stone"), 4,
+                        rules.withLook(Variation.Look.ANY), filter);
+                var planks = ObservatoryPalette.variation(ColorChoice.block(swatch("minecraft:oak_planks"), "Oak Planks"), 4, rules, filter);
+                LOGGER.info("Palette smoke mix any look {}", anyLook.members().stream().map(match -> match.swatch().block()).toList());
+                // Similar look leaves few vanilla candidates near stone, so the spread check uses Any look: with
+                // every texture allowed, a mix that stays near its base means the search missed the spread's edge.
+                double widest = anyLook.members().stream().mapToDouble(SwatchIndex.Match::deltaE).max().orElse(0);
+                require(anyLook.complete() && widest >= Variation.Spread.MEDIUM.deltaE() / 2,
+                        "The any-look mix stays bunched near its base: " + anyLook.members());
+                LOGGER.info("Palette smoke mix oak planks similar look {} complete={}",
+                        planks.members().stream().map(match -> match.swatch().block()).toList(), planks.complete());
                 require(mix.weights().equals(List.of(2, 1, 1, 1)), "Mix weights " + mix.weights());
                 var wall = largestWall(screen);
                 require(wall != null && wall.rows() >= 3, "The mix has no wall");
                 require(tiles(screen) != null && tiles(screen).items().size() == 4, "The mix blocks are not tiles");
-                shown("PALETTE_VARIATION_SHOWN", Stage.VARIATION_SCATTER);
+                shown("PALETTE_VARIATION_SHOWN", Stage.VARIATION_SIMILAR_SWAP);
+            }
+            case VARIATION_SIMILAR_SWAP -> {
+                // Vanilla has few stone look-alikes, so Swap is checked after switching to Any look.
+                mark("PALETTE_SIMILAR_SWAP " + ObservatoryPalette.swapMixBlock(1));
+                stage = Stage.LOOK_CLICK;
+            }
+            case LOOK_CHANGED -> {
+                if (ObservatoryPalette.state().mixRules().look() != Variation.Look.ANY) return;
+                mark("PALETTE_LOOK_CHANGED");
+                stage = Stage.VARIATION_SCATTER;
+                wait = 20;
             }
             case VARIATION_SCATTER -> {
                 String before = ObservatoryPalette.mix().members().get(1).swatch().block();
@@ -271,7 +323,8 @@ public final class PaletteSmoke {
                 require(ObservatoryPalette.mix().members().get(1).shownColor() != beforeColor, "Swap chose the same texture again: " + after);
                 require(!after.equals(before), "Swap kept " + before);
                 require(Variation.fits(ObservatoryPalette.mix().members().getFirst().swatch(), ObservatoryPalette.mix().members().get(1).swatch(),
-                        Variation.Material.SAME), "Swap chose another material: " + after);
+                        ObservatoryPalette.state().mixRules(), BlockSwatch.Face.ALL), "Swap chose another material: " + after);
+                require(ObservatoryPalette.state().mixRules().look() == Variation.Look.ANY, "Look did not change");
                 ObservatoryPalette.changeMixWeight(0, 2);
                 require(ObservatoryPalette.mix().weights().getFirst() == 4, "Weight did not change");
                 ObservatoryPalette.setWallStyle(ObservatoryPalette.Mode.VARIATION, WallPattern.Style.SCATTER);
@@ -334,6 +387,7 @@ public final class PaletteSmoke {
                 if (status.phase() != ObservatoryPalette.Phase.READY) return;
                 require(status.total() - status.skipped() == indexedBlocks, "The reload read a different number of blocks");
                 checkColors();
+                require(ObservatoryPalette.flags().effort("minecraft:gold_block") == Effort.AVOID, "Flags changed on reload");
                 mark("PALETTE_RELOADED blocks=" + (status.total() - status.skipped()));
                 require(ObservatoryPalette.chooseSource("minecraft:stone"), "No stone");
                 game.setScreen(null);
@@ -398,6 +452,23 @@ public final class PaletteSmoke {
                 if (PalettePanel.highlighted() != null && ClientSmoke.locate(screen, "Add to palette", "PALETTE_ADD")) {
                     stage = Stage.ADDED;
                 }
+            }
+            case FLAG_CLICK -> {
+                flagged = PalettePanel.highlighted();
+                if (flagged != null && ClientSmoke.locate(screen, "Flag: none", "PALETTE_FLAG")) stage = Stage.FLAGGED;
+            }
+            // Avoiding the block can push it out of the results; Flag must still step it on.
+            case FLAG_AVOID_CLICK -> {
+                if (ClientSmoke.locate(screen, "Flag: avoid", "PALETTE_FLAG_AVOID")) stage = Stage.FLAG_HIDDEN;
+            }
+            case FLAG_HIDE_CLICK -> {
+                if (ClientSmoke.locate(screen, "Flag: hide", "PALETTE_FLAG_HIDE")) stage = Stage.FLAG_CLEARED;
+            }
+            case FLAGS_CLICK -> {
+                if (ClientSmoke.locate(screen, "Flags on", "PALETTE_FLAGS_ON")) stage = Stage.FLAGS_OFF;
+            }
+            case LOOK_CLICK -> {
+                if (ClientSmoke.locate(screen, "Similar look", "PALETTE_LOOK")) stage = Stage.LOOK_CHANGED;
             }
             case PICK_CLICK -> {
                 if (ClientSmoke.locate(screen, "Pick block", "PALETTE_PICK")) stage = Stage.WORLD_CLICK;
@@ -487,7 +558,59 @@ public final class PaletteSmoke {
                         : found.equals(List.of("minecraft:oak_planks", "minecraft:dark_oak_planks", "minecraft:oak_pressure_plate")),
                 "Name search for \"oak pl\" found " + found);
         checkLooks();
+        checkPatterns();
         mark("PALETTE_COLORS_OK");
+    }
+
+    /** Texture patterns measured in game: stone looks like andesite, not like cobblestone or bricks. */
+    private static void checkPatterns() {
+        var stone = swatch("minecraft:stone").all().pattern();
+        require(stone.known(), "Stone has no measured pattern");
+        for (String other : List.of("minecraft:andesite", "minecraft:polished_tuff", "minecraft:cobblestone", "minecraft:stone_bricks",
+                "minecraft:oak_planks")) {
+            LOGGER.info("Palette smoke pattern stone vs {} {}", other, format(stone.distance(swatch(other).all().pattern())));
+        }
+        require(stone.alike(swatch("minecraft:andesite").all().pattern()), "Stone does not look like andesite");
+        require(!stone.alike(swatch("minecraft:cobblestone").all().pattern()), "Stone looks like cobblestone");
+        require(!stone.alike(swatch("minecraft:polished_tuff").all().pattern()), "Stone looks like polished tuff's tiles");
+        require(!stone.alike(swatch("minecraft:stone_bricks").all().pattern()), "Stone looks like stone bricks");
+    }
+
+    /** The starter flags, how an avoided block ranks, hiding, the on/off switch and the saved file. */
+    private static void checkFlags() {
+        Path file = Minecraft.getInstance().gameDirectory.toPath().resolve("observatory").resolve("block-flags.json");
+        require(!Files.exists(file), "block-flags.json was written before any flag changed");
+        require(ObservatoryPalette.flags().effort("minecraft:gold_block") == Effort.AVOID, "The starter list does not avoid gold blocks");
+        require(ObservatoryPalette.flags().effort("minecraft:bedrock") == Effort.HIDE, "The starter list does not hide bedrock");
+        String gold = "minecraft:gold_block";
+        int color = swatch(gold).color(BlockSwatch.Face.ALL);
+        double penalty = SwatchFilter.AVOID_PENALTY * 100;
+        var ranked = ObservatoryPalette.similar(color, ObservatoryPalette.state().filter(), 400);
+        int at = -1;
+        for (int i = 0; i < ranked.size(); i++) if (ranked.get(i).swatch().block().equals(gold)) at = i;
+        require(at >= 0 && ranked.get(at).deltaE() < 0.01, "The avoided gold block was left out or misreported");
+        for (int i = 0; i < ranked.size(); i++) {
+            var match = ranked.get(i);
+            if (ObservatoryPalette.flags().effort(match.swatch().block()) != null) continue;
+            require(i < at ? match.deltaE() <= penalty + 1e-6 : i == at || match.deltaE() >= penalty - 1e-6,
+                    "An avoided block ranks wrongly against " + match.swatch().block() + " ΔE " + format(match.deltaE()));
+        }
+        ObservatoryPalette.setEffort(gold, Effort.HIDE);
+        require(ObservatoryPalette.similar(color, ObservatoryPalette.state().filter(), 400).stream()
+                .noneMatch(match -> match.swatch().block().equals(gold)), "A hidden block was suggested");
+        String saved;
+        try {
+            saved = Files.readString(file);
+        } catch (IOException exception) {
+            throw new AssertionError("block-flags.json was not written", exception);
+        }
+        require(saved.contains("\"" + gold + "\":\"hide\""), "block-flags.json does not hold the new flag: " + saved);
+        ObservatoryPalette.setFlagsOn(false);
+        require(ObservatoryPalette.similar(color, ObservatoryPalette.state().filter(), 1).getFirst().swatch().block().equals(gold),
+                "Flags off did not suggest the hidden block");
+        ObservatoryPalette.setFlagsOn(true);
+        ObservatoryPalette.setEffort(gold, Effort.AVOID);
+        mark("PALETTE_FLAGS avoidedRank=" + at + " starter=" + ObservatoryPalette.flags().size());
     }
 
     /** The flat textures tiles draw: the right side of the block, tinted where the game tints it. */

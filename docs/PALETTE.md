@@ -74,10 +74,29 @@ The row under the results narrows what the palette suggests. Every mode except *
 | Blocks | **Full blocks**: opaque full cubes such as stone, planks, wool and concrete. **Cubes & glass**: anything that fills its block, including glass, ice and leaves. **All placeable**: every block with an item, including slabs, stairs, plants and decorations. |
 | Texture | **Any texture**, or **Even texture** to leave out busy patterns such as bricks, ores, cobblestone and log bark |
 | Mods | **All mods**, or **Minecraft only** |
+| Flags | **Flags on**, or **Flags off** to suggest blocks you flagged as well. See [Flag high-effort blocks](#flag-high-effort-blocks). |
 
 A grass block's **All faces** color is mostly its four dirt sides. Choose **Top faces** to match the grass itself.
 
 Blocks without an item, such as water or a wall torch, and operator-only blocks, such as command blocks, are never suggested.
+
+### Flag high-effort blocks
+
+Some blocks cost far more to gather than their color is worth. Select a block in any mode except **Palettes**, then click **Flag** in the bottom row to cycle its flag:
+
+- **Flag: avoid** ranks the block as if its color were ΔE 10 further away. It still appears when no unflagged block is that close, and a mix uses it only when no unflagged block fits. Results still show its real ΔE.
+- **Flag: hide** never suggests the block while flags are on.
+- **Flag: none** clears the flag.
+
+A flagged block can drop out of the results, but **Flag** keeps acting on it until you select another block, so you can click again to hide it or clear the flag. Tiles of flagged blocks have a mark in the top-left corner: amber for avoided, red for hidden. Lists, tooltips and the details line say **Avoided** or **Hidden**. Finding a block by name always lists it, so you can change its flag later. **Flags off** suggests every block until you turn flags back on or quit, without forgetting the flags.
+
+A new profile starts with Minecraft blocks made from rare materials avoided: gold, raw gold, diamond, emerald and netherite blocks, ancient debris, beacons, conduits, sponges, the dragon egg, lodestones, respawn anchors, gilded blackstone, heavy cores and shulker boxes. Blocks Survival can't obtain are hidden: bedrock, budding amethyst, reinforced deepslate, end portal frames, spawners, trial spawners, vaults and infested blocks. Modded blocks are never flagged until you flag them. Change any of these like other flags.
+
+Flags are saved after each change in `observatory/block-flags.json` in your game profile, shared by every world. Until you change a flag there is no file and the starter list applies; after that, the file holds every flag and a later Observatory version won't change your list. If saving fails, the header says why. An unreadable file is handled like `palettes.json`: the starter list applies, and your next change moves the file aside.
+
+```json
+{"format":1,"blocks":{"minecraft:bedrock":"hide","minecraft:gold_block":"avoid"}}
+```
 
 ## Blend a gradient
 
@@ -97,17 +116,18 @@ The gradient blends in OKLab, so the middle of a blend keeps its brightness. Abo
 - **Blocks** sets how many blocks the mix uses, 2 to 6, including the base.
 - **Spread** sets how far the others may stray from the base: **Subtle** up to ΔE 5, **Medium** up to 9, **Bold** up to 15. A change of hue or saturation counts three times as much as a change of lightness, because weathered surfaces mostly get lighter and darker: a grey stone mix gets other greys, not dirt. Within the spread, each block is chosen to be as different as possible from the blocks already in the mix. Blocks with exactly the same texture average, such as a mod's copy of a vanilla texture, are never chosen together.
 - **Material** keeps a mix to one material. **Same material**, the default, uses only blocks mined with the same tool as the base: pickaxe, axe, shovel, hoe, or none for blocks such as wool and glass. Stone then mixes with stone and wood with wood, not with grey wool. **Any material** allows every block whose color fits, such as gravel in a stone path. Either way, some blocks join only a mix whose base is the same kind: ores; blocks with a front, such as pistons, observers and glazed terracotta; blocks with a block entity, such as chests, furnaces, crafters and machines; and infested blocks, which hide a silverfish. Mods mark their ores and tools with the same tags and reuse the same direction property, so their blocks follow the same rules.
+- **Look** keeps a mix to one kind of texture. **Similar look**, the default, uses only blocks whose texture pattern resembles the base's: about as busy, and striped, tiled or plain the same way. Stone then mixes with andesite, not stone bricks, cobblestone or polished tuff's tiles, and not Chipped's gridded concrete. **Any look** allows every pattern. Minecraft alone has few look-alikes: a vanilla stone mix stays subtle, and no planks-like block is close enough in color to oak planks, so a vanilla wood mix needs **Any look**. Decorative mods such as Chipped add many look-alikes.
 - **Pattern** lays out the wall as **Patches** or **Scatter**. **Shuffle** lays it out again.
 
 The mix shows as a row of tiles over a wall that previews it. Each tile shows its share of the wall. Select a tile, then:
 
 - **−** and **+** use less or more of it. The base starts twice as common as each other block.
-- **Swap** replaces it with another block that fits the spread, never one that looks exactly like a block already swapped out. Press again for more choices. The base can't be swapped; choose another color or block instead.
+- **Swap** replaces it with another block that fits the spread, never one that looks exactly like a block already swapped out. Press again for more choices. If no other block fits, the header says so and names what to loosen. The base can't be swapped; choose another color or block instead.
 - **Add mix to palette** adds every block in the mix to the active palette.
 
-A mix judges blocks by color and material, not pattern, so with Chipped or Rechiseled installed it can pick patterned variants such as striped or gridded stone. Choose **Even texture** to keep a mix to plain textures.
+With **Any look**, Chipped or Rechiseled can add patterned variants such as striped or gridded stone. **Even texture** keeps any mix to plain textures.
 
-The header says which color the mix reads as from a distance. If fewer blocks than asked for fit the spread, it says so: choose a wider spread or **Any material**, or loosen the filters.
+The header says which color the mix reads as from a distance. If fewer blocks than asked for fit, it says so and names what to loosen: a wider spread, **Any look**, **Any material** or the filters.
 
 ## Find colors that go together
 
@@ -155,16 +175,19 @@ Observatory reads each block's model as the game draws it. For each face, it ave
 | **Light** | The block gives off light |
 | **Infested** | Hides a silverfish; looks exactly like the block it copies |
 | **No item** | Shown only when picked from the world |
+| **Avoided** or **Hidden** | You flagged the block; see [Flag high-effort blocks](#flag-high-effort-blocks) |
 | **In palette** | Already in the active palette |
 | **Not installed** | A saved block that this profile doesn't have. It keeps its saved color. |
 
-An average can't show a texture's pattern: bricks and planks can share a color but look different. Tiles show the pattern; **Even texture** helps when a flat look matters. Shaders and block entity renderers aren't taken into account. Connected-texture blocks show their unconnected texture.
+A color average can't show a texture's pattern: bricks and planks can share a color but look different. Tiles show the pattern. **Similar look** keeps mixes to one kind of pattern, and **Even texture** helps when a flat look matters.
+
+For **Similar look**, each face also gets a pattern summary: how much its brightness varies, how colorful that variation is, how sharply neighboring pixels differ, and whether it runs in rows, columns, diagonals or larger blocks such as tiles. It's measured on a grid at most 16 cells across, so a 16-pixel texture and its 64-pixel resource-pack version measure alike. Animated textures use their first frame. A face whose pattern can't be measured counts as similar to any. The summary decides only which blocks may join a mix; Match, Gradient and Harmony compare colors alone. Shaders and block entity renderers aren't taken into account. Connected-texture blocks show their unconnected texture.
 
 When blocks tie exactly, as when a decorative mod reuses a vanilla texture, Minecraft's own block comes first. Infested blocks come after the block they copy. Results name a modded block's ID, because mods often reuse names.
 
 ## Mods
 
-Every installed mod's blocks are read the same way as Minecraft's. The palette was checked in a test profile with Create 6.0.10, Create Aeronautics 1.3.2, Sable 2.0.6, Chipped 4.0.2 and Rechiseled 1.2.6 and their libraries: it read 12,348 blocks in about 4.5 seconds of play, with no block failing. See [Gate 50](TESTING_AND_UPDATES.md#validation-gates) and the [audit log](audit-log.md) for the counts by mod.
+Every installed mod's blocks are read the same way as Minecraft's. The palette was checked in a test profile with Create 6.0.10, Create Aeronautics 1.3.2, Sable 2.0.6, Chipped 4.0.2 and Rechiseled 1.2.6 and their libraries: it read 12,348 blocks in about 8 to 9 seconds of play, with no block failing. See [Gate 50](TESTING_AND_UPDATES.md#validation-gates) and the [audit log](audit-log.md) for the counts by mod.
 
 Chipped and Rechiseled add thousands of variants of vanilla textures. Use **Minecraft only** when you want vanilla blocks alone.
 

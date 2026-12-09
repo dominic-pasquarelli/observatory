@@ -52,21 +52,26 @@ public final class SwatchIndex {
 
     public Optional<BlockSwatch> find(String block) { return Optional.ofNullable(byBlock.get(block)); }
 
-    /** The closest blocks that pass {@code filter}, nearest first; ties follow {@link BlockSwatch#TIE_ORDER}. */
+    /**
+     * The closest blocks that pass {@code filter}, nearest first; ties follow {@link BlockSwatch#TIE_ORDER}.
+     * Avoided blocks rank {@link SwatchFilter#AVOID_PENALTY} further away than they are; each match
+     * still reports its true ΔE.
+     */
     public List<Match> nearest(int rgb, SwatchFilter filter, int limit, Set<String> excluded) {
         return nearest(ColorMath.toOkLab(rgb), filter, limit, excluded);
     }
 
     List<Match> nearest(OkLab target, SwatchFilter filter, int limit, Set<String> excluded) {
         if (limit <= 0) return List.of();
-        Comparator<Candidate> order = Comparator.comparingDouble(Candidate::distance)
+        Comparator<Candidate> order = Comparator.comparingDouble(Candidate::rank)
                 .thenComparing(candidate -> swatches.get(candidate.index()), BlockSwatch.TIE_ORDER);
         // A max-heap of the best so far: the worst kept candidate is on top, ready to be replaced.
         var best = new PriorityQueue<>(order.reversed());
         for (int i = 0; i < swatches.size(); i++) {
             BlockSwatch swatch = swatches.get(i);
             if (!filter.accepts(swatch) || excluded.contains(swatch.block())) continue;
-            var candidate = new Candidate(i, distance(i, filter.face(), target));
+            double distance = distance(i, filter.face(), target);
+            var candidate = new Candidate(i, distance, distance + filter.penalty(swatch));
             if (best.size() < limit) best.add(candidate);
             else if (order.compare(candidate, best.peek()) < 0) {
                 best.poll();
@@ -95,7 +100,7 @@ public final class SwatchIndex {
             BlockSwatch swatch = swatches.get(i);
             if (!filter.accepts(swatch) || excluded.contains(swatch.block())) continue;
             double distance = distance(i, filter.face(), target);
-            if (distance <= radius) found.add(new Candidate(i, distance));
+            if (distance <= radius) found.add(new Candidate(i, distance, distance));
         }
         found.sort(Comparator.comparingDouble(Candidate::distance)
                 .thenComparing(candidate -> swatches.get(candidate.index()), BlockSwatch.TIE_ORDER));
@@ -107,7 +112,8 @@ public final class SwatchIndex {
         return List.copyOf(matches);
     }
 
-    private record Candidate(int index, double distance) {}
+    /** @param rank the distance used for ordering: {@code distance} plus any penalty */
+    private record Candidate(int index, double distance, double rank) {}
 
     /** Raw OKLab distance from a target to swatch {@code index}'s chosen face. */
     double distance(int index, Face face, OkLab target) {
