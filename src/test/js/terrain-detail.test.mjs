@@ -4,8 +4,8 @@ import test from "node:test";
 import { pageProjection } from "../../main/resources/observatory-map/camera.js";
 import { terrainQuality } from "../../main/resources/observatory-map/panels.js";
 import {
-  Reveals, atlasPageBudget, atlasPageBlocks, atlasSpacing, fadeAlpha, fadeMillis, seamBlocks, seamOpacity, seamWidth,
-  terrainTier, texelPixels
+  DetailHold, Reveals, TextureColors, TexturePalette, atlasPageBudget, atlasPageBlocks, atlasSpacing, fadeAlpha, fadeMillis,
+  seamBlocks, seamOpacity, seamWidth, terrainTier, texelPixels
 } from "../../main/resources/observatory-map/terrain-detail.js";
 
 const standard = terrainQuality.standard;
@@ -153,4 +153,89 @@ test("a finer level blends into the coarser one over two chunks at the edge of i
   assert.equal(westOnly.has("6/3"), false);
   assert.equal(westOnly.has("5/3"), false);
   assert.equal(seamOpacity(detail, () => true, 0).size, 0);
+});
+
+test("a view keeps the detail it shows until the detail it wants is ready everywhere in it", () => {
+  const hold = new DetailHold(2500);
+  const shown = { dimension: "overworld", tier: "surface", sample: { id: "a" } };
+  assert.equal(hold.update(shown, () => false, 0), shown, "the first detail is shown at once");
+  let asked = 0;
+  assert.equal(hold.update({ ...shown }, () => asked++ > -1, 10), shown, "unchanged detail is not re-checked");
+  assert.equal(asked, 0);
+  const finer = { dimension: "overworld", tier: "relief", sample: { id: "b" } };
+  assert.equal(hold.update(finer, () => false, 100), shown, "a finer tier waits for its pages");
+  assert.equal(hold.due, 2600);
+  assert.equal(hold.update(finer, () => false, 1000), shown);
+  assert.equal(hold.update(finer, () => true, 1200), finer, "then the whole view swaps at once");
+  assert.equal(hold.due, null);
+});
+
+test("a held view gives way to a change of dimension, to no detail and to pages that stay slow", () => {
+  const hold = new DetailHold(2500);
+  const overworld = { dimension: "overworld", tier: "surface", sample: { id: "a" } };
+  hold.update(overworld, () => true, 0);
+  const nether = { dimension: "nether", tier: "surface", sample: { id: "n" } };
+  assert.equal(hold.update(nether, () => false, 10), nether, "another dimension's terrain is never drawn");
+  const none = { dimension: "nether", tier: "overview", sample: null };
+  assert.equal(hold.update(none, () => false, 20), none, "zooming out to the overview needs no pages");
+  hold.update(nether, () => true, 30);
+  const slow = { dimension: "nether", tier: "relief", sample: { id: "s" } };
+  assert.equal(hold.update(slow, () => false, 100), nether);
+  assert.equal(hold.update(slow, () => false, 2599), nether);
+  assert.equal(hold.update(slow, () => false, 2600), slow, "after the hold limit the view takes what has arrived");
+});
+
+/** A decoded detail tile whose 256 columns all have one map colour and one block. */
+function texturedTile(rgb, key) {
+  const colors = new Uint8Array(768);
+  for (let index = 0; index < 256; index++) colors.set(rgb, index * 3);
+  return { colors, materialIndices: new Uint16Array(256), palette: [key] };
+}
+
+/** A 2 × 2 RGBA texture of one colour. */
+function texture(rgb) {
+  return Uint8Array.from({ length: 16 }, (_, index) => index % 4 === 3 ? 255 : rgb[index % 4]);
+}
+
+test("the overview learns texture colours for map colours from detail tiles that show both", () => {
+  const colors = new TextureColors();
+  const table = { materials: new Map([["minecraft:water", [0, 0, 1, 1, 1, 1]]]),
+    textures: [texture([52, 92, 190]), texture([40, 70, 150])] };
+  assert.equal(colors.resolve(table, 0), null, "nothing is learned before tiles are seen");
+  colors.observe([texturedTile([55, 55, 219], "minecraft:water")]);
+  const palette = colors.resolve(table, 0);
+  assert.deepEqual(palette.top(55, 55, 219), [52, 92, 190]);
+  assert.deepEqual(palette.side(55, 55, 219), [40, 70, 150]);
+  // A colour never seen in detail is mapped by the gains fitted to the learned ones.
+  assert.deepEqual(palette.top(55, 55, 219).map(Math.round), palette.fitted(55, 55, 219, palette.gain.top).map(Math.round));
+  const { tops, sides } = palette.recolor(Uint8Array.of(55, 55, 219));
+  assert.deepEqual([...tops], [52, 92, 190]);
+  assert.deepEqual([...sides], [40, 70, 150]);
+});
+
+test("a learned palette changes at most once per interval, and only when what it draws moves", () => {
+  const colors = new TextureColors();
+  const table = { materials: new Map([["minecraft:water", [0, 0, 0, 0, 0, 0]], ["minecraft:sand", [1, 1, 1, 1, 1, 1]],
+    ["minecraft:stone", [2, 2, 2, 2, 2, 2]]]), textures: [texture([52, 92, 190]), texture([219, 207, 163]), texture([125, 125, 125])] };
+  colors.observe([texturedTile([55, 55, 219], "minecraft:water")]);
+  const first = colors.resolve(table, 0);
+  assert.equal(first.revision, 1);
+  // More columns of the same colours draw the same: the overview is not rebuilt for them.
+  colors.observe([texturedTile([55, 55, 219], "minecraft:water")]);
+  assert.equal(colors.resolve(table, 3000), first, "a palette that would draw the same is kept");
+  colors.observe([texturedTile([247, 233, 163], "minecraft:sand")]);
+  const second = colors.resolve(table, 3100);
+  assert.equal(second.revision, 2);
+  assert.deepEqual(second.top(247, 233, 163), [219, 207, 163]);
+  colors.observe([texturedTile([112, 112, 112], "minecraft:stone")]);
+  assert.equal(colors.resolve(table, 3200), second, "a new colour waits for the publishing interval");
+  assert.equal(colors.retryAt, 5600);
+  const third = colors.resolve(table, 5600);
+  assert.equal(third.revision, 3);
+  assert.deepEqual(third.top(112, 112, 112), [125, 125, 125]);
+});
+
+test("a palette without a learned colour falls back to its fitted gains", () => {
+  const palette = new TexturePalette(1, new Map(), new Map(), { top: [2, 1, .5], side: [1, 1, 1] });
+  assert.deepEqual(palette.top(200, 100, 100), [255, 100, 50], "a gain never takes a channel past 255");
 });

@@ -45,15 +45,80 @@ function smoothLogScale(scale, from, to) {
 }
 
 /**
- * The Explore pose at `scale`: `mix` blends the overhead map into 3D as you zoom in from the
- * overview, and `tilt` eases from overhead to a low angle at close zoom.
+ * The Explore pose at `scale`. `threeD` says whether the view belongs in 3D: the overhead map hands
+ * over to 3D at a single zoom, while both projections still look straight down, and back a little
+ * below it (`threeD` is the hand-over the view had, which is kept a few per cent past the
+ * threshold so a view resting there does not swap back and forth). `tilt` eases from overhead to
+ * a low angle at close zoom, starting above the hand-over.
  */
-export function explorePose(scale, overviewScale) {
+export function explorePose(scale, overviewScale, threeD = null) {
   const start = Math.max(.28, overviewScale);
   const blendEnd = Math.max(.57, start * 1.45);
   const close = Math.max(3.75, start * 4);
   const tilt = smoothLogScale(scale, blendEnd, close);
-  return { mix: smoothLogScale(scale, start, blendEnd), tilt: overheadTilt + (exploreCloseTilt - overheadTilt) * tilt };
+  const handover = Math.sqrt(start * blendEnd);
+  const threshold = threeD === null ? handover : threeD ? handover / handoverHysteresis : handover * handoverHysteresis;
+  return { threeD: scale >= threshold, tilt: overheadTilt + (exploreCloseTilt - overheadTilt) * tilt };
+}
+
+/** How long, in milliseconds, Explore takes to cross-fade between the overhead map and 3D. */
+export const handoverMillis = 240;
+// How long a hand-over waits for the incoming view's terrain before it fades anyway.
+const handoverWaitMillis = 450;
+const handoverHysteresis = 1.06;
+
+/**
+ * Explore's hand-over between the overhead map and 3D, as a short cross-fade in time rather than a
+ * blend tied to the zoom: a view at rest is always wholly one or the other. `mix` is the share of
+ * 3D on screen, from 0 to 1. `aim` sets where it should end up; `advance` starts the fade once the
+ * incoming view is `ready` to cover the screen, or after a short wait, and moves it along.
+ */
+export class ExploreSwap {
+  constructor() {
+    this.mix = 0;
+    this.target = 0;
+    this.from = 0;
+    this.aimedAt = 0;
+    this.since = null;
+  }
+
+  /** Shows `mix` at once, with no fade: entering Explore, or a view that cannot change. */
+  set(mix) {
+    this.mix = this.target = this.from = mix;
+    this.since = null;
+  }
+
+  /** Sets the view the swap ends in, 0 (overhead) or 1 (3D), from time `now`. */
+  aim(target, now) {
+    if (target === this.target) return;
+    this.target = target;
+    this.from = this.mix;
+    this.aimedAt = now;
+    this.since = null;
+  }
+
+  /** Whether a hand-over is still waiting or fading. */
+  get active() {
+    return this.mix !== this.target;
+  }
+
+  /**
+   * Moves the fade to time `now`. `ready` says whether the incoming view can already cover the
+   * screen. With `duration` 0 (reduced motion) the swap completes in one step once it may start.
+   * Returns whether it is still active.
+   */
+  advance(now, ready, duration = handoverMillis, wait = handoverWaitMillis) {
+    if (!this.active) return false;
+    if (this.since === null) {
+      if (!ready && now - this.aimedAt < wait) return true;
+      this.since = now;
+      this.from = this.mix;
+    }
+    const progress = duration > 0 ? Math.max(0, Math.min(1, (now - this.since) / duration)) : 1;
+    const eased = progress * progress * (3 - 2 * progress);
+    this.mix = progress >= 1 ? this.target : this.from + (this.target - this.from) * eased;
+    return this.active;
+  }
 }
 
 /** The compass needle angle, in radians, for the current camera. */

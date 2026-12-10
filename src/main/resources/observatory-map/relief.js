@@ -4,7 +4,7 @@ import {
     modelVertices, shapeVertices, surfaceJob, surfaceRegionVertices, surfaceSample, terrainJob, terrainVertices, tileId
 } from "./relief-mesh.js";
 import { MeshJobs } from "./relief-jobs.js";
-import { Reveals, seamOpacity, seamWidth } from "./terrain-detail.js";
+import { Reveals, detailHoldMillis, fadeAlpha, seamOpacity, seamWidth } from "./terrain-detail.js";
 
 // Blocks by which the overview is drawn farther from the camera, so detail blending over it wins.
 const ARCHIVE_DEPTH_BIAS = 16;
@@ -221,18 +221,27 @@ function sameSet(a, b) {
     return true;
 }
 
-/** Whether an archive region batch was built from the inputs `signature` describes. */
-function sameArchiveBatch(entry, { grid, region, neighbors, hidden }) {
-    return entry.grid === grid && entry.region === region && sameList(neighbors, entry.neighbors)
-        && hidden.every((candidate, i) => sameSet(candidate, entry.hidden[i]));
+/** The mesh job key of an overview (`archive`) or preview region batch. */
+function archiveJobKey(layer, archive, region) {
+    return (layer === archive ? "archive/" : "preview/") + region.id;
 }
 
-function archiveGrid(count, scale, span, previous = null) {
+/** Whether an archive region batch was built from the inputs `signature` describes. */
+function sameArchiveBatch(entry, { grid, revision, region, neighbors, hidden }) {
+    return entry.grid === grid && entry.revision === revision && entry.region === region
+        && sameList(neighbors, entry.neighbors) && hidden.every((candidate, i) => sameSet(candidate, entry.hidden[i]));
+}
+
+/**
+ * Overview samples per chunk side for a view showing `count` overview chunks: the finest of 4, 2
+ * or 1 whose cells stay at least a pixel wide and fit within `budget` cells in total.
+ */
+export function archiveGrid(count, scale, span, previous = null, budget = MAX_ARCHIVE_CELLS) {
     let grid = previous ?? ARCHIVE_GRID;
     const pixels = scale * TILE_SIZE * span;
     // A small hysteresis band avoids rebuilding regions when the wheel or view edge straddles a tier.
-    while (grid > 1 && (count * grid * grid > MAX_ARCHIVE_CELLS || pixels < grid * (previous ? .84 : 1))) grid /= 2;
-    while (previous && grid < ARCHIVE_GRID && count * (grid * 2) ** 2 <= MAX_ARCHIVE_CELLS * .92
+    while (grid > 1 && (count * grid * grid > budget || pixels < grid * (previous ? .84 : 1))) grid /= 2;
+    while (previous && grid < ARCHIVE_GRID && count * (grid * 2) ** 2 <= budget * .92
         && pixels >= grid * 2 * 1.16) grid *= 2;
     return grid;
 }
@@ -733,9 +742,15 @@ export class ReliefRenderer {
      * over `fadeMillis` milliseconds (0 shows it at once), calling `animate` for the next frame. Detail
      * blends into the overview where `savedDetail`, the chunk ids with saved detail, goes on beyond it.
      */
+    /**
+     * Draws a frame. `palette` (terrain-detail.js `TextureColors`) gives the overview texture-matched
+     * colours, and `archiveCells` bounds the overview cells drawn at once. After the call, `coverage`
+     * tells how much of the visible overview is drawn and how much still waits for its current resolution.
+     */
     render({ tiles, archiveTiles, archivePreview, archivePreviewSize = 1, ships = [], trail = [],
         camera, view, materials = null, surfaceStep = 1, fullRelief = surfaceStep === 1, refine = null, focus = null,
-        settled = false, fadeMillis = 0, animate = null, savedDetail = null }) {
+        settled = false, fadeMillis = 0, animate = null, savedDetail = null, palette = null,
+        archiveCells: cellBudget = MAX_ARCHIVE_CELLS }) {
         if (view.width <= 0 || view.height <= 0 || camera.scale <= 0) return;
         const gl = this.gl;
         if (gl.isContextLost()) throw new Error("WebGL2 context was lost");
@@ -773,7 +788,7 @@ export class ReliefRenderer {
         if (this.background) this.jobs.begin();
         const byLocation = this.indexTerrain(tiles);
         const terrain = this.prepareTerrain(byLocation, orientation, camera, view, surfaceStep, fullRelief, refine, focus,
-            settled ? SETTLED_BUILD_MILLIS : TERRAIN_BUILD_MILLIS);
+            settled ? SETTLED_BUILD_MILLIS : TERRAIN_BUILD_MILLIS, fadeMillis);
         // A worker mesh can be ready frames after its data, so a chunk fades from when it is first drawn.
         this.reveals.update(terrain.covered, id => this.wasVisible(id, byLocation), now);
         // Detail still fading in, or at the edge of its coverage, blends over the overview kept under it.
@@ -781,6 +796,8 @@ export class ReliefRenderer {
             seamWidth(camera.scale));
         const blended = blendTerrain(terrain, id => Math.min(this.reveals.alpha(id, now, fadeMillis), seams.get(id) ?? 1));
         const archiveWork = refine ? { deadline: performance.now() + ARCHIVE_BUILD_MILLIS, deferred: false } : null;
+        this.palette = palette;
+        this.cellBudget = cellBudget;
         if (this.drawArchive(this.archivePreview, archivePreview, NO_LIVE_TILES, orientation, camera, view,
             archivePreviewSize, archiveWork)) {
             // A coarse preview estimates the height of a wide area. Closer terrain owns its depth.
@@ -791,6 +808,8 @@ export class ReliefRenderer {
         this.depthBias = orientation.near.map(value => -value * ARCHIVE_DEPTH_BIAS);
         this.drawArchive(this.archive, archiveTiles, blended.hidden, orientation, camera, view, 1, archiveWork, focus);
         this.depthBias = null;
+        this.coverage = { ...(this.archive.coverage ?? { regions: 0, missing: 0, stale: 0 }), terrain: !terrain.deferred,
+            at: now };
         if (this.background) this.jobs.end();
         for (const { mesh, translation, first, count, useTextures } of blended.solid) {
             mesh.drawGeneration = this.drawGeneration;
@@ -804,9 +823,11 @@ export class ReliefRenderer {
             mesh.drawGeneration = this.drawGeneration;
             this.draw(mesh, translation, IDENTITY, first, count, useTextures, alpha);
         }
+        // Full relief fading in over the surface it replaces.
+        for (const { mesh, translation, alpha } of terrain.crossfade) this.draw(mesh, translation, IDENTITY, 0, mesh.count, true, alpha);
         gl.depthMask(false);
-        for (const { mesh, translation, ids } of terrain.water) {
-            this.draw(mesh, translation, IDENTITY, 0, mesh.count, true, this.reveals.alpha(ids[0], now, fadeMillis));
+        for (const { mesh, translation, ids, alpha = 1 } of terrain.water) {
+            this.draw(mesh, translation, IDENTITY, 0, mesh.count, true, alpha * this.reveals.alpha(ids[0], now, fadeMillis));
         }
         const shadows = new VertexWriter();
         for (const ship of ships) {
@@ -824,7 +845,7 @@ export class ReliefRenderer {
         if (terrain.deferred || archiveWork?.deferred) refine?.(!(this.background && this.jobs.pending));
         // A fade needs frames of its own while it runs, and none once it has finished.
         const archiveFading = this.archive.reveals?.fading(now, fadeMillis);
-        if (this.reveals.fading(now, fadeMillis) || archiveFading) animate?.();
+        if (this.reveals.fading(now, fadeMillis) || archiveFading || terrain.fading) animate?.();
         this.previousFrame = { orientation, camera: { ...camera }, view: { ...view } };
     }
 
@@ -886,7 +907,9 @@ export class ReliefRenderer {
         if (!layer.batches) return;
         for (const entry of layer.batches.values()) this.deleteMesh(entry.mesh);
         layer.batches.clear();
+        layer.drawnKeys.clear();
         layer.bytes = 0;
+        layer.shown = layer.target = null;
     }
 
     drawArchive(layer, source, live, orientation, camera, view, span, work = null, focus = null) {
@@ -901,6 +924,7 @@ export class ReliefRenderer {
         if (!index?.tiles.size) {
             this.clearArchiveMesh(layer);
             this.clearArchiveBatches(layer);
+            layer.coverage = null;
             return false;
         }
 
@@ -913,8 +937,12 @@ export class ReliefRenderer {
             regions.push(region);
             for (const tile of region.tiles) if (!live.has(tile.id)) count++;
         }
-        if (!count) return false;
-        const grid = layer.grid = archiveGrid(count, camera.scale, span, layer.grid);
+        if (!count) {
+            layer.coverage = null;
+            return false;
+        }
+        const grid = layer.grid = archiveGrid(count, camera.scale, span, layer.grid, this.cellBudget);
+        const palette = this.palette;
         if (span === 1 && regions.length <= MAX_ARCHIVE_BATCHES) {
             this.clearArchiveMesh(layer);
             if (work) {
@@ -922,16 +950,17 @@ export class ReliefRenderer {
                     (region.minimum + region.maximum) / 2, (region.z + .5) * regionSize, orientation, camera, view, focus)]));
                 regions.sort((a, b) => distances.get(a) - distances.get(b));
             }
-            this.drawArchiveBatches(layer, regions, live, grid, camera, regionSize, work);
+            this.drawArchiveBatches(layer, regions, live, grid, camera, regionSize, work, palette);
             return true;
         }
         this.clearArchiveBatches(layer);
+        layer.coverage = { regions: regions.length, missing: 0, stale: 0 };
         // Keep the very wide preview in a single draw, even when isolated regions
         // have only one sample each.
         const hidden = new Set();
         for (const id of live.keys()) if (index.tiles.has(id)) hidden.add(id);
         const saved = layer.mesh;
-        if (!saved || saved.grid !== grid || regions.length !== saved.regions.length
+        if (!saved || saved.grid !== grid || saved.palette !== palette || regions.length !== saved.regions.length
             || regions.some((region, i) => region !== saved.regions[i])
             || !sameSet(hidden, saved.hidden)
             || index.regions.size !== regions.length && index !== saved.index) {
@@ -939,24 +968,41 @@ export class ReliefRenderer {
             // Relative coordinates keep the batch aligned with neighboring live chunks at large world coordinates.
             const x = Math.floor(camera.x / TILE_SIZE) * TILE_SIZE;
             const z = Math.floor(camera.z / TILE_SIZE) * TILE_SIZE;
-            const mesh = this.createMesh(archiveVertices(regions, index, hidden, grid, x, z, span));
-            layer.mesh = { grid, regions, hidden, x, z, mesh, index };
+            const mesh = this.createMesh(archiveVertices(regions, index, hidden, grid, x, z, span, palette));
+            layer.mesh = { grid, palette, regions, hidden, x, z, mesh, index };
         }
         const { mesh, x, z } = layer.mesh;
         this.draw(mesh, [x - camera.x, -camera.y, z - camera.z]);
         return !!mesh;
     }
 
-    drawArchiveBatches(layer, regions, live, grid, camera, regionSize, work) {
+    /**
+     * Draws the visible overview regions as batches built at `grid` with `palette`: one generation.
+     * A new generation (a zoom changes the grid, or the palette changes) replaces the one on screen
+     * only once every visible region has it, so the view never shows regions at two resolutions or
+     * in two palettes side by side. Until then each region keeps its batch from the generation on
+     * screen, or the newer one where it has no other. `layer.coverage` reports the regions drawn
+     * without any batch (`missing`) and those still waiting for the new generation (`stale`).
+     */
+    drawArchiveBatches(layer, regions, live, grid, camera, regionSize, work, palette = null) {
         // Overview regions fade in over the coarse preview when they are first drawn in view.
         layer.reveals ??= new Reveals();
         layer.reveals.begin();
         layer.regionSize = regionSize;
         if (!layer.batches) {
             layer.batches = new Map();
+            layer.drawnKeys = new Map();
             layer.bytes = 0;
         }
-        const { index, batches } = layer;
+        const { index, batches, drawnKeys } = layer;
+        // A palette published while the view still swaps to an earlier one waits until that swap
+        // completes, so a stream of newly learned colours cannot keep restarting it. A zoom that
+        // changes the grid replaces the swap at once.
+        const swapping = layer.target && layer.target.generation !== layer.shown;
+        if (swapping && layer.target.grid === grid) palette = layer.target.palette;
+        const revision = palette?.revision ?? 0;
+        const generation = grid + "/" + revision;
+        layer.target = { grid, palette, generation };
         const hiddenByRegion = new Map();
         for (const id of live.keys()) {
             const regionId = index.tiles.get(id)?.regionId;
@@ -964,39 +1010,70 @@ export class ReliefRenderer {
             if (!hiddenByRegion.has(regionId)) hiddenByRegion.set(regionId, new Set());
             hiddenByRegion.get(regionId).add(id);
         }
-        for (const region of regions) {
+        const plans = [];
+        let complete = true;
+        // Nearest first within each rank: regions with nothing to draw, then those still showing an
+        // older generation, then batches of this generation that only need the detail beside them updated.
+        const rank = region => batches.has(generation + "|" + region.id) ? 2
+            : batches.has(layer.shown + "|" + region.id) || batches.has(drawnKeys.get(region.id)) ? 1 : 0;
+        const ranks = new Map(regions.map(region => [region, rank(region)]));
+        for (const region of [...regions].sort((a, b) => ranks.get(a) - ranks.get(b))) {
             const neighbors = TILE_NEIGHBORS.map(([x, z]) => index.regions.get(tileId(region.x + x, region.z + z)));
             const hidden = [region, ...neighbors].map(neighbor => hiddenByRegion.get(neighbor?.id));
             const x = region.x * regionSize;
             const z = region.z * regionSize;
-            let entry = batches.get(region.id);
-            const signature = { grid, region, neighbors, hidden };
+            const key = generation + "|" + region.id;
+            let entry = batches.get(key);
+            const signature = { key, grid, revision, region, neighbors, hidden };
             if (!entry || !sameArchiveBatch(entry, signature)) {
-                if (this.background || work && performance.now() >= work.deadline) {
+                // A region batch is small, so the nearest ones build on the page within the frame's
+                // budget even with workers, rather than queue behind detail meshing; the rest go to
+                // the workers. A batch of this generation built before the region's tiles or
+                // neighbours changed still shows it at the right resolution while its replacement is built.
+                const pending = this.background ? this.jobs.find(archiveJobKey(layer, this.archive, region)) : null;
+                const building = !!pending?.id && sameArchiveBatch(pending.signature, signature);
+                if (building || work && performance.now() >= work.deadline) {
                     if (work) work.deferred = true;
-                    if (this.background) this.requestArchiveBatch(layer, index, live, x, z, signature);
-                    // Keep an already-drawn region until its next resolution is ready. Drawn behind the
-                    // finer terrain (ARCHIVE_DEPTH_BIAS), its cells under detail chunks stay hidden.
-                    if (entry?.region === region) {
-                        batches.delete(region.id);
-                        batches.set(region.id, entry);
-                        this.drawArchiveRegion(layer, region, entry.mesh, [x - camera.x, -camera.y, z - camera.z]);
-                    }
-                    continue;
+                    if (this.background) this.requestArchiveBatch(layer, index, live, x, z, signature, palette,
+                        entry ? REFINEMENT_PRIORITY : COVERAGE_PRIORITY);
+                } else {
+                    entry = this.storeArchiveBatch(layer, this.createMesh(archiveVertices([region], index, live, grid,
+                        x, z, 1, palette)), signature);
                 }
-                entry = this.storeArchiveBatch(layer, this.createMesh(archiveVertices([region], index, live, grid, x, z, 1)),
-                    signature);
             }
-            batches.delete(region.id);
-            batches.set(region.id, entry);
-            this.drawArchiveRegion(layer, region, entry.mesh, [x - camera.x, -camera.y, z - camera.z]);
+            if (!entry) complete = false;
+            plans.push({ region, x, z, entry });
+        }
+        if (complete || !layer.shown) layer.shown = generation;
+        const shown = layer.shown;
+        let missing = 0, stale = 0;
+        for (const { region, x, z, entry } of plans) {
+            const previous = shown === generation ? null : batches.get(shown + "|" + region.id);
+            // A region new to the view since the shown generation keeps the last batch it drew
+            // (from a swap a zoom replaced) rather than leave a hole.
+            const drawn = previous ?? entry ?? batches.get(drawnKeys.get(region.id));
+            if (entry) entry.wanted = this.drawGeneration;
+            if (!drawn) {
+                missing++;
+                continue;
+            }
+            if (drawn !== entry || entry && !sameArchiveBatch(entry, { grid, revision, region,
+                neighbors: entry.neighbors, hidden: entry.hidden })) stale++;
+            drawn.wanted = this.drawGeneration;
+            drawnKeys.set(region.id, drawn.key);
+            batches.delete(drawn.key);
+            batches.set(drawn.key, drawn);
+            this.drawArchiveRegion(layer, region, drawn.mesh, [x - camera.x, -camera.y, z - camera.z]);
         }
         layer.reveals.end();
-        while (batches.size > MAX_ARCHIVE_BATCHES || layer.bytes > MAX_ARCHIVE_BYTES) {
-            const [id, entry] = batches.entries().next().value;
+        layer.coverage = { regions: plans.length, missing, stale };
+        // Evict least recently drawn batches, never one this frame drew or is waiting to swap in.
+        for (const [key, entry] of batches) {
+            if (batches.size <= MAX_ARCHIVE_BATCHES && layer.bytes <= MAX_ARCHIVE_BYTES) break;
+            if (entry.wanted === this.drawGeneration) continue;
             layer.bytes -= entry.mesh.count * STRIDE;
             this.deleteMesh(entry.mesh);
-            batches.delete(id);
+            batches.delete(key);
         }
     }
 
@@ -1013,21 +1090,22 @@ export class ReliefRenderer {
         if (alpha < 1) gl.disable(gl.BLEND);
     }
 
-    requestArchiveBatch(layer, index, live, x, z, signature) {
+    requestArchiveBatch(layer, index, live, x, z, signature, palette = null, priority = COVERAGE_PRIORITY) {
         const { grid, region } = signature;
-        const key = (layer === this.archive ? "archive/" : "preview/") + region.id;
+        const key = archiveJobKey(layer, this.archive, region);
         const pending = this.jobs.find(key);
         if (pending && sameArchiveBatch(pending.signature, signature)) {
-            this.jobs.want(pending, COVERAGE_PRIORITY);
+            this.jobs.want(pending, priority);
             return;
         }
-        this.jobs.request(key, signature, COVERAGE_PRIORITY,
-            () => archiveJob(archiveCells([region], index, live, grid, 1), grid, x, z, 1),
+        this.jobs.request(key, signature, priority,
+            () => archiveJob(archiveCells([region], index, live, grid, 1, palette), grid, x, z, 1),
             data => this.storeArchiveBatch(layer, this.createMesh(data), signature));
     }
 
+    /** Stores a region batch under its generation and region (`signature.key`), replacing any there. */
     storeArchiveBatch(layer, mesh, signature) {
-        const id = signature.region.id;
+        const id = signature.key;
         const entry = layer.batches.get(id);
         if (entry) {
             layer.bytes -= entry.mesh.count * STRIDE;
@@ -1035,7 +1113,7 @@ export class ReliefRenderer {
             layer.batches.delete(id);
         }
         layer.bytes += mesh.count * STRIDE;
-        const stored = { mesh, ...signature, readyAt: mesh.readyAt };
+        const stored = { mesh, ...signature, readyAt: mesh.readyAt, wanted: this.drawGeneration };
         layer.batches.set(id, stored);
         return stored;
     }
@@ -1184,12 +1262,23 @@ export class ReliefRenderer {
         }
     }
 
-    prepareTerrain(tiles, orientation, camera, view, step, fullRelief, refine, focus, buildMillis = TERRAIN_BUILD_MILLIS) {
+    prepareTerrain(tiles, orientation, camera, view, step, fullRelief, refine, focus, buildMillis = TERRAIN_BUILD_MILLIS,
+        fade = 0) {
         const opaque = [];
         const water = [];
+        const crossfade = [];
         const covered = new Set();
         let deferred = false;
         const surface = !fullRelief;
+        // Full relief replaces the surface view all at once: until each chunk in view has its relief
+        // mesh, or for at most `detailHoldMillis`, every chunk keeps its surface; then the relief fades in over it.
+        const now = performance.now();
+        if (surface) this.reliefSwap = null;
+        else this.reliefSwap ??= { since: now, at: null };
+        const swap = this.reliefSwap;
+        const swapping = !!swap && (swap.at === null || now - swap.at < fade);
+        const plans = [];
+        let waiting = 0;
         const padding = surface ? 0 : RELIEF_CULL_PADDING + MODEL_MARGIN;
         const regionSize = SURFACE_REGION_CHUNKS * TILE_SIZE;
         const regions = [];
@@ -1272,9 +1361,12 @@ export class ReliefRenderer {
             const resident = this.retainedSurface(id, region);
             const batched = surfaceOnly.length ? this.surfaceBatch(id, region, step, deadline) : null;
             if (surfaceOnly.length && !batched) deferred = true;
-            const proxy = batched ?? resident?.mesh ?? (stillCold ? this.surfaceBatch(id, region, 4, deadline) : null);
+            const proxy = batched ?? resident?.mesh
+                ?? (stillCold || swapping ? this.surfaceBatch(id, region, 4, deadline) : null);
             const pending = [];
-            for (const { index, x, z } of detailed) {
+            const relief = [];
+            waiting += undecoded.length;
+            for (const { index, x, z, inView } of detailed) {
                 const tile = region.tiles[index];
                 const neighbors = region.edges.slice(index * TILE_NEIGHBORS.length, (index + 1) * TILE_NEIGHBORS.length);
                 let mesh = this.fullTerrainMesh(tile, neighbors, deadline);
@@ -1286,21 +1378,39 @@ export class ReliefRenderer {
                 }
                 if (!mesh) {
                     pending.push(index);
+                    if (inView) waiting++;
                     continue;
                 }
-                const offset = [x - camera.x, -camera.y, z - camera.z];
-                opaque.push({ mesh, translation: offset, ids: [region.ids[index]] });
-                if (mesh.water) water.push({ mesh: mesh.water, translation: offset, ids: [region.ids[index]] });
-                covered.add(region.ids[index]);
+                relief.push({ mesh, translation: [x - camera.x, -camera.y, z - camera.z], ids: [region.ids[index]], index });
             }
-            if (proxy && (surfaceOnly.length || pending.length || undecoded.length)) {
-                drawSurfaceChunks(opaque, covered, proxy, region, translation,
-                    surfaceOnly.concat(pending, undecoded).sort((a, b) => a - b),
-                    !!batched || this.canUseTextureLayers(resident?.table));
+            plans.push({ region, translation, proxy, relief, surfaceOnly: surfaceOnly.concat(pending, undecoded),
+                useTextures: !!batched || this.canUseTextureLayers(resident?.table) });
+        }
+        if (swap && swap.at === null && (!waiting || now - swap.since >= detailHoldMillis)) swap.at = now;
+        const holding = !!swap && swap.at === null;
+        const alpha = swap?.at === null ? 0 : fade > 0 && swap ? fadeAlpha(swap.at, now, fade) : 1;
+        for (const { region, translation, proxy, relief, surfaceOnly, useTextures } of plans) {
+            // While held or fading in, a region with a surface draws all of its chunks from it.
+            const under = !!proxy && alpha < 1;
+            for (const entry of relief) {
+                if (under) {
+                    // Kept from the memory trim while the surface stands in for it.
+                    entry.mesh.drawGeneration = this.drawGeneration;
+                    if (holding) continue;
+                    crossfade.push({ ...entry, alpha });
+                    if (entry.mesh.water) water.push({ mesh: entry.mesh.water, translation: entry.translation, ids: entry.ids, alpha });
+                    continue;
+                }
+                opaque.push(entry);
+                if (entry.mesh.water) water.push({ mesh: entry.mesh.water, translation: entry.translation, ids: entry.ids });
+                covered.add(entry.ids[0]);
             }
+            const indices = under ? surfaceOnly.concat(relief.map(entry => entry.index)) : surfaceOnly;
+            if (proxy && indices.length) drawSurfaceChunks(opaque, covered, proxy, region, translation,
+                indices.sort((a, b) => a - b), useTextures);
         }
         this.trimSurfaceBatches(opaque);
-        return { opaque, water, covered, deferred };
+        return { opaque, water, covered, deferred, crossfade, fading: !holding && alpha < 1 };
     }
 
     fullTerrainMesh(tile, neighbors, deadline) {

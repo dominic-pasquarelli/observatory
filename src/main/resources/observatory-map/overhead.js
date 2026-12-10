@@ -1,4 +1,4 @@
-import { Reveals, seamBlocks } from "./terrain-detail.js";
+import { Reveals, detailHoldMillis, seamBlocks } from "./terrain-detail.js";
 
 const chunkSide = 16;
 const pageSide = 8;
@@ -81,6 +81,14 @@ function paintAt(ctx, raster, x, z, width, height, origin, scale) {
   if (right > left && bottom > top) ctx.drawImage(raster, left, top, right - left, bottom - top);
 }
 
+/** Texels per block a textured page raster can use: powers of two up to `maximumTextureScale`. */
+const textureFactors = [1, 2, 4, 8];
+
+/** The raster cache key of page `id` textured at `factor` texels per block. */
+function textureKey(id, factor) {
+  return "texture/" + factor + "/" + id;
+}
+
 function buildPages(tiles, previous, rasters) {
   const pages = new Map();
   for (const tile of tiles?.values() ?? []) {
@@ -95,7 +103,8 @@ function buildPages(tiles, previous, rasters) {
   }
   for (const [id, page] of pages) {
     page.tiles.sort((a, b) => a.z - b.z || a.x - b.x);
-    const retained = [previous.get(id), rasters.get("terrain/" + id)?.page, rasters.get("texture/" + id)?.page];
+    const retained = [previous.get(id), rasters.get("terrain/" + id)?.page,
+      ...textureFactors.map(factor => rasters.get(textureKey(id, factor))?.page)];
     const saved = retained.find(candidate => candidate?.tiles.length === page.tiles.length
       && page.tiles.every((tile, index) => tile === candidate.tiles[index]));
     if (saved) pages.set(id, saved);
@@ -331,6 +340,23 @@ export class OverheadTerrainRenderer {
         this.bytes += entry.bytes;
       }
     }
+    return this.touch(key, entry).canvas;
+  }
+
+  /** Whether the raster cached under `key` was built from `images` for `page` at `factor`. */
+  fresh(key, images, page, factor) {
+    const entry = this.rasters.get(key);
+    return !!entry && entry.images === images && entry.page === page && entry.factor === factor;
+  }
+
+  /** The raster cached under `key` for `page`, if any, without building one. */
+  cachedRaster(key, page) {
+    const entry = this.rasters.get(key);
+    return entry?.page === page ? this.touch(key, entry).canvas : null;
+  }
+
+  /** Marks a cached raster as most recently used and trims the cache to its budgets. */
+  touch(key, entry) {
     this.rasters.delete(key);
     this.rasters.set(key, entry);
     while (this.rasters.size > rasterLimit || this.bytes > rasterByteLimit) {
@@ -338,7 +364,7 @@ export class OverheadTerrainRenderer {
       this.bytes -= this.rasters.get(oldest).bytes;
       this.rasters.delete(oldest);
     }
-    return entry.canvas;
+    return entry;
   }
 
   /**
@@ -360,6 +386,8 @@ export class OverheadTerrainRenderer {
       if (pending) refine?.();
       if (fading) animate?.();
     }
+    // When the viewport was last shown current: Explore's hand-over waits for a complete one.
+    this.plan.at = performance.now();
     context.drawImage(this.viewport, 0, 0, view.width, view.height);
   }
 
@@ -425,22 +453,31 @@ export class OverheadTerrainRenderer {
     const pageBytes = side * side * 4;
     const limit = Math.sqrt(rasterByteLimit * .75 / (pageBytes * Math.max(1, pages.length)));
     const pixels = Math.max(1, Math.min(maximumTextureScale, limit, scale * view.pixelRatio));
-    const factor = 2 ** Math.floor(Math.log2(pixels));
+    // Textures follow the zoom in powers of two, 0 meaning map colours. The resolution changes for
+    // every visible page at once: until each has a raster at the new one, all keep the one on screen.
+    const factor = table ? 2 ** Math.floor(Math.log2(pixels)) : 0;
+    if (!factor || this.textureFactor === undefined) this.textureFactor = factor;
+    const shownFactor = this.textureFactor;
+    let complete = true;
     let sprites = this.sprites.get(factor);
-    if (table && !sprites) this.sprites.set(factor, sprites = new WeakMap());
+    if (factor && !sprites) this.sprites.set(factor, sprites = new WeakMap());
     for (const page of pages) {
       const x = page.x * chunkSide, z = page.z * chunkSide;
-      const textureKey = "texture/" + page.id;
-      const cached = this.rasters.get(textureKey);
-      let raster;
-      if (table) {
+      let raster = null;
+      if (factor) {
         const images = pageTextures(page, table, this.materialRevision);
         if (images.size) {
-          raster = this.rasterFor(textureKey, images, () => tileImage(page, factor, images, sprites), work, page, factor);
+          const key = textureKey(page.id, factor);
+          const next = this.rasterFor(key, images, () => tileImage(page, factor, images, sprites), work, page, factor);
+          if (shownFactor === factor) raster = next;
+          else {
+            complete &&= this.fresh(key, images, page, factor);
+            // Map colours (factor 0) come from the page's terrain raster below.
+            raster = shownFactor ? this.cachedRaster(textureKey(page.id, shownFactor), page) ?? next : null;
+          }
         }
       }
       raster ??= this.rasterFor("terrain/" + page.id, null, () => tileImage(page, 1, null), work, page);
-      if (!raster && cached?.page === page) raster = cached.canvas;
       if (!raster) continue;
       // Saved detail fades into the overview where more saved detail lies beyond what is drawn.
       const column = page.x / pageSide, row = page.z / pageSide;
@@ -453,6 +490,16 @@ export class OverheadTerrainRenderer {
       paintAt(ctx, raster, x, z, side, side, origin, scale);
       ctx.globalAlpha = 1;
     }
+    if (shownFactor !== factor) {
+      // A cache too small for both resolutions cannot hold the view back for long.
+      this.textureSince ??= now;
+      if (complete || now - this.textureSince >= detailHoldMillis) {
+        this.textureFactor = factor;
+        this.textureSince = null;
+      }
+      // Another frame draws with the new resolution, or builds more of it.
+      work.pending = true;
+    } else this.textureSince = null;
     this.pageReveals.end();
     this.regionReveals.end();
     this.box = box;

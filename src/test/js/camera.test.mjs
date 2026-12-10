@@ -2,7 +2,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  FollowCamera, ZoomMotion, defaultTilt, followMarker, pageProjection, radiansPerDegree, screenPoint, wrapAngle
+  ExploreSwap, FollowCamera, ZoomMotion, defaultTilt, explorePose, followMarker, handoverMillis, pageProjection,
+  radiansPerDegree, screenPoint, wrapAngle
 } from "../../main/resources/observatory-map/camera.js";
 
 function scene(overrides = {}) {
@@ -110,4 +111,39 @@ test("a manual zoom while following changes the framing that Adaptive zoom keeps
   restored.restore({ mode: "sideways" });
   assert.equal(restored.mode, "orbit", "an unknown mode is ignored");
   assert.equal(radiansPerDegree * 180, Math.PI);
+});
+
+test("Explore hands over between the overhead map and 3D at one zoom, with a margin against flicker", () => {
+  // start .28 and blend end .57 put the hand-over at their geometric mean, about .4.
+  assert.equal(explorePose(.41, 0).threeD, true);
+  assert.equal(explorePose(.39, 0).threeD, false);
+  assert.equal(explorePose(.39, 0, true).threeD, true, "3D stays a little below the hand-over");
+  assert.equal(explorePose(.41, 0, false).threeD, false, "and the overhead map a little above it");
+  assert.equal(explorePose(.37, 0, true).threeD, false);
+  // The view keeps leaning further from straight down as the zoom goes on after the hand-over.
+  assert.ok(explorePose(2, 0).tilt < explorePose(.6, 0).tilt);
+});
+
+test("the Explore hand-over waits briefly for the incoming terrain, then fades in a fixed time", () => {
+  const swap = new ExploreSwap();
+  swap.set(0);
+  assert.equal(swap.active, false);
+  swap.aim(1, 1000);
+  assert.equal(swap.advance(1100, false), true);
+  assert.equal(swap.mix, 0, "the view on screen stays whole while the 3D terrain is built");
+  swap.advance(1200, true);
+  assert.equal(swap.mix, 0, "the fade starts once the terrain is ready");
+  swap.advance(1200 + handoverMillis / 2, true);
+  assert.ok(swap.mix > .4 && swap.mix < .6);
+  assert.equal(swap.advance(1200 + handoverMillis, true), false);
+  assert.equal(swap.mix, 1, "a view at rest is never a blend of the two");
+  swap.aim(0, 5000);
+  swap.advance(5000, false);
+  swap.advance(5460, false);
+  swap.advance(5460 + handoverMillis / 2, false);
+  assert.ok(swap.mix < 1 && swap.mix > 0, "terrain that is slow to build does not hold the swap back for long");
+  const reduced = new ExploreSwap();
+  reduced.aim(1, 0);
+  reduced.advance(10, true, 0);
+  assert.equal(reduced.mix, 1, "with reduced motion the swap is immediate");
 });
