@@ -24,9 +24,9 @@ Environment: Linux cloud container, Node 22 test runner, Playwright Chromium wit
 Checks on the final tree:
 
 - `node --test "src/test/js/*.test.mjs"`: 155 passed. New: `DetailHold`, `TextureColors` learning and rate limit, `TexturePalette` gain cap, `explorePose` hysteresis, `ExploreSwap`, `waterOpacity`, `archiveGrid` budgets and `archiveSamples` with a palette. The golden terrain digest changed for the depth-shaded water.
-- `node --test --test-concurrency=1 src/test/browser/*.test.cjs`: 45 tests. The last full run on the final code passed 44. "a released pan glides on briefly" in `terrain-motion.test.cjs` failed, then passed on two reruns and in four further full runs of that file. It is timing-sensitive under software rendering.
+- `node --test --test-concurrency=1 src/test/browser/*.test.cjs`: all 45 passed on the committed tree. In an earlier full run of the same code, "a released pan glides on briefly" in `terrain-motion.test.cjs` failed once, then passed on two reruns and in four further full runs of that file. It is timing-sensitive under software rendering.
 - An idle-redraw regression found during the work (a hold timer firing after the hold released, 73 redraws while settled) was fixed; `relief-worker.test.cjs` then passed three times.
-- `./gradlew --no-daemon check build`: still running when this entry was written.
+- `./gradlew --no-daemon check build`: passed, with 392 Java tests (none failed or skipped) and the API consumer check.
 - `python3 -m unittest discover -s src/test/python`: 31 ran, 17 passed, 14 skipped because PowerShell is not installed here.
 - Screenshot sequences against the mock world: Explore zoom in and out, deep zoom, 2D zoom and pans. Each frame showed one level across the view. Overview colors matched surface colors, and probed water matched the texture-learned blue. Pale relief chunk edges remained in pans once slow mock pages reached the 2.5 s limit; these walls predate this change.
 
