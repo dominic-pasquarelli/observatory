@@ -275,14 +275,16 @@ test("structures finish checking, filter by type and open their details", async 
 });
 
 test("loaded chunks that differ from the prediction are marked and summarised", async () => {
-  const { page, errors, pixel, at } = await openMap({ seedLayers: { enabled: true, biomes: false, drift: true, slime: true } });
+  // Faint biomes underneath: their opacity setting must not fade the marks drawn over them.
+  const { page, errors, pixel, at } = await openMap({ seedLayers: { enabled: true, biomes: true, opacity: .2, drift: true, slime: true } });
   await page.locator("#map-seed summary").click();
   const summaryText = page.locator("#seed-drift-summary");
   await expect(summaryText).toContainText("2 loaded chunks compared; 1 chunk stores biomes that differ");
   await expect(summaryText).toContainText("1 matched, 0 missing (red ×), 1 unexpected (orange ◆)");
   // The differing chunk (2, 2) is tinted orange; its neighbour (1, 2) agreed and is not.
   const differing = await pixel(2 * 16 + 3, 2 * 16 + 3);
-  assert.ok(differing[0] > differing[2] + 40, "orange tint: " + differing);
+  const agreeing = await pixel(1 * 16 + 3, 2 * 16 + 3);
+  assert.ok(differing[0] > differing[2] + 40 && differing[0] > agreeing[0] + 60, `orange tint: ${differing} beside ${agreeing}`);
   const point = at(2 * 16 + 3, 2 * 16 + 3);
   await page.mouse.move(point.x, point.y);
   await expect(page.locator("#seed-hover")).toContainText("loaded chunk stores Crystal Fields");

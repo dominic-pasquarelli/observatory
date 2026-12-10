@@ -156,11 +156,11 @@ The **Seed** drawer predicts what the world seed generates, on the 2D map: biome
 - **Slime chunks** shows the seed's slime chunks once chunks are a few pixels wide. In vanilla, slimes spawn in them below Y 40 in biomes that allow them. The notes say when this dimension has no biome that spawns slimes, or when a mod replaced the slime spawn placement, so the vanilla chunk rule may not apply.
 - **World spawn** marks the world's shared spawn point in the Overworld.
 
-A prediction reports what this server's current worldgen would create. A placement that fails while its pieces are built, or a structure a mod adds outside structure sets, can be missing or extra.
+A prediction reports what this server's current worldgen would create. A placement that fails while its pieces are built, or a structure a mod adds outside structure sets, can be missing or extra. Where two biomes fit the climate equally well, Minecraft's choice depends on the order chunks were generated in, so a single 4-block cell of the biome layer can show the other biome; on a test world this was about 1 cell in 2,000.
 
 #### Check predictions against the world
 
-Worldgen can change during a playthrough: a mod update, a new datapack or a changed setting alters new chunks, while chunks generated earlier keep what they had. Turn on **Compare loaded chunks** to read chunks that are already loaded and compare them with the prediction. It never loads or generates a chunk. Chunks whose stored biomes differ are tinted orange, and the footer names the stored biome. Structure starts read **matched** (teal ring), **missing** (red ×) or **unexpected** (orange ◆). The comparison runs for views up to 2,560 blocks across and refreshes while you watch. In worlds created without structures, starts are not compared.
+Worldgen can change during a playthrough: a mod update, a new datapack or a changed setting alters new chunks, while chunks generated earlier keep what they had. Turn on **Compare loaded chunks** to read chunks that are already loaded and compare them with the prediction. It never loads or generates a chunk. Chunks whose stored biomes differ are tinted orange, and the footer names the stored biome. Exact biome ties are asked again in the order generation used, so they don't show as differences. Structure starts read **matched** (teal ring), **missing** (red ×) or **unexpected** (orange ◆). The comparison runs for views up to 2,560 blocks across and refreshes while you watch. In worlds created without structures, starts are not compared.
 
 ### Explored terrain
 

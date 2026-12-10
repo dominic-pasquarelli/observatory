@@ -1,14 +1,18 @@
 package dev.observatory.seedmap;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
+import net.minecraft.core.QuartPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.Biomes;
+import net.minecraft.world.level.chunk.ProtoChunk;
+import net.minecraft.world.level.chunk.UpgradeData;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
@@ -109,6 +113,38 @@ public final class SeedMapGameTests {
             helper.assertTrue(after.predictedBiome() == before.predictedBiome(), "The prediction should not change");
         } finally {
             chunk.fillBiomesFromNoise(view.biomeSource(), sampler);
+        }
+        helper.succeed();
+    }
+
+    /**
+     * The comparison replays generation order to reproduce how biome lookups break exact ties, so that order must be
+     * the one chunk generation uses: record the quarts a chunk asks for while its biomes fill.
+     */
+    @GameTest(template = "empty")
+    public static void fillOrderFollowsChunkGeneration(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var view = WorldgenView.capture(level);
+        var biomes = level.registryAccess().registryOrThrow(Registries.BIOME);
+        Holder<Biome> plains = biomes.getHolderOrThrow(Biomes.PLAINS);
+        var asked = new ArrayList<int[]>();
+        // A detached chunk object at negative coordinates; it is never added to the level.
+        var chunk = new ProtoChunk(new ChunkPos(-3, -2), UpgradeData.EMPTY, level, biomes, null);
+        chunk.fillBiomesFromNoise((x, y, z, climate) -> {
+            asked.add(new int[] {x, y, z});
+            return plains;
+        }, view.randomState().sampler());
+        int minQuartY = QuartPos.fromBlock(level.getMinBuildHeight());
+        helper.assertTrue(asked.size() == level.getSectionsCount() * 64, "Every quart of the chunk should be asked once");
+        helper.assertTrue(FillOrder.previous(asked.get(0)[0], asked.get(0)[1], asked.get(0)[2], minQuartY) == null,
+                "The chunk's first quart has no predecessor");
+        for (int i = 1; i < asked.size(); i++) {
+            int[] at = asked.get(i);
+            int[] previous = FillOrder.previous(at[0], at[1], at[2], minQuartY);
+            if (!Arrays.equals(previous, asked.get(i - 1))) {
+                helper.fail("Quart " + Arrays.toString(at) + " follows " + Arrays.toString(asked.get(i - 1))
+                        + " in generation, not " + Arrays.toString(previous));
+            }
         }
         helper.succeed();
     }

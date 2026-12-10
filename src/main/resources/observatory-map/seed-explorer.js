@@ -321,7 +321,9 @@ export class SeedExplorer {
     const blocks = biomeTileBlocks(level);
     const y = this.layers.y;
     const colors = this.biomeColors(dimension);
-    context.globalAlpha *= this.layers.opacity;
+    // The opacity setting is for biomes only; the layers drawn after them keep their own.
+    const alpha = context.globalAlpha;
+    context.globalAlpha = alpha * this.layers.opacity;
     for (const tile of visibleTiles(camera, view, blocks)) {
       const entry = dimension.biomes.use(biomeKey(y, level, tile.x, tile.z));
       this.want("biomes", entry, now, {
@@ -332,6 +334,7 @@ export class SeedExplorer {
       if (entry.data) this.drawBiomeTile(context, scene, entry, colors, null);
       else this.drawBiomeFallback(context, scene, dimension, colors, y, level, tile);
     }
+    context.globalAlpha = alpha;
   }
 
   drawBiomeFallback(context, scene, dimension, colors, y, level, tile) {
@@ -542,13 +545,17 @@ export class SeedExplorer {
         else starts.set(startKey(structure.structure, structure.chunkX, structure.chunkZ), structure.status);
       }
     }
-    context.fillStyle = "rgb(109 229 200 / .1)";
+    context.fillStyle = "rgb(109 229 200 / .16)";
     context.fill(agreeing);
-    context.fillStyle = "rgb(242 150 70 / .38)";
+    context.fillStyle = "rgb(255 138 36 / .55)";
     context.fill(differing);
     if (chunkSize >= 6) {
-      context.strokeStyle = "rgb(242 150 70 / .9)";
-      context.lineWidth = 1;
+      // A dark rim under the orange edge keeps the mark readable over any biome color.
+      context.strokeStyle = "rgb(24 14 4 / .55)";
+      context.lineWidth = 3;
+      context.stroke(differing);
+      context.strokeStyle = "rgb(255 138 36)";
+      context.lineWidth = 1.5;
       context.stroke(differing);
     }
     for (const structure of unexpected) this.drawUnexpected(context, scene, structure);
@@ -565,7 +572,7 @@ export class SeedExplorer {
     context.lineTo(point.x, point.y + size);
     context.lineTo(point.x - size, point.y);
     context.closePath();
-    context.fillStyle = "#f2964a";
+    context.fillStyle = "#ff8a24";
     context.fill();
     context.strokeStyle = "#10191f";
     context.lineWidth = 1.5;

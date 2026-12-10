@@ -813,7 +813,7 @@ button:disabled, select:disabled { opacity: .55; }
 .seed-structure-key { width: 10px; height: 10px; border: 1.5px solid #10191f; border-radius: 50%; background: #58c46a; box-shadow: 0 0 0 1px #58c46a; }
 .seed-slime-key { width: 10px; height: 10px; border: 1px solid #7ce66e; background: rgb(96 214 92 / .45); }
 .seed-spawn-key { width: 11px; height: 11px; border: 1.5px solid #f2f6f8; border-radius: 50%; }
-.seed-drift-key { width: 11px; height: 11px; border: 1px solid #f2964a; background: rgb(242 150 70 / .38); }
+.seed-drift-key { width: 11px; height: 11px; border: 1px solid #ff8a24; background: rgb(255 138 36 / .55); }
 .seed-status, .seed-note, .seed-action-status { margin: 4px 6px 2px; color: var(--muted); font-size: .76rem; line-height: 1.45; }
 .seed-action-status:empty { display: none; }
 .seed-identity { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; margin: 6px 6px 2px; font-size: .78rem; }
