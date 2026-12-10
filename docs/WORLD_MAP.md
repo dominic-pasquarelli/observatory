@@ -145,6 +145,23 @@ With the management link and a connected controller, while the panel is open, **
 - Turn on **Structures** to see generated structure footprints in 2D and boxes in 3D. Select an outline to read its registry name and bounding coordinates. Large structures can extend past the area sampled by the browser.
 - Zoom in and pan to an area of interest to sample nearby diagnostics. The server reads loaded world data within 64 blocks horizontally of the sample center. Scans cover existing structure starts and references, so unloaded starts or chunks can leave gaps. Browser layers work independently of the player's game mode and leave gameplay and chunk loading alone.
 
+### Explore the seed
+
+The **Seed** drawer predicts what the world seed generates, on the 2D map: biomes, structure starts (strongholds included), slime chunks and the world spawn. It works with modded worlds because the server answers from the worldgen the running world actually uses: its seed, datapacks, mods, biome sources and structure sets. Predictions reach past explored terrain and never load or generate chunks.
+
+- **Who sees it:** the management link only, by default. The seed number shows only there. A server can share the drawer with view-only links (see the settings below); they never see the seed number, but predictions do reveal information about the seed. A view-only link that isn't allowed keeps its map and doesn't show the drawer.
+- **Show seed layers** switches the predictions on. They draw on the 2D map and the overhead part of **Explore**, not in tilted 3D.
+- **Biomes** colors each predicted biome. **Height** shows the surface or a fixed Y, where cave biomes appear. Vanilla biomes have chosen colors. Modded biomes take a color from their tags, climate and color overrides. Point at the map to read the predicted biome in the footer, and click a biome under **Biomes in view** to highlight it.
+- **Structures** marks predicted starts with a colored glyph, with strongholds as stars; underground structures are squares. Faint rings are candidate positions still being checked. Untick a type under **Structures in view** to hide it. Click a structure for its set, placement and position; the position is where the generator would place the start, and the height is an estimate. When a set would need too many candidates at the current zoom, the notes say **Zoom in to see**.
+- **Slime chunks** shows the seed's slime chunks once chunks are a few pixels wide. In vanilla, slimes spawn in them below Y 40 in biomes that allow them. The notes say when this dimension has no biome that spawns slimes, or when a mod replaced the slime spawn placement, so the vanilla chunk rule may not apply.
+- **World spawn** marks the world's shared spawn point in the Overworld.
+
+A prediction reports what this server's current worldgen would create. A placement that fails while its pieces are built, or a structure a mod adds outside structure sets, can be missing or extra.
+
+#### Check predictions against the world
+
+Worldgen can change during a playthrough: a mod update, a new datapack or a changed setting alters new chunks, while chunks generated earlier keep what they had. Turn on **Compare loaded chunks** to read chunks that are already loaded and compare them with the prediction. It never loads or generates a chunk. Chunks whose stored biomes differ are tinted orange, and the footer names the stored biome. Structure starts read **matched** (teal ring), **missing** (red ×) or **unexpected** (orange ◆). The comparison runs for views up to 2,560 blocks across and refreshes while you watch. In worlds created without structures, starts are not compared.
+
 ### Explored terrain
 
 While the map runs, it samples a wider overview using loaded chunks around players. Coverage fills in gradually. With the default `[browserMap] overviewDistance = 0`, singleplayer follows the in-game render distance. On a dedicated server, each player's requested view is capped by the server's `view-distance`. The map uses server view distance around spawn when there are no players in a surface dimension.
@@ -191,6 +208,8 @@ Edit the `[browserMap]` section of `config/observatory_debug-server.toml` or the
 | `airshipModelRefreshTicks` | 100 | 20–1,200 ticks | Minimum interval between geometry captures for the same airship. A hull over the capture limits waits up to 32 intervals. Position and orientation still update through the live pose stream. |
 | `detailCacheChunks` | 16,384 | 1,024–32,768 chunks | Maximum detailed chunks stored per save. |
 | `detailCacheMiB` | 256 | 32–1,024 MiB | Maximum saved detail size per save. |
+| `seedExplorer` | `MANAGE` | `OFF`, `MANAGE`, `VIEWERS` | Who may open the seed explorer. `MANAGE` allows the management link; `VIEWERS` also allows view-only links, without the seed number; `OFF` removes its routes. |
+| `seedExplorerThreads` | 2 | 1–4 | Low-priority background threads for seed predictions, read when the map opens. |
 
 Lower the capture budget or survey limits for less world-thread work and slower background fill. The separate `overviewDistance` and `detailDistance` settings control survey reach. The cache evicts the oldest detailed tiles above either storage limit, including if you lower the limits before reopening the map. The explored overview remains available.
 
@@ -257,6 +276,18 @@ Add `profile=surface` to request the same colors, elevations, and surface materi
 `GET /api/v1/detail-index?dimension=minecraft%3Aoverworld` lists saved chunk coordinate pairs in `tiles`. It also returns `schemaVersion` and `dimension`. Its `ETag` changes when the set of saved coordinates changes. Request an aligned 8 × 8 page from `/api/v1/detail` with `size=8` and its minimum chunk `x` and `z`, both multiples of eight. `/api/v1/materials` can combine up to eight pages in `regions` as a comma-separated list of `x:z` origins, with the same `dimension` parameter. These requests read saved samples and use the map key.
 
 `GET /api/v1/diagnostics?dimension=minecraft%3Aoverworld&x=0&z=0&layers=mobs%2Cstructures` accepts the map key. Supply a dimension registry ID and world block coordinates for the sample center. The supported `layers` values are `mobs`, `structures` and `mobs,structures`. The route returns `400` for an invalid query or `503` with `Retry-After` while waiting for the first sample. The server processes up to four recently requested views and expires idle views after 12 seconds.
+
+#### Seed explorer routes
+
+The seed routes accept the management key, and the map key only when `seedExplorer = "VIEWERS"`; other keys receive `401`. With `seedExplorer = "OFF"` they don't exist (`404`). Authorized map responses carry `X-Observatory-Seed`: `manage` when only the management key opens the seed routes, `viewers` when the map key does too, and no header when they're off. Check it before asking. Each takes exactly the parameters shown, once each, and answers `400` otherwise, `404` for a dimension that isn't loaded, and `202` with `Retry-After` while the answer is being prepared; ask again then. Coordinates are tile indices. Every response has `schemaVersion` 1 and its `dimension`, and is a prediction unless stated.
+
+| Route | Parameters | Response |
+| --- | --- | --- |
+| `GET /api/v1/seed` | `dimension` | `seed` as a decimal string (management key only), `generator` and `biomeSource` class names, `minY`, `maxY`, `seaLevel`, `structuresEnabled`, `spawn`, catalogs `biomes` (`id`, `name`, climate, colors, `categories`, `possible`) and `structures` (`id`, `type`, `step`), structure `sets` (`id`, `placement`, `kind` of `random_spread`, `rings` or `scanned`, `spacing`, `separation`, `structures` as `[structure, weight]`), `slime` (`available`, `limits`) |
+| `GET /api/v1/seed/biomes` | `dimension`, `level` 0–10, `x`, `z`, `y` (`surface` or a block Y) | 64 × 64 samples `4 << level` blocks apart, each at the centre of its cell, as Base64 little-endian 16-bit indices into `biomes` (`65535` unknown), rows of Z then columns of X |
+| `GET /api/v1/seed/structures` | `dimension`, `level` 0–10, `x`, `z` | For a tile of `32 << level` chunks: `starts` as `[set, structure, chunkX, chunkZ, x, y, z]`, `pending` candidates as `[set, chunkX, chunkZ]`, `complete`, `omitted` sets with too many candidates at this level, `truncated` and `errors`. Ask again until `complete`. |
+| `GET /api/v1/seed/slime` | `dimension`, `x`, `z` | For 64 × 64 chunks: `chunks` as a Base64 bit set, rows of Z then columns of X, least significant bit first, and `available` |
+| `GET /api/v1/seed/drift` | `dimension`, `x`, `z` | Observed, for 32 × 32 chunks: `loaded` chunks read, `chunks` as `[chunkX, chunkZ, samples, differing, storedBiome, predictedBiome]`, `structures` as `[status, structure, chunkX, chunkZ, x, y, z]` with status 0 matched, 1 missing or 2 unexpected, `structuresCompared`, `readAt` (epoch milliseconds) and `errors`. Only chunks already loaded are read. |
 
 The diagnostics response contains `schemaVersion`, `sampledAt` in Unix milliseconds, the requested `dimension`, `x` and `z`, and the horizontal `radius`. Each `mobs` entry contains `id`, `name`, `type`, `position`, `path`, `pathIndex` and an optional `target`. Positions use `{x, y, z}` in world space. `pathIndex` points to the next waypoint in the returned path. `pathTruncated` marks a capped path window. `partialPath` marks a route that stops short of the target. `mobsTruncated` marks a capped mob sample.
 

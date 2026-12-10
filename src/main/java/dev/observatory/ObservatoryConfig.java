@@ -22,6 +22,18 @@ public final class ObservatoryConfig {
     public static final ModConfigSpec.IntValue airshipModelRefreshTicks;
     public static final ModConfigSpec.IntValue detailCacheChunks;
     public static final ModConfigSpec.IntValue detailCacheMiB;
+    public static final ModConfigSpec.EnumValue<SeedExplorerAccess> seedExplorer;
+    public static final ModConfigSpec.IntValue seedExplorerThreads;
+
+    /** Who may open the browser map's seed explorer. */
+    public enum SeedExplorerAccess {
+        /** No seed explorer routes are served. */
+        OFF,
+        /** The management link only: the singleplayer owner or a level-four operator. */
+        MANAGE,
+        /** View-only links too. The seed number itself stays on the management link. */
+        VIEWERS
+    }
 
     static {
         var builder = new ModConfigSpec.Builder();
@@ -71,6 +83,12 @@ public final class ObservatoryConfig {
         detailCacheMiB = builder.comment("Maximum saved detail size in MiB. Applies when the map opens.",
                 "At either limit, the oldest saved detail is removed. The overview is kept.")
                 .defineInRange("detailCacheMiB", 256, 32, 1024);
+        seedExplorer = builder.comment("Who may open the seed explorer: OFF, MANAGE (management link only) or VIEWERS.",
+                        "Predicted structures, biomes and slime chunks in unexplored land can reveal the seed.",
+                        "VIEWERS shares predictions with view-only links; the seed number stays on the management link.")
+                .defineEnum("seedExplorer", SeedExplorerAccess.MANAGE);
+        seedExplorerThreads = builder.comment("Low-priority threads that compute seed explorer predictions. Applies when the map opens.")
+                .defineInRange("seedExplorerThreads", 2, 1, 4);
         builder.pop();
         SPEC = builder.build();
     }

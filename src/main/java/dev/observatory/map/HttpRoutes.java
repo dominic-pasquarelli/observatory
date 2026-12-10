@@ -30,7 +30,12 @@ final class HttpRoutes {
         /** The browser map key or the optional telemetry integration token. */
         TELEMETRY,
         /** The private management key. */
-        MANAGE
+        MANAGE,
+        /**
+         * Seed explorer data. The management key always; the map key too when the server shares the seed explorer
+         * with viewers. Seed-derived positions can reveal the seed, so viewers are excluded by default.
+         */
+        SEED
     }
 
     /** Where a route's handler runs. Cheap routes stay isolated from builds that read disk or resources. */
@@ -48,9 +53,16 @@ final class HttpRoutes {
         void handle(HttpExchange exchange, Request request) throws IOException;
     }
 
-    /** The matched raw path, raw query, and any path parameters captured by a pattern route. */
-    record Request(String path, String query, List<String> parameters) {
+    /**
+     * The matched raw path, raw query, and any path parameters captured by a pattern route. {@code manager} is set by
+     * the dispatcher when the caller presented the management key.
+     */
+    record Request(String path, String query, List<String> parameters, boolean manager) {
+        Request(String path, String query, List<String> parameters) { this(path, query, parameters, false); }
+
         String parameter(int index) { return parameters.get(index); }
+
+        Request asManager(boolean manager) { return new Request(path, query, parameters, manager); }
     }
 
     record Route(String method, Scope scope, Lane lane, Predicate<String> query, Handler handler) {

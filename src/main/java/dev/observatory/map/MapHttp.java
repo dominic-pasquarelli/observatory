@@ -50,7 +50,9 @@ public final class MapHttp implements AutoCloseable {
     private static final String DIAGNOSTICS_PATH = "/api/v1/diagnostics";
     private static final String MATERIALS_PATH = "/api/v1/materials";
     private static final String CAPABILITIES_PATH = "/api/v1/capabilities";
+    static final String SEED_HEADER = "X-Observatory-Seed";
     private static final String WEB_UPDATE_PATH = "/api/v1/web-update";
+    private static final String SEED_PATH = "/api/v1/seed";
     private static final String AIRSHIPS_PATH = "/api/v1/airships";
     private static final String AIRSHIP_ID_PATH = AIRSHIPS_PATH
             + "/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})";
@@ -233,6 +235,15 @@ public final class MapHttp implements AutoCloseable {
         if (sources.editing != null) {
             table.post(AIRSHIP_NAME_PATH, Scope.MANAGE, Lane.HEAVY, HttpRoutes.NO_QUERY, this::serveRename);
         }
+        if (sources.seed != null) {
+            // Answers come from caches; worldgen work runs on the seed explorer's own threads.
+            for (var route : SeedExplorerRoutes.Route.values()) {
+                String path = route == SeedExplorerRoutes.Route.SUMMARY ? SEED_PATH
+                        : SEED_PATH + "/" + route.name().toLowerCase(java.util.Locale.ROOT);
+                table.get(path, Scope.SEED, Lane.LIVE, HttpRoutes.ANY_QUERY,
+                        (exchange, request) -> serveSeed(exchange, route, request));
+            }
+        }
         return table.build();
     }
 
@@ -343,13 +354,19 @@ public final class MapHttp implements AutoCloseable {
     private boolean dispatch(HttpExchange exchange, HttpRoutes.Match match) throws IOException {
         var route = match.route();
         if (!authorize(exchange, route.scope())) return false;
-        if (route.scope() != Scope.PUBLIC) exchange.getResponseHeaders().set("X-Observatory-Run", run);
+        if (route.scope() != Scope.PUBLIC) {
+            exchange.getResponseHeaders().set("X-Observatory-Run", run);
+            // Which links may open the seed explorer, so a browser asks only when its key qualifies.
+            if (sources.seed != null) exchange.getResponseHeaders().set(SEED_HEADER, sources.seedViewers ? "viewers" : "manage");
+        }
+        if (route.scope() == Scope.SEED) match = new HttpRoutes.Match(route, match.request().asManager(manager(exchange)));
         if (route.lane() != Lane.HEAVY) {
             route.handler().handle(exchange, match.request());
             return false;
         }
+        var heavy = match;
         try {
-            builds.execute(() -> build(exchange, match));
+            builds.execute(() -> build(exchange, heavy));
             return true;
         } catch (RejectedExecutionException busy) {
             exchange.getResponseHeaders().set("Retry-After", "1");
@@ -714,6 +731,8 @@ public final class MapHttp implements AutoCloseable {
             byte[] actual = utf8(credentials.getFirst());
             boolean allowed = switch (scope) {
                 case MANAGE -> MessageDigest.isEqual(managementAuthorization, actual);
+                case SEED -> managementAuthorization != null && MessageDigest.isEqual(managementAuthorization, actual)
+                        || sources.seedViewers && MessageDigest.isEqual(expectedAuthorization, actual);
                 case TELEMETRY -> MessageDigest.isEqual(expectedAuthorization, actual)
                         || telemetryAuthorization != null && MessageDigest.isEqual(telemetryAuthorization, actual);
                 default -> MessageDigest.isEqual(expectedAuthorization, actual);
@@ -723,10 +742,29 @@ public final class MapHttp implements AutoCloseable {
         exchange.getResponseHeaders().set("WWW-Authenticate", "Bearer");
         switch (scope) {
             case MANAGE -> exchange.sendResponseHeaders(401, -1);
+            case SEED -> sendText(exchange, 401, sources.seedViewers ? "Map access key required"
+                    : "The seed explorer needs the management link");
             case TELEMETRY -> sendText(exchange, 401, "Telemetry access key required");
             default -> sendText(exchange, 401, "Map access key required");
         }
         return false;
+    }
+
+    /** Whether the request carries the management key. Only called after authorization. */
+    private boolean manager(HttpExchange exchange) {
+        List<String> credentials = exchange.getRequestHeaders().get("Authorization");
+        return managementAuthorization != null && credentials != null && credentials.size() == 1
+                && MessageDigest.isEqual(managementAuthorization, utf8(credentials.getFirst()));
+    }
+
+    private void serveSeed(HttpExchange exchange, SeedExplorerRoutes.Route route, Request request) throws IOException {
+        var reply = sources.seed.serve(route, request.query(), request.manager());
+        if (reply.status() == 200 && reply.payload() != null) {
+            sendPayload(exchange, reply.payload());
+            return;
+        }
+        if (reply.retryAfter() > 0) exchange.getResponseHeaders().set("Retry-After", Integer.toString(reply.retryAfter()));
+        sendText(exchange, reply.status(), reply.text() == null ? "" : reply.text());
     }
 
     static void sendText(HttpExchange exchange, int status, String body) throws IOException {
@@ -763,6 +801,8 @@ public final class MapHttp implements AutoCloseable {
         private NavigationHttp navigation;
         private ControlHttp controls;
         private WebMapAssets browserAssets;
+        private SeedExplorerRoutes seed;
+        private boolean seedViewers;
 
         private Builder(Supplier<HttpPayload> frames) { this.frames = Objects.requireNonNull(frames, "frames"); }
 
@@ -792,6 +832,16 @@ public final class MapHttp implements AutoCloseable {
         Builder controls(ControlHttp controls) { this.controls = controls; return this; }
         /** Browser files, including staged bundle updates. The JAR's built-in files are used when omitted. */
         Builder browserAssets(WebMapAssets assets) { this.browserAssets = assets; return this; }
+
+        /**
+         * The seed explorer. The management key can always read it; {@code viewers} also admits the map key. The
+         * seed number itself is only ever given to the management key.
+         */
+        Builder seed(SeedExplorerRoutes seed, boolean viewers) {
+            this.seed = seed;
+            this.seedViewers = viewers;
+            return this;
+        }
 
         MapHttp start(int port) throws IOException { return MapHttp.start(port, this); }
 

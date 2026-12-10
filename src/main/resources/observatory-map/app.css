@@ -802,6 +802,62 @@ button:disabled, select:disabled { opacity: .55; }
 .chart-sheet:focus-visible { outline-offset: -3px; }
 .chart-sheet svg { display: block; width: 100%; min-width: 820px; height: auto; margin: 0 auto; background: #fff; box-shadow: 0 2px 10px rgb(0 0 0 / .35); }
 
+/* Seed explorer -------------------------------------------------------------------------------------------
+   The Seed drawer (seed-panel.js) and its footer line. Predictions use dashed or outlined keys; the
+   loaded-chunk comparison uses the orange of a difference. */
+#map-seed > .drawer-panel { width: min(316px, calc(100vw - var(--left) - var(--right))); }
+.seed-icon { flex: none; color: var(--teal); }
+.seed-key, .seed-biome-key, .seed-structure-key, .seed-slime-key, .seed-spawn-key, .seed-drift-key { justify-self: center; }
+.seed-key { width: 11px; height: 11px; border-radius: 50%; background: conic-gradient(#8db360 0 25%, #e4cb7b 0 50%, #2f5fb0 0 75%, #3f7f2f 0); }
+.seed-biome-key { width: 12px; height: 10px; border-radius: 2px; background: linear-gradient(90deg, #8db360 0 50%, #3f7f2f 0); }
+.seed-structure-key { width: 10px; height: 10px; border: 1.5px solid #10191f; border-radius: 50%; background: #58c46a; box-shadow: 0 0 0 1px #58c46a; }
+.seed-slime-key { width: 10px; height: 10px; border: 1px solid #7ce66e; background: rgb(96 214 92 / .45); }
+.seed-spawn-key { width: 11px; height: 11px; border: 1.5px solid #f2f6f8; border-radius: 50%; }
+.seed-drift-key { width: 11px; height: 11px; border: 1px solid #f2964a; background: rgb(242 150 70 / .38); }
+.seed-status, .seed-note, .seed-action-status { margin: 4px 6px 2px; color: var(--muted); font-size: .76rem; line-height: 1.45; }
+.seed-action-status:empty { display: none; }
+.seed-identity { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; margin: 6px 6px 2px; font-size: .78rem; }
+.seed-identity > span { color: var(--muted); }
+.seed-identity code { overflow-wrap: anywhere; font: .78rem var(--mono); color: #eef3f4; user-select: all; }
+.seed-identity .button, .seed-actions .button { min-height: 30px; font-size: .75rem; }
+.seed-options { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 6px 10px; margin: 2px 6px 6px 29px; font-size: .76rem; }
+.seed-options label { color: var(--muted); }
+.seed-options select { min-width: 0; min-height: 30px; padding: 3px 6px; border: 1px solid var(--edge); border-radius: 6px; background: #1c2a32; font-size: .76rem; }
+.seed-options input[type="range"] { width: 100%; margin: 0; accent-color: var(--teal); }
+.seed-close { min-width: 28px; min-height: 28px; border: 0; border-radius: 5px; background: transparent; color: var(--muted); font-size: 1rem; }
+.seed-close:hover { background: #222e37; color: #eef3f4; }
+.seed-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 10px; margin: 4px 5px 8px; font-size: .76rem; line-height: 1.4; }
+.seed-facts dt { color: var(--muted); }
+.seed-facts dd { margin: 0; overflow-wrap: anywhere; }
+.seed-actions { display: flex; flex-wrap: wrap; gap: 6px; padding-inline: 5px; }
+.seed-heading-actions { display: inline-flex; gap: 8px; }
+.seed-link { padding: 2px 0; border: 0; background: transparent; color: var(--teal); font-size: .72rem; text-decoration: underline; text-underline-offset: 2px; }
+.seed-list { max-height: min(30dvh, 250px); overflow: auto; margin: 0; padding: 0; list-style: none; scrollbar-width: thin; }
+.seed-list li + li { margin-top: 1px; }
+.seed-structure-row { min-height: 30px; grid-template-columns: 18px minmax(0, 1fr) auto; }
+.seed-structure-row .entity-count, .seed-biome-row .entity-count { margin-inline-start: 4px; }
+.seed-glyph { display: inline-grid; width: 17px; height: 17px; place-items: center; border: 1px solid #10191f; font-size: .58rem; font-weight: 750; line-height: 1; }
+.seed-glyph-circle { border-radius: 50%; }
+.seed-glyph-square { border-radius: 2px; }
+.seed-glyph-star { border: 0; font-size: .95rem; }
+.seed-biome-row { display: grid; width: 100%; min-height: 28px; grid-template-columns: 14px minmax(0, 1fr) auto; align-items: center; gap: 8px;
+  padding: 3px 6px; border: 1px solid transparent; border-radius: 5px; background: transparent; font-size: .78rem; text-align: start; }
+.seed-biome-row:hover { background: #222e37; }
+.seed-biome-row[aria-pressed="true"] { border-color: #4a8a7d; background: #1d3933; }
+.seed-swatch { width: 12px; height: 12px; border: 1px solid rgb(255 255 255 / .25); border-radius: 2px; }
+.seed-notes { margin: 0; padding: 0 6px 0 20px; color: var(--quiet); font-size: .72rem; line-height: 1.45; }
+.seed-notes li + li { margin-top: 4px; }
+.seed-hover { color: #cbd7dd; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 46ch; }
+@media (min-width: 781px) and (max-width: 900px) {
+  .seed-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+@media (max-width: 780px) {
+  .seed-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+@media (pointer: coarse) {
+  .seed-structure-row, .seed-biome-row { min-height: 40px; }
+}
+
 /* Printing with a chart open prints only the chart, on one landscape page of the printer's paper size. A modal
    dialog stays in the top layer, where it is positioned absolutely, so it takes the page's width explicitly.
    The chart is at most 263 mm wide, so 186 mm tall: inside A4 (281 x 194 mm within 8 mm margins) and Letter

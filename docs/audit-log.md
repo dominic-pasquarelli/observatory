@@ -8,6 +8,30 @@ updated: 2026-12-10
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
 
+## 2026-12-10 — Alpha.45 seed explorer
+
+Scope ([ADR 0023](decisions/0023-seed-explorer.md)):
+
+- New `seedmap` package. It predicts surface or fixed-Y biomes, structure starts (random-spread cells, concentric rings, otherwise a capped chunk scan), slime chunks and the world spawn from the running server's own chunk generator, biome source, random state and structure state.
+- **Compare loaded chunks** copies stored surface biomes and structure starts from chunks already loaded (`getChunkNow`, within 800 µs per tick) and compares them on a worker. Nothing is loaded, generated or saved.
+- New HTTP scope and routes under `/api/v1/seed`. `[browserMap] seedExplorer` is `OFF`, `MANAGE` (default) or `VIEWERS`; `seedExplorerThreads` is 1–4. Authorized map responses carry `X-Observatory-Seed` so the browser asks only when its key qualifies.
+- Browser **Seed** drawer and 2D layers (`seed-client.js`, `seed-explorer.js`, `seed-panel.js`, `seed-tiles.js`, `seed-palette.js`), added to the map-update bundle lists. The map protocol stays 11. Version 0.1.0-alpha.45.
+
+Environment: Linux cloud container, Java 21, NeoForge 21.1.265 userdev, Node 22 test runner, Playwright Chromium with SwiftShader software rendering, and a mock seed API inside the Chromium test. No dedicated server, graphical client or real world ran.
+
+Checks on the final tree:
+
+- `./gradlew --no-daemon check build`: passed, with 405 Java tests (none failed or skipped). New: `SeedHttpTest` (access policy, viewer sharing, `202` with `Retry-After`, no routes when off, refused writes, the capability header), `SeedQueryTest`, `SeedWorkerTest`.
+- `./gradlew --no-daemon runGameTestServer`: all 42 required GameTests passed (2 new). One checks that predictions leave the level's loaded chunk count unchanged. The other generates chunks, compares them, changes their biomes and expects the comparison to report the change. The GameTest server uses Minecraft's flat test world, so normal noise worldgen and real structures are untested.
+- `node --test "src/test/js/*.test.mjs"`: 164 passed (9 new tile-math tests).
+- `node --test --test-concurrency=1 src/test/browser/*.test.cjs`: 51 passed (6 new). The new tests cover a view-only link and a server without the seed explorer (no seed requests), a shared explorer without the seed number, a preparing server, biome colors, structure filters and details, and drift marks. An earlier run failed `relief-worker.test.cjs`, because the browser requested the seed summary from a mock without seed routes and logged a `404`. The capability header fixed it.
+- `python3 -m pytest -q src/test/python`: 17 passed, 14 skipped because PowerShell is not installed here.
+- Found and fixed during the work: a worker race that could drop a job's running mark while it queued its own continuation, and an index of `-1` in the comparison when no sample differed (caught by the GameTest).
+
+Not run: [gate 54](TESTING_AND_UPDATES.md#validation-gates). It needs a dedicated server with normal worldgen, compared against `/locate`. A disposable development server needs the Minecraft EULA accepted, which waits for the owner's go-ahead. Also not run: the graphical and multiplayer smokes, modded worldgen, a real GPU and the owner's pack.
+
+Next: gate 54 on a dedicated server, then with a modded biome source or structure set.
+
 ## 2026-12-10 — Alpha.44 per-view terrain swaps
 
 Scope ([ADR 0022](decisions/0022-per-view-terrain-swaps.md)):

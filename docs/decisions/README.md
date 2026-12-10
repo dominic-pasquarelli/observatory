@@ -26,5 +26,6 @@ Decisions record why the implementation should take a particular shape. Their ac
 | [0020](0020-palette-pattern-similarity-and-effort-flags.md) | Accepted | Keep texture mixes to one look with a measured pattern summary, and let players avoid or hide high-effort blocks |
 | [0021](0021-walking-rule-pen-check.md) | Accepted | Judge pens with the residents' own walking rules, without touching the server's path cache |
 | [0022](0022-per-view-terrain-swaps.md) | Accepted | Swap browser terrain levels per view, hand Explore over in time, and give the 3D overview texture-matched colors |
+| [0023](0023-seed-explorer.md) | Accepted | Predict biomes, structures and slime chunks from the server's own worldgen, and compare them with loaded chunks |
 
 Number new decisions sequentially. Preserve their history when superseded and link to the replacement. Proposed decisions name a revisit trigger in [NEXT](../NEXT.md).
