@@ -184,11 +184,19 @@ class SnapshotCodecTest {
                 "minecraft:villager", "villager", "ground", max.intent(), max.target(), 20, 20, listing, base.bell(),
                 null, null, block, null, null));
         var horse = new EnclosureAnimal(new UUID(0, 222), 222, "h".repeat(256), "minecraft:horse",
-                new Point(-2.5, 64, 3.5), 0, new HorseView(22, 0.26, 0.72, true, true, 300, false));
-        var enclosure = new EnclosureView(EnclosureStatus.CLOSED, new Point(-2.5, 64, 2.5),
+                new Point(-2.5, 64, 3.5), 0, new HorseView(22, 0.26, 0.72, true, true, 300, false),
+                300, "a".repeat(256), true);
+        // Route points far from the anchor take the wide cell encoding.
+        var check = new EnclosureCheck("m:" + "c".repeat(254), true, 99, EnclosureStatus.OPEN, "n".repeat(256),
+                Collections.nCopies(InspectionLimits.MAX_ROUTE_POINTS, new BlockPoint(-1_000_000, 64, 1_000_000)),
+                Collections.nCopies(InspectionLimits.MAX_WEAK_SPOTS, new WeakSpot(-1_000_000, 64, 3, RouteStep.DIAGONAL)));
+        var enclosure = new EnclosureView(EnclosureStatus.CLOSED_TO_WANDERING, new Point(-2.5, 64, 2.5),
                 Collections.nCopies(InspectionLimits.MAX_ENCLOSURE_CELLS, new EnclosureCell(-2, 64, 3)),
                 Collections.nCopies(InspectionLimits.MAX_ENCLOSURE_ANIMALS, horse),
-                InspectionLimits.MAX_ENCLOSURE_ANIMALS + 1, "", 77, 2600);
+                InspectionLimits.MAX_ENCLOSURE_ANIMALS + 1, "n".repeat(256), 77, 2600,
+                Collections.nCopies(InspectionLimits.MAX_ENCLOSURE_EDGES,
+                        new EnclosureEdge(1_000_000, 64, -1_000_000, 3, BarrierKind.AVOIDED)),
+                Collections.nCopies(InspectionLimits.MAX_ENCLOSURE_CHECKS, check));
         var large=new Snapshot(0,0,"minecraft:overworld","ok","",mobs,
                 Collections.nCopies(InspectionLimits.MAX_POIS,new PoiView("minecraft:home",1,2,3,0)),
                 new AreaScan(id,new Point(0,64,0),24,Collections.nCopies(InspectionLimits.MAX_TILES,new Tile(1,64,2,0)),true,"truncated", "current", true, false, InspectionLimits.MAX_TILES, 0, 0),
@@ -201,6 +209,36 @@ class SnapshotCodecTest {
             assertTrue(buf.readableBytes()<1_048_576,"Must fit NeoForge clientbound payload limit");
             assertEquals(large,SnapshotCodec.read(buf));
         } finally {buf.release();}
+    }
+
+    @Test void preservesPenEdgesSpeciesChecksAndRosterState() {
+        var edges = new ArrayList<EnclosureEdge>();
+        for (BarrierKind kind : BarrierKind.values()) {
+            for (int side = 0; side < 4; side++) edges.add(new EnclosureEdge(-3 + side, 63 + kind.ordinal(), 7, side, kind));
+        }
+        var calf = new EnclosureAnimal(new UUID(0, 5), 5, "Cow", "minecraft:cow", new Point(-1.5, 64, 2.5), -2400,
+                null, 0, "Following parent", false);
+        var mother = new EnclosureAnimal(new UUID(0, 6), 6, "Cow", "minecraft:cow", new Point(-2.5, 64, 2.5), 0,
+                null, 412, "Seeking a mate", true);
+        var chicken = new EnclosureCheck("minecraft:chicken", false, 3, EnclosureStatus.OPEN, "Can walk out.",
+                List.of(new BlockPoint(-2, 64, 3), new BlockPoint(-1, 64, 4), new BlockPoint(40, 70, -900)),
+                List.of(new WeakSpot(-1, 64, 4, RouteStep.DIAGONAL), new WeakSpot(40, 70, -900, RouteStep.JUMP)));
+        var cows = new EnclosureCheck("minecraft:cow", false, 2, EnclosureStatus.CLOSED_TO_WANDERING,
+                "Relies on rails.", List.of(), List.of());
+        var expected = snapshot().withEnclosure(new EnclosureView(EnclosureStatus.CLOSED_TO_WANDERING,
+                new Point(-2.5, 64, 2.5), List.of(new EnclosureCell(-2, 64, 3)), List.of(calf, mother), 2,
+                "Relies on rails.", 9, 1200, edges, List.of(cows, chicken)));
+        var buf = new FriendlyByteBuf(Unpooled.buffer());
+        try {
+            SnapshotCodec.write(buf, expected);
+            assertEquals(expected, SnapshotCodec.read(buf));
+            assertEquals(0, buf.readableBytes());
+        } finally {buf.release();}
+    }
+
+    @Test void edgesOnlyFaceHorizontalSides() {
+        assertThrows(IllegalArgumentException.class, () -> new EnclosureEdge(0, 64, 0, 4, BarrierKind.WALL));
+        assertThrows(IllegalArgumentException.class, () -> new EnclosureEdge(0, 64, 0, -1, BarrierKind.WALL));
     }
 
     @Test void rejectsImpossibleEnclosureOccupantTotals() {

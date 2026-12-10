@@ -8,8 +8,6 @@ import dev.observatory.model.InspectionData.BellView;
 import dev.observatory.model.InspectionData.BlockBounds;
 import dev.observatory.model.InspectionData.BlockPoint;
 import dev.observatory.model.InspectionData.Destination;
-import dev.observatory.model.InspectionData.EnclosureCell;
-import dev.observatory.model.InspectionData.EnclosureStatus;
 import dev.observatory.model.InspectionData.EnclosureView;
 import dev.observatory.model.InspectionData.MobView;
 import dev.observatory.model.InspectionData.Point;
@@ -21,16 +19,13 @@ import dev.observatory.model.InspectionData.WorldLayer;
 import dev.observatory.model.InspectionData.WorldOverlay;
 import dev.observatory.model.InspectionData.WorldTile;
 import dev.observatory.model.RouteHistory;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
-import net.minecraft.core.Direction;
 import net.minecraft.util.FastColor;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.AABB;
@@ -71,7 +66,6 @@ public final class OverlayRenderer {
     private static final float[] ALLAY_SOURCE_EDGE = rgb(ALLAY_SOURCE_COLOR);
     private static final float[] SPAWNER_ATTEMPT_EDGE = rgb(SPAWNER_ATTEMPT_COLOR);
     private static final float[] SPAWNER_ACTIVATION_EDGE = rgb(SPAWNER_ACTIVATION_COLOR);
-    private static final float[] ENCLOSURE_BORDER = rgb(ENCLOSURE_BORDER_COLOR);
     private static final float[] PAIR_HIGHLIGHT = rgb(PAIR_HIGHLIGHT_COLOR);
     private static final float[] ENCLOSURE_LOCATE = rgb(ENCLOSURE_LOCATE_COLOR);
     private static final float[] BELL_EDGE = rgb(BELL_COLOR);
@@ -96,10 +90,6 @@ public final class OverlayRenderer {
     private static final int SKY_LIGHT_BRIGHT = 0xADEAFB;
     private static ByteBufferBuilder allocation;
     private static MultiBufferSource.BufferSource buffers;
-    private static List<EnclosureCell> borderCells = List.of();
-    private static List<EnclosureEdge> borderEdges = List.of();
-
-    private record EnclosureEdge(Point from, Point to) {}
 
     private OverlayRenderer() {}
 
@@ -141,9 +131,11 @@ public final class OverlayRenderer {
             if (world != null) drawWorldBounds(pose, lines, camera, world, alpha);
             float partialTick = event.getPartialTick().getGameTimeDeltaPartialTick(false);
             EnclosureView enclosure = snapshot.enclosure();
-            if (enclosure != null && enclosure.status() == EnclosureStatus.CLOSED && !ClientState.enclosurePending()) {
-                if (enclosureFocused) drawEnclosureBorder(pose, lines, camera, enclosure.cells(), alpha);
-                drawEnclosureHighlights(pose, lines, camera, minecraft.level, enclosure, partialTick, alpha);
+            if (enclosure != null && !ClientState.enclosurePending()) {
+                if (enclosureFocused) EnclosureOverlay.draw(pose, lines, camera, enclosure, alpha);
+                if (enclosure.status().enclosed()) {
+                    drawEnclosureHighlights(pose, lines, camera, minecraft.level, enclosure, partialTick, alpha);
+                }
             }
             boolean serverTools = ClientState.serverToolsAvailable();
             for (MobView mob : snapshot.mobs()) {
@@ -244,41 +236,11 @@ public final class OverlayRenderer {
     /** Release the native vertex allocation on client disconnect or shutdown. */
     public static void reset() {
         buffers = null;
-        borderCells = List.of();
-        borderEdges = List.of();
+        EnclosureOverlay.reset();
         if (allocation != null) {
             allocation.close();
             allocation = null;
         }
-    }
-
-    private static void drawEnclosureBorder(PoseStack pose, VertexConsumer lines, Vec3 camera,
-            List<EnclosureCell> cells, float alpha) {
-        if (cells != borderCells) {
-            if (!cells.equals(borderCells)) borderEdges = enclosureEdges(cells);
-            borderCells = cells;
-        }
-        for (EnclosureEdge edge : borderEdges) {
-            line(pose, lines, camera, edge.from(), edge.to(), ENCLOSURE_BORDER, alpha);
-        }
-    }
-
-    private static List<EnclosureEdge> enclosureEdges(List<EnclosureCell> cells) {
-        Set<EnclosureCell> inside = Set.copyOf(cells);
-        var edges = new ArrayList<EnclosureEdge>();
-        for (EnclosureCell cell : cells) {
-            int x = cell.x(), y = cell.y(), z = cell.z();
-            double height = y + 0.045;
-            for (Direction direction : Direction.Plane.HORIZONTAL) {
-                if (inside.contains(new EnclosureCell(x + direction.getStepX(), y, z + direction.getStepZ()))) continue;
-                int startX = x + (direction == Direction.EAST ? 1 : 0);
-                int startZ = z + (direction == Direction.SOUTH ? 1 : 0);
-                var from = new Point(startX, height, startZ);
-                var to = new Point(startX + Math.abs(direction.getStepZ()), height, startZ + Math.abs(direction.getStepX()));
-                edges.add(new EnclosureEdge(from, to));
-            }
-        }
-        return List.copyOf(edges);
     }
 
     private static void drawEnclosureHighlights(PoseStack pose, VertexConsumer lines, Vec3 camera, ClientLevel level,
@@ -584,13 +546,13 @@ public final class OverlayRenderer {
         }
     }
 
-    private static void box(PoseStack pose, VertexConsumer lines, Vec3 camera,
+    static void box(PoseStack pose, VertexConsumer lines, Vec3 camera,
             AABB box, float[] color, float alpha) {
         LevelRenderer.renderLineBox(pose, lines, box.move(-camera.x, -camera.y, -camera.z),
                 color[0], color[1], color[2], alpha);
     }
 
-    private static void line(PoseStack pose, VertexConsumer lines, Vec3 camera,
+    static void line(PoseStack pose, VertexConsumer lines, Vec3 camera,
             Point a, Point b, float[] color, float alpha) {
         line(pose, lines, camera, a.x(), a.y(), a.z(), b.x(), b.y(), b.z(), color, alpha);
     }
@@ -631,7 +593,7 @@ public final class OverlayRenderer {
                 0.45F + ((hash >>> 16) & 255) / 510F};
     }
 
-    private static float[] rgb(int color) {
+    static float[] rgb(int color) {
         return new float[] {((color >>> 16) & 255) / 255F, ((color >>> 8) & 255) / 255F, (color & 255) / 255F};
     }
 }

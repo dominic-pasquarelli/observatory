@@ -1,12 +1,38 @@
 ---
 title: Validation and audit evidence
 status: living
-updated: 2026-12-09
+updated: 2026-12-10
 ---
 
 # Validation and audit evidence
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
+
+## 2026-12-10 — Alpha.43 walking-rule pen check
+
+Scope ([ADR 0021](decisions/0021-walking-rule-pen-check.md)):
+
+- New `server.pathing` module: `LoadedTerrain`, `WalkRules`, `WalkFlood` and `Barriers`. Pens are traced with a resident species' 1.21.1 ground walking rules instead of a one-level fence flood. The old flood remains as a labelled fence-outline fallback (`FenceLineScan`).
+- New status **Closed to wandering**. Edges are labelled wall, gate, drop, rail, hazard, avoided or unknown. Open pens carry a ranked escape route, and up to five more species inside get their own checks.
+- Roster rows for every species: baby growth, cooldown, love mode, activity and **Target outside**. Villagers are listed too.
+- Protocol 10 → 11: new enclosure status, edges, checks and roster fields. Version 0.1.0-alpha.43.
+
+Environment: Linux cloud container, Java 21, Gradle 9.2.1, Minecraft 1.21.1 with NeoForge 21.1.265 userdev; Xvfb with software rendering for the graphical smoke. Engine behavior was read from the NeoForge-patched decompiled sources in the Gradle cache, which are not committed.
+
+Checks on the final tree:
+
+- `./gradlew --no-daemon check build`: passed, with 392 Java tests (none failed or skipped) and the SDK consumer check. New: `EnclosureTextTest` (7) and two codec tests covering every barrier kind and side, species checks, roster state, and a worst-case payload with full edge, route and spot lists.
+- `./gradlew --no-daemon runGameTestServer`: all 40 required GameTests passed. New in `PenRulesGameTests`: a rail side reads **Closed to wandering** with only fence and rail edges, and fencing it reads **Closed**. A one-block dirt wall reads **Open**, and its first spot is the jump onto the wall. A four-block platform reads **Closed to wandering** with drop edges. A pen whose east half is one block higher stays **Closed** with cells on both levels. Cows stay closed where a chicken walks out between diagonal posts. After a scan, none of the 2,646 probed positions sits in the server's `PathTypeCache`, while the engine's own lookup does fill one. The cow's position, path and water malus, the gate and game time are unchanged. In `WalkRulesGameTests`, the copied block path typing matched `WalkNodeEvaluator.getPathTypeStatic` at every position of a 16 × 5 × 16 area holding 28 placed block states. The three existing enclosure tests passed unchanged.
+- `python3 -m unittest discover -s src/test/python`: 31 distribution tests ran, 14 Windows-only skips, none failed.
+
+Problems found and fixed:
+
+- The low-wall GameTest showed the open-pen choice picking a flood that started outside the pen. The pen's far wall lay on the scan edge, so the "longest detour" guess favoured the outside. The choice now prefers a way out that crosses something (an opening, a drop, or a jump that comes back down), then the detour.
+- Escape spots were first in route order, so a slope inside a pen could be named as the way out. They are now ranked, and the route sent is the stretch around the best spot.
+- In 1.21.1, `GameTestHelper.relativePos` turns positions by 180 degrees. The new tests subtract the origin instead.
+- One `check build` run failed `InFlightTest.concurrentRequestsForOneKeyShareASingleBuild`, a map test this change doesn't touch. Its second request can arrive after the first build finishes, which builds twice. It passed in the two other runs. Left as found.
+
+Not covered: real animals and villagers watched over time, goat long jumps, pushed or led animals, a dedicated-server session with the new panel, the owner's pack and modded fences, walls or animals. Gate 52 lists these.
 
 ## 2026-12-09 — Alpha.42 palette combined with alpha.41 map editing
 

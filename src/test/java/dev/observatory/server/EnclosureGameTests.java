@@ -96,19 +96,10 @@ public final class EnclosureGameTests {
     }
 
     private static void boundary(GameTestHelper helper, int minX, int maxX, int minZ, int maxZ) {
-        for (int x = minX; x <= maxX; x++) {
-            for (int z = minZ; z <= maxZ; z++) {
-                helper.setBlock(x, 0, z, Blocks.STONE);
-                if (x == minX || x == maxX || z == minZ || z == maxZ) helper.setBlock(x, 1, z, Blocks.OAK_FENCE);
-            }
-        }
+        PenFixtures.ring(helper, minX, maxX, minZ, maxZ, Blocks.OAK_FENCE);
     }
 
     private static EnclosureView finish(GameTestHelper helper, BlockPos relativeAnchor, int radius, Direction face) {
-        var scan = new EnclosureScan(helper.getLevel(), helper.absolutePos(relativeAnchor), radius, face);
-        helper.assertTrue(scan.snapshot().status() == EnclosureStatus.SCANNING, "New scan should begin pending");
-        for (int i = 0; i < 128 && !scan.complete(); i++) scan.advance(helper.getLevel(), Long.MAX_VALUE, 8);
-        helper.assertTrue(scan.complete(), "The bounded fixture scan should finish");
-        return scan.snapshot();
+        return PenFixtures.finish(helper, relativeAnchor, radius, face);
     }
 }

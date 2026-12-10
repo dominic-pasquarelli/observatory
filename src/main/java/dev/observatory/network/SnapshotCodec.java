@@ -112,13 +112,7 @@ public final class SnapshotCodec {
                 mode, complete, comparisonAvailable, connected, additional, gates);
     }
     private static void writeEnclosure(FriendlyByteBuf b, EnclosureView view) {
-        b.writeByte(switch (view.status()) {
-            case SCANNING -> 0;
-            case CLOSED -> 1;
-            case OPEN -> 2;
-            case UNKNOWN -> 3;
-            case AMBIGUOUS -> 4;
-        });
+        writeEnclosureStatus(b, view.status());
         b.writeVarInt(view.requestId());
         b.writeLong(view.sampledAt());
         point(b, view.anchor());
@@ -133,32 +127,91 @@ public final class SnapshotCodec {
             point(buf, animal.position());
             buf.writeVarInt(animal.age());
             writeOptionalHorse(buf, animal.horse());
+            buf.writeVarInt(Math.max(0, animal.loveTicks()));
+            text(buf, animal.activity());
+            buf.writeBoolean(animal.wantsOut());
         });
         b.writeVarInt(view.totalAnimals());
+        CompactCodec.writeCells(b, view.anchor(), view.edges(), InspectionLimits.MAX_ENCLOSURE_EDGES,
+                EnclosureEdge::x, EnclosureEdge::y, EnclosureEdge::z, edge -> edge.kind().ordinal() << 2 | edge.side());
+        list(b, view.checks(), InspectionLimits.MAX_ENCLOSURE_CHECKS, (buf, check) -> {
+            text(buf, check.type());
+            buf.writeBoolean(check.baby());
+            buf.writeVarInt(check.inside());
+            writeEnclosureStatus(buf, check.status());
+            text(buf, check.note());
+            CompactCodec.writeCells(buf, view.anchor(), check.route(), InspectionLimits.MAX_ROUTE_POINTS,
+                    BlockPoint::x, BlockPoint::y, BlockPoint::z, null);
+            CompactCodec.writeCells(buf, view.anchor(), check.spots(), InspectionLimits.MAX_WEAK_SPOTS,
+                    WeakSpot::x, WeakSpot::y, WeakSpot::z, spot -> spot.kind().ordinal());
+        });
     }
-    private static EnclosureView readEnclosure(FriendlyByteBuf b) {
-        EnclosureStatus status = switch (b.readUnsignedByte()) {
+    private static void writeEnclosureStatus(FriendlyByteBuf b, EnclosureStatus status) {
+        b.writeByte(switch (status) {
+            case SCANNING -> 0;
+            case CLOSED -> 1;
+            case OPEN -> 2;
+            case UNKNOWN -> 3;
+            case AMBIGUOUS -> 4;
+            case CLOSED_TO_WANDERING -> 5;
+        });
+    }
+    private static EnclosureStatus readEnclosureStatus(FriendlyByteBuf b) {
+        return switch (b.readUnsignedByte()) {
             case 0 -> EnclosureStatus.SCANNING;
             case 1 -> EnclosureStatus.CLOSED;
             case 2 -> EnclosureStatus.OPEN;
             case 3 -> EnclosureStatus.UNKNOWN;
             case 4 -> EnclosureStatus.AMBIGUOUS;
+            case 5 -> EnclosureStatus.CLOSED_TO_WANDERING;
             default -> throw new DecoderException("Invalid enclosure status");
         };
+    }
+    private static EnclosureView readEnclosure(FriendlyByteBuf b) {
+        EnclosureStatus status = readEnclosureStatus(b);
         int id = readRequestId(b);
         long sampledAt = b.readLong();
         Point anchor = point(b);
         String note = text(b);
         var cells = CompactCodec.readCells(b, anchor, InspectionLimits.MAX_ENCLOSURE_CELLS, false,
                 (x, y, z, value) -> new EnclosureCell(x, y, z));
-        int animalLimit = status == EnclosureStatus.CLOSED ? InspectionLimits.MAX_ENCLOSURE_ANIMALS : 0;
-        var animals = list(b, animalLimit, buf -> new EnclosureAnimal(buf.readUUID(), buf.readVarInt(), text(buf),
-                text(buf), point(buf), buf.readVarInt(), buf.readBoolean() ? readHorse(buf) : null));
+        int animalLimit = status.enclosed() ? InspectionLimits.MAX_ENCLOSURE_ANIMALS : 0;
+        var animals = list(b, animalLimit, buf -> {
+            UUID animalId = buf.readUUID();
+            int entityId = buf.readVarInt();
+            String name = text(buf), type = text(buf);
+            Point position = point(buf);
+            int age = buf.readVarInt();
+            HorseView horse = buf.readBoolean() ? readHorse(buf) : null;
+            int love = buf.readVarInt();
+            if (love < 0) throw new DecoderException("Invalid love time");
+            return new EnclosureAnimal(animalId, entityId, name, type, position, age, horse, love, text(buf), buf.readBoolean());
+        });
         int total = b.readVarInt();
         if (total < animals.size() || total > animalLimit + (animalLimit > 0 ? 1 : 0)) {
             throw new DecoderException("Invalid enclosure animal count");
         }
-        return new EnclosureView(status, anchor, cells, animals, total, note, id, sampledAt);
+        var edges = CompactCodec.readCells(b, anchor, InspectionLimits.MAX_ENCLOSURE_EDGES, true, (x, y, z, value) -> {
+            int kind = value >> 2;
+            if (kind >= BarrierKind.values().length) throw new DecoderException("Invalid enclosure edge");
+            return new EnclosureEdge(x, y, z, value & 3, BarrierKind.values()[kind]);
+        });
+        var checks = list(b, InspectionLimits.MAX_ENCLOSURE_CHECKS, buf -> {
+            String type = text(buf);
+            boolean baby = buf.readBoolean();
+            int inside = buf.readVarInt();
+            if (inside < 0) throw new DecoderException("Invalid enclosure check count");
+            EnclosureStatus checked = readEnclosureStatus(buf);
+            String checkNote = text(buf);
+            var route = CompactCodec.readCells(buf, anchor, InspectionLimits.MAX_ROUTE_POINTS, false,
+                    (x, y, z, value) -> new BlockPoint(x, y, z));
+            var spots = CompactCodec.readCells(buf, anchor, InspectionLimits.MAX_WEAK_SPOTS, true, (x, y, z, value) -> {
+                if (value >= RouteStep.values().length) throw new DecoderException("Invalid route step");
+                return new WeakSpot(x, y, z, RouteStep.values()[value]);
+            });
+            return new EnclosureCheck(type, baby, inside, checked, checkNote, route, spots);
+        });
+        return new EnclosureView(status, anchor, cells, animals, total, note, id, sampledAt, edges, checks);
     }
     private static void writeWorld(FriendlyByteBuf b, WorldOverlay world) {
         writeLayer(b, world.layer());
