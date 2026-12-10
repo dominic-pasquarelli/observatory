@@ -38,25 +38,78 @@ public final class InspectionData {
     public record WorldRequest(WorldLayer layer, int yOffset, int requestId) {}
     /** A fence anchor and clicked face, or an explicit removal of the current enclosure. */
     public record EnclosureRequest(int x, int y, int z, int face, int requestId, boolean clear) {}
-    public enum EnclosureStatus { SCANNING, CLOSED, OPEN, UNKNOWN, AMBIGUOUS }
+    /**
+     * CLOSED: every edge stops movement (a wall, fence, or closed gate). CLOSED_TO_WANDERING: the
+     * walking rules can't leave, but at least one edge only stops path choice, such as rails or
+     * a deep drop, which a pushed or led animal can still cross.
+     */
+    public enum EnclosureStatus {
+        SCANNING, CLOSED, OPEN, UNKNOWN, AMBIGUOUS, CLOSED_TO_WANDERING;
+
+        /** Whether the walking rules found no way out, physically or only by AI avoidance. */
+        public boolean enclosed() { return this == CLOSED || this == CLOSED_TO_WANDERING; }
+    }
+    /** Why the walking rules stop at a pen edge. Only walls and gates also stop a pushed animal. */
+    public enum BarrierKind {
+        WALL, GATE, DROP, RAIL, HAZARD, AVOIDED, UNKNOWN;
+
+        public boolean physical() { return this == WALL || this == GATE; }
+    }
+    /** The notable feature of one step on an escape route. */
+    public enum RouteStep { GAP, GATE, DOOR, JUMP, DROP, SWIM, DIAGONAL }
     public record EnclosureCell(int x, int y, int z) {}
-    public record EnclosureAnimal(UUID id, int entityId, String name, String type, Point position, int age, HorseView horse) {
+    /** One face of a boundary cell. {@code side} is a horizontal Direction's 2D data value. */
+    public record EnclosureEdge(int x, int y, int z, int side, BarrierKind kind) {
+        public EnclosureEdge {
+            if (side < 0 || side > 3) throw new IllegalArgumentException("Edge side must be a horizontal 2D value");
+        }
+    }
+    public record WeakSpot(int x, int y, int z, RouteStep kind) {}
+    /**
+     * One species' walking-rule result for a pen: its status, a note, and for a species that can
+     * walk out, the shortest route found and its notable steps, the step most likely to cross the
+     * boundary first. A view's first check traced the pen outline; later ones are other species
+     * found inside.
+     */
+    public record EnclosureCheck(String type, boolean baby, int inside, EnclosureStatus status, String note,
+            List<BlockPoint> route, List<WeakSpot> spots) {
+        public EnclosureCheck {
+            route = List.copyOf(route);
+            spots = List.copyOf(spots);
+        }
+    }
+    /**
+     * {@code loveTicks} counts down while the animal is in love mode. {@code activity} names its
+     * current movement behavior; {@code wantsOut} means its movement target lies outside the pen.
+     */
+    public record EnclosureAnimal(UUID id, int entityId, String name, String type, Point position, int age, HorseView horse,
+            int loveTicks, String activity, boolean wantsOut) {
+        public EnclosureAnimal(UUID id, int entityId, String name, String type, Point position, int age, HorseView horse) {
+            this(id, entityId, name, type, position, age, horse, horse == null ? 0 : horse.loveTicks(), "", false);
+        }
         public EnclosureAnimal(UUID id, String name, String type, Point position, int age, HorseView horse) {
             this(id, -1, name, type, position, age, horse);
         }
     }
     public record EnclosureView(EnclosureStatus status, Point anchor, List<EnclosureCell> cells,
-            List<EnclosureAnimal> animals, int totalAnimals, String note, int requestId, long sampledAt) {
+            List<EnclosureAnimal> animals, int totalAnimals, String note, int requestId, long sampledAt,
+            List<EnclosureEdge> edges, List<EnclosureCheck> checks) {
         public EnclosureView {
             cells = List.copyOf(cells);
             animals = List.copyOf(animals);
+            edges = List.copyOf(edges);
+            checks = List.copyOf(checks);
+        }
+        public EnclosureView(EnclosureStatus status, Point anchor, List<EnclosureCell> cells,
+                List<EnclosureAnimal> animals, int totalAnimals, String note, int requestId, long sampledAt) {
+            this(status, anchor, cells, animals, totalAnimals, note, requestId, sampledAt, List.of(), List.of());
         }
         public EnclosureView(EnclosureStatus status, Point anchor, List<EnclosureCell> cells,
                 List<EnclosureAnimal> animals, int totalAnimals, String note) {
             this(status, anchor, cells, animals, totalAnimals, note, 0, 0);
         }
         public EnclosureView withRequest(int id, long at) {
-            return new EnclosureView(status, anchor, cells, animals, totalAnimals, note, id, at);
+            return new EnclosureView(status, anchor, cells, animals, totalAnimals, note, id, at, edges, checks);
         }
     }
     public record WorldTile(int x, int y, int z, int value) {}

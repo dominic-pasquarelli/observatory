@@ -361,7 +361,7 @@ public final class SubscriptionService {
         }
         var anchor = new BlockPos(request.x(), request.y(), request.z());
         Direction face = request.face() < 0 ? null : Direction.from3DDataValue(request.face());
-        var plan = ScanFactory.enclosure(player, subscription.radius, anchor, face);
+        var plan = ScanFactory.enclosure(player, subscription.radius, anchor, face, subscription.selected);
         subscription.enclosure = new EnclosureInspection(anchor, subscription.radius, clock, request.requestId(), plan);
     }
 

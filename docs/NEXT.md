@@ -1,12 +1,14 @@
 ---
 title: Current work and resume point
 status: living
-updated: 2026-12-09
+updated: 2026-12-10
 ---
 
 # Current work and resume point
 
 ## Active focus
+
+Alpha.43 judges pens with the residents' own walking rules ([ADR 0021](decisions/0021-walking-rule-pen-check.md)). It handles jumps, drops, slopes, fence corners and open gates. A new **Closed to wandering** status covers pens held only by rails, hazards or deep drops, drawn in orange. Open pens show the shortest way out in red. Each other species inside gets its own check, and roster rows cover every species: age, cooldown, love mode, activity and **Target outside**. The protocol is now 11, so clients and servers must both run alpha.43. GameTests pass in a clean world; [gate 52](TESTING_AND_UPDATES.md#validation-gates) needs real animals watched over days, a dedicated server and the owner's pack. [Inspect a pen](MOB_TERRAIN.md#inspect-a-pen)
 
 Alpha.42 adds the client-only [block color palette](PALETTE.md): a **Palette** tab that finds blocks by hex color or by another block, blends multi-stop gradients, builds texture mixes for one surface (**Variation**) that keep to one kind of texture pattern, lets players flag costly blocks to avoid or hide, suggests color harmonies, takes a placed block's color with its biome tint, and keeps saved palettes. Results show as texture tiles, and **Preview** lays blocks out as a wall. The protocol remains 10 and servers need no change. Scripted graphical runs passed in a vanilla world and in a test profile with Create, Create Aeronautics, Sable, Chipped and Rechiseled; the owner's pack and resource packs need [gate 51](TESTING_AND_UPDATES.md#validation-gates).
 
@@ -25,6 +27,7 @@ Alpha.39 adds airfields, SIDs and STARs built from shared fixes, with altitude a
 
 | Area | State |
 | --- | --- |
+| Alpha.43 walking-rule pen check | 392 Java tests, the SDK consumer, 40 required GameTests (7 new) and the graphical client smoke passed. In clean test worlds a rail side read **Closed to wandering**, and a four-block platform read the same with drop edges. A one-block dirt wall read **Open**, with its way out named as the jump onto the wall. A fenced slope stayed closed across both levels, and a chicken walked out between diagonal fence posts that held cows. A parity test matched the copied path typing to the engine across 28 block kinds. A side-effect test found no probed position in the server's path cache and the cow, gate and time unchanged. Real animals over time, dedicated servers and the pack are untested. [Audit log](audit-log.md#2026-12-10--alpha43-walking-rule-pen-check) |
 | Alpha.42 block color palette | Combined with alpha.41 map editing: 383 Java tests, the SDK consumer, 33 required GameTests and both graphical smokes passed. `scripts/palette-smoke.sh` drove the Palette tab with real clicks and typing in integrated Survival, including **Flag**, **Flags** and **Look**. Vanilla: 960 blocks read in 1.07 s, face colors matched textures averaged outside the game, and tiles, preview walls and texture mixes rendered; Minecraft alone has few look-alikes, so its **Similar look** mixes are subtle. Before the merge, with Create, Create Aeronautics, Sable, Chipped and Rechiseled: 12,348 blocks read in 8.23 s with none failing, and a **Similar look** stone mix kept to weathered stone textures. Measuring patterns roughly doubled the first read. The owner's pack, resource packs, shaders and real GPUs are untested. [Palette](PALETTE.md) · [Audit log](audit-log.md#2026-12-09--alpha42-palette-combined-with-alpha41-map-editing) |
 | Alpha.41 direct map editing and in-game editing link | 306 Java tests, 33 required GameTests, 145 Node tests, 45 Chromium tests and 31 distribution tests passed (14 Windows-only skips). Both smokes passed. In game, `/observatory_map` showed the editing link and a view-only link to copy. On a dedicated server, the console printed only the view-only link. Chromium against that server saved whole-block drags, Alt and Shift edits, grouped nudges, undo and redo. It also checked the 3D grip, an arc fix sliding on its circle, and a zone following the ground. Refused saves and refused undos left the other change in place. The view-only link wrote nothing. A bug that dropped key presses during a save was found there and fixed. Real GPUs, touch, remote browsers and the pack are untested. [Edit on the map](NAVIGATION.md#edit-on-the-map) · [Audit log](audit-log.md#2026-12-04--alpha41-direct-map-editing-and-the-in-game-editing-link) |
 | Alpha.39 airfields, SIDs, STARs and charts | 299 Java tests, 33 required GameTests, 129 Node tests, 29 Chromium browser tests and 29 distribution tests passed (12 Windows-only skips). Both smokes passed on protocol 10. On a dedicated development server, the browser editor built an airfield, a SID with an arc, a STAR with a fix placed on the map, and an approach that the STAR feeds. The server refused deleting a fix in use and a move that would break the arc. Both routes drew in 2D and 3D, an idle map requested no frames, and the browser's geometry matched the server's exactly. Charts printed to one A4 page and saved as SVG. Real craft and the full pack are untested. [Waypoints and approaches](NAVIGATION.md#airfields-sids-and-stars) · [Audit log](audit-log.md#2026-12-03--alpha39-airfields-sids-stars-and-charts) |
@@ -77,16 +80,17 @@ Alpha.39 adds airfields, SIDs and STARs built from shared fixes, with altitude a
 
 ## Resume in order
 
-1. Run [gate 51](TESTING_AND_UPDATES.md#validation-gates) in a cloned profile of the current pack: time the palette's first read, compare suggested modded blocks and a **Variation** wall with **Similar look** against the same blocks placed side by side, flag a few costly modded blocks and restart, and pick grass in two biomes. To repeat the mod profile check first, use `scripts/fetch_test_mods.py` as [testing](TESTING_AND_UPDATES.md) describes.
-2. Run [gate 50](TESTING_AND_UPDATES.md#validation-gates) for map editing on a real mouse, trackpad and touch screen, and from a remote browser. [Edit on the map](NAVIGATION.md#edit-on-the-map)
-3. Qualify the [ComputerCraft winch observations](COMPATIBILITY.md#computercraft-rope-observations)
+1. Run [gate 52](TESTING_AND_UPDATES.md#validation-gates) in a cloned world: build the four test pens, watch animals for a few in-game days, and repeat one pen on a dedicated server and in the owner's pack. Then start the queued work below, beginning with the terrain scan on the shared walking rules.
+2. Run [gate 51](TESTING_AND_UPDATES.md#validation-gates) in a cloned profile of the current pack: time the palette's first read, compare suggested modded blocks and a **Variation** wall with **Similar look** against the same blocks placed side by side, flag a few costly modded blocks and restart, and pick grass in two biomes. To repeat the mod profile check first, use `scripts/fetch_test_mods.py` as [testing](TESTING_AND_UPDATES.md) describes.
+3. Run [gate 50](TESTING_AND_UPDATES.md#validation-gates) for map editing on a real mouse, trackpad and touch screen, and from a remote browser. [Edit on the map](NAVIGATION.md#edit-on-the-map)
+4. Qualify the [ComputerCraft winch observations](COMPATIBILITY.md#computercraft-rope-observations)
    in a closed-world copy of World 5 with the pinned mods. Verify the ordinary
    Create Avionics peripheral, compare rest length before and after one
    measured jog, and compare the loaded payload pose with the map. Verify
    a disconnected or unloaded endpoint omits the payload. Review the latest
    [audit entry](audit-log.md) before changing the loaded game profile.
-4. Review the [visual and connected-server checks](TESTING_AND_UPDATES.md#validation-gates). Include a closed pen with two eligible horses, an open gate followed by a rescan, and a client without an authorized Observatory channel.
-5. Repeat in a cloned CurseForge profile with the current pack. Use the [enclosure playtest](MOB_TERRAIN.md) to check a gate and a trench on stationary terrain before investigating moving structures.
+5. Review the [visual and connected-server checks](TESTING_AND_UPDATES.md#validation-gates). Include a closed pen with two eligible horses, an open gate followed by a rescan, and a client without an authorized Observatory channel.
+6. Repeat in a cloned CurseForge profile with the current pack. Use the [enclosure playtest](MOB_TERRAIN.md) to check a gate and a trench on stationary terrain before investigating moving structures.
 
 Build and install commands are in [onboarding](ONBOARDING.md) and [testing and updates](TESTING_AND_UPDATES.md). The [audit log](audit-log.md) records which version and environment each check covered.
 
@@ -94,6 +98,10 @@ Build and install commands are in [onboarding](ONBOARDING.md) and [testing and u
 
 | Work | Revisit when |
 | --- | --- |
+| Terrain scan on the shared walking rules (`server.pathing`), with an open-gate comparison through a block-state override in `LoadedTerrain` | Next session; gate 52 confirms the pen check's rules match watched animals. [ADR 0021](decisions/0021-walking-rule-pen-check.md) |
+| Wander preference map: where random strolls and villager wandering tend to go, from the AI's own position choices | After the terrain scan uses the walking rules |
+| Villager desire lines: routes villagers walk often between beds, jobs and the meeting point, to place paths and doors | After the wander map, using the recorder's visit data |
+| Goat long jumps and frog movement in pen checks | Gate 52 shows goats or frogs leaving pens the check calls closed |
 | More ground movement types and elevation controls | First pen and trench playtests show which terrain cases need better coverage |
 | Trial spawners and more species' spawn rules | Farm playtests identify the next useful conditions and confirm the current layers' limits |
 | Reachable bed checks, bell behavior and observed golem spawns | The terrain and nominal bell overlays have been validated in-game |

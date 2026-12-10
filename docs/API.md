@@ -1,7 +1,7 @@
 ---
 title: Observatory integration API
 status: living
-updated: 2026-12-09
+updated: 2026-12-10
 ---
 
 # Observatory integration API
@@ -94,6 +94,8 @@ Call these methods on the connected viewer's server thread. Keep the returned jo
 | `ScanRequest.Enclosure(anchor, radius, face)` | The enclosure adjoining a nearby fence, wall, or closed fence gate. Use a `BlockPoint` for the anchor. `ScanRequest.Face.AUTO` lets the scanner choose a side. A horizontal face can select the intended side of a shared boundary. | `ScanResult.Enclosure` with an `EnclosureView` |
 
 `StartStatus.QUEUED` supplies a job ID. `DENIED` means the viewer lacks inspection or layer permission. `UNAVAILABLE` means the viewer is disconnected or otherwise unavailable. `INVALID_REQUEST` covers invalid World parameters, including `WorldLayer.NONE`, an out-of-range Y offset, or a missing villager selection for the golem layer. `RATE_LIMITED` means the viewer recently started a job. `BUSY` means the viewer or server has reached its active job limit. The server checks live targets as the job runs. A target that becomes unusable can end the job as `FAILED`. Poll the accepted job for progress.
+
+An `EnclosureView` from protocol 11 adds two lists. `edges` labels each boundary face with a `BarrierKind`: `WALL` and `GATE` stop movement outright (`physical()`), while `DROP`, `RAIL`, `HAZARD` and `AVOIDED` only stop path choice. `checks` holds one `EnclosureCheck` per species, the tracing species first; for a species that can walk out it carries the shortest `route` found and its notable `spots`, the step most likely to cross the boundary first. `EnclosureStatus.enclosed()` is true for `CLOSED` and `CLOSED_TO_WANDERING`; the latter means no walking route out, but some edges are not physical. Roster entries add `loveTicks`, a human-readable `activity` and `wantsOut`. [How the pen is judged](MOB_TERRAIN.md#how-the-pen-is-judged)
 
 Each `ScanJob` reports the request, dimension, submission and last update ticks, status, and number of work slices. Job times use the server scheduler's clock. A slice counts one advance of the scanner. Use the status for lifecycle handling and the slice count to show activity. Status progresses from `QUEUED` to `RUNNING` to `COMPLETED`, or ends at `CANCELLED` or `FAILED`. A fast scan can complete between polls. Use `status().terminal()` to decide when to stop polling. `result()` is populated once the job completes. Use the job UUID for correlation. The `requestId` in World and enclosure samples belongs to the panel protocol. Check the sample's coverage, completion, or enclosure status before acting on it. For example, a completed enclosure scan can report an open or ambiguous boundary. Use enums and structured fields for integration logic. The `message` is human-readable.
 

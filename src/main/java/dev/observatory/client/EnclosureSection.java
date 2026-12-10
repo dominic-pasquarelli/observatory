@@ -12,7 +12,6 @@ import dev.observatory.model.HorsePairing;
 import dev.observatory.model.InspectionData.EnclosureAnimal;
 import dev.observatory.model.InspectionData.EnclosureStatus;
 import dev.observatory.model.InspectionData.EnclosureView;
-import dev.observatory.model.InspectionData.HorseView;
 import dev.observatory.model.InspectionData.Snapshot;
 import java.util.ArrayList;
 import java.util.List;
@@ -43,6 +42,9 @@ final class EnclosureSection extends AbstractSection {
     private static final Component RESCAN = Component.literal("Rescan");
     private static final Component PICK_FENCE = Component.literal("Pick fence");
     private static final Component LOCATE = Component.literal("Locate");
+    /** Goal buttons start below the title and the pen summary line. */
+    private static final int GOALS_TOP = 27;
+    private static final int SUMMARY_TOP = 12;
     private final List<Tooltip> goalHelp = new ArrayList<>();
     private Component hideMarker;
     // Header text, rebuilt only when what it describes changes.
@@ -52,8 +54,8 @@ final class EnclosureSection extends AbstractSection {
     private HorsePairing.Goal headerGoal;
     private String headerRestriction;
     private boolean hasTwoHorses;
-    private String title = "", choiceHint, pairNames, pairDetail;
-    private int titleColor;
+    private String title = "", summary = "", choiceHint, pairNames, pairDetail;
+    private int titleColor, summaryColor;
     private Component noteHint;
     private List<FormattedCharSequence> noteLines = List.of();
     private final List<IconButton> pairingGoalButtons = new ArrayList<>();
@@ -72,7 +74,7 @@ final class EnclosureSection extends AbstractSection {
         int goalWidth = (innerWidth() - 3 * GAP) / HorsePairing.Goal.values().length;
         for (HorsePairing.Goal goal : HorsePairing.Goal.values()) {
             var goalButton = new IconButton(titleCase(goal.name()), PanelIcons.goal(goal),
-                    innerLeft() + goal.ordinal() * (goalWidth + GAP), contentTop() + 16, goalWidth,
+                    innerLeft() + goal.ordinal() * (goalWidth + GAP), contentTop() + GOALS_TOP, goalWidth,
                     () -> choosePairingGoal(goal), false);
             goalHelp.add(Tooltip.create(Component.literal("Prioritize " + titleCase(goal.name()).toLowerCase(Locale.ROOT))));
             goalButton.setTooltip(goalHelp.get(goal.ordinal()));
@@ -80,10 +82,10 @@ final class EnclosureSection extends AbstractSection {
         }
         int highlightWidth = 99;
         highlightPairButton = host.place(button(HIGHLIGHT_PAIR, innerRight() - highlightWidth,
-                contentTop() + 40, highlightWidth, this::togglePairHighlight));
+                contentTop() + GOALS_TOP + 24, highlightWidth, this::togglePairHighlight));
         highlightPairButton.setTooltip(HIGHLIGHT_HELP);
 
-        int listTop = contentTop() + 64;
+        int listTop = contentTop() + GOALS_TOP + 48;
         enclosureList = host.place(new EnclosureList(listTop, footer() - listTop - 4));
         int actionWidth = (innerWidth() - 72 - 4 * GAP) / 4;
         int actionStep = actionWidth + GAP;
@@ -110,7 +112,7 @@ final class EnclosureSection extends AbstractSection {
             displayedEnclosure = enclosure;
             displayedEnclosurePending = pending;
             if (!same) {
-                enclosureList.update(enclosure != null && enclosure.status() == EnclosureStatus.CLOSED
+                enclosureList.update(enclosure != null && enclosure.status().enclosed()
                         ? enclosure.animals() : List.of());
                 updatePairRecommendation();
             }
@@ -136,28 +138,26 @@ final class EnclosureSection extends AbstractSection {
         headerRestriction = restriction;
 
         boolean hasView = displayedEnclosure != null;
-        boolean closed = hasView && displayedEnclosure.status() == EnclosureStatus.CLOSED;
+        boolean closed = hasView && displayedEnclosure.status().enclosed();
         int horses = 0;
         if (closed) for (EnclosureAnimal animal : displayedEnclosure.animals()) if (animal.horse() != null) horses++;
         hasTwoHorses = horses >= 2;
         String text;
         if (displayedEnclosurePending) text = "Scanning enclosure…";
-        else if (closed) {
-            int count = displayedEnclosure.totalAnimals();
-            String countLabel = count > displayedEnclosure.animals().size() ? count + "+" : Integer.toString(count);
-            text = countLabel + (count == 1 ? " animal" : " animals") + " · Closed enclosure";
-        } else if (hasView) {
-            text = switch (displayedEnclosure.status()) {
-                case SCANNING -> "Scanning enclosure…";
-                case OPEN -> "Open enclosure";
-                case UNKNOWN -> "Boundary unavailable";
-                case AMBIGUOUS -> "Multiple enclosed sides";
-                case CLOSED -> "Closed enclosure";
-            };
-        } else text = restriction != null ? restriction : "Pick a fence to inspect an enclosure";
+        else if (hasView) text = EnclosureText.title(displayedEnclosure);
+        else text = restriction != null ? restriction : "Pick a fence to inspect an enclosure";
         title = fit(text, innerWidth());
-        titleColor = closed ? PanelStyle.ACCENT : PanelStyle.WHITE;
-        noteHint = hasView && !displayedEnclosure.note().isBlank() ? Component.literal(displayedEnclosure.note()) : null;
+        boolean wandering = closed && displayedEnclosure.status() == EnclosureStatus.CLOSED_TO_WANDERING;
+        titleColor = !closed ? PanelStyle.WHITE : wandering ? EnclosureOverlay.AI_EDGE_COLOR : PanelStyle.ACCENT;
+        var line = closed && !displayedEnclosurePending ? EnclosureText.summary(displayedEnclosure, PanelText::typeName) : null;
+        summary = line == null ? "" : fit(line.text(), innerWidth());
+        summaryColor = line == null ? PanelStyle.MUTED : switch (line.tone()) {
+            case PLAIN -> PanelStyle.MUTED;
+            case AI_ONLY -> EnclosureOverlay.AI_EDGE_COLOR;
+            case ESCAPE -> EnclosureOverlay.ESCAPE_COLOR;
+        };
+        noteHint = hasView && !displayedEnclosure.note().isBlank()
+                ? Component.literal(EnclosureText.details(displayedEnclosure, PanelText::typeName)) : null;
         choiceHint = null;
         noteLines = List.of();
         pairNames = null;
@@ -166,8 +166,8 @@ final class EnclosureSection extends AbstractSection {
             if (horses > 0) {
                 choiceHint = fit("Choose two healthy, tamed adult horses", innerWidth());
             } else if (hasView && !closed && !displayedEnclosurePending && noteHint != null) {
-                var lines = font.split(noteHint, innerWidth());
-                noteLines = lines.subList(0, Math.min(3, lines.size()));
+                var lines = font.split(Component.literal(displayedEnclosure.note()), innerWidth());
+                noteLines = lines.subList(0, Math.min(4, lines.size()));
             }
             return;
         }
@@ -218,7 +218,7 @@ final class EnclosureSection extends AbstractSection {
     }
 
     private void updateEnclosureActions() {
-        boolean closed = displayedEnclosure != null && displayedEnclosure.status() == EnclosureStatus.CLOSED;
+        boolean closed = displayedEnclosure != null && displayedEnclosure.status().enclosed();
         Component stale = displayedEnclosurePending ? Reasons.ENCLOSURE_PENDING
                 : ClientState.isFresh() ? null : Reasons.NOT_FRESH;
         Component restriction = Reasons.serverTools();
@@ -254,17 +254,19 @@ final class EnclosureSection extends AbstractSection {
 
     @Override public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY) {
         graphics.drawString(font, title, innerLeft(), contentTop(), titleColor);
+        if (!summary.isEmpty()) graphics.drawString(font, summary, innerLeft(), contentTop() + SUMMARY_TOP, summaryColor);
+        int hoverBottom = contentTop() + (summary.isEmpty() ? 12 : SUMMARY_TOP + 11);
         if (noteHint != null && mouseX >= innerLeft() && mouseX <= innerRight()
-                && mouseY >= contentTop() && mouseY < contentTop() + 12) {
+                && mouseY >= contentTop() && mouseY < hoverBottom) {
             host.showTooltip(noteHint);
         }
-        if (choiceHint != null) graphics.drawString(font, choiceHint, innerLeft(), contentTop() + 44, PanelStyle.MUTED);
+        if (choiceHint != null) graphics.drawString(font, choiceHint, innerLeft(), contentTop() + GOALS_TOP + 28, PanelStyle.MUTED);
         for (int i = 0; i < noteLines.size(); i++) {
-            graphics.drawString(font, noteLines.get(i), innerLeft(), contentTop() + 17 + i * 11, PanelStyle.MUTED, false);
+            graphics.drawString(font, noteLines.get(i), innerLeft(), contentTop() + 13 + i * 11, PanelStyle.MUTED, false);
         }
         if (pairNames != null) {
-            graphics.drawString(font, pairNames, innerLeft(), contentTop() + 42, PanelStyle.WHITE);
-            graphics.drawString(font, pairDetail, innerLeft(), contentTop() + 53, PanelStyle.MUTED);
+            graphics.drawString(font, pairNames, innerLeft(), contentTop() + GOALS_TOP + 26, PanelStyle.WHITE);
+            graphics.drawString(font, pairDetail, innerLeft(), contentTop() + GOALS_TOP + 37, PanelStyle.MUTED);
         }
     }
 
@@ -295,7 +297,7 @@ final class EnclosureSection extends AbstractSection {
         @Override protected void renderDecorations(GuiGraphics graphics, int mouseX, int mouseY) {
             if (!children().isEmpty()) return;
             String label = displayedEnclosurePending ? "Checking the boundary…"
-                    : displayedEnclosure != null && displayedEnclosure.status() == EnclosureStatus.CLOSED ? "No animals inside"
+                    : displayedEnclosure != null && displayedEnclosure.status().enclosed() ? "No animals inside"
                     : displayedEnclosure == null && ClientState.serverToolsAvailable() ? "Click a fence, wall, or gate" : "";
             if (!label.isBlank()) graphics.drawCenteredString(font, label, getX() + getWidth() / 2, getY() + 9, PanelStyle.MUTED);
         }
@@ -307,7 +309,7 @@ final class EnclosureSection extends AbstractSection {
         private long lastClick = -1;
         private EnclosureAnimal textFor;
         private boolean textPair, textLocated;
-        private int textWidth = -1, labelColor;
+        private int textWidth = -1, labelColor, stateColor = PanelStyle.MUTED;
         private String label = "", state = "";
 
         EnclosureRow(EnclosureAnimal animal) {
@@ -344,17 +346,11 @@ final class EnclosureSection extends AbstractSection {
                 labelColor = located ? OverlayRenderer.ENCLOSURE_LOCATE_COLOR
                         : pair ? OverlayRenderer.PAIR_HIGHLIGHT_COLOR : PanelStyle.WHITE;
                 label = fit(animal.name() + (pair ? " · Pair" : "") + (located ? " · Located" : ""), width - 24);
-                String status = typeName(animal.type());
-                HorseView horse = animal.horse();
-                if (horse != null) {
-                    status += animal.age() < 0 ? " · Foal" : animal.age() > 0 ? " · Cooldown"
-                            : !horse.tamed() ? " · Untamed" : !horse.fullHealth() ? " · Injured" : horse.mounted() ? " · Mounted"
-                            : horse.loveTicks() > 0 ? " · In love" : " · Eligible for breeding";
-                }
-                state = fit(status, width - 24);
+                state = fit(EnclosureText.animalStatus(animal, typeName(animal.type())), width - 24);
+                stateColor = animal.wantsOut() ? EnclosureOverlay.AI_EDGE_COLOR : PanelStyle.MUTED;
             }
             graphics.drawString(font, label, x + 22, y + 2, labelColor);
-            graphics.drawString(font, state, x + 22, y + 13, PanelStyle.MUTED);
+            graphics.drawString(font, state, x + 22, y + 13, stateColor);
         }
     }
 }

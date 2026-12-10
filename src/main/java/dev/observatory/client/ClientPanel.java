@@ -429,7 +429,7 @@ public final class ClientPanel {
     private static EnclosureView liveEnclosure() {
         if (ClientState.enclosurePending()) return null;
         return ClientState.latestObservation().map(observation -> observation.snapshot().enclosure())
-                .filter(view -> view.status() == EnclosureStatus.CLOSED).orElse(null);
+                .filter(view -> view.status().enclosed()).orElse(null);
     }
 
     public static List<HorsePairing.Pair> recommendedPairs() {
@@ -441,7 +441,7 @@ public final class ClientPanel {
         if (!Objects.equals(enclosure, rankedEnclosure) || goal != rankedGoal) {
             rankedEnclosure = enclosure;
             rankedGoal = goal;
-            ranked = enclosure != null && enclosure.status() == EnclosureStatus.CLOSED
+            ranked = enclosure != null && enclosure.status().enclosed()
                     ? HorsePairing.rank(enclosure.animals(), goal) : List.of();
         }
         return ranked;

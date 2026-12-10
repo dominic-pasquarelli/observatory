@@ -120,6 +120,11 @@ final class ScanFactory {
     }
 
     static EnclosurePlan enclosure(ServerPlayer player, int radius, BlockPos anchor, Direction face) {
+        return enclosure(player, radius, anchor, face, null);
+    }
+
+    /** {@code selected} supplies walking rules only when no walking resident is near the boundary. */
+    static EnclosurePlan enclosure(ServerPlayer player, int radius, BlockPos anchor, Direction face, UUID selected) {
         var level = player.serverLevel();
         boolean nearby = withinRadius(player, anchor, radius);
         boolean loaded = nearby && MobInspector.loaded(level, anchor);
@@ -130,7 +135,8 @@ final class ScanFactory {
             int extent = Math.clamp((int) ((radius - distance) / Math.sqrt(2)), 0,
                     InspectionLimits.MAX_ENCLOSURE_RADIUS);
             if (extent >= 2) {
-                return new EnclosurePlan(new EnclosureScan(level, anchor, extent, face), null, sampledAt);
+                Mob chosen = loadedMob(player, selected, radius);
+                return new EnclosurePlan(new EnclosureScan(level, anchor, extent, face, chosen), null, sampledAt);
             }
         }
         var point = new Point(anchor.getX() + 0.5, anchor.getY() + 0.5, anchor.getZ() + 0.5);

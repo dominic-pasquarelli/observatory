@@ -1,7 +1,7 @@
 ---
 title: Implementation milestones
 status: living
-updated: 2026-12-09
+updated: 2026-12-10
 ---
 
 # Observatory roadmap
@@ -26,7 +26,7 @@ Acceptance: selecting a villager does not attack, trade or possess it; its route
 
 Add a selected-villager bounded scan, surface heatmap, elevation controls, perimeter curtains and POI/occupied-section layers. Start with explicitly qualified estimates and refine using validated engine behavior.
 
-Acceptance: demonstrate doors, fences, elevation changes and disconnected spaces. Keep unloaded cells unknown and scan limits visible. Verify the pen roster from either side of a fence, open-gate rescans, and the on-screen horse pair against the sampled occupants. Measure scan overhead on loaded terrain in the actual Create/Aeronautics pack.
+Acceptance: demonstrate doors, fences, elevation changes and disconnected spaces. Keep unloaded cells unknown and scan limits visible. Verify the pen roster from either side of a fence, open-gate rescans, and the on-screen horse pair against the sampled occupants. Compare walking-rule pen statuses with animals watched over several in-game days, and base the reachability scan on the same walking rules. Measure scan overhead on loaded terrain in the actual Create/Aeronautics pack.
 
 ## 4. Daily life and failure explanations
 

@@ -231,7 +231,7 @@ public final class ClientState {
     public static void clearLocatedEnclosureAnimal() { locatedEnclosureAnimal = null; }
     private static boolean hasEnclosureAnimal(UUID id) {
         var view = snapshot.enclosure();
-        return id != null && view != null && view.status() == EnclosureStatus.CLOSED
+        return id != null && view != null && view.status().enclosed()
                 && view.animals().stream().anyMatch(animal -> id.equals(animal.id()));
     }
     public static boolean isPairHighlighted(UUID id) { return highlightedPair.contains(id); }
@@ -251,7 +251,7 @@ public final class ClientState {
     }
     private static boolean hasPairMembers(UUID first, UUID second) {
         var view = snapshot.enclosure();
-        if (view == null || view.status() != EnclosureStatus.CLOSED) return false;
+        if (view == null || !view.status().enclosed()) return false;
         return view.animals().stream().filter(animal -> animal.horse() != null)
                 .filter(animal -> animal.id().equals(first) || animal.id().equals(second)).count() == 2;
     }

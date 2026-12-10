@@ -479,6 +479,26 @@ public final class MobInspector {
         return "other";
     }
 
+    /** A short label for what a mob is doing: its running movement goal, else its brain activity. */
+    static String movementSummary(Mob mob) {
+        if (mob.isNoAi()) return "AI disabled";
+        String goal = activeMovementGoal(mob);
+        if (!goal.isEmpty()) return goal;
+        var activity = mob.getBrain().getActiveNonCoreActivity();
+        if (activity.isEmpty()) return "Idle";
+        String name = BuiltInRegistries.ACTIVITY.getKey(activity.get()).getPath().replace('_', ' ');
+        return name.isEmpty() ? "Idle" : Character.toUpperCase(name.charAt(0)) + name.substring(1);
+    }
+
+    /** The block a mob is heading for: its remembered walk target, else its active path's destination. */
+    static BlockPos movementTarget(Mob mob) {
+        if (mob.isNoAi()) return null;
+        var walk = memory(mob.getBrain(), MemoryModuleType.WALK_TARGET);
+        if (walk.isPresent()) return walk.get().getTarget().currentBlockPosition();
+        Path path = activePath(mob.getNavigation());
+        return path == null ? null : path.getTarget();
+    }
+
     private static String activeMovementGoal(Mob mob) {
         if (mob.isNoAi()) return "";
         for (var active : mob.goalSelector.getAvailableGoals()) {

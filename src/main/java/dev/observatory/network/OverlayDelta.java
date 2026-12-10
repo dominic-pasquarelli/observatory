@@ -57,6 +57,7 @@ public final class OverlayDelta {
 
     static int fingerprint(EnclosureView enclosure) {
         return Objects.hash(enclosure.status().ordinal(), enclosure.requestId(), enclosure.sampledAt(),
-                enclosure.cells().size(), enclosure.animals().size(), enclosure.totalAnimals(), enclosure.note());
+                enclosure.cells().size(), enclosure.animals().size(), enclosure.totalAnimals(), enclosure.note(),
+                enclosure.edges().size(), enclosure.checks().size());
     }
 }

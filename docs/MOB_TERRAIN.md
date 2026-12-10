@@ -1,7 +1,7 @@
 ---
 title: Mob inspection and enclosure playtest
 status: living
-updated: 2026-12-02
+updated: 2026-12-10
 ---
 
 # Mob inspection and enclosure playtest
@@ -11,14 +11,36 @@ Use **Enclosure** to find animals in a pen and compare horse pairs. Use an indiv
 ## Inspect a pen
 
 1. Use **Toggle mob inspection** and left-click a fence, wall, or closed fence gate. You can also open **Enclosure** and use **Pick fence**. Either side works when the boundary adjoins one closed pen. [Shortcuts](ONBOARDING.md#inspector-controls-and-server-settings)
-2. Check the outlined enclosure and its animal roster. For a shared fence between two closed pens, click the face adjoining the intended pen. Click an edge from inside that pen if both sides are possible and the top face is ambiguous.
+2. Check the pen's status, the line under it and the outlined edges in the world. Hover the status for the full explanation and a line for each species inside. For a shared fence between two closed pens, click the face adjoining the intended pen. Click an edge from inside that pen if both sides are possible and the top face is ambiguous.
 3. Select an animal and press **Locate** to return to the world with a gold marker that follows the animal while it is visible to the client. Reopen **Enclosure** and press **Hide marker** to remove it. Double-click a roster row or use **Inspect** to see that animal's details.
 4. With eligible horses in the pen, choose **Balanced**, **Health**, **Speed**, or **Jump**, then use **Highlight pair** to outline the suggested horses in pink. The recommendation shows whether to feed one or both horses. **Hide pair** removes the pink markers and leaves the individually located animal marked.
 5. Use **Rescan** after changing a gate, moving animals, or feeding horses. **Clear** hides the enclosure and all its markers.
 
 **Enclosure** puts the pen and its markers in view. Reopen **World** to see the previous world layer while its sample is still current.
 
-**Enclosure** reads a bounded horizontal sample in loaded terrain. It recognizes fences, walls, closed gates and full collision blocks as barriers. Open gates are passable. It lists animals standing on the sampled level when the scan finishes. The roster holds up to 96 animals. A scan can report an open boundary, unavailable terrain, or multiple enclosed sides. Large pens, multiple floors, and gaps outside the inspection range can limit what the scan establishes.
+### How the pen is judged
+
+**Enclosure** traces the pen with the walking rules of an animal that lives there: Minecraft 1.21.1's own ground pathfinding for that mob. The rules include its body width, how high it jumps, how far it will walk down (three blocks for an animal with no target), squeezing between diagonal fence posts for mobs narrower than half a block, open gates and doors, and the blocks its AI avoids. The result covers every route the AI could plan. It doesn't say which way the animal will choose to go.
+
+The scan uses the most common walking species near the clicked boundary. If another species is the majority inside, it checks again with that one. Without a nearby animal it uses the mob you have selected. With neither, it falls back to a fence outline that treats fences, walls, closed gates and full blocks as barriers, and the line under the status says **Fence outline only**.
+
+| Status | Meaning |
+| --- | --- |
+| **Closed enclosure** | No walking route out, and every edge also stops a pushed or led animal: fences, walls, closed gates, or climbs higher than it can jump. |
+| **Closed to wandering** | The AI won't plan a route out, but some edges only stop its path choice. The line under the status names them: rails, hazards such as campfires, berry bushes, cactus and powder snow, drops deeper than it will walk down, or other blocks it avoids. Knockback, a lead, a player, flowing water or a chase can still take an animal across. |
+| **Open enclosure** | A walking route leaves the scan area. The note names the most likely way through, such as an open gate or a jump onto a low wall. |
+| **Boundary unavailable** | Terrain is unloaded or couldn't be read, or the walkable area is too large to check. |
+| **Multiple enclosed sides** | The clicked boundary closes pens on more than one side. Click the face of the pen you mean. |
+
+In the world, mint edges stop movement outright. Orange edges, drawn twice with a raised second line, hold only while the animals wander. For a pen that leaks, a red line shows the shortest way out found and red boxes mark its notable steps. The tallest box marks the step most likely to cross the boundary.
+
+Up to five more species inside are each checked from where one of them stands. If one can walk out, the line under the status says so in red and its route is drawn too. A chicken can leave through a fence corner that holds a cow, for example. Mobs that fly, swim, climb or use amphibious or custom movement, such as frogs, show as not checked, with the reason. Goats also make long jumps of up to five blocks out and up, which walking rules don't cover; their note says so.
+
+A one-block wall or hedge, leaves included, is jumped like any block. Use two blocks or a fence.
+
+The roster lists up to 96 animals and villagers standing in the pen. Each row shows the species, a baby's time until it grows up, breeding cooldown, love mode, and what the animal is doing now. **Target outside** in orange means the place it is walking to lies outside the pen.
+
+The scan reads only loaded terrain, within the inspection radius (up to 24 blocks) of the clicked block across and up and down. It loads no chunks and changes no mob, gate, path or game time. It also leaves alone the path information Minecraft keeps for real navigation. It draws up to 4,096 edge faces. The note says when the outline was cut short.
 
 The suggested pair comes from reported vanilla adult horses that are tamed, healthy, unmounted and off cooldown. The goal ranks expected foal attributes. **Balanced** gives equal weight to health, speed and jump strength on their respective vanilla scales. The marks help locate the animals while you handle breeding in the world. [Horse breeding estimates](FARM_DIAGNOSTICS.md#horse-breeding)
 
