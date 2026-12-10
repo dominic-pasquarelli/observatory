@@ -3,9 +3,11 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
 import {
-  ARCHIVE_GRID, NO_MATERIALS, TILE_NEIGHBORS, archiveCells, archiveJob, archiveVertices, meshData, meshTransfers,
-  runMeshJob, surfaceJob, surfaceRegionVertices, surfaceSample, terrainJob, terrainVertices
+  ARCHIVE_GRID, NO_MATERIALS, TILE_NEIGHBORS, archiveCells, archiveJob, archiveSamples, archiveVertices, meshData,
+  meshTransfers, runMeshJob, surfaceJob, surfaceRegionVertices, surfaceSample, terrainJob, terrainVertices, waterOpacity
 } from "../../main/resources/observatory-map/relief-mesh.js";
+import { archiveGrid } from "../../main/resources/observatory-map/relief.js";
+import { TexturePalette } from "../../main/resources/observatory-map/terrain-detail.js";
 import { modelsFor, reliefTerrain } from "./fixtures/relief-terrain.mjs";
 
 const terrain = reliefTerrain();
@@ -131,10 +133,12 @@ test("a mesh built by a worker job is identical, float for float, to one built o
 
 test("the shared builders reproduce the meshes of the page-only builders they replaced", () => {
   // Digests of the same fixture meshed by relief.js in 0.1.0-alpha.38, before the builders moved to relief-mesh.js.
+  // Terrain changed once since: in alpha.44 water surfaces became more opaque with depth (waterOpacity);
+  // with every water alpha set back to 0.62 the terrain meshes still give the alpha.38 digest.
   const meshes = { terrain: [], surface: [], archive: [] };
   for (const { kind, page } of meshCases()) meshes[kind].push(page());
   assert.deepEqual(Object.fromEntries(Object.entries(meshes).map(([kind, list]) => [kind, digest(list)])), {
-    terrain: "c115a8523954c0a3a6d5c075f6d1835e625e4175adec00dbc7819cc1cfddb1b2",
+    terrain: "1afb855ce8e106b744bd02cd48c9eb8f766028658e8ed34a8a0712d90443f546",
     surface: "f4e9c08712b99a84d2bbe264ba7f5f8f8e54199d011f0e7a8b3c70a8c19ac982",
     archive: "f07bea2a2f11126df30a64a6686c255ccd5750cd4d68bd9930d35c4db980002b"
   });
@@ -189,4 +193,39 @@ test("mesh results transfer their buffers to the page instead of copying them", 
   for (const array of [received.vertices, received.water, ...received.instances.map(batch => batch.vertices)]) {
     assert.equal(array.buffer.byteLength, array.byteLength, "no unused writer capacity is handed to the page");
   }
+});
+
+test("relief water shows the floor through shallows and reads as water where it is deep", () => {
+  assert.ok(Math.abs(waterOpacity(1) - .62) < 1e-9, "a block of water keeps the shallow opacity");
+  for (let depth = 1; depth < 20; depth++) assert.ok(waterOpacity(depth + 1) > waterOpacity(depth));
+  assert.ok(waterOpacity(12) > .95 && waterOpacity(64) <= 1);
+});
+
+test("the 3D overview draws a wide view as finely as its cell budget and the screen allow", () => {
+  // 12,288 overview chunks at about 8 pixels per chunk: four samples per side would be 2 pixels each.
+  assert.equal(archiveGrid(12288, .52, 1, null, 16384), 1);
+  assert.equal(archiveGrid(12288, .52, 1, null, 65536), 2);
+  assert.equal(archiveGrid(2048, .52, 1, null, 65536), 4);
+  assert.equal(archiveGrid(100, .1, 1, null, 65536), 1, "a cell is never narrower than a pixel");
+  // Near a step the previous grid is kept, so a view at the edge does not rebuild back and forth.
+  assert.equal(archiveGrid(17000, .52, 1, 2, 65536), 1);
+  assert.equal(archiveGrid(16000, .52, 1, 1, 65536), 1);
+  assert.equal(archiveGrid(15000, .52, 1, 1, 65536), 2);
+});
+
+test("overview samples take texture-matched top and side colours from a palette and keep map colours without one", () => {
+  const colors = new Uint8Array(48);
+  for (let index = 0; index < 16; index++) colors.set([100, 100, 200], index * 3);
+  const tile = { heights: new Int16Array(16).fill(64), colors };
+  const entry = { tile, samples: new Map() };
+  assert.equal(archiveSamples(entry, ARCHIVE_GRID).colors, colors);
+  assert.equal(archiveSamples(entry, ARCHIVE_GRID).sides ?? null, null);
+  const palette = new TexturePalette(3, new Map(), new Map(), { top: [.5, 1, 1], side: [.25, .5, .5] });
+  const textured = archiveSamples(entry, 2, palette);
+  assert.deepEqual([...textured.colors.slice(0, 3)], [50, 100, 200]);
+  assert.deepEqual([...textured.sides.slice(0, 3)], [25, 50, 100]);
+  assert.equal(textured.heights[0], 64);
+  // A newer palette replaces the cached samples rather than mixing two palettes.
+  const newer = new TexturePalette(4, new Map(), new Map(), { top: [1, 1, 1], side: [1, 1, 1] });
+  assert.deepEqual([...archiveSamples(entry, 2, newer).colors.slice(0, 3)], [100, 100, 200]);
 });

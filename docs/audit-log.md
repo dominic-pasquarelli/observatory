@@ -8,6 +8,32 @@ updated: 2026-12-10
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
 
+## 2026-12-10 — Alpha.44 per-view terrain swaps
+
+Scope ([ADR 0022](decisions/0022-per-view-terrain-swaps.md)):
+
+- Explore trades the overhead map for 3D at one zoom, with hysteresis, and a 240 ms fade once the 3D terrain is ready (or after 450 ms). This revises the Explore hand-over in [ADR 0010](decisions/0010-loopback-browser-map.md).
+- `DetailHold` keeps the drawn level of saved pages until every visible scope is answered and its materials are resolved, for at most 2.5 s. Full relief swaps per view: the surface proxy draws until in-view relief meshes are ready, then they fade in together.
+- The 3D overview changes sample spacing per generation. Pages are ranked missing-first and built within the frame budget, and the previous generation draws until the view is complete. Overview budgets rise to 16384, 65536 and 98304 cells.
+- The 2D map keeps the shown texture resolution until every visible page has its new raster.
+- The 3D overview learns colors from block textures (`TextureColors`, `TexturePalette`); the 2D map keeps its cartographic colors. Relief water opacity follows depth, matching the other levels.
+- Browser-only; protocol 11 and the server are unchanged. Version 0.1.0-alpha.44.
+
+Environment: Linux cloud container, Node 22 test runner, Playwright Chromium with SwiftShader software rendering, the scratch mock world server from earlier map work. No Minecraft client or server ran for the visual checks.
+
+Checks on the final tree:
+
+- `node --test "src/test/js/*.test.mjs"`: 155 passed. New: `DetailHold`, `TextureColors` learning and rate limit, `TexturePalette` gain cap, `explorePose` hysteresis, `ExploreSwap`, `waterOpacity`, `archiveGrid` budgets and `archiveSamples` with a palette. The golden terrain digest changed for the depth-shaded water.
+- `node --test --test-concurrency=1 src/test/browser/*.test.cjs`: 45 tests. The last full run on the final code passed 44. "a released pan glides on briefly" in `terrain-motion.test.cjs` failed, then passed on two reruns and in four further full runs of that file. It is timing-sensitive under software rendering.
+- An idle-redraw regression found during the work (a hold timer firing after the hold released, 73 redraws while settled) was fixed; `relief-worker.test.cjs` then passed three times.
+- `./gradlew --no-daemon check build`: still running when this entry was written.
+- `python3 -m unittest discover -s src/test/python`: 31 ran, 17 passed, 14 skipped because PowerShell is not installed here.
+- Screenshot sequences against the mock world: Explore zoom in and out, deep zoom, 2D zoom and pans. Each frame showed one level across the view. Overview colors matched surface colors, and probed water matched the texture-learned blue. Pale relief chunk edges remained in pans once slow mock pages reached the 2.5 s limit; these walls predate this change.
+
+Not run: GameTests, dedicated-server and graphical smokes, the PowerShell staging tests, a real GPU, a real world or the owner's pack. Hold timing on real hardware is unknown.
+
+Next: [gate 53](TESTING_AND_UPDATES.md#validation-gates).
+
 ## 2026-12-10 — Alpha.43 walking-rule pen check
 
 Scope ([ADR 0021](decisions/0021-walking-rule-pen-check.md)):

@@ -28,6 +28,9 @@ const NEUTRAL_MODEL_COLOR = [136, 136, 136];
 const TEXTURED_MODEL_COLOR = [1, 1, 1];
 const WATER_COLOR = [63 / 255, 118 / 255, 228 / 255];
 const WATER_OPACITY = .62;
+// Water grows more opaque with depth: a block-deep shallow keeps WATER_OPACITY, and each further
+// WATER_DEPTH_FALLOFF blocks lets through about a third as much of the floor.
+const WATER_DEPTH_FALLOFF = 4;
 export const VERTEX_SIZE = 11;
 
 export function clamp(value, minimum, maximum) {
@@ -146,32 +149,59 @@ function sameColor(colors, a, b) {
         && colors[a * 3 + 2] === colors[b * 3 + 2];
 }
 
-export function archiveSamples(entry, grid) {
+/**
+ * An archive entry's samples at `grid` per chunk side: averaged heights and colours. With a
+ * texture palette (terrain-detail.js `TextureColors`), `colors` are texture-matched top colours
+ * and `sides` the matching side colours; without one, `colors` are the map colours and `sides` is
+ * null. Samples are cached on the entry for the palette they were made with.
+ */
+export function archiveSamples(entry, grid, palette = null) {
+    const revision = palette?.revision ?? 0;
+    if (entry.revision !== revision) {
+        entry.revision = revision;
+        entry.samples = new Map();
+    }
     const cached = entry.samples.get(grid);
     if (cached) return cached;
     const { tile } = entry;
+    let source = null;
+    if (palette) {
+        source = entry.samples.get("recolored");
+        if (!source) {
+            source = palette.recolor(tile.colors);
+            entry.samples.set("recolored", source);
+        }
+    } else if (grid === ARCHIVE_GRID) {
+        entry.samples.set(grid, tile);
+        return tile;
+    }
     const stride = ARCHIVE_GRID / grid;
     const heights = new Int16Array(grid * grid).fill(VOID_HEIGHT);
     const colors = new Uint8Array(grid * grid * 3);
+    const sides = source ? new Uint8Array(grid * grid * 3) : null;
+    const tops = source ? source.tops : tile.colors;
     for (let z = 0; z < grid; z++) for (let x = 0; x < grid; x++) {
-        let total = 0, red = 0, green = 0, blue = 0, count = 0;
+        let total = 0, count = 0;
+        const top = [0, 0, 0], side = [0, 0, 0];
         for (let dz = 0; dz < stride; dz++) for (let dx = 0; dx < stride; dx++) {
             const index = (z * stride + dz) * ARCHIVE_GRID + x * stride + dx;
             if (tile.heights[index] === VOID_HEIGHT) continue;
             total += tile.heights[index];
-            red += tile.colors[index * 3];
-            green += tile.colors[index * 3 + 1];
-            blue += tile.colors[index * 3 + 2];
+            for (let channel = 0; channel < 3; channel++) {
+                top[channel] += tops[index * 3 + channel];
+                if (sides) side[channel] += source.sides[index * 3 + channel];
+            }
             count++;
         }
         if (!count) continue;
         const index = z * grid + x;
         heights[index] = Math.round(total / count);
-        colors[index * 3] = Math.round(red / count);
-        colors[index * 3 + 1] = Math.round(green / count);
-        colors[index * 3 + 2] = Math.round(blue / count);
+        for (let channel = 0; channel < 3; channel++) {
+            colors[index * 3 + channel] = Math.round(top[channel] / count);
+            if (sides) sides[index * 3 + channel] = Math.round(side[channel] / count);
+        }
     }
-    const sampled = { heights, colors };
+    const sampled = { heights, colors, sides };
     entry.samples.set(grid, sampled);
     return sampled;
 }
@@ -180,34 +210,39 @@ export function archiveSamples(entry, grid) {
  * The archive tiles of `regions` that live terrain does not draw, each with its samples at `grid`
  * and the sampled heights of its four neighbors (null where absent or drawn live).
  */
-export function archiveCells(regions, index, live, grid, span) {
+export function archiveCells(regions, index, live, grid, span, palette = null) {
     const cells = [];
     for (const region of regions) for (const entry of region.tiles) {
         if (live.has(entry.id)) continue;
-        const { heights, colors } = archiveSamples(entry, grid);
+        const { heights, colors, sides } = archiveSamples(entry, grid, palette);
         const { x, z } = entry.tile;
         const neighbors = TILE_NEIGHBORS.map(([dx, dz]) => {
             const id = tileId(x + dx * span, z + dz * span);
             const adjacent = index.tiles.get(id);
-            return adjacent && !live.has(id) ? archiveSamples(adjacent, grid).heights : null;
+            return adjacent && !live.has(id) ? archiveSamples(adjacent, grid, palette).heights : null;
         });
-        cells.push({ x, z, heights, colors, neighbors });
+        cells.push({ x, z, heights, colors, sides, neighbors });
     }
     return cells;
 }
 
-/** Meshes `archiveCells` output relative to the block origin (originX, originZ). */
+/**
+ * Meshes `archiveCells` output relative to the block origin (originX, originZ). Cells with
+ * texture-matched colours (`sides` set) are lit like textured detail; map colours are darkened.
+ */
 export function archiveCellVertices(cells, grid, originX, originZ, span) {
     const vertices = new VertexWriter();
     const size = TILE_SIZE * span / grid;
-    for (const { x, z, heights, colors, neighbors } of cells) {
+    for (const { x, z, heights, colors, sides: sideColors, neighbors } of cells) {
         const x0 = x * TILE_SIZE - originX;
         const z0 = z * TILE_SIZE - originZ;
+        const shade = sideColors ? 1 : ARCHIVE_SHADE;
+        const walls = sideColors ?? colors;
         mergeTops(grid, i => heights[i] !== VOID_HEIGHT,
             (a, b) => heights[a] === heights[b] && sameColor(colors, a, b),
             (i, left, back, right, front) => face(vertices, x0 + left * size, heights[i], z0 + back * size,
                 x0 + right * size, heights[i], z0 + front * size, 0,
-                color(colors[i * 3], colors[i * 3 + 1], colors[i * 3 + 2], ARCHIVE_SHADE)));
+                color(colors[i * 3], colors[i * 3 + 1], colors[i * 3 + 2], shade)));
         for (let cell = 0; cell < heights.length; cell++) {
             const top = heights[cell];
             if (top === VOID_HEIGHT) continue;
@@ -215,7 +250,7 @@ export function archiveCellVertices(cells, grid, originX, originZ, span) {
             const iz = Math.floor(cell / grid);
             const left = x0 + ix * size;
             const back = z0 + iz * size;
-            const red = colors[cell * 3], green = colors[cell * 3 + 1], blue = colors[cell * 3 + 2];
+            const red = walls[cell * 3], green = walls[cell * 3 + 1], blue = walls[cell * 3 + 2];
             for (let side = 0; side < TILE_NEIGHBORS.length; side++) {
                 const [dx, dz] = TILE_NEIGHBORS[side];
                 const nx = ix + dx, nz = iz + dz;
@@ -225,15 +260,15 @@ export function archiveCellVertices(cells, grid, originX, originZ, span) {
                 const bottom = adjacent == null || adjacent === VOID_HEIGHT ? top - Math.min(size, ARCHIVE_GRID) : adjacent;
                 if (bottom >= top) continue;
                 face(vertices, left, bottom, back, left + size, top, back + size, side + 2,
-                    color(red, green, blue, FACE_SHADE[side + 2] * ARCHIVE_SHADE));
+                    color(red, green, blue, FACE_SHADE[side + 2] * shade));
             }
         }
     }
     return vertices;
 }
 
-export function archiveVertices(regions, index, live, grid, originX, originZ, span) {
-    return archiveCellVertices(archiveCells(regions, index, live, grid, span), grid, originX, originZ, span);
+export function archiveVertices(regions, index, live, grid, originX, originZ, span, palette = null) {
+    return archiveCellVertices(archiveCells(regions, index, live, grid, span, palette), grid, originX, originZ, span);
 }
 
 export function materialLayer(layers, paletteIndex, side) {
@@ -331,11 +366,19 @@ function waterPalette(palette, models) {
             || /(?:\[|,)waterlogged=true(?:,|\])/.test(key)));
 }
 
-function waterFace(vertices, side, x, bottom, z, top, stillWaterLayer) {
+/**
+ * The opacity of a water surface over `depth` blocks of water. Shallow water shows the floor;
+ * deep water reads as water, as it does on the block surfaces and the overview, which have no floor.
+ */
+export function waterOpacity(depth) {
+    return 1 - (1 - WATER_OPACITY) * Math.exp(-Math.max(0, depth - 1) / WATER_DEPTH_FALLOFF);
+}
+
+function waterFace(vertices, side, x, bottom, z, top, stillWaterLayer, alpha = WATER_OPACITY) {
     const shade = side === 0 ? 1 : FACE_SHADE[side];
     const tint = WATER_COLOR.map(channel => channel * shade);
     face(vertices, x, bottom, z, x + 1, top, z + 1, side,
-        tint, undefined, stillWaterLayer, shade, shade, WATER_OPACITY);
+        tint, undefined, stillWaterLayer, shade, shade, alpha);
 }
 
 function isCutoutPlant(key) {
@@ -401,7 +444,10 @@ function profileVertices(tile, neighbors, layers, models = NO_MODELS, neighborMo
             const below = column[depth + 1];
             if (wet[material]) {
                 if (depth === 0 || !wet[above] && transparentCell(above, models)) {
-                    waterFace(water, 0, x, y, z, y + 1, stillWaterLayer);
+                    // A profile that ends in water is at least as deep as it reaches.
+                    let floor = depth;
+                    while (floor + 1 < column.length && wet[column[floor + 1]]) floor++;
+                    waterFace(water, 0, x, y, z, y + 1, stillWaterLayer, waterOpacity(floor - depth + 1));
                 }
                 if (!wet[below] && transparentCell(below, models)) {
                     waterFace(water, 1, x, y, z, y + 1, stillWaterLayer);

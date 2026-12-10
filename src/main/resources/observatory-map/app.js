@@ -15,7 +15,8 @@ import { TopAirshipRenderer } from "./airship-top.js";
 import { OverheadTerrainRenderer } from "./overhead.js";
 import { createFeed, createSession } from "./feed.js";
 import {
-  FollowCamera, PanMomentum, ZoomMotion, bindCameraInput, defaultTilt, explorePose, fitCamera, followCameraModes,
+  ExploreSwap, FollowCamera, PanMomentum, ZoomMotion, bindCameraInput, defaultTilt, explorePose, fitCamera,
+  followCameraModes, handoverMillis,
   followMarker, followedShipPoint, maximumScale, maximumTilt, minimumScale, minimumTilt, northAngle, overheadTilt,
   pageProjection, radiansPerDegree, restoreFollowPoint, scaleBar, screenPoint, tiltPresets, translateCamera,
   viewportPages, worldPoint
@@ -42,7 +43,7 @@ import { ChartViewer } from "./chart-viewer.js";
 import { ShipControls } from "./ship-controls.js";
 import { WebUpdate } from "./web-update.js";
 import { PageLanes, TerrainMotion, leadMillis, leadingProjection, nextPage } from "./terrain-schedule.js";
-import { atlasPageBudget, fadeMillis, terrainTier } from "./terrain-detail.js";
+import { DetailHold, TextureColors, atlasPageBudget, fadeMillis, terrainTier } from "./terrain-detail.js";
 import { TerrainStore } from "./terrain-store.js";
 
 const elements = Object.fromEntries([
@@ -177,7 +178,8 @@ const atlasPages = { scopes: [], pages: new Map(), visible: null, relief: null, 
   kept: { queue: new Map(), reading: new Set(), tried: new Set(), concurrency: 24 } };
 const detailIndex = { sample: null, dimension: null, retryAt: 0, available: true };
 // `pressured` holds wanted pages evicted under the cache budget, with when each may be fetched again.
-const detailFeed = { scopes: [], pages: new Map(), pressured: new Map(), recent: new Map(), visible: null,
+// `inView` holds the planned pages the view shows, which must arrive before its detail changes (DetailHold).
+const detailFeed = { scopes: [], inView: [], pages: new Map(), pressured: new Map(), recent: new Map(), visible: null,
   coverage: null, revision: 0, handoff: null,
   available: true, surfaceAvailable: true, tier: "overview", tierDimension: null,
   kept: { queue: new Map(), reading: new Set(), tried: new Set(), concurrency: 6 } };
@@ -188,6 +190,17 @@ let reliefLost = false;
 // A view restored after a browser map update keeps its height until the 3D view takes over.
 let restoringUpdateRelief = false;
 let tileView = null;
+// Map colours matched to block textures, learned from the detail tiles drawn (terrain-detail.js).
+const textureColors = new TextureColors();
+let observedTiles = null;
+let paletteTimer = 0;
+// The saved detail drawn, swapped per view once the wanted detail is ready (terrain-detail.js).
+const detailHold = new DetailHold();
+let detailHoldTimer = 0;
+let drawnDetailState = null;
+// Explore's timed hand-over between the overhead map and 3D (camera.js).
+const exploreSwap = new ExploreSwap();
+let swapCapable = false;
 let overheadTextureActive = false;
 let reliefBuilding = false;
 let overheadBuilding = false;
@@ -620,6 +633,7 @@ function resetWorldFeeds() {
     page.etag = null;
   }
   detailFeed.scopes = [];
+  detailFeed.inView = [];
   detailFeed.pressured.clear();
   detailFeed.surfaceAvailable = true;
   detailFeed.tier = "overview";
@@ -1162,8 +1176,8 @@ function terrainFocus() {
 /** The projection a zoom destination uses: Explore tilts and leaves the overhead map as it zooms. */
 function poseAt(scale) {
   if (state.preferredMode !== "explore") return null;
-  const pose = explorePose(scale, state.overviewScale);
-  return { mode: reliefCapable && pose.mix > 0 ? "3d" : "2d", tilt: reliefCapable ? pose.tilt : overheadTilt, azimuth: 0 };
+  const pose = explorePose(scale, state.overviewScale, exploreSwap.target === 1);
+  return { mode: reliefCapable && pose.threeD ? "3d" : "2d", tilt: reliefCapable ? pose.tilt : overheadTilt, azimuth: 0 };
 }
 
 /**
@@ -1325,8 +1339,10 @@ function visibleDetailScopes({ projection, surface }) {
     const point = focus ? worldPoint(state, focus.x, focus.y) : state.camera;
     const page = detailPage(dimension, chunk(point.x), chunk(point.z), null);
     const preview = surfacePage(page);
+    detailFeed.inView = [surface ? preview : page];
     return surface || preview === page ? [preview] : [preview, page];
   }
+  detailFeed.inView = [];
   if (!indexed?.length) return [];
   const coverage = detailCoverage(indexed, currentArchive()?.tiles, currentDimension()?.tiles);
   const candidates = [];
@@ -1347,7 +1363,8 @@ function visibleDetailScopes({ projection, surface }) {
   const visible = ordered.filter(page => page.inView).slice(0, quality.pages).map(({ page }) => page);
   const ahead = ordered.filter(page => !page.inView).slice(0, Math.min(3, quality.pages - visible.length))
     .map(({ page }) => surfacePage(page));
-  if (surface) return [...visible.map(surfacePage), ...ahead];
+  detailFeed.inView = surface ? visible.map(surfacePage) : visible;
+  if (surface) return [...detailFeed.inView, ...ahead];
   // Fill the viewport quickly with surfaces, then refine every visible page inside the budget.
   // Off-screen prefetch never takes a relief slot needed on screen.
   return [...visible.map(surfacePage).filter(page => page.surface), ...visible, ...ahead];
@@ -1357,6 +1374,7 @@ function updateDetailScope(plan = terrainPlanning(terrainFocus())) {
   const active = worldReady && !session.paused() && !!state.dimension && detailFeed.available;
   const dimension = active && plan.enabled ? state.dimension : null;
   updateDetailIndex(dimension);
+  detailFeed.inView = [];
   detailFeed.scopes = dimension ? visibleDetailScopes(plan) : [];
   // Cache eviction prefers pages the plan stopped asking for longest ago.
   const now = performance.now();
@@ -1385,6 +1403,41 @@ function scheduleDetails() {
 function detailRetryAt(scope) {
   if (scope.surface && fullPageCovers(scope, detailFeed.pages.get(scope.fullQuery))) return Infinity;
   return Math.max(detailFeed.pages.get(scope.query)?.retryAt ?? 0, detailFeed.pressured.get(scope.query) ?? 0);
+}
+
+/**
+ * The saved detail to draw: the wanted tier and sample once every page planned in view has been
+ * answered and their materials asked for, until then the detail already drawn (DetailHold). Pages
+ * then appear together, at one level, instead of one by one.
+ */
+function drawnDetail(now) {
+  const wanted = { dimension: state.dimension, tier: detailFeed.tier, sample: currentDetail() };
+  const shown = detailHold.update(wanted, () => detailReady(wanted.sample), now);
+  const due = detailHold.due;
+  if (due !== null && !detailHoldTimer) {
+    detailHoldTimer = setTimeout(() => {
+      detailHoldTimer = 0;
+      // Only a view still holding its detail back needs a frame to take it.
+      if (detailHold.due !== null) invalidateMap();
+    }, Math.max(0, due - now) + 20);
+    updateLoading();
+  }
+  return shown;
+}
+
+/** Whether each planned page in view was answered, failed or waits on the cache budget, and `sample`'s materials were asked for. */
+function detailReady(sample) {
+  for (const scope of detailFeed.inView) {
+    if (detailFeed.pages.has(scope.query) || detailFeed.pressured.has(scope.query)) continue;
+    if (scope.surface && fullPageCovers(scope, detailFeed.pages.get(scope.fullQuery))) continue;
+    return false;
+  }
+  if (!sample || !wantsMaterials()) return true;
+  const table = materialFeed.table;
+  for (const { keys } of sample.origins.values()) for (const key of keys) {
+    if (!table?.materials.has(key) && !table?.models.has(key) && !materialFeed.attempted.has(key)) return false;
+  }
+  return true;
 }
 
 /**
@@ -1460,6 +1513,7 @@ async function pollDetails(request, lane) {
   if (scope.surface && (response.status === 400 || response.status === 404)) {
     detailFeed.surfaceAvailable = false;
     detailFeed.scopes = [];
+    detailFeed.inView = [];
     invalidateMap();
     return;
   }
@@ -1979,18 +2033,28 @@ function updateViewMode(dimension, duringZoom = false) {
     }
   }
   const explore = state.preferredMode === "explore";
-  const pose = explore ? explorePose(state.camera.scale, state.overviewScale) : null;
+  const pose = explore ? explorePose(state.camera.scale, state.overviewScale, exploreSwap.target === 1) : null;
   const capable = hasRelief && !!relief;
   reliefCapable = capable;
-  state.exploreMix = explore && capable ? pose.mix : 0;
-  const mode = capable && (state.preferredMode === "3d" || state.exploreMix > 0) ? "3d" : "2d";
+  // Entering Explore shows the right view at once; zooming within it hands over with a short fade.
+  if (!explore || !capable) exploreSwap.set(0);
+  else if (appliedPreference !== "explore" || !worldReady || !swapCapable) exploreSwap.set(pose.threeD ? 1 : 0);
+  else exploreSwap.aim(pose.threeD ? 1 : 0, performance.now());
+  swapCapable = explore && capable;
+  state.exploreMix = exploreSwap.mix;
+  // The 3D view also renders, unseen under the overhead map, while it prepares to take over: from
+  // the start of a zoom that will end in 3D, so its terrain is built by the time it is needed.
+  const preparing = explore && capable && exploreSwap.target === 0 && zoom.destination(poseAt)?.mode === "3d";
+  const mode = capable && (state.preferredMode === "3d" || exploreSwap.mix > 0 || exploreSwap.target > 0 || preparing)
+    ? "3d" : "2d";
   const changed = mode !== state.mode || appliedPreference !== state.preferredMode;
   const followPoint = changed && !duringZoom ? followedShipPoint(state) : null;
   state.mode = mode;
   appliedPreference = state.preferredMode;
   if (explore) {
     state.camera.azimuth = 0;
-    state.camera.tilt = capable ? pose.tilt : overheadTilt;
+    // The camera tilts only as far as 3D is on screen, so the overhead map is never seen tilted.
+    state.camera.tilt = capable ? overheadTilt + (pose.tilt - overheadTilt) * exploreSwap.mix : overheadTilt;
   } else if (mode === "3d" && changed) {
     Object.assign(state.camera, manualView);
   }
@@ -2553,6 +2617,15 @@ function drawMap(now) {
   }
   // Terrain and 3D content re-render only for a scene change. Markers, diagnostics and craft
   // poses refresh the 2D overlay unless a followed or visible 3D craft moves.
+  // Explore's hand-over fades in time once the incoming view has its terrain (camera.js ExploreSwap).
+  if (exploreSwap.active) {
+    const mix = exploreSwap.mix;
+    if (exploreSwap.advance(now, handoverReady(), reducedMotion.matches ? 0 : handoverMillis)) invalidateMap();
+    if (exploreSwap.mix !== mix) {
+      updateViewMode(currentDimension(), true);
+      state.sceneDirty = true;
+    }
+  }
   let sceneDirty = state.sceneDirty || zoom.active;
   const overlayDirty = sceneDirty || state.overlayDirty;
   state.sceneDirty = state.overlayDirty = false;
@@ -2611,17 +2684,27 @@ function drawMap(now) {
     syncMaterials();
   }
   const archive = currentArchive();
-  const detail = currentDetail();
+  const drawn = drawnDetail(now);
+  if (drawn !== drawnDetailState) {
+    drawnDetailState = drawn;
+    sceneDirty = true;
+  }
+  const detail = drawn.sample;
   const tiles = dimension ? terrainTiles(dimension, detail) : null;
   const trail = selectedTrail();
   const ships = [];
-  const blendingOverhead = state.preferredMode === "explore" && state.exploreMix < 1;
+  // The overhead map draws while it is on screen, and unseen while it prepares to take over from 3D.
+  const blendingOverhead = state.preferredMode === "explore" && (state.exploreMix < 1 || exploreSwap.target < 1);
   if (dimension && (sceneDirty || state.mode === "2d" || blendingOverhead)) {
     for (const marker of state.drawnMarkers.values()) {
       if (marker.kind !== "aeronautics") continue;
       const model = dimension.models.get(marker.id);
       ships.push({ id: marker.id, position: marker, orientation: marker.orientation, ...model });
     }
+  }
+  if (tiles && tiles !== observedTiles) {
+    observedTiles = tiles;
+    textureColors.observe(tiles.values());
   }
   if (state.mode === "3d" && dimension) {
     try {
@@ -2637,8 +2720,9 @@ function drawMap(now) {
           },
           archiveTiles: reliefArchiveTiles(archive), archivePreview: archive?.index?.previews ?? archive?.previews,
           archivePreviewSize: archive?.previewSize, focus: state.zoomFocus?.until >= now ? state.zoomFocus : null,
-          surfaceStep: terrainSurfaceStep(), fullRelief: !surfaceDetail(), fadeMillis: terrainFadeMillis(),
-          savedDetail: savedDetail()?.chunks ?? null,
+          surfaceStep: terrainSurfaceStep(), fullRelief: drawn.tier === "relief", fadeMillis: terrainFadeMillis(),
+          savedDetail: savedDetail()?.chunks ?? null, palette: overviewPalette(now),
+          archiveCells: terrainQuality[settings.terrain].archiveCells,
           animate: () => invalidateMap(),
           camera: state.camera, view: { width, height, pixelRatio: pixelRatio * Number(settings.resolution) / 100 }
         });
@@ -2692,6 +2776,40 @@ function drawMap(now) {
   if (!tilted) reliefBuilding = false;
   if (tilted && !blendingOverhead) overheadBuilding = false;
   updateLoading();
+}
+
+/**
+ * The texture-matched overview palette at `now`. A change held back by its publishing interval is
+ * drawn when the interval ends, even if nothing else redraws the map by then.
+ */
+function overviewPalette(now) {
+  const palette = textureColors.resolve(materialFeed.table, now);
+  const retryAt = textureColors.retryAt;
+  if (retryAt !== null && !paletteTimer) {
+    paletteTimer = setTimeout(() => {
+      paletteTimer = 0;
+      // Redraw only for a palette that draws differently: a settled view stays idle.
+      if (textureColors.resolve(materialFeed.table, performance.now()) !== palette) invalidateMap();
+      else overviewPalette(performance.now());
+      updateLoading();
+    }, Math.max(0, retryAt - performance.now()) + 16);
+    updateLoading();
+  }
+  return palette;
+}
+
+/**
+ * Whether the view Explore is handing over to can cover the screen: 3D once every visible overview
+ * region has a mesh at the current resolution, the overhead map once its rasters are built, both
+ * drawn since the hand-over began. ExploreSwap fades anyway after a short wait.
+ */
+function handoverReady() {
+  if (exploreSwap.target === 1) {
+    const coverage = relief?.coverage;
+    return !!coverage && coverage.at >= exploreSwap.aimedAt && coverage.missing === 0 && coverage.stale === 0;
+  }
+  const plan = overheadTerrain.plan;
+  return !!plan && plan.at >= exploreSwap.aimedAt && !plan.pending;
 }
 
 /**
@@ -2754,7 +2872,8 @@ function pendingPages(pages) {
 /** Shows how much visible detail is still loading or being built, and marks the map busy. */
 function updateLoading() {
   const pending = pendingPages(detailFeed) + (wantsAtlas() ? pendingPages(atlasPages) : 0);
-  const building = reliefBuilding || overheadBuilding;
+  // A view holding its detail back, or a palette change waiting to recolour the overview, will still change.
+  const building = reliefBuilding || overheadBuilding || !!paletteTimer || detailHold.due !== null;
   const busy = pending > 0 || building;
   elements.loading.hidden = !busy;
   if (busy) {
