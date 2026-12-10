@@ -197,7 +197,7 @@ export function bindSettings(elements, current, onChange) {
  * Otherwise closes an open drawer only when `orOpen` is set. Returns whether one closed.
  */
 export function closeDrawer(elements, orOpen) {
-  const drawers = [elements["map-settings"], elements["map-navigation"], elements["map-drawer"]].filter(Boolean);
+  const drawers = [elements["map-settings"], elements["map-seed"], elements["map-navigation"], elements["map-drawer"]].filter(Boolean);
   const focused = drawers.find(drawer => drawer.open && drawer.contains(document.activeElement));
   const drawer = focused ?? (orOpen ? drawers.find(candidate => candidate.open) : null);
   if (!drawer) return false;

@@ -45,6 +45,8 @@ import { WebUpdate } from "./web-update.js";
 import { PageLanes, TerrainMotion, leadMillis, leadingProjection, nextPage } from "./terrain-schedule.js";
 import { DetailHold, TextureColors, atlasPageBudget, fadeMillis, terrainTier } from "./terrain-detail.js";
 import { TerrainStore } from "./terrain-store.js";
+import { SeedExplorer } from "./seed-explorer.js";
+import { SeedPanel } from "./seed-panel.js";
 
 const elements = Object.fromEntries([
   "map", "viewport", "connection", "updated", "dimension", "fit", "zoom-out", "zoom-in",
@@ -58,7 +60,7 @@ const elements = Object.fromEntries([
   "cancel-airship-rename", "rename-airship-status", "map-settings", "map-navigation", "map-waypoints",
   "map-approaches", "map-procedures", "map-zones", "map-obstructions", "flight-instruments", "quality-preset", "terrain-quality",
   "render-resolution", "live-updates", "terrain-store", "terrain-store-usage", "terrain-store-clear",
-  "terrain-store-status"
+  "terrain-store-status", "map-seed"
 ].map(id => [id, document.getElementById(id)]));
 const canvas = elements.map;
 const context = canvas.getContext("2d");
@@ -252,6 +254,24 @@ const webUpdate = new WebUpdate({
   session, managementKey: () => rename.key, saveView: saveViewForUpdate,
   hasEdits: () => navigation.hasOpenEdit() || mapEditor.busy || Boolean(rename.id || rename.request),
   canPoll: () => worldReady && !session.paused()
+});
+// Biomes, structures and slime chunks predicted from the world seed, drawn on the 2D map. The server
+// answers only the management link unless it shares the seed explorer (seed-explorer.js).
+let seedPanel = null;
+let seedShown = false;
+const seedExplorer = new SeedExplorer({
+  keys: () => ({ manage: rename.key, key }), invalidate: () => invalidateMap(false),
+  changed: () => {
+    seedPanel?.refresh();
+    // Predictions are something to see where no terrain is sampled yet.
+    if (seedExplorer.active !== seedShown) {
+      seedShown = seedExplorer.active;
+      if (currentDimension()) updateCoverage(currentDimension());
+    }
+  }
+});
+seedPanel = new SeedPanel(seedExplorer, {
+  center: (x, z) => centerOnNavigation({ x, z }), twoD: () => state.mode === "2d"
 });
 const rateOf = part => () => updateRates[settings.updates][part];
 // Live positions go first; bulk terrain, overview and texture requests yield to them on the
@@ -688,6 +708,7 @@ async function pollMarkers(request) {
     return 0;
   }
   const run = response.headers.get("X-Observatory-Run");
+  if (response.status === 200 || response.status === 304) seedExplorer.offer(response.headers.get("X-Observatory-Seed"));
   if (response.status === 304) {
     if (!worldReady || run !== session.run) {
       mapEtag = null;
@@ -2324,8 +2345,10 @@ function updateCoverage(dimension) {
     const noSurface = !!dimension && surfaceUnavailable(state.dimension, dimension);
     setText(elements.coverage, !dimension ? "Waiting for terrain"
       : noSurface ? "No surface map for this dimension" : "No sampled chunks");
-    // Leave visible markers uncovered; the footer explains the missing terrain.
-    if (dimension && [...dimension.markers.values()].some(isVisible)) setMessage(elements, "", "");
+    // Leave visible markers and seed predictions uncovered; the footer explains the missing terrain.
+    if (dimension && ([...dimension.markers.values()].some(isVisible) || state.mode === "2d" && seedExplorer.active)) {
+      setMessage(elements, "", "");
+    }
     else if (noSurface) {
       setMessage(elements, "No surface map for this dimension",
         "Ceiling dimensions such as the Nether show markers without terrain.");
@@ -2632,6 +2655,7 @@ function drawMap(now) {
   context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
   context.imageSmoothingEnabled = false;
   const dimension = currentDimension();
+  seedExplorer.setDimension(dimension ? state.dimension : null);
   if (overlayDirty) {
     updateDiagnosticsScope();
     const sample = currentDiagnostics();
@@ -2747,6 +2771,7 @@ function drawMap(now) {
         invalidateMap(false);
       }, fadeMillis: terrainFadeMillis(), animate: () => invalidateMap(false),
       savedPages: savedDetail()?.pages ?? null });
+    if (dimension) seedExplorer.draw(context, { camera: state.camera, view: state.view });
     overlay.trail(trail);
     overheadHulls = overheadShips.draw(context, ships, materialFeed.table, state.camera, state.view,
       () => invalidateMap(false));
@@ -2933,7 +2958,10 @@ function hoverAt(point) {
   // Waypoints and gates sit under markers: a marker at the same point takes the hover.
   const navigationHit = point && !hovered && !handle ? navigation.hit(point) : null;
   navigation.hover(navigationHit);
-  canvas.classList.toggle("over-marker", !!hovered || !!navigationHit);
+  // Seed explorer icons sit under everything else and answer only on the 2D map.
+  const seedHit = point && !hovered && !handle && !navigationHit && state.mode === "2d" ? seedExplorer.hit(point) : null;
+  if (seedExplorer.hover(seedHit)) invalidateMap(false);
+  canvas.classList.toggle("over-marker", !!hovered || !!navigationHit || !!seedHit);
   if (hovered === state.hovered) return;
   state.hovered = hovered;
   invalidateMap(false);
@@ -2957,7 +2985,17 @@ function selectAt(point) {
   else {
     const structure = nearestStructure(point);
     if (structure) selectStructure(structure);
-    else navigation.select(navigation.hit(point, mapEditor.tapRadius()));
+    else {
+      const navigationHit = navigation.hit(point, mapEditor.tapRadius());
+      const seedHit = !navigationHit && state.mode === "2d" ? seedExplorer.hit(point) : null;
+      if (seedHit) {
+        seedExplorer.select(seedHit);
+        elements["map-seed"].open = true;
+      } else {
+        if (seedExplorer.selected) seedExplorer.select(null);
+        navigation.select(navigationHit);
+      }
+    }
   }
 }
 
@@ -3015,6 +3053,7 @@ const cameraInput = bindCameraInput(canvas, {
     state.pointer = point;
     updateCoordinates();
     mapEditor.pointer(point);
+    seedPanel.showPointer(point && state.mode === "2d" ? worldPoint(state, point.x, point.y) : null);
   },
   hover: hoverAt,
   tap: selectAt,

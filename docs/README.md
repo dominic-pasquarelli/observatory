@@ -1,7 +1,7 @@
 ---
 title: Documentation index
 status: living
-updated: 2026-12-09
+updated: 2026-12-10
 ---
 
 # Documentation index
@@ -17,7 +17,7 @@ Start with [NEXT](NEXT.md) to resume work. This small index is maintained by han
 | [Architecture](ARCHITECTURE.md) | Components, module seams, protocol and data-quality semantics |
 | [Integration API](API.md) | Java SDK, server scan jobs, observer permissions, versioned JSON and examples |
 | [Client controls](CLIENT_API.md) | GUI-to-Java mapping for inspection, panel navigation, overlays, recordings and exports |
-| [Browser world map](WORLD_MAP.md) | Map access, coverage, moving markers and HTTP schema |
+| [Browser world map](WORLD_MAP.md) | Map access, coverage, moving markers, the seed explorer and HTTP schema |
 | [Airship telemetry](AIRSHIP_TELEMETRY.md) | Pose, velocity, flight history, HTTP routes and Java access |
 | [Waypoints and approaches](NAVIGATION.md) | Shared pins, chart editing, live airship guidance, minimaps and publisher access |
 | [Ship control relay](SHIP_CONTROL.md) | Controller manifests, flight intents, command queues, acknowledgements and controller credentials |

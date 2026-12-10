@@ -5,6 +5,7 @@ import dev.observatory.Observatory;
 import dev.observatory.ObservatoryConfig;
 import dev.observatory.api.ObservatoryNavigation;
 import dev.observatory.control.ShipControlService;
+import dev.observatory.seedmap.SeedMapService;
 import java.io.IOException;
 import java.net.BindException;
 import java.util.Optional;
@@ -83,6 +84,7 @@ public final class WorldMapService {
         if (session != null) {
             session.snapshots().tick(server);
             session.diagnostics().tick(server);
+            if (session.seed() != null) session.seed().tick(server);
         }
     }
 
@@ -126,6 +128,7 @@ public final class WorldMapService {
                 ObservatoryConfig.detailCacheMiB.get() * 1024L * 1024L);
         MapHttp http = null;
         MapSnapshots snapshots = null;
+        SeedMapService seed = null;
         try {
             snapshots = new MapSnapshots(atlas, detailStore);
             var diagnostics = new MapDiagnostics();
@@ -138,6 +141,10 @@ public final class WorldMapService {
             String hostVersion = ModList.get().getModContainerById(Observatory.MOD_ID)
                     .map(mod -> mod.getModInfo().getVersion().toString()).orElse("development");
             var browserAssets = new WebMapAssets(FMLPaths.CONFIGDIR.get().resolve("observatory-map"), hostVersion);
+            var seedAccess = ObservatoryConfig.seedExplorer.get();
+            if (seedAccess != ObservatoryConfig.SeedExplorerAccess.OFF) {
+                seed = new SeedMapService(ObservatoryConfig.seedExplorerThreads.get());
+            }
             http = MapHttp.builder(snapshots::frame)
                     .parts(snapshots::part)
                     .materials(snapshots::materials)
@@ -151,15 +158,17 @@ public final class WorldMapService {
                     .navigation(navigation)
                     .controls(controls)
                     .browserAssets(browserAssets)
+                    .seed(seed, seedAccess == ObservatoryConfig.SeedExplorerAccess.VIEWERS)
                     .start(port);
             if (!resume || http.port() != stored.port() || stored.manageKey() == null) {
                 access.enable(http.port(), key, manageKey);
             }
-            var session = new Session(snapshots, atlas, detailStore, diagnostics, http);
+            var session = new Session(snapshots, atlas, detailStore, diagnostics, seed, http);
             SESSIONS.put(server, session);
             return session;
         } catch (IOException | RuntimeException | Error failure) {
             if (http != null) http.close();
+            if (seed != null) seed.close();
             if (snapshots != null) snapshots.close();
             detailStore.close();
             atlas.close();
@@ -251,6 +260,7 @@ public final class WorldMapService {
         try {
             session.http().close();
         } finally {
+            if (session.seed() != null) session.seed().close();
             // Relayed control state lives only as long as the listener that served it.
             ShipControlService.clear(server);
             try {
@@ -266,5 +276,5 @@ public final class WorldMapService {
     }
 
     private record Session(MapSnapshots snapshots, MapAtlas atlas, MapDetailStore detailStore,
-            MapDiagnostics diagnostics, MapHttp http) {}
+            MapDiagnostics diagnostics, SeedMapService seed, MapHttp http) {}
 }

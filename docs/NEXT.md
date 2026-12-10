@@ -8,6 +8,16 @@ updated: 2026-12-10
 
 ## Active focus
 
+Alpha.45 adds a [seed explorer](WORLD_MAP.md#explore-the-seed) to the 2D browser map ([ADR 0023](decisions/0023-seed-explorer.md)). The **Seed** drawer predicts biomes (surface or a fixed Y), structure starts including strongholds, slime chunks and the world spawn, using the running server's own worldgen, so datapacks and modded biome sources and structure sets count. **Compare loaded chunks** reads chunks that are already loaded and marks biomes and structure starts that differ from the prediction, for worlds whose worldgen changed during play. Only the management link sees it by default; `[browserMap] seedExplorer = "VIEWERS"` shares it without the seed number. Nothing loads or generates chunks. The map protocol stays 11; the seed routes are new HTTP routes. On a disposable dedicated server with normal worldgen, `scripts/seed_smoke.py` passed the automated part of [gate 54](TESTING_AND_UPDATES.md#validation-gates):
+
+- Every structure type that `/locate` found inside the checked area matched a prediction.
+- Slime chunks matched.
+- Predictions wrote nothing to the save.
+- An unchanged world showed no differences.
+- After a datapack moved villages, the village generated earlier read as unexpected.
+
+**Next:** the manual part of gate 54, with modded worldgen, in a copy of the owner's pack.
+
 Alpha.44 makes the browser map change terrain quality per view instead of piece by piece ([ADR 0022](decisions/0022-per-view-terrain-swaps.md)). Explore trades the overhead map for 3D at one zoom with a quarter-second fade once the 3D terrain is ready. A change of level waits until the whole visible area is ready (at most about 2.5 s), then switches together: saved pages, full relief, the 3D overview's sample spacing, and 2D texture resolution. The 3D overview draws finer and takes colors learned from block textures, and deep relief water matches the other levels. The change is browser-only: the protocol stays 11 and the server is unchanged. Node and Chromium tests pass, and mocked worlds in software-rendered Chromium were checked visually. [Gate 53](TESTING_AND_UPDATES.md#validation-gates) needs a real GPU and a real world. [Saved terrain detail](WORLD_MAP.md#saved-terrain-detail)
 
 Alpha.43 judges pens with the residents' own walking rules ([ADR 0021](decisions/0021-walking-rule-pen-check.md)). It handles jumps, drops, slopes, fence corners and open gates. A new **Closed to wandering** status covers pens held only by rails, hazards or deep drops, drawn in orange. Open pens show the shortest way out in red. Each other species inside gets its own check, and roster rows cover every species: age, cooldown, love mode, activity and **Target outside**. The protocol is now 11, so clients and servers must both run alpha.43. GameTests pass in a clean world; [gate 52](TESTING_AND_UPDATES.md#validation-gates) needs real animals watched over days, a dedicated server and the owner's pack. [Inspect a pen](MOB_TERRAIN.md#inspect-a-pen)
@@ -29,6 +39,7 @@ Alpha.39 adds airfields, SIDs and STARs built from shared fixes, with altitude a
 
 | Area | State |
 | --- | --- |
+| Alpha.45 seed explorer | Tests: `check build` passed with 405 Java tests, plus 43 required GameTests, 164 Node tests and 51 Chromium tests. One GameTest pins the replayed fill order to the engine's. `scripts/seed_smoke.py` passed on a disposable dedicated server with normal worldgen and seed 8675309:<br>• **Structures:** every structure type `/locate` found inside the checked area matched a prediction, and `/locate` confirmed 31 sampled predictions at their own chunk.<br>• **Slime chunks:** 16,384 matched an independent implementation.<br>• **Side effects:** predicting a far area created no save file.<br>• **Comparison:** about 425 force-loaded chunks showed no differences; a `/fillbiome` chunk did; after a datapack moved villages, the earlier village read as unexpected.<br>Fixed along the way: exact biome ties showed as false differences, and the biome opacity faded the other layers. Untested: modded worldgen, the owner's pack, a graphical client and a real GPU. [Explore the seed](WORLD_MAP.md#explore-the-seed) · [Audit log](audit-log.md#2026-12-10--alpha45-seed-explorer-on-a-dedicated-server) |
 | Alpha.44 per-view terrain swaps | `check build` passed, along with 155 Node and 45 Chromium tests. One timing-sensitive pan test failed once in an earlier run. A mocked world in software-rendered Chromium showed one level across the view during Explore, 2D and pan sequences, with the overview and detail colors matched. That run still showed pale relief chunk edges once slow pages reached the 2.5 s limit. No real GPU, server or pack run yet. [Audit log](audit-log.md#2026-12-10--alpha44-per-view-terrain-swaps) |
 | Alpha.43 walking-rule pen check | 392 Java tests, the SDK consumer, 40 required GameTests (7 new) and the graphical client smoke passed. In clean test worlds a rail side read **Closed to wandering**, and a four-block platform read the same with drop edges. A one-block dirt wall read **Open**, with its way out named as the jump onto the wall. A fenced slope stayed closed across both levels, and a chicken walked out between diagonal fence posts that held cows. A parity test matched the copied path typing to the engine across 28 block kinds. A side-effect test found no probed position in the server's path cache and the cow, gate and time unchanged. Real animals over time, dedicated servers and the pack are untested. [Audit log](audit-log.md#2026-12-10--alpha43-walking-rule-pen-check) |
 | Alpha.42 block color palette | Combined with alpha.41 map editing: 383 Java tests, the SDK consumer, 33 required GameTests and both graphical smokes passed. `scripts/palette-smoke.sh` drove the Palette tab with real clicks and typing in integrated Survival, including **Flag**, **Flags** and **Look**. Vanilla: 960 blocks read in 1.07 s, face colors matched textures averaged outside the game, and tiles, preview walls and texture mixes rendered; Minecraft alone has few look-alikes, so its **Similar look** mixes are subtle. Before the merge, with Create, Create Aeronautics, Sable, Chipped and Rechiseled: 12,348 blocks read in 8.23 s with none failing, and a **Similar look** stone mix kept to weathered stone textures. Measuring patterns roughly doubled the first read. The owner's pack, resource packs, shaders and real GPUs are untested. [Palette](PALETTE.md) · [Audit log](audit-log.md#2026-12-09--alpha42-palette-combined-with-alpha41-map-editing) |
@@ -83,18 +94,25 @@ Alpha.39 adds airfields, SIDs and STARs built from shared fixes, with altitude a
 
 ## Resume in order
 
-1. Run [gate 53](TESTING_AND_UPDATES.md#validation-gates) on a real GPU against a large explored world: zoom across the Explore hand-over, through surface and relief, and across the edge of saved detail, and compare overview colors with detail. Note any view that waits noticeably before it changes.
-2. Run [gate 52](TESTING_AND_UPDATES.md#validation-gates) in a cloned world: build the four test pens, watch animals for a few in-game days, and repeat one pen on a dedicated server and in the owner's pack. Then start the queued work below, beginning with the terrain scan on the shared walking rules.
-3. Run [gate 51](TESTING_AND_UPDATES.md#validation-gates) in a cloned profile of the current pack: time the palette's first read, compare suggested modded blocks and a **Variation** wall with **Similar look** against the same blocks placed side by side, flag a few costly modded blocks and restart, and pick grass in two biomes. To repeat the mod profile check first, use `scripts/fetch_test_mods.py` as [testing](TESTING_AND_UPDATES.md) describes.
-4. Run [gate 50](TESTING_AND_UPDATES.md#validation-gates) for map editing on a real mouse, trackpad and touch screen, and from a remote browser. [Edit on the map](NAVIGATION.md#edit-on-the-map)
-5. Qualify the [ComputerCraft winch observations](COMPATIBILITY.md#computercraft-rope-observations)
+1. Run the manual part of [gate 54](TESTING_AND_UPDATES.md#validation-gates) in a copy of the owner's pack, since `/locate` saves chunk stubs:
+    - Check a modded structure and a few vanilla ones against `/locate`, then fly there.
+    - Compare biomes with the F3 screen.
+    - Check that **Compare loaded chunks** shows no orange where players explored.
+    - Update a worldgen mod and recheck.
+
+    `python3 scripts/seed_smoke.py` repeats the automated part.
+2. Run [gate 53](TESTING_AND_UPDATES.md#validation-gates) on a real GPU against a large explored world: zoom across the Explore hand-over, through surface and relief, and across the edge of saved detail, and compare overview colors with detail. Note any view that waits noticeably before it changes.
+3. Run [gate 52](TESTING_AND_UPDATES.md#validation-gates) in a cloned world: build the four test pens, watch animals for a few in-game days, and repeat one pen on a dedicated server and in the owner's pack. Then start the queued work below, beginning with the terrain scan on the shared walking rules.
+4. Run [gate 51](TESTING_AND_UPDATES.md#validation-gates) in a cloned profile of the current pack: time the palette's first read, compare suggested modded blocks and a **Variation** wall with **Similar look** against the same blocks placed side by side, flag a few costly modded blocks and restart, and pick grass in two biomes. To repeat the mod profile check first, use `scripts/fetch_test_mods.py` as [testing](TESTING_AND_UPDATES.md) describes.
+5. Run [gate 50](TESTING_AND_UPDATES.md#validation-gates) for map editing on a real mouse, trackpad and touch screen, and from a remote browser. [Edit on the map](NAVIGATION.md#edit-on-the-map)
+6. Qualify the [ComputerCraft winch observations](COMPATIBILITY.md#computercraft-rope-observations)
    in a closed-world copy of World 5 with the pinned mods. Verify the ordinary
    Create Avionics peripheral, compare rest length before and after one
    measured jog, and compare the loaded payload pose with the map. Verify
    a disconnected or unloaded endpoint omits the payload. Review the latest
    [audit entry](audit-log.md) before changing the loaded game profile.
-6. Review the [visual and connected-server checks](TESTING_AND_UPDATES.md#validation-gates). Include a closed pen with two eligible horses, an open gate followed by a rescan, and a client without an authorized Observatory channel.
-7. Repeat in a cloned CurseForge profile with the current pack. Use the [enclosure playtest](MOB_TERRAIN.md) to check a gate and a trench on stationary terrain before investigating moving structures.
+7. Review the [visual and connected-server checks](TESTING_AND_UPDATES.md#validation-gates). Include a closed pen with two eligible horses, an open gate followed by a rescan, and a client without an authorized Observatory channel.
+8. Repeat in a cloned CurseForge profile with the current pack. Use the [enclosure playtest](MOB_TERRAIN.md) to check a gate and a trench on stationary terrain before investigating moving structures.
 
 Build and install commands are in [onboarding](ONBOARDING.md) and [testing and updates](TESTING_AND_UPDATES.md). The [audit log](audit-log.md) records which version and environment each check covered.
 
@@ -102,6 +120,7 @@ Build and install commands are in [onboarding](ONBOARDING.md) and [testing and u
 
 | Work | Revisit when |
 | --- | --- |
+| Seed explorer in the in-game panel and the Java SDK; search for a biome or structure by name across the world; a seed tile cache kept between restarts | Gate 54 confirms predictions on a dedicated server and in the owner's pack. [ADR 0023](decisions/0023-seed-explorer.md) |
 | Terrain scan on the shared walking rules (`server.pathing`), with an open-gate comparison through a block-state override in `LoadedTerrain` | Next session; gate 52 confirms the pen check's rules match watched animals. [ADR 0021](decisions/0021-walking-rule-pen-check.md) |
 | Wander preference map: where random strolls and villager wandering tend to go, from the AI's own position choices | After the terrain scan uses the walking rules |
 | Villager desire lines: routes villagers walk often between beds, jobs and the meeting point, to place paths and doors | After the wander map, using the recorder's visit data |

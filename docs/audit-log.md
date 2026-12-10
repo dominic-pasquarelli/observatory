@@ -8,6 +8,90 @@ updated: 2026-12-10
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
 
+## 2026-12-10 — Alpha.45 seed explorer on a dedicated server
+
+Scope: the automated part of [gate 54](TESTING_AND_UPDATES.md#validation-gates), on a disposable dedicated development server, with the owner's go-ahead to accept the Minecraft EULA for that server only. It also covers the fixes this run found and the new `scripts/seed_smoke.py`.
+
+Environment: Linux cloud container, Java 21, the NeoForge 21.1.265 development server with normal worldgen (`NoiseBasedChunkGenerator`, `MultiNoiseBiomeSource`), seed 8675309, offline mode on loopback, no players. Python stdlib clients for the API and console. Playwright Chromium with SwiftShader for screenshots.
+
+Found and fixed:
+
+- **False differences at exact biome ties.** In an unchanged world, **Compare loaded chunks** marked 3 of 6,160 surface samples in 385 loaded chunks, each a single sample between similar biomes (forest and plains, birch forest and forest). Saved chunks read from disk also differed from the predicted tiles at 2 of 6,400 quarts at the top of the world and 3 of 6,400 at Y −40.
+  - Cause: Minecraft's climate lookup (`Climate.RTree`) keeps the thread's previous answer and keeps it on an exact tie, so the stored biome at a tie depends on generation order. The prediction showed the same order dependence: two of its own requests for one quart answered forest and birch forest.
+  - Fix: `FillOrder`. Before reporting a difference, the comparison repeats the four quarts that generation filled just before it. A new GameTest records a chunk's real fill order and checks `FillOrder` against it.
+  - After the fix: 400 loaded chunks and 6,400 samples, none differing. A chunk changed with `/fillbiome` at ground level was reported with 16 of 16 samples (desert stored, forest predicted).
+  - Biome tiles don't replay generation order, so ties stay visible there, at about 1 cell in 2,000. Documented.
+- **Biome opacity faded the other layers.** `drawBiomes` left the canvas alpha at the biome opacity, so slime chunks, drift marks, structure icons and spawn were drawn faded too. At 45 % opacity, the orange of a differing chunk over water read as grey (78, 110, 135).
+  - The alpha is now restored, and drift marks use a stronger orange with a dark rim.
+  - The Chromium drift test now draws over biomes at 20 % opacity. It failed on the old code (red 71 beside 58) and passes now.
+- **`/locate` saves chunk stubs.** It saves structure-start chunk stubs where it can't decide from saved data, so after the first `/locate` pass, region files appeared up to 512 chunks from spawn. Gate 54 now says to use `/locate` only in a copy of a real world.
+
+Manual checks (seed 8675309):
+
+- **Summary and access.** 64 biomes, 34 structures and 17 sets. Map responses carry `X-Observatory-Seed: manage`, and the map key gets `401` on seed routes.
+- **Structure prediction.**
+  - Structure tiles predicted 233 starts in 256² chunks around spawn in 12.4 s (level 2), and 1,974 starts in 768² chunks in 99.6 s (level 3).
+  - Mineshafts and buried treasure were omitted at those levels and reported as omitted.
+  - No tile had errors or was truncated.
+- **`/locate` from spawn.** All 26 overworld types it found matched a predicted start, including the stronghold and a mansion 3,390 blocks away. 6 types (Nether, End and badlands) were absent from both.
+- **Reverse `/locate`.** 40 of 40 sampled predicted starts were confirmed at their own chunk; at level 0, mineshafts and buried treasure matched too.
+- **Side effects.** 231 seed requests over a far, untouched area left the save's region files unchanged, and the loaded chunk count stayed at 35. Two spawn-area entity files changed, and changed the same way in a 20 s control with no requests.
+- **Screenshots against the real server.** The wide view drew biomes, every predicted type and strongholds. The close view drew slime chunks and the `/fillbiome` chunk in orange. There were no console errors.
+
+`python3 scripts/seed_smoke.py` (stdlib only, about 5 minutes), final run passed:
+
+- Seed matches `/seed`.
+- 233 starts around spawn in 15 s.
+- `/locate` from spawn matched 23 types; 6 were absent in both, and 5 lay beyond the 256² checked area (igloo, mansion, swamp portal, swamp hut, snowy village). `/locate` confirmed 31 sampled predictions at their chunk.
+- 16,384 slime chunks matched an independent implementation of the vanilla rule.
+- 40 biome tiles and 3 structure tiles over a far area created no save file. Average tick: 0.3 ms before, 0.7 ms while predicting.
+- 425 force-loaded chunks and 6,800 surface samples: none differing. 2 starts matched, including a village at chunk (−17, 22).
+- Saved chunks on disk against predicted tiles: 9 of 14,368 quarts differ, all at exact ties.
+- After `/fillbiome`, only chunk (2, 2) differs.
+- A datapack moving villages (spacing 12, separation 4, new salt) was loaded on restart:
+  - The summary shows spacing 12.
+  - `/locate village_plains` answers a new prediction, (−23, −20).
+  - The village generated before reads unexpected.
+  - 1 newly predicted start is missing from chunks generated before.
+
+Earlier runs of the script, before its baseline tick reading waited for `/locate` to settle, passed with the same results.
+
+Checks on the final tree:
+
+- `./gradlew --no-daemon check build`: passed, 405 Java tests.
+- `./gradlew --no-daemon runGameTestServer`: all 43 required GameTests passed, including the new `fillOrderFollowsChunkGeneration`.
+- Node: 164 passed.
+- `node --test --test-concurrency=1 src/test/browser/*.test.cjs`: 51 passed.
+- `python3 -m pytest -q src/test/python`: 17 passed, 14 skipped (no PowerShell).
+
+Not run: modded biome sources and structure sets (only a datapack changing a vanilla set), the owner's pack, a graphical client, flying to structures, F3 comparisons, a real GPU.
+
+Next: the manual part of gate 54 in a copy of the owner's pack.
+
+## 2026-12-10 — Alpha.45 seed explorer
+
+Scope ([ADR 0023](decisions/0023-seed-explorer.md)):
+
+- New `seedmap` package. It predicts surface or fixed-Y biomes, structure starts (random-spread cells, concentric rings, otherwise a capped chunk scan), slime chunks and the world spawn from the running server's own chunk generator, biome source, random state and structure state.
+- **Compare loaded chunks** copies stored surface biomes and structure starts from chunks already loaded (`getChunkNow`, within 800 µs per tick) and compares them on a worker. Nothing is loaded, generated or saved.
+- New HTTP scope and routes under `/api/v1/seed`. `[browserMap] seedExplorer` is `OFF`, `MANAGE` (default) or `VIEWERS`; `seedExplorerThreads` is 1–4. Authorized map responses carry `X-Observatory-Seed` so the browser asks only when its key qualifies.
+- Browser **Seed** drawer and 2D layers (`seed-client.js`, `seed-explorer.js`, `seed-panel.js`, `seed-tiles.js`, `seed-palette.js`), added to the map-update bundle lists. The map protocol stays 11. Version 0.1.0-alpha.45.
+
+Environment: Linux cloud container, Java 21, NeoForge 21.1.265 userdev, Node 22 test runner, Playwright Chromium with SwiftShader software rendering, and a mock seed API inside the Chromium test. No dedicated server, graphical client or real world ran.
+
+Checks on the final tree:
+
+- `./gradlew --no-daemon check build`: passed, with 405 Java tests (none failed or skipped). New: `SeedHttpTest` (access policy, viewer sharing, `202` with `Retry-After`, no routes when off, refused writes, the capability header), `SeedQueryTest`, `SeedWorkerTest`.
+- `./gradlew --no-daemon runGameTestServer`: all 42 required GameTests passed (2 new). One checks that predictions leave the level's loaded chunk count unchanged. The other generates chunks, compares them, changes their biomes and expects the comparison to report the change. The GameTest server uses Minecraft's flat test world, so normal noise worldgen and real structures are untested.
+- `node --test "src/test/js/*.test.mjs"`: 164 passed (9 new tile-math tests).
+- `node --test --test-concurrency=1 src/test/browser/*.test.cjs`: 51 passed (6 new). The new tests cover a view-only link and a server without the seed explorer (no seed requests), a shared explorer without the seed number, a preparing server, biome colors, structure filters and details, and drift marks. An earlier run failed `relief-worker.test.cjs`, because the browser requested the seed summary from a mock without seed routes and logged a `404`. The capability header fixed it.
+- `python3 -m pytest -q src/test/python`: 17 passed, 14 skipped because PowerShell is not installed here.
+- Found and fixed during the work: a worker race that could drop a job's running mark while it queued its own continuation, and an index of `-1` in the comparison when no sample differed (caught by the GameTest).
+
+Not run: [gate 54](TESTING_AND_UPDATES.md#validation-gates). It needs a dedicated server with normal worldgen, compared against `/locate`. A disposable development server needs the Minecraft EULA accepted, which waits for the owner's go-ahead. Also not run: the graphical and multiplayer smokes, modded worldgen, a real GPU and the owner's pack.
+
+Next: gate 54 on a dedicated server, then with a modded biome source or structure set.
+
 ## 2026-12-10 — Alpha.44 per-view terrain swaps
 
 Scope ([ADR 0022](decisions/0022-per-view-terrain-swaps.md)):

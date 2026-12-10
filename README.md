@@ -46,7 +46,7 @@ Use the **Open Observatory** shortcut or enter `/observatory` to open the non-pa
 
 Servers control authorization in every game mode. Normal observation leaves AI behavior, POI reservations and the world clock unchanged.
 
-Use `/observatory_map` to open the fullscreen browser map from a singleplayer world or dedicated server. Turn on **Mob paths** and **Structures** from **Layers** to inspect live navigation and generated bounds over the terrain. The map also shows live player locations and moving Aeronautics craft when the optional integrations are present. [Open and configure the browser map](docs/WORLD_MAP.md)
+Use `/observatory_map` to open the fullscreen browser map from a singleplayer world or dedicated server. Turn on **Mob paths** and **Structures** from **Layers** to inspect live navigation and generated bounds over the terrain. The map also shows live player locations and moving Aeronautics craft when the optional integrations are present. With the management link, the **Seed** drawer predicts biomes, structures, strongholds and slime chunks from the server's own worldgen, modded worldgen included, and checks loaded chunks against the prediction. [Open and configure the browser map](docs/WORLD_MAP.md) · [Explore the seed](docs/WORLD_MAP.md#explore-the-seed)
 
 For a first smoke test and server settings, use [onboarding](docs/ONBOARDING.md). See the [Windows updater and CurseForge setup](docs/TESTING_AND_UPDATES.md#update-a-test-profile-on-windows) for installation.
 

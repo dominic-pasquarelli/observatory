@@ -22,6 +22,7 @@ BROWSER_ASSETS = (
     "trail-camera.js", "flight-instruments.js", "relief.js", "relief-mesh.js", "relief-jobs.js", "relief-worker.js",
     "overhead.js", "airship-top.js", "web-update.js", "terrain-schedule.js", "ship-controls.js",
     "terrain-detail.js", "terrain-store.js", "chart-svg.js", "chart-viewer.js", "map-edit.js", "map-editor.js",
+    "seed-tiles.js", "seed-palette.js", "seed-client.js", "seed-explorer.js", "seed-panel.js",
 )
 MAX_BUNDLE_BYTES = 2 * 1024 * 1024
 MAX_ASSET_BYTES = 1024 * 1024

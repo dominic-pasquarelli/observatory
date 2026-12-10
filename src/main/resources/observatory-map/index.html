@@ -538,6 +538,98 @@
         </div>
       </details>
 
+      <details class="map-drawer seed-drawer" id="map-seed" name="map-panel" hidden>
+        <summary class="drawer-toggle" title="Seed explorer: biomes, structures and slime chunks predicted from the world seed">
+          <svg class="seed-icon" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+               stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M8 14.5V8m0 0C8 4.9 5.7 2.7 2.6 2.7 2.6 5.8 4.9 8 8 8Zm0 0c0-2.6 2-4.5 4.8-4.5 0 2.6-2.1 4.5-4.8 4.5Z"/>
+          </svg>
+          <span class="seed-label">Seed</span>
+        </summary>
+        <div class="drawer-panel seed-panel">
+          <section class="side-section" aria-label="Seed explorer">
+            <label class="layer seed-master">
+              <span class="seed-key" aria-hidden="true"></span>
+              <span>Show seed layers</span>
+              <input id="seed-enabled" type="checkbox">
+            </label>
+            <p id="seed-status" class="seed-status" role="status"></p>
+            <div id="seed-identity" class="seed-identity" hidden>
+              <span>Seed</span>
+              <code id="seed-value"></code>
+              <button id="seed-copy" class="button" type="button">Copy</button>
+            </div>
+            <p id="seed-action-status" class="seed-action-status" role="status"></p>
+          </section>
+          <section class="side-section" aria-label="Seed layers">
+            <label class="layer">
+              <span class="seed-biome-key" aria-hidden="true"></span>
+              <span>Biomes</span>
+              <input id="seed-biomes" type="checkbox">
+            </label>
+            <div class="seed-options">
+              <label for="seed-biome-y">Height</label>
+              <select id="seed-biome-y"><option value="surface">Surface</option></select>
+              <label for="seed-opacity">Opacity</label>
+              <input id="seed-opacity" type="range" min="20" max="100" step="5">
+            </div>
+            <label class="layer" title="Structure starts predicted from the seed and this server's structure sets">
+              <span class="seed-structure-key" aria-hidden="true"></span>
+              <span>Structures</span>
+              <input id="seed-structures" type="checkbox">
+            </label>
+            <label class="layer">
+              <span class="seed-slime-key" aria-hidden="true"></span>
+              <span>Slime chunks</span>
+              <input id="seed-slime" type="checkbox">
+            </label>
+            <label class="layer">
+              <span class="seed-spawn-key" aria-hidden="true"></span>
+              <span>World spawn</span>
+              <input id="seed-spawn" type="checkbox">
+            </label>
+            <label class="layer" title="Compares what already loaded chunks store with the prediction. Never loads or generates chunks.">
+              <span class="seed-drift-key" aria-hidden="true"></span>
+              <span>Compare loaded chunks</span>
+              <input id="seed-drift" type="checkbox">
+            </label>
+          </section>
+          <section class="side-section" id="seed-selection" aria-label="Selected seed feature" hidden>
+            <div class="section-heading">
+              <h2 id="seed-selection-title"></h2>
+              <button id="seed-selection-close" class="seed-close" type="button" aria-label="Clear selection" title="Clear selection">×</button>
+            </div>
+            <dl id="seed-selection-facts" class="seed-facts"></dl>
+            <div class="seed-actions">
+              <button id="seed-selection-center" class="button" type="button">Centre map</button>
+              <button id="seed-selection-copy" class="button" type="button">Copy coordinates</button>
+            </div>
+          </section>
+          <section class="side-section" id="seed-drift-section" aria-label="Loaded chunk comparison" hidden>
+            <div class="section-heading"><h2>Loaded chunks</h2></div>
+            <p id="seed-drift-summary" class="seed-note"></p>
+          </section>
+          <section class="side-section" id="seed-structure-section" aria-label="Structures in view" hidden>
+            <div class="section-heading">
+              <h2>Structures in view</h2>
+              <span class="seed-heading-actions">
+                <button id="seed-structures-all" class="seed-link" type="button">Show all</button>
+                <button id="seed-structures-none" class="seed-link" type="button">Hide these</button>
+              </span>
+            </div>
+            <ul id="seed-structure-list" class="seed-list"></ul>
+            <p id="seed-structure-empty" class="side-empty" hidden>No predicted structures in view yet.</p>
+          </section>
+          <section class="side-section" id="seed-biome-section" aria-label="Biomes in view" hidden>
+            <div class="section-heading"><h2>Biomes in view</h2></div>
+            <ul id="seed-biome-list" class="seed-list"></ul>
+          </section>
+          <section class="side-section" aria-label="About these predictions">
+            <ul id="seed-notes" class="seed-notes"></ul>
+          </section>
+        </div>
+      </details>
+
       <details class="map-drawer" id="map-settings" name="map-panel">
         <summary class="drawer-toggle" title="Map settings">
           <svg class="settings-icon" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor"
@@ -633,6 +725,7 @@
         <div class="map-footer">
           <span id="coverage">Waiting for terrain</span>
           <span id="loading" class="loading-key" hidden></span>
+          <span id="seed-hover" class="seed-hover" hidden></span>
           <div class="map-legend">
             <span id="material-key" class="material-key" hidden></span>
             <span id="archive-key" class="archive-key" title="Overview of terrain sampled earlier" hidden><i aria-hidden="true"></i> Archived terrain</span>
