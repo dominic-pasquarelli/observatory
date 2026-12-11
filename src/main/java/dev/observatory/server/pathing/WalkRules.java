@@ -98,6 +98,13 @@ public final class WalkRules extends WalkNodeEvaluator {
     /** Whether the mob may start a path standing here (WalkNodeEvaluator.canStartAt). */
     public boolean standable(int x, int y, int z) { return canStartAt(new BlockPos(x, y, z)); }
 
+    /**
+     * Forgets the nodes of an earlier search, as {@code NodeEvaluator.prepare} does before each
+     * engine search, so a new search starts from fresh costs and links. Per-position path types
+     * stay cached: they don't depend on the search.
+     */
+    public void resetSearch() { nodes.clear(); }
+
     /** A fresh node for a start position, typed and costed as a path start would be. */
     public Node start(int x, int y, int z) { return getStartNode(new BlockPos(x, y, z)); }
 

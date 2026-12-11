@@ -2,6 +2,8 @@ package dev.observatory.server.pathing;
 
 import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
+import it.unimi.dsi.fastutil.longs.LongList;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -18,6 +20,10 @@ import net.minecraft.world.level.pathfinder.Node;
  * node budget, so it is the most a single path could reach: if the flood can't leave an area,
  * no path from the start can. A flood that does leave shows a walkable route, which a mob's AI
  * may or may not choose. Advances in bounded slices on the server thread.
+ *
+ * <p>By default the flood stops at the first step out of bounds. {@link #mapping} instead maps
+ * the whole area: it keeps going, records every step out as an exit, and may start from several
+ * places at once.
  */
 public final class WalkFlood {
     public enum Outcome { RUNNING, CLOSED, ESCAPED, UNKNOWN, TOO_LARGE }
@@ -37,6 +43,8 @@ public final class WalkFlood {
     private final Bounds bounds;
     private final int maxNodes;
     private final long seed;
+    private final boolean mapping;
+    private final LongArrayList exits = new LongArrayList();
     private final Node[] buffer = new Node[32];
     private final ArrayDeque<Node> frontier = new ArrayDeque<>();
     private final Long2LongOpenHashMap parents = new Long2LongOpenHashMap();
@@ -48,13 +56,41 @@ public final class WalkFlood {
     private Outcome outcome = Outcome.RUNNING;
 
     public WalkFlood(WalkRules rules, Node start, Bounds bounds, int maxNodes) {
+        this(rules, start, bounds, maxNodes, false);
+    }
+
+    private WalkFlood(WalkRules rules, Node start, Bounds bounds, int maxNodes, boolean mapping) {
         this.rules = rules;
         this.bounds = bounds;
         this.maxNodes = maxNodes;
+        this.mapping = mapping;
         this.seed = key(start);
         parents.defaultReturnValue(NONE);
         parents.put(seed, seed);
         frontier.add(start);
+    }
+
+    /**
+     * A flood that maps everything connected to its starts inside the bounds instead of stopping
+     * at the first exit. It ends {@link Outcome#ESCAPED} when any step left the bounds, with
+     * every such step in {@link #exits()}. {@link #addStart} ignores starts outside the bounds.
+     */
+    public static WalkFlood mapping(WalkRules rules, Node start, Bounds bounds, int maxNodes) {
+        return new WalkFlood(rules, start, bounds, maxNodes, true);
+    }
+
+    /**
+     * Adds another start to a mapping flood before it completes. False when the start was
+     * already reached, lies outside the bounds or the flood is complete.
+     */
+    public boolean addStart(Node start) {
+        if (!mapping) throw new IllegalStateException("only a mapping flood takes more starts");
+        long position = key(start);
+        if (outcome != Outcome.RUNNING || parents.containsKey(position)
+                || !bounds.contains(start.x, start.y, start.z, rules.width())) return false;
+        parents.put(position, position);
+        frontier.add(start);
+        return true;
     }
 
     public static long key(Node node) { return BlockPos.asLong(node.x, node.y, node.z); }
@@ -66,6 +102,13 @@ public final class WalkFlood {
     /** Every reached node, as {@link BlockPos#asLong} footprint corners. */
     public LongSet nodes() { return parents.keySet(); }
     public int size() { return parents.size(); }
+    /**
+     * Steps out of bounds a mapping flood found, as pairs of {@link BlockPos#asLong} values: the
+     * last node inside, then the first beyond. In the order found.
+     */
+    public LongList exits() { return exits; }
+    /** Whether a reached node is one of the flood's starts. */
+    public boolean isStart(long position) { return parents.get(position) == position; }
     /** The first exception a rule raised for this flood, which left its area unknown. */
     @Nullable public RuntimeException failure() { return failure; }
 
@@ -84,7 +127,7 @@ public final class WalkFlood {
         route.add(BlockPos.of(beyond));
         for (long at = exit; ; at = parents.get(at)) {
             route.add(BlockPos.of(at));
-            if (at == seed || route.size() > parents.size() + 1) break;
+            if (parents.get(at) == at || route.size() > parents.size() + 1) break;
         }
         Collections.reverse(route);
         return route;
@@ -97,7 +140,7 @@ public final class WalkFlood {
             if (System.nanoTime() >= deadline) return;
             Node node = frontier.poll();
             if (node == null) {
-                outcome = unknown ? Outcome.UNKNOWN : Outcome.CLOSED;
+                outcome = unknown ? Outcome.UNKNOWN : exit != NONE ? Outcome.ESCAPED : Outcome.CLOSED;
                 return;
             }
             long at = key(node);
@@ -119,10 +162,17 @@ public final class WalkFlood {
                 if (dx == 0 ^ dz == 0) sides |= (byte) (1 << side(dx, dz).get2DDataValue());
                 long position = key(next);
                 if (!bounds.contains(next.x, next.y, next.z, rules.width())) {
-                    exit = at;
-                    beyond = position;
-                    outcome = Outcome.ESCAPED;
-                    return;
+                    if (exit == NONE) {
+                        exit = at;
+                        beyond = position;
+                    }
+                    if (!mapping) {
+                        outcome = Outcome.ESCAPED;
+                        return;
+                    }
+                    exits.add(at);
+                    exits.add(position);
+                    continue;
                 }
                 if (parents.containsKey(position)) continue;
                 parents.put(position, at);
