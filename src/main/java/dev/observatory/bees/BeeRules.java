@@ -65,4 +65,14 @@ public final class BeeRules {
     public static final int POWDER_SNOW = 1 << (Airspace.FEATURE_SHIFT + 7);
     /** Crops and plants that bees carrying nectar help grow. */
     public static final int GROWABLE = 1 << (Airspace.FEATURE_SHIFT + 8);
+
+    /** The bee navigation's {@code isStableDestination}: anything but air below. Unknown ground is refused. */
+    public static boolean stableDestination(Airspace space, int x, int y, int z) {
+        return space.known(x, y - 1, z) && !space.has(x, y - 1, z, Airspace.AIR);
+    }
+
+    /** {@code Bee.getWalkTargetValue}: air is worth flying to, anything else isn't. */
+    public static double walkTargetValue(Airspace space, int x, int y, int z) {
+        return space.has(x, y, z, Airspace.AIR | Airspace.KNOWN) ? 10.0 : 0.0;
+    }
 }

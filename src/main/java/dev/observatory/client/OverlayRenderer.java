@@ -3,6 +3,7 @@ package dev.observatory.client;
 import com.mojang.blaze3d.vertex.ByteBufferBuilder;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import dev.observatory.model.ApiaryData;
 import dev.observatory.model.InspectionData.AreaScan;
 import dev.observatory.model.InspectionData.BellView;
 import dev.observatory.model.InspectionData.BlockBounds;
@@ -122,6 +123,9 @@ public final class OverlayRenderer {
             WorldOverlay world = live && !enclosureFocused && !ClientState.worldScanPending() ? snapshot.world() : null;
             if (world != null && world.layer() != ClientState.worldLayer) world = null;
             if (world != null) drawWorld(pose, camera, world, alpha);
+            ApiaryData.View apiary = live && ApiaryClient.hasAnchor() ? snapshot.apiary() : null;
+            if (!ApiaryOverlay.drawable(apiary)) apiary = null;
+            if (apiary != null) drawApiaryMap(pose, camera, apiary, alpha);
             boolean showVisits = recorded && ClientState.routeHeatmap;
             if (showVisits) drawRouteHeatmap(pose, camera, route.visitHeatmap(ClientState.routePlaybackIndex), alpha);
 
@@ -129,6 +133,7 @@ public final class OverlayRenderer {
             if (recorded) drawRecordedRoute(pose, lines, camera, route.samples(), !showVisits, alpha);
             if (!live) return;
             if (world != null) drawWorldBounds(pose, lines, camera, world, alpha);
+            if (apiary != null) ApiaryOverlay.draw(pose, lines, camera, apiary, alpha);
             float partialTick = event.getPartialTick().getGameTimeDeltaPartialTick(false);
             EnclosureView enclosure = snapshot.enclosure();
             if (enclosure != null && !ClientState.enclosurePending()) {
@@ -237,6 +242,7 @@ public final class OverlayRenderer {
     public static void reset() {
         buffers = null;
         EnclosureOverlay.reset();
+        ApiaryOverlay.reset();
         if (allocation != null) {
             allocation.close();
             allocation = null;
@@ -349,11 +355,23 @@ public final class OverlayRenderer {
         }
     }
 
+    private static void drawApiaryMap(PoseStack pose, Vec3 camera, ApiaryData.View view, float alpha) {
+        if (!ApiaryOverlay.hasMap(view)) return;
+        RenderType renderType = RenderType.debugQuads();
+        VertexConsumer quads = buffers.getBuffer(renderType);
+        try {
+            ApiaryOverlay.drawMap(pose, quads, camera, view, alpha);
+        } finally {
+            buffers.endBatch(renderType);
+        }
+    }
+
     private static void drawBellRange(PoseStack pose, VertexConsumer lines, Vec3 camera, BellView bell, float alpha) {
         drawRange(pose, lines, camera, bell.center(), bell.hearingRadius(), BELL_EDGE, alpha);
     }
 
-    private static void drawRange(PoseStack pose, VertexConsumer lines, Vec3 camera, Point center, double radius,
+    /** A sphere of {@code radius} drawn as one horizontal and two vertical circles. */
+    static void drawRange(PoseStack pose, VertexConsumer lines, Vec3 camera, Point center, double radius,
             float[] color, float alpha) {
         if (radius <= 0) return;
         double previousX = radius;
@@ -421,7 +439,7 @@ public final class OverlayRenderer {
         }
     }
 
-    private static void quad(PoseStack pose, VertexConsumer quads, Vec3 camera,
+    static void quad(PoseStack pose, VertexConsumer quads, Vec3 camera,
             double x, double y, double z, double size, double padding, int argb) {
         float x0 = (float) (x + padding - camera.x);
         float z0 = (float) (z + padding - camera.z);

@@ -808,13 +808,12 @@ public final class BeeSimulation {
 
         @Override
         public boolean stableDestination(Airspace space, int x, int y, int z) {
-            // The bee's navigation: anything but air below.
-            return space.known(x, y - 1, z) && !space.has(x, y - 1, z, Airspace.AIR);
+            return BeeRules.stableDestination(space, x, y, z);
         }
 
         @Override
         public double walkTargetValue(Airspace space, int x, int y, int z) {
-            return space.has(x, y, z, Airspace.AIR | Airspace.KNOWN) ? 10.0 : 0.0;
+            return BeeRules.walkTargetValue(space, x, y, z);
         }
     }
 

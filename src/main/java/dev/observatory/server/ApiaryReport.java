@@ -165,7 +165,8 @@ final class ApiaryReport {
                     : (flags & BeeRules.POWDER_SNOW) != 0 ? MarkerKind.POWDER_SNOW : null;
             if (hazard != null) {
                 if (touchesReach(airspace, reach, x, y, z)) hazards.add(new Marker(x, y, z, hazard, 0, 0));
-            } else if ((flags & BeeRules.FLOWER) != 0) {
+            } else if ((flags & BeeRules.FLOWER) != 0 && touchesReach(airspace, reach, x, y, z)) {
+                // Like hazards, only flowers bees can reach are marked; the panel counts them as such.
                 int count = result == null ? 0 : result.pollinations().getOrDefault(index, 0);
                 flowers.add(new Marker(x, y, z, MarkerKind.FLOWER, 0, count));
             }

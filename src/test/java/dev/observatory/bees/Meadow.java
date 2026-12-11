@@ -9,26 +9,26 @@ import java.util.Map;
  * costs imitate a vanilla bee's in the simple cases used here (open air, surfaces, walls, water and
  * its border); GameTests check the real typing against the engine.
  */
-final class Meadow {
-    enum Block { STONE, WATER, FLOWER, WITHER_ROSE, CACTUS, HIVE }
+public final class Meadow {
+    public enum Block { STONE, WATER, FLOWER, WITHER_ROSE, CACTUS, HIVE }
 
     private final int radius, ground, height;
     private final Map<Long, Block> blocks = new HashMap<>();
 
     /** Ground fills y below {@code ground}; the box spans {@code radius} around the origin and {@code height} up. */
-    Meadow(int radius, int ground, int height) {
+    public Meadow(int radius, int ground, int height) {
         this.radius = radius;
         this.ground = ground;
         this.height = height;
     }
 
-    Meadow put(int x, int y, int z, Block block) {
+    public Meadow put(int x, int y, int z, Block block) {
         blocks.put(key(x, y, z), block);
         return this;
     }
 
     /** A column of stone from the ground up to and including {@code top}. */
-    Meadow wall(int x, int z, int top) {
+    public Meadow wall(int x, int z, int top) {
         for (int y = ground; y <= top; y++) put(x, y, z, Block.STONE);
         return this;
     }
@@ -44,7 +44,7 @@ final class Meadow {
 
     private boolean solid(Block block) { return block == Block.STONE || block == Block.HIVE; }
 
-    Airspace build() {
+    public Airspace build() {
         int minY = ground - 2;
         var builder = new Airspace.Builder(-radius, minY, -radius, 2 * radius + 1, height + 2, 2 * radius + 1, -64, 320);
         for (int x = -radius; x <= radius; x++) {
@@ -89,7 +89,7 @@ final class Meadow {
         return builder.build();
     }
 
-    static boolean[] daylightNights() {
+    public static boolean[] daylightNights() {
         boolean[] night = new boolean[24000];
         for (int time = 13188; time < 22812; time++) night[time] = true;
         return night;
