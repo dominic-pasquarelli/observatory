@@ -5,13 +5,14 @@ import dev.observatory.model.InspectionData.AreaScan;
 import dev.observatory.model.InspectionData.EnclosureView;
 import dev.observatory.model.InspectionData.Snapshot;
 import dev.observatory.model.InspectionData.WorldOverlay;
+import dev.observatory.model.VillageData;
 
 import java.util.Objects;
 
 /**
  * Sender-side record of the overlays a viewer already holds.
  *
- * <p>A finished terrain, World, enclosure or bee result can stay visible for a minute or more.
+ * <p>A finished terrain, World, enclosure, bee or village result can stay visible for a minute or more.
  * Instead of re-encoding thousands of unchanged tiles each second, the sender references
  * the copy the receiver already has. The receiver mirrors this state in
  * {@link SnapshotAssembler}; both change only when a snapshot is sent, in order.
@@ -21,6 +22,7 @@ public final class OverlayDelta {
     private WorldOverlay world;
     private EnclosureView enclosure;
     private ApiaryData.View apiary;
+    private VillageData.View village;
 
     /** Compares with what was last sent, then records this snapshot as sent. */
     public OverlayReuse next(Snapshot snapshot) {
@@ -30,12 +32,15 @@ public final class OverlayDelta {
         scan = snapshot.scan();
         world = snapshot.world();
         boolean apiarySame = snapshot.apiary() != null && same(apiary, snapshot.apiary());
+        boolean villageSame = snapshot.village() != null && same(village, snapshot.village());
         enclosure = snapshot.enclosure();
         apiary = snapshot.apiary();
+        village = snapshot.village();
         return new OverlayReuse(scanSame, scanSame ? fingerprint(scan) : 0,
                 worldSame, worldSame ? fingerprint(world) : 0,
                 enclosureSame, enclosureSame ? fingerprint(enclosure) : 0,
-                apiarySame, apiarySame ? fingerprint(apiary) : 0);
+                apiarySame, apiarySame ? fingerprint(apiary) : 0,
+                villageSame, villageSame ? fingerprint(village) : 0);
     }
 
     /** Forget what was sent, so the next snapshot carries every overlay in full. */
@@ -44,6 +49,7 @@ public final class OverlayDelta {
         world = null;
         enclosure = null;
         apiary = null;
+        village = null;
     }
 
     private static boolean same(Object sent, Object current) {
@@ -71,5 +77,11 @@ public final class OverlayDelta {
         return Objects.hash(apiary.status().ordinal(), apiary.requestId(), apiary.sampledAt(), apiary.progress(),
                 apiary.note(), apiary.hives().size(), apiary.bees().size(), apiary.columns().size(),
                 apiary.markers().size(), apiary.trails().size(), apiary.findings(), apiary.reachCells());
+    }
+
+    static int fingerprint(VillageData.View village) {
+        return Objects.hash(village.status().ordinal(), village.scope().ordinal(), village.requestId(), village.sampledAt(),
+                village.progress(), village.note(), village.residents().size(), village.pois().size(), village.routes().size(),
+                village.cells().size(), village.markers().size(), village.findings(), village.walkCells());
     }
 }

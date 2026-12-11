@@ -8,6 +8,37 @@ updated: 2026-12-11
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
 
+## 2026-12-11 — Alpha.47 village check
+
+Scope: the new [village check](VILLAGE_CHECK.md): an engine-equivalent ground route search, a mapping flood, the server scan and report, protocol 13, and the **Village** tab and overlay. It covers compile, unit tests, GameTests on a clean server and graphical runs in a clean integrated world. It does not cover real villagers watched through a day, a dedicated server with a connected client, or the owner's pack.
+
+Environment: Linux cloud container, Java 21, NeoForge 21.1.265 development client and GameTest server, Xvfb with Mesa software rendering, flat Survival worlds.
+
+Checks on the final tree:
+
+- **`./gradlew check build`:** passed, 461 Java tests with none failing or skipped. New tests:
+  - the pure day order, outcomes and search-again rule (`VillageRoutesTest`);
+  - the codec's limits and rejections, including routes as byte steps and a worst-case village view (`VillageCodecTest`). The worst-case snapshot with every overlay stays under the 1 MiB limit (`SnapshotCodecTest`);
+  - findings, their levels and order, and that the box never reads as a wander limit (`VillageReportTest`);
+  - the panel text, clock times and walk-area strips (`VillageTextTest`), and the village request rate apart from the bee one (`InspectionRequestBufferTest`).
+- **`./gradlew runGameTestServer`:** all 50 required tests passed, 2 of them new.
+  - **Routes:** `WalkSearch` matched `villager.getNavigation().createPath` node by node from 4 starts to 11 targets at two accuracies, with wooden doors, iron doors and a shortened follow range. The log line reads "137 routes reached, 127 fell short, all as the engine".
+  - **Village check and side effects:** around a bell with an open bed, a composter and a walled-in bed, the farmer's three routes arrived, the walled bed's route fell short with a pin where it stopped, no day route left the unreached bed, and a finding named the villager. Before and after the check, the villagers' saved data, navigation, six brain memories, the POI tickets and types, the day and game time and the loaded chunk count were unchanged. A single-villager check held only that villager.
+  - Adding a GameTest moved the test grid so two bee tests' captures started on chunk edges that weren't ticking. Those tests now force-load their margin and wait for it to tick.
+- **`scripts/village-smoke.sh`:** passed in a clean integrated world. The fixture had a bell, an open bed, a composter, a farmer, and an unemployed villager whose bed sits inside a two-high stone ring.
+  - Clicking the bell opened the **Village** tab. The check found 2 villagers, 9 planned routes (7 arrive, 2 fall short), 9,397 standing spots and 386 marks: 2 short pins and 384 spots where ground leaves the 97×97 box.
+  - The findings named the walled villager's bed route and its day route as falling short. They also listed the missing workstation, then noted where ground leaves the box.
+  - Key `9` switched tabs. **Selected villager** checked the farmer alone: 6 of 6 routes arrive. The **Day** toggle hid that layer, and **Clear** emptied the tab.
+  - `scripts/bee-smoke.sh` still passed with the ninth tab: 8 runs of 3 days modelled 54 honey deliveries. `scripts/client-smoke.sh` also passed.
+
+Found and fixed:
+
+- The overlay's walk-area tint was too faint to see on grass; it is now a paler, stronger tint.
+- Every finding was colored as a warning, including the all-clear. Findings now carry a level: warnings first, then the all-clear, then notes such as where ground leaves the box.
+- The smoke's first fixtures lost the farmer's workstation. A block placed inside a server task registers its POI in a later task, so the fixture's POI claims failed silently, and the other villager took the free composter. The fixture now claims places in a second task and fails if a claim doesn't take, and the GameTest checks its claims too. The check itself reported each state correctly as the brain held it.
+
+Limitations: routes are checked against the engine's search, not against villagers watched over a day. Gate 56's manual part, a dedicated server with a client, and the owner's pack remain. [Gate 56](TESTING_AND_UPDATES.md#validation-gates)
+
 ## 2026-12-11 — Alpha.46 bee check
 
 Scope: the new [bee check](BEES.md): pure flight and bee modules, the server scan and worker, protocol 12, and the **Bees** tab and overlay. It covers compile, unit tests, GameTests on a clean server and graphical runs in a clean integrated world. It does not cover real bees watched over days, a dedicated server with a connected client, or the owner's pack.

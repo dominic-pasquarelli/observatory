@@ -202,11 +202,11 @@ class SnapshotCodecTest {
                 new AreaScan(id,new Point(0,64,0),24,Collections.nCopies(InspectionLimits.MAX_TILES,new Tile(1,64,2,0)),true,"truncated", "current", true, false, InspectionLimits.MAX_TILES, 0, 0),
                 new WorldOverlay(WorldLayer.BLOCK_LIGHT, new Point(0, 64, 0), 24,
                         Collections.nCopies(InspectionLimits.MAX_WORLD_TILES, new WorldTile(0, 64, 0, 15)),
-                        true, "", 1, 0), enclosure, ApiaryCodecTest.worstCase());
+                        true, "", 1, 0), enclosure, ApiaryCodecTest.worstCase(), VillageCodecTest.worstCase());
         var buf = new FriendlyByteBuf(Unpooled.buffer());
         try {
             SnapshotCodec.write(buf,large);
-            assertTrue(buf.readableBytes()<1_048_576,"Must fit NeoForge clientbound payload limit");
+            assertTrue(buf.readableBytes()<1_048_576,"Must fit NeoForge clientbound payload limit, was "+buf.readableBytes());
             assertEquals(large,SnapshotCodec.read(buf));
         } finally {buf.release();}
     }

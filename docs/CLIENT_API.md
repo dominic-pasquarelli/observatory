@@ -78,6 +78,8 @@ Terrain scans require a fresh nearby ground mob. Golem sampling requires a fresh
 
 The [Bees tab](BEES.md) has no Java calls of its own yet. `ObservatoryPanel.open(Tab.BEES)` opens it, and `pickInWorld()` followed by a click on a hive in Inspect mode starts a check.
 
+The [Village tab](VILLAGE_CHECK.md) has no Java calls of its own yet either. `ObservatoryPanel.open(Tab.VILLAGE)` opens it, and `pickInWorld()` followed by a click on a bell in Inspect mode starts a check. `Tab.VILLAGE` is appended after `Tab.BEES`, so earlier tab ordinals keep their meaning.
+
 These calls drive scans associated with the client view. For independent background jobs with UUID handles and cancellation, use [server scan jobs](API.md#start-and-manage-scan-jobs).
 
 ## Control route capture and playback

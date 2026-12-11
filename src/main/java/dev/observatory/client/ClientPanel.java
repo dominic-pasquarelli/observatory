@@ -78,6 +78,7 @@ public final class ClientPanel {
             if (selected != null && !Objects.equals(selected, lastSelection)) changeTab(Tab.INSPECTOR);
             else if (tab == Tab.ENCLOSURE && !ClientState.hasEnclosureAnchor()
                     || tab == Tab.BEES && !ApiaryClient.hasAnchor() && ClientState.clientOnly()
+                    || tab == Tab.VILLAGE && !VillageClient.hasTarget() && ClientState.clientOnly()
                     || tab == Tab.WORLD && ClientState.clientOnly()
                     || tab == Tab.INSPECTOR && selected == null) changeTab(Tab.NEARBY);
         }

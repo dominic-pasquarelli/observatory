@@ -1,0 +1,23 @@
+package dev.observatory.client;
+
+import dev.observatory.model.InspectionData.Snapshot;
+
+/**
+ * The checks a player starts by picking something in the world: a hive for the bee check, a bell
+ * or a villager for the village check. One place to reset them all and filter their answers, so
+ * adding a check touches this class rather than every reset path in {@link ClientState}.
+ */
+final class PickedChecks {
+    private PickedChecks() {}
+
+    /** Forgets every picked check without telling the server; used on disconnect, denial and pausing. */
+    static void reset() {
+        ApiaryClient.reset();
+        VillageClient.reset();
+    }
+
+    /** Keeps only each check's answer to its latest request. */
+    static Snapshot accept(Snapshot snapshot, boolean authorized) {
+        return VillageClient.accept(ApiaryClient.accept(snapshot, authorized), authorized);
+    }
+}

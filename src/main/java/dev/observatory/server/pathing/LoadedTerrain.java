@@ -59,6 +59,9 @@ public final class LoadedTerrain implements CollisionGetter {
         return false;
     }
 
+    /** Whether a chunk is loaded; an absent one raises {@link #missing()} like any other read. */
+    public boolean loaded(int chunkX, int chunkZ) { return chunk(chunkX, chunkZ) != null; }
+
     /** Releases chunk references once a probe has finished. */
     public void release() {
         chunks.clear();

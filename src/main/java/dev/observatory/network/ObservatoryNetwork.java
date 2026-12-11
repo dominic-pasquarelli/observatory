@@ -22,7 +22,7 @@ public final class ObservatoryNetwork {
         registrar.playToServer(QueryPayload.TYPE, QueryPayload.CODEC, (payload, context) -> {
             if (context.player() instanceof ServerPlayer player) {
                 SubscriptionService.handle(player, payload.enabled(), payload.radius(), payload.selected(), payload.scan(),
-                        payload.world(), payload.enclosure(), payload.apiary(), payload.resync());
+                        payload.world(), payload.enclosure(), payload.apiary(), payload.village(), payload.resync());
             }
         });
         registrar.playToClient(SnapshotPayload.TYPE, SnapshotPayload.CODEC, (payload, context) -> {

@@ -11,9 +11,11 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.entity.ai.util.GoalUtils;
 import net.minecraft.world.entity.ai.util.HoverRandomPos;
 import net.minecraft.world.entity.animal.Bee;
@@ -50,6 +52,10 @@ public final class FlightRulesGameTests {
 
     @GameTest(template = "empty", skyAccess = true)
     public static void flightCostsMatchTheEngine(GameTestHelper helper) {
+        whenMarginTicks(helper, () -> checkFlightCostsMatchTheEngine(helper));
+    }
+
+    private static void checkFlightCostsMatchTheEngine(GameTestHelper helper) {
         for (int x = 0; x < 16; x++) for (int z = 0; z < 16; z++) helper.setBlock(x, 0, z, Blocks.STONE);
         List<BlockState> samples = samples();
         // Two blocks apart, so the air between samples sees their neighbour checks; every other row floats.
@@ -113,6 +119,10 @@ public final class FlightRulesGameTests {
      */
     @GameTest(template = "empty", skyAccess = true)
     public static void routesMatchTheEngine(GameTestHelper helper) {
+        whenMarginTicks(helper, () -> checkRoutesMatchTheEngine(helper));
+    }
+
+    private static void checkRoutesMatchTheEngine(GameTestHelper helper) {
         room(helper);
         Bee bee = helper.spawn(EntityType.BEE, new BlockPos(4, 2, 3));
         bee.setNoAi(true);
@@ -148,6 +158,10 @@ public final class FlightRulesGameTests {
 
     @GameTest(template = "empty", skyAccess = true)
     public static void hoverTargetsMatchTheEngine(GameTestHelper helper) {
+        whenMarginTicks(helper, () -> checkHoverTargetsMatchTheEngine(helper));
+    }
+
+    private static void checkHoverTargetsMatchTheEngine(GameTestHelper helper) {
         for (int x = 0; x < 16; x++) for (int z = 0; z < 16; z++) helper.setBlock(x, 0, z, Blocks.GRASS_BLOCK);
         for (int y = 1; y <= 4; y++) helper.setBlock(3, y, 11, Blocks.STONE);
         for (int x = 10; x <= 13; x++) for (int z = 2; z <= 5; z++) helper.setBlock(x, 0, z, Blocks.WATER);
@@ -182,6 +196,39 @@ public final class FlightRulesGameTests {
                 + differences.subList(0, Math.min(6, differences.size())));
         helper.assertTrue(found > 100, "Most draws should find a target, found " + found);
         helper.succeed();
+    }
+
+    /**
+     * Runs a test once every chunk within the margin of the test area ticks entities, as the
+     * capture requires. The runner loads only the area's own chunks, so the margin crosses into
+     * an unloaded chunk whenever the area starts on a chunk edge, which depends on how many
+     * tests there are. Chunks forced here are released afterwards.
+     */
+    private static void whenMarginTicks(GameTestHelper helper, Runnable body) {
+        ServerLevel level = helper.getLevel();
+        BlockPos min = helper.absolutePos(BlockPos.ZERO).offset(-MARGIN, 0, -MARGIN);
+        BlockPos max = helper.absolutePos(new BlockPos(15, 0, 15)).offset(MARGIN, 0, MARGIN);
+        var chunks = new ArrayList<ChunkPos>();
+        var forced = new ArrayList<ChunkPos>();
+        for (int cx = min.getX() >> 4; cx <= max.getX() >> 4; cx++) {
+            for (int cz = min.getZ() >> 4; cz <= max.getZ() >> 4; cz++) {
+                chunks.add(new ChunkPos(cx, cz));
+                if (level.setChunkForced(cx, cz, true)) forced.add(new ChunkPos(cx, cz));
+            }
+        }
+        helper.startSequence()
+                .thenWaitUntil(() -> {
+                    for (ChunkPos chunk : chunks) {
+                        helper.assertTrue(level.isPositionEntityTicking(chunk.getWorldPosition()), "Chunk " + chunk + " ticks");
+                    }
+                })
+                .thenExecute(() -> {
+                    try {
+                        body.run();
+                    } finally {
+                        for (ChunkPos chunk : forced) level.setChunkForced(chunk.x, chunk.z, false);
+                    }
+                });
     }
 
     /** Captures a box given relative to the test, with a margin, and builds the bee's airspace. */

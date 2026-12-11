@@ -101,11 +101,11 @@ class ApiaryCodecTest {
     @Test
     void requestsRoundTripInTheQuery() {
         var pick = new ApiaryData.Request(-120, 70, 64, 5, false, true);
-        var query = new QueryPayload(true, 32, new UUID(1, 2), ScanMode.NONE, null, null, pick, true);
+        var query = new QueryPayload(true, 32, new UUID(1, 2), ScanMode.NONE, null, null, pick, null, true);
         assertEquals(query, roundTrip(query));
-        var clear = new QueryPayload(true, 32, null, ScanMode.NONE, null, null, ApiaryData.Request.clearing(6), false);
+        var clear = new QueryPayload(true, 32, null, ScanMode.NONE, null, null, ApiaryData.Request.clearing(6), null, false);
         assertEquals(clear, roundTrip(clear));
-        var none = new QueryPayload(true, 32, null, ScanMode.NONE, null, null, null, false);
+        var none = new QueryPayload(true, 32, null, ScanMode.NONE, null, null, null, null, false);
         assertEquals(none, roundTrip(none));
     }
 

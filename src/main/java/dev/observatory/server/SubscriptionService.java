@@ -5,6 +5,7 @@ import dev.observatory.api.Observation;
 import dev.observatory.api.ScanJob;
 import dev.observatory.api.ScanRequest;
 import dev.observatory.model.ApiaryData;
+import dev.observatory.model.VillageData;
 import dev.observatory.api.ObservatoryServer.InspectResult;
 import dev.observatory.api.ObservatoryServer.InspectStatus;
 import dev.observatory.api.ObservatoryServer.StartResult;
@@ -52,6 +53,8 @@ public final class SubscriptionService {
     private static final int ENCLOSURE_SAMPLE_LIFETIME = 2400;
     /** A bee check is a model of one moment; after this long it asks for a rescan. */
     private static final int APIARY_SAMPLE_LIFETIME = 6000;
+    /** A village check reads one moment; villagers move on, so after this long it asks for a rescan. */
+    private static final int VILLAGE_SAMPLE_LIFETIME = 6000;
     private static final long MAX_CACHED_AGE_NANOS = TimeUnit.SECONDS.toNanos(15);
     private static long clock;
     private static long lastApiSnapshotTick = Long.MIN_VALUE;
@@ -96,6 +99,13 @@ public final class SubscriptionService {
                 || apiary.sampledAt() != apiarySample.sampledAt()
                 || clock - apiary.started() >= APIARY_SAMPLE_LIFETIME)) {
             snapshot = snapshot.withApiary(null);
+        }
+        var village = subscription.village;
+        var villageSample = snapshot.village();
+        if (villageSample != null && (village == null || village.requestId() != villageSample.requestId()
+                || village.sampledAt() != villageSample.sampledAt()
+                || clock - village.started() >= VILLAGE_SAMPLE_LIFETIME)) {
+            snapshot = snapshot.withVillage(null);
         }
         return Optional.of(new Observation(Observation.Source.AUTHORITATIVE, cached.selected(),
                 TimeUnit.NANOSECONDS.toMillis(Math.max(0, age)), snapshot));
@@ -178,7 +188,7 @@ public final class SubscriptionService {
 
     public static void handle(ServerPlayer player, boolean enabled, int radius,
             UUID selected, ScanMode scan, WorldRequest world, EnclosureRequest enclosure, ApiaryData.Request apiary,
-            boolean resync) {
+            VillageData.Request village, boolean resync) {
         if (!enabled) {
             removeSubscription(player.getUUID());
             return;
@@ -205,7 +215,7 @@ public final class SubscriptionService {
         if (resync) subscription.sent.reset();
         // Never discard the newest request because a client/server clock differs.
         // Applying state and starting scans happen later under the work budget.
-        subscription.rates.offer(clock, bounded, selected, scan, world, enclosure, apiary);
+        subscription.rates.offer(clock, bounded, selected, scan, world, enclosure, apiary, village);
     }
 
     public static void tick(MinecraftServer server) {
@@ -240,6 +250,7 @@ public final class SubscriptionService {
         ServerPlayer player = server.getPlayerList().getPlayer(id);
         if (player == null || SubscriptionPolicy.expired(clock, subscription.renewedAt)) {
             setApiary(subscription, null);
+            setVillage(subscription, null);
             SUBSCRIPTIONS.remove(id);
             RATES.remove(id);
             LAST_DENIAL.remove(id);
@@ -292,6 +303,19 @@ public final class SubscriptionService {
                 notice(subscription, reason);
             }
         }
+        var village = subscription.village;
+        if (village != null) {
+            String reason = null;
+            if (clock - village.started() >= VILLAGE_SAMPLE_LIFETIME) {
+                reason = "Village check expired. Use Rescan to refresh it.";
+            } else if (!ScanFactory.withinRadius(player, village.scan().anchor(), subscription.radius)) {
+                reason = "Village check cleared because its bell or villager is now outside the inspection radius.";
+            }
+            if (reason != null) {
+                setVillage(subscription, null);
+                notice(subscription, reason);
+            }
+        }
         if (subscription.world != null) {
             var world = subscription.world;
             if (clock - world.started >= WORLD_SAMPLE_LIFETIME) {
@@ -310,8 +334,9 @@ public final class SubscriptionService {
         boolean worldRunning = subscription.world != null && subscription.world.running();
         boolean enclosureRunning = subscription.enclosure != null && subscription.enclosure.running();
         boolean apiaryRunning = subscription.apiary != null && subscription.apiary.scan().running();
+        boolean villageRunning = subscription.village != null && subscription.village.scan().running();
         if (!subscription.rates.snapshotDue(clock) && !scanRunning && !worldRunning && !enclosureRunning && !apiaryRunning
-                && !subscription.rates.queryReady(clock)) return SubscriptionWorkQueue.Result.IDLE;
+                && !villageRunning && !subscription.rates.queryReady(clock)) return SubscriptionWorkQueue.Result.IDLE;
         try {
             InspectionRequestBuffer.Query query = subscription.rates.poll(clock);
             if (query != null) {
@@ -328,6 +353,7 @@ public final class SubscriptionService {
                 if (query.world() != null) applyWorldRequest(subscription, player, query.world());
                 if (query.enclosure() != null) applyEnclosureRequest(subscription, player, query.enclosure());
                 if (query.apiary() != null) applyApiaryRequest(subscription, player, query.apiary());
+                if (query.village() != null) applyVillageRequest(subscription, player, query.village());
             }
             if (!subscription.initialized) return SubscriptionWorkQueue.Result.IDLE;
             Mob selected = MobInspector.selected(player, subscription.selected, subscription.radius);
@@ -360,7 +386,8 @@ public final class SubscriptionService {
                         ObservatoryConfig.maxMobs.get(), subscription.selected, terrainSnapshot(subscription, selected))
                         .withWorld(subscription.world == null ? null : subscription.world.snapshot())
                         .withEnclosure(subscription.enclosure == null ? null : subscription.enclosure.snapshot())
-                        .withApiary(subscription.apiary == null ? null : subscription.apiary.snapshot());
+                        .withApiary(subscription.apiary == null ? null : subscription.apiary.snapshot())
+                        .withVillage(subscription.village == null ? null : subscription.village.snapshot());
                 snapshot = InspectionNotices.withNotice(snapshot, subscription.notice);
                 subscription.notice = null;
                 // Finished overlays are referenced, not re-encoded, once the viewer holds them.
@@ -416,12 +443,45 @@ public final class SubscriptionService {
         subscription.apiary = next;
     }
 
+    private static void applyVillageRequest(Subscription subscription, ServerPlayer player, VillageData.Request request) {
+        if (request.clear()) {
+            setVillage(subscription, null);
+            return;
+        }
+        var level = player.serverLevel();
+        int area = Math.min(InspectionLimits.MAX_VILLAGE_RADIUS, ObservatoryConfig.maxRadius.get());
+        VillageScan scan;
+        if (request.scope() == VillageData.Scope.VILLAGER) {
+            var entity = request.villager() == null ? null : level.getEntity(request.villager());
+            if (!(entity instanceof net.minecraft.world.entity.npc.Villager villager) || !villager.isAlive()) {
+                BlockPos at = entity == null ? player.blockPosition() : entity.blockPosition();
+                scan = VillageScan.unavailable(VillageData.Scope.VILLAGER, at, "Select a loaded villager to check it.");
+            } else if (!ScanFactory.withinRadius(player, villager.blockPosition(), subscription.radius)) {
+                scan = VillageScan.unavailable(VillageData.Scope.VILLAGER, villager.blockPosition(),
+                        "Move closer to check this villager.");
+            } else {
+                scan = VillageScan.villager(level, villager, area);
+            }
+        } else {
+            var anchor = new BlockPos(request.x(), request.y(), request.z());
+            scan = ScanFactory.withinRadius(player, anchor, subscription.radius) ? VillageScan.bell(level, anchor, area)
+                    : VillageScan.unavailable(VillageData.Scope.VILLAGE, anchor, "Move closer to check this bell.");
+        }
+        setVillage(subscription, new VillageInspection(scan, clock, request.requestId(), level.getGameTime()));
+    }
+
+    /** Replaces the viewer's village check, releasing the old one's chunk references. */
+    private static void setVillage(Subscription subscription, VillageInspection next) {
+        if (subscription.village != null && subscription.village != next) subscription.village.scan().cancel();
+        subscription.village = next;
+    }
+
     private static void advanceScans(Subscription subscription, ServerPlayer player, long deadline) {
         // Give each scanner a turn at the front of the shared tick budget. A failure ends
         // only the scanner that raised it; the others and the live mob list continue.
         var level = player.serverLevel();
-        for (int step = 0; step < 4 && System.nanoTime() < deadline; step++) {
-            switch ((int) ((clock + step) % 4)) {
+        for (int step = 0; step < 5 && System.nanoTime() < deadline; step++) {
+            switch ((int) ((clock + step) % 5)) {
                 case 0 -> {
                     var world = subscription.world;
                     if (world == null) break;
@@ -467,6 +527,18 @@ public final class SubscriptionService {
                         notice(subscription, "Bee check stopped: a block couldn't be read safely. See the server log.");
                     }
                 }
+                case 4 -> {
+                    var village = subscription.village;
+                    if (village == null || !village.scan().running()) break;
+                    try {
+                        village.scan().advance(deadline);
+                    } catch (RuntimeException failure) {
+                        ScanFailures.report("village check", village.scan().anchor().toShortString(), failure);
+                        setVillage(subscription, null);
+                        notice(subscription, "Village check stopped: a block or villager couldn't be read safely. "
+                                + "See the server log.");
+                    }
+                }
                 default -> { }
             }
         }
@@ -509,7 +581,10 @@ public final class SubscriptionService {
     }
 
     public static void clear() {
-        SUBSCRIPTIONS.values().forEach(subscription -> setApiary(subscription, null));
+        SUBSCRIPTIONS.values().forEach(subscription -> {
+            setApiary(subscription, null);
+            setVillage(subscription, null);
+        });
         ApiaryWorker.shutdown();
         SUBSCRIPTIONS.clear();
         RATES.clear();
@@ -522,7 +597,10 @@ public final class SubscriptionService {
 
     private static void removeSubscription(UUID player) {
         Subscription removed = SUBSCRIPTIONS.remove(player);
-        if (removed != null) setApiary(removed, null);
+        if (removed != null) {
+            setApiary(removed, null);
+            setVillage(removed, null);
+        }
         WORK.remove(player);
         InspectionRateState rates = RATES.get(player);
         if (rates != null) rates.pause(clock);
@@ -535,6 +613,7 @@ public final class SubscriptionService {
         subscription.world = null;
         subscription.enclosure = null;
         setApiary(subscription, null);
+        setVillage(subscription, null);
         subscription.latest = null;
         subscription.selected = null;
         subscription.initialized = false;
@@ -580,6 +659,7 @@ public final class SubscriptionService {
         private WorldInspection world;
         private EnclosureInspection enclosure;
         private ApiaryInspection apiary;
+        private VillageInspection village;
         private CachedObservation latest;
         /** Explanation carried by the next snapshot, then cleared. */
         private String notice;
@@ -601,6 +681,10 @@ public final class SubscriptionService {
 
     private record ApiaryInspection(ApiaryScan scan, long started, int requestId, long sampledAt) {
         ApiaryData.View snapshot() { return scan.snapshot().withRequest(requestId, sampledAt); }
+    }
+
+    private record VillageInspection(VillageScan scan, long started, int requestId, long sampledAt) {
+        VillageData.View snapshot() { return scan.snapshot().withRequest(requestId, sampledAt); }
     }
 
     private record WorldInspection(WorldRequest request, ScanFactory.WorldPlan plan, long started) {
