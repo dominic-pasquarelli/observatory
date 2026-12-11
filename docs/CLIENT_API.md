@@ -1,7 +1,7 @@
 ---
 title: Client inspection and panel API
 status: living
-updated: 2026-12-09
+updated: 2026-12-11
 ---
 
 # Client inspection and panel API
@@ -75,6 +75,8 @@ Pins are session-local, kept separately for each dimension, and capped at 16 per
 | Highlight a known pair directly or clear its outlines | `ObservatoryClient.highlightPair(first, second)` and `clearHighlightedPair()` |
 
 Terrain scans require a fresh nearby ground mob. Golem sampling requires a fresh nearby villager selection. The chosen layer controls the Y offset range, and structure borders use all heights. Enclosure animal and pair controls use a fresh closed enclosure observation. `locateHighlightedAnimal()` closes the panel and exits inspect-click mode when it sets a marker. Repeating the action for that animal clears its marker. [World layer details](ONBOARDING.md#world-overlay-controls) · [Enclosure details](MOB_TERRAIN.md)
+
+The [Bees tab](BEES.md) has no Java calls of its own yet. `ObservatoryPanel.open(Tab.BEES)` opens it, and `pickInWorld()` followed by a click on a hive in Inspect mode starts a check.
 
 These calls drive scans associated with the client view. For independent background jobs with UUID handles and cancellation, use [server scan jobs](API.md#start-and-manage-scan-jobs).
 

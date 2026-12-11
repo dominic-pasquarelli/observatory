@@ -1,7 +1,7 @@
 ---
 title: Testing and update workflow
 status: living
-updated: 2026-12-10
+updated: 2026-12-11
 ---
 
 # Testing and update workflow
@@ -87,6 +87,15 @@ Develop with a **64-bit JDK 21**. CI should build distributable JARs and record 
     - Watch tick time while zooming out.
 
     `/locate` saves structure-start chunk stubs, so use it only in a copy of a real world. [Explore the seed](WORLD_MAP.md#explore-the-seed) · [ADR 0023](decisions/0023-seed-explorer.md)
+
+55. `scripts/bee-smoke.sh` repeats the automated part in a clean flat world: it clicks a hive with three bees in Inspect mode, checks the Bees tab and overlay, switches to **Full hives**, hides **Heat** and clears the check. Then, by hand in a cloned world, and once on a dedicated server and in the owner's pack:
+    - Build an outdoor apiary with two hives, flowers within 15 blocks, a wither rose, a pond and a cactus. Click a hive in Inspect mode. Check that **Now** names the wither rose, the overlay marks it and the pond's air is reachable, and the 22 and 32-block rings sit where expected.
+    - Block one hive's front with a block and rescan: the hive outline turns red, the finding says no bee can come out, and no bee from it is modelled outside.
+    - Put a flower field just beyond 32 blocks and rescan: **Model** findings should report bees forgetting their hive while visiting flowers. Move it within 22 blocks and compare.
+    - Add a long wall between the hives and the flowers and compare **no route home** markers before and after opening a gap.
+    - Let the real bees live with each layout for a few in-game days in the copy, and compare how many return, die or go missing with the model's tendencies. Note any case where the model is confidently wrong.
+    - Check that a check changes nothing: honey levels, bees in hives, bee health and the time of day stay as they were, and no chunk generates beyond the loaded area.
+    - In the owner's pack, check that modded hives and bees read as unsupported rather than modelled. [Bee check](BEES.md) · [ADR 0024](decisions/0024-bee-check.md)
 
 Only report checks actually run. Where diagnostics estimate reachability or future behavior, validate their labels and limits as well as their rendering.
 
@@ -181,7 +190,7 @@ Remove `-WhatIf` to download and install. Optionally add `-RunId 123456789` to s
 
 The [build workflow](../.github/workflows/build.yml) is configured for `main` pushes, pull requests and manual dispatch, including a real headless GameTest run and a Windows installer-test job. Installable artifacts are retained for 30 days. Downloading Actions artifacts requires GitHub sign-in even though the source repository is public; the updater uses local `gh` authentication. The [release workflow](../.github/workflows/release-draft.yml) is manual: an existing matching version tag is required, and the workflow creates an **unpublished prerelease draft**. It does not publish a release automatically. Workflow files existing is not evidence of a successful hosted run.
 
-The [graphical smoke workflow](../.github/workflows/client-smoke.yml) opens Observatory in a disposable integrated Survival world and saves screenshots. Its palette job runs `scripts/palette-smoke.sh`, which clicks and types through the Palette tab, picks a placed block, compares in-game block colors with the same vanilla textures averaged outside the game, checks measured texture patterns, clicks **Flag** through avoid, hide and none, switches **Flags** and **Look**, and checks how flags rank and hide blocks. To repeat it with mods, run `python3 scripts/fetch_test_mods.py --set palette --output build/test-mods/palette`, which downloads pinned Create, Create Aeronautics, Sable, Chipped and Rechiseled builds and their libraries from Modrinth and checks their SHA-512 hashes, then run the smoke with `OBSERVATORY_TEST_MODS=$PWD/build/test-mods/palette`. The script copies those JARs into its disposable profile only; never commit them. The [multiplayer smoke](../.github/workflows/multiplayer-smoke.yml) uses real loopback TCP connections to separate NeoForge and vanilla servers. It checks denied and authorized inspector access and a connection without an Observatory channel. See [NEXT](NEXT.md) for run results and remaining playtests.
+The [graphical smoke workflow](../.github/workflows/client-smoke.yml) opens Observatory in a disposable integrated Survival world and saves screenshots. Its palette job runs `scripts/palette-smoke.sh`, which clicks and types through the Palette tab, picks a placed block, compares in-game block colors with the same vanilla textures averaged outside the game, checks measured texture patterns, clicks **Flag** through avoid, hide and none, switches **Flags** and **Look**, and checks how flags rank and hide blocks. To repeat it with mods, run `python3 scripts/fetch_test_mods.py --set palette --output build/test-mods/palette`, which downloads pinned Create, Create Aeronautics, Sable, Chipped and Rechiseled builds and their libraries from Modrinth and checks their SHA-512 hashes, then run the smoke with `OBSERVATORY_TEST_MODS=$PWD/build/test-mods/palette`. The script copies those JARs into its disposable profile only; never commit them. Its bees job runs `scripts/bee-smoke.sh` for [gate 55](#validation-gates). The [multiplayer smoke](../.github/workflows/multiplayer-smoke.yml) uses real loopback TCP connections to separate NeoForge and vanilla servers. It checks denied and authorized inspector access and a connection without an Observatory channel. See [NEXT](NEXT.md) for run results and remaining playtests.
 
 ## CurseForge app-managed updates
 
