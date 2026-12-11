@@ -75,7 +75,7 @@
   "observatory_debug.overlays.pois.tooltip": "Boxes on village points of interest:",
   "observatory_debug.overlays.poi_free": "Free ticket",
   "observatory_debug.overlays.poi_claimed": "All tickets claimed",
-  "observatory_debug.inspect_enclosure_hint": "Inspect mode • Left-click a mob, fence, beehive or bell • %s to exit",
+  "observatory_debug.inspect_enclosure_hint": "Inspect mode • Left-click a mob, fence, beehive, bell or spawner • %s to exit",
   "observatory_debug.palette.mode.match": "Match",
   "observatory_debug.palette.mode.match.tooltip": "Find blocks that look like a color or another block.",
   "observatory_debug.palette.mode.gradient": "Gradient",

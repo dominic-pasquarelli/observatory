@@ -141,6 +141,8 @@ The document is UTF-8 JSON. It can include player or animal names, entity IDs an
 
 The JSON uses the camel-case names of the [data records](../src/main/java/dev/observatory/model/InspectionData.java). It preserves `null` for unavailable optional records and uses string enum names. Terrain and World results include their completion and sample information where available. Use namespaced identifiers and structured values for integrations. Short status messages and notes are player-facing text. Check the source because client-tracked observations have fewer fields. [JSON Schema](../examples/json/observation-v1.schema.json)
 
+A **Mob spawner** World result keeps its `tiles` in the layer's original codes, one per attempt block at each of the three feet heights, and adds `spawner.check` from [SpawnerData](../src/main/java/dev/observatory/model/SpawnerData.java): each block's `kind` and shares, the count box and mobs counted, the attempt odds (`-1` when unknown) and the spawners found nearby. [Spawner check](SPAWNERS.md)
+
 ```sh
 python3 examples/json/read_observation.py path/to/observation-20261128-180000.json
 ```

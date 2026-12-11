@@ -39,7 +39,7 @@ Use **Open Observatory** or enter `/observatory` to open the inspector in any ga
 
 **Nearby** opens with the search box focused. Rows stay in place as mobs move: newly reported mobs join at the end and mobs no longer reported drop out. Use **Row order** to switch to **Nearest first**, which re-sorts on every update, or **By name**. Each row shows the mob's distance from you. Double-click a mob to inspect it, or use **Pick in world** to close the panel and enable inspect mode. Click a row's **Pin** chip, or press P on the highlighted row, to pin or unpin that mob without inspecting it. Pins last for the session and are kept separately for each dimension. **Inspector → Deselect** clears the selection.
 
-In the world, use **Toggle mob inspection**, then left-click a mob to select it, a fence, wall, or closed gate to open **Enclosure**, a beehive or bee nest to open [Bees](BEES.md), or a bell to open [Village](VILLAGE_CHECK.md). Press the same shortcut again to restore the usual left-click action. [Enclosure controls](MOB_TERRAIN.md#inspect-a-pen)
+In the world, use **Toggle mob inspection**, then left-click a mob to select it, a fence, wall, or closed gate to open **Enclosure**, a beehive or bee nest to open [Bees](BEES.md), a bell to open [Village](VILLAGE_CHECK.md), or a spawner to check it in [World → Mob spawner](SPAWNERS.md). Press the same shortcut again to restore the usual left-click action. [Enclosure controls](MOB_TERRAIN.md#inspect-a-pen)
 
 With a mob selected, **Inspector → Wander odds** shows where its random strolls are likely to go. **Overlays → Wander heat** switches the heat tiles between next pick, area pull and path cost. [Wander odds](WANDER_ODDS.md)
 
@@ -95,7 +95,7 @@ Open **World**, click the current layer name to open the layer picker, then sele
 | **Guardian spawn** | Checks guardian spawn conditions within a monument, including water, clearance, and the reduced sky-exposed chance. See [natural spawn layers](FARM_DIAGNOSTICS.md#natural-spawn-layers). |
 | **Pillager outpost** | Checks natural outpost spawn conditions for pillagers. See [natural spawn layers](FARM_DIAGNOSTICS.md#natural-spawn-layers). |
 | **Cow spawn** | Checks pasture, light, and spawn-list conditions for cows. See [natural spawn layers](FARM_DIAGNOSTICS.md#natural-spawn-layers). |
-| **Mob spawner** | Inspect the nearest loaded vanilla monster spawner and scan a height relative to the spawner. See [placed monster spawners](FARM_DIAGNOSTICS.md#placed-monster-spawners). |
+| **Mob spawner** | Checks the nearest loaded spawner, or the one you click in Inspect mode: where its attempts can spawn at each feet height, the count box, and the player range. **Feet**, **Space**, **Count box** and **Player range** filter what is drawn. See [Spawner check](SPAWNERS.md). |
 | **Structure borders** | Outlines nearby generated structures and their available pieces in 3D across **All heights**. See [structure borders](#structure-borders). |
 
 The panel reports the sample's age, center, coverage, and height when applicable. Age starts when the server begins the scan. Scans read available terrain without loading or generating chunks.

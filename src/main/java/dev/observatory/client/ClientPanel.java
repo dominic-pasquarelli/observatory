@@ -306,7 +306,8 @@ public final class ClientPanel {
 
     private static int clampOffset(WorldLayer layer, int value) {
         return switch (layer) {
-            case STRUCTURES -> 0;
+            // The spawner check covers its three feet heights; the World tab filters them instead.
+            case STRUCTURES, SPAWNER -> 0;
             case GOLEM_SPAWN -> Math.clamp(value, -InspectionLimits.GOLEM_VERTICAL_RANGE, InspectionLimits.GOLEM_VERTICAL_RANGE);
             default -> Math.clamp(value, -InspectionLimits.MAX_WORLD_OFFSET, InspectionLimits.MAX_WORLD_OFFSET);
         };

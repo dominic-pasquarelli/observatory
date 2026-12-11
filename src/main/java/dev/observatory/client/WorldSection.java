@@ -12,6 +12,7 @@ import dev.observatory.model.InspectionLimits;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractSliderButton;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.CycleButton;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.network.chat.Component;
 
@@ -37,25 +38,18 @@ final class WorldSection extends AbstractSection {
         int stepWidth = 20;
         int controlWidth = innerWidth() - 3 * GAP - 2 * stepWidth;
         int layerWidth = controlWidth / 2;
-        int stepX = innerLeft() + layerWidth + GAP;
-        WorldHeightSlider height = new WorldHeightSlider(stepX + stepWidth + GAP, contentTop(), controlWidth - layerWidth);
-        worldHeight = height;
-        var lower = button("−", stepX, contentTop(), stepWidth, () -> height.adjust(-1));
-        var raise = button("+", innerRight() - stepWidth, contentTop(), stepWidth, () -> height.adjust(1));
         var layer = host.place(new IconButton(WorldLegendText.layerName(worldDraft).getString(),
                 PanelIcons.worldLayer(worldDraft), innerLeft(), contentTop(), layerWidth,
                 () -> ClientPanel.setWorldChooser(true), false));
         layer.setTooltip(Tooltip.create(Component.literal("Choose a world layer")));
-        host.place(lower);
-        host.place(height);
-        host.place(raise);
-        height.syncLayer();
-        Component allHeights = height.active ? null : Component.literal("Structure borders are collected at all heights.");
-        Availability.apply(lower, allHeights, Tooltip.create(Component.literal("Lower the sample by one block.")));
-        Availability.apply(raise, allHeights, Tooltip.create(Component.literal("Raise the sample by one block.")));
-
-
         int detailTop = contentTop() + 24;
+        if (worldDraft == WorldLayer.SPAWNER) {
+            placeSpawnerControls(innerLeft() + layerWidth + GAP);
+            detailTop += 24;
+        } else {
+            placeHeightControls(layerWidth, stepWidth, controlWidth);
+        }
+
         worldDetails = host.place(new DetailPane(font, innerLeft(), detailTop, innerWidth() - 8,
                 Component.literal("Heatmap details")));
         worldDetails.setHeight(Math.max(1, footer() - detailTop - GAP));
@@ -63,7 +57,7 @@ final class WorldSection extends AbstractSection {
         int actionWidth = (innerWidth() - 2 * GAP - 72) / 2;
         scanHelp = Tooltip.create(Component.literal(switch (worldDraft) {
             case GOLEM_SPAWN -> "Sample around the selected villager.";
-            case SPAWNER -> "Find the nearest loaded monster spawner and sample around it.";
+            case SPAWNER -> "Check the spawner you clicked in Inspect mode, or else the nearest loaded one.";
             default -> "Sample around your position.";
         }));
         worldScanButton = host.place(button("Scan area", innerLeft(), footer(), actionWidth, this::scanWorld));
@@ -72,10 +66,50 @@ final class WorldSection extends AbstractSection {
         updateWorldActions();
     }
 
+    private void placeHeightControls(int layerWidth, int stepWidth, int controlWidth) {
+        int stepX = innerLeft() + layerWidth + GAP;
+        WorldHeightSlider height = new WorldHeightSlider(stepX + stepWidth + GAP, contentTop(), controlWidth - layerWidth);
+        worldHeight = height;
+        var lower = button("−", stepX, contentTop(), stepWidth, () -> height.adjust(-1));
+        var raise = button("+", innerRight() - stepWidth, contentTop(), stepWidth, () -> height.adjust(1));
+        host.place(lower);
+        host.place(height);
+        host.place(raise);
+        height.syncLayer();
+        Component allHeights = height.active ? null : Component.literal("Structure borders are collected at all heights.");
+        Availability.apply(lower, allHeights, Tooltip.create(Component.literal("Lower the sample by one block.")));
+        Availability.apply(raise, allHeights, Tooltip.create(Component.literal("Raise the sample by one block.")));
+    }
+
+    /** The spawner check covers all three feet heights at once: choose which to show, and which parts. */
+    private void placeSpawnerControls(int x) {
+        worldHeight = null;
+        host.place(CycleButton.builder((SpawnerClient.Heights heights) -> Component.literal(SpawnerText.heightsName(heights)))
+                .withValues(SpawnerClient.Heights.values()).withInitialValue(SpawnerClient.heights())
+                .withTooltip(heights -> Tooltip.create(Component.literal(
+                        "Attempts put a mob's feet 1 below, level with or 1 above the spawner, each a third of the time.")))
+                .create(x, contentTop(), innerRight() - x, BUTTON_HEIGHT, Component.literal("Feet"), (button, value) -> {
+                    SpawnerClient.setHeights(value);
+                    updateWorldDetails();
+                }));
+        int width = (innerWidth() - 2 * GAP) / 3;
+        int y = contentTop() + 24;
+        int column = 0;
+        for (SpawnerClient.Part part : SpawnerClient.Part.values()) {
+            var toggle = CycleButton.onOffBuilder(SpawnerClient.shown(part))
+                    .create(innerLeft() + column * (width + GAP), y, column == 2 ? innerRight() - innerLeft() - 2 * (width + GAP) : width,
+                            BUTTON_HEIGHT, Component.literal(SpawnerText.partName(part)),
+                            (button, value) -> SpawnerClient.setShown(part, value));
+            toggle.setTooltip(Tooltip.create(Component.literal(SpawnerText.partHelp(part))));
+            host.place(toggle);
+            column++;
+        }
+    }
+
     @Override public boolean needsRebuild() { return worldDraft != ClientPanel.worldLayer(); }
 
     @Override public void tick(Snapshot snapshot, boolean changed) {
-        if (shownWorldOffset != ClientPanel.worldOffset()) worldHeight.syncLayer();
+        if (worldHeight != null && shownWorldOffset != ClientPanel.worldOffset()) worldHeight.syncLayer();
         if (changed) {
             displayed = snapshot;
             updateWorldDetails();
@@ -112,7 +146,8 @@ final class WorldSection extends AbstractSection {
         String golemVillager = hasGolemTarget() && selected != null ? selected.name() : null;
         worldDetails.setLines(WorldLegendText.details(new WorldLegendText.Input(ClientState.clientOnly(),
                 ClientState.serverToolsRestriction(), displayed, ClientState.worldLayer, ClientState.worldOffset,
-                worldDraft, ClientPanel.worldOffset(), displayedWorldPending, displayedWorldFresh, golemVillager)));
+                worldDraft, ClientPanel.worldOffset(), displayedWorldPending, displayedWorldFresh, golemVillager,
+                SpawnerClient.heights(), SpawnerClient.plan(SpawnerClient.check()))));
     }
 
     private void updateWorldActions() {
@@ -139,7 +174,6 @@ final class WorldSection extends AbstractSection {
             updateMessage();
             setTooltip(Tooltip.create(Component.literal(switch (worldDraft) {
                 case GOLEM_SPAWN -> "Vertical offset from the selected villager's feet.";
-                case SPAWNER -> "Vertical offset from the nearest monster spawner.";
                 case STRUCTURES -> "Structure borders are collected at all heights.";
                 default -> "Vertical offset from your feet when you scan.";
             })));

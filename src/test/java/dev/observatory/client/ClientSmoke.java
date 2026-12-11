@@ -46,6 +46,7 @@ import net.minecraft.world.level.levelgen.structure.structures.SwampHutPiece;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -72,6 +73,8 @@ public final class ClientSmoke {
     private static final String WARDEN_TARGET = "Smoke Target";
     private static final Logger LOGGER = LoggerFactory.getLogger(ClientSmoke.class);
     private static float penYaw, penPitch;
+    private static float spawnerYaw, spawnerPitch;
+    private static volatile BlockPos spawnerFixture;
     private static Stage stage = Stage.TITLE;
     private static CompletableFuture<Boolean> worldFixture;
     private static CompletableFuture<BlockPos> penFixture;
@@ -237,6 +240,14 @@ public final class ClientSmoke {
                 if (spawnerScanComplete()) {
                     stage = Stage.SPAWNER_OVERLAY;
                     LOGGER.info("Observatory smoke SPAWNER_SCAN_RENDERED");
+                }
+            }
+            case SPAWNER_PICK -> {
+                if (spawnerPicked()) {
+                    stage = Stage.SPAWNER_PICK_OVERLAY;
+                    var check = ClientState.snapshot().world().spawner().check();
+                    LOGGER.info("Observatory smoke SPAWNER_PICK_RENDERED fit {} pass {} cells {}",
+                            check.fitOdds(), check.passOdds(), check.cells().size());
                 }
             }
             case ENCLOSURE_PAIR -> {
@@ -425,8 +436,26 @@ public final class ClientSmoke {
             stage = Stage.SPAWNER_OPEN;
             LOGGER.info("Observatory smoke STRUCTURE_OVERLAY_RENDERED");
         } else if (stage == Stage.SPAWNER_OVERLAY && spawnerScanComplete()) {
-            stage = Stage.ENCLOSURE_OPEN;
+            var player = Minecraft.getInstance().player;
+            spawnerYaw = player.getYRot();
+            spawnerPitch = player.getXRot();
+            stage = Stage.SPAWNER_AIM;
             LOGGER.info("Observatory smoke SPAWNER_OVERLAY_RENDERED");
+        } else if (stage == Stage.SPAWNER_AIM && ClientState.inspect && aimAtSpawner()) {
+            stage = Stage.SPAWNER_PICK;
+            LOGGER.info("Observatory smoke SPAWNER_AIMED");
+        } else if (stage == Stage.SPAWNER_PICK_OVERLAY && spawnerPicked()) {
+            String live = SpawnerClient.liveText();
+            require(live != null && live.startsWith("Spawner ") && live.contains("running"),
+                    "Expected a running live spawner line, saw " + live);
+            LOGGER.info("Observatory smoke SPAWNER_LIVE {}", live);
+            var player = Minecraft.getInstance().player;
+            player.setYRot(spawnerYaw);
+            player.yRotO = spawnerYaw;
+            player.setXRot(spawnerPitch);
+            player.xRotO = spawnerPitch;
+            stage = Stage.ENCLOSURE_OPEN;
+            LOGGER.info("Observatory smoke SPAWNER_PICK_OVERLAY_RENDERED");
         } else if (stage == Stage.ENCLOSURE_OVERLAY && ClientState.enclosureFocused() && pairHighlighted()) {
             stage = Stage.ENCLOSURE_LOCATE_ROW;
             LOGGER.info("Observatory smoke ENCLOSURE_OVERLAY_RENDERED");
@@ -465,9 +494,37 @@ public final class ClientSmoke {
 
     private static boolean spawnerScanComplete() {
         var overlay = ClientState.snapshot().world();
-        return ClientState.isFresh() && overlay != null && overlay.layer() == WorldLayer.SPAWNER
-                && overlay.complete() && overlay.spawner() != null && "minecraft:zombie".equals(overlay.spawner().entityId())
-                && overlay.spawner().active() && overlay.attemptBounds() != null && !overlay.tiles().isEmpty();
+        var check = overlay == null || overlay.spawner() == null ? null : overlay.spawner().check();
+        return ClientState.isFresh() && check != null && overlay.layer() == WorldLayer.SPAWNER
+                && overlay.complete() && "minecraft:zombie".equals(overlay.spawner().entityId())
+                && overlay.spawner().active() && overlay.attemptBounds() != null && !overlay.tiles().isEmpty()
+                && check.cellsComplete() && check.fitOdds() >= 0 && check.countBox() != null;
+    }
+
+    /** The World tab shows a finished check of the spawner the Inspect click picked. */
+    private static boolean spawnerPicked() {
+        var overlay = ClientState.snapshot().world();
+        var check = overlay == null || overlay.spawner() == null ? null : overlay.spawner().check();
+        BlockPos fixture = spawnerFixture;
+        return spawnerScanComplete() && check.clicked() && fixture != null && check.block().x() == fixture.getX()
+                && check.block().y() == fixture.getY() && check.block().z() == fixture.getZ();
+    }
+
+    /** Turns the camera to the fixture spawner; true once the Inspect click ray meets it. */
+    private static boolean aimAtSpawner() {
+        var player = Minecraft.getInstance().player;
+        BlockPos fixture = spawnerFixture;
+        if (player == null || fixture == null) return false;
+        Vec3 eye = player.getEyePosition(1.0F);
+        double dx = fixture.getX() + 0.5 - eye.x, dy = fixture.getY() + 0.5 - eye.y, dz = fixture.getZ() + 0.5 - eye.z;
+        float yaw = (float) (Mth.atan2(dz, dx) * Mth.RAD_TO_DEG) - 90F;
+        float pitch = (float) -(Mth.atan2(dy, Math.sqrt(dx * dx + dz * dz)) * Mth.RAD_TO_DEG);
+        player.setYRot(yaw);
+        player.yRotO = yaw;
+        player.setXRot(pitch);
+        player.xRotO = pitch;
+        return player.pick(ClientState.radius, 1.0F, false) instanceof BlockHitResult hit
+                && hit.getType() == HitResult.Type.BLOCK && hit.getBlockPos().equals(fixture);
     }
 
     private static boolean enclosureReady() {
@@ -572,6 +629,7 @@ public final class ClientSmoke {
         configuration.put("SpawnData", spawnData);
         spawner.getSpawner().load(level, spawnerPos, configuration);
         spawner.setChanged();
+        spawnerFixture = spawnerPos.immutable();
         return true;
     }
 
@@ -719,6 +777,7 @@ public final class ClientSmoke {
         TITLE, SURVIVAL, FIXTURE, INSPECTOR, WORLD_TAB, SCAN, OVERLAY,
         STRUCTURE_OPEN, STRUCTURE_LAYER, STRUCTURE_CHOICE, STRUCTURE_TAB, STRUCTURE_SCAN, STRUCTURE_OVERLAY,
         SPAWNER_OPEN, SPAWNER_LAYER, SPAWNER_CHOICE, SPAWNER_TAB, SPAWNER_SCAN, SPAWNER_OVERLAY,
+        SPAWNER_AIM, SPAWNER_PICK, SPAWNER_PICK_OVERLAY,
         ENCLOSURE_OPEN, ENCLOSURE_FIXTURE, ENCLOSURE_PAIR, ENCLOSURE_HIGHLIGHT, ENCLOSURE_OVERLAY,
         ENCLOSURE_LOCATE_ROW, ENCLOSURE_LOCATE_BUTTON, ENCLOSURE_LOCATE_OVERLAY, ENCLOSURE_HIDE_BUTTON,
         ENCLOSURE_HIDE_COMPLETE, TARGETS_START, TARGETS_FIXTURE, WARDEN_PICK, WARDEN_INSPECT, KEYBOARD_TAB, KEYBOARD_CLOSE,

@@ -70,7 +70,8 @@ public final class OverlayDelta {
 
     static int fingerprint(WorldOverlay world) {
         return Objects.hash(world.layer().ordinal(), world.requestId(), world.sampledAt(), world.radius(),
-                world.tiles().size(), world.complete(), world.note(), world.structures().size(), world.spawner() != null);
+                world.tiles().size(), world.complete(), world.note(), world.structures().size(), world.spawner() != null,
+                world.spawner() != null && world.spawner().check() != null ? world.spawner().check().cells().size() : -1);
     }
 
     static int fingerprint(EnclosureView enclosure) {

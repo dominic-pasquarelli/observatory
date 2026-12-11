@@ -30,5 +30,6 @@ Decisions record why the implementation should take a particular shape. Their ac
 | [0024](0024-bee-check.md) | Accepted | Check apiaries with the bees' own flight rules and a vanilla bee model replayed on a copy of the terrain |
 | [0025](0025-village-check.md) | Accepted | Check villages with the villagers' own path search, from where they stand and through a day |
 | [0026](0026-wander-odds.md) | Accepted | Work out exact wander odds from the engine's own random-position rules |
+| [0027](0027-spawner-check.md) | Accepted | Check placed spawners with exact attempt odds, the count box and player range, from the engine's own rules |
 
 Number new decisions sequentially. Preserve their history when superseded and link to the replacement. Proposed decisions name a revisit trigger in [NEXT](../NEXT.md).
