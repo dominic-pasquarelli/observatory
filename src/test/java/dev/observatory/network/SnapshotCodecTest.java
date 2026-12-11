@@ -127,8 +127,8 @@ class SnapshotCodecTest {
     }
     @Test void preservesFarmDiagnosticsAndSpawnerStatus() {
         var origin = new Point(2.5, 63.5, -7.5);
-        var spawner = new WorldOverlay(WorldLayer.SPAWNER, origin, 4,
-                List.of(new WorldTile(2, 63, -8, 6), new WorldTile(3, 63, -8, 3)), true, "", 5, 2400)
+        // Without a check there are no spawner tiles: they travel in the check (see SpawnerCodecTest).
+        var spawner = new WorldOverlay(WorldLayer.SPAWNER, origin, 4, List.of(), true, "", 5, 2400)
                 .withAttemptBounds(new BlockBounds(-2, 62, -12, 6, 64, -4))
                 .withSpawner(new SpawnerView(origin, "minecraft:zombie", 17, 200, 800, 4, 4, 16, -1, 6,
                         false, false, true));

@@ -50,13 +50,25 @@ public final class AttemptSpread {
      */
     public static Strips strips(int offset, int range, int samples) {
         if (samples < 1) throw new IllegalArgumentException("At least one strip is needed");
-        var shares = new double[samples];
-        var points = new double[samples];
-        for (int i = 0; i < samples; i++) {
-            double from = offset + (double) i / samples;
-            double to = offset + (double) (i + 1) / samples;
-            shares[i] = axisShare(from, to, range);
-            points[i] = (from + to) / 2;
+        var cuts = new double[samples - 1];
+        for (int i = 1; i < samples; i++) cuts[i - 1] = (double) i / samples;
+        return strips(offset, range, cuts);
+    }
+
+    /**
+     * Splits one block column at the given fractions of the block, each strictly between 0 and 1 and in
+     * increasing order. A caller that cuts wherever a test's answer can change samples each piece exactly.
+     */
+    public static Strips strips(int offset, int range, double[] cuts) {
+        var shares = new double[cuts.length + 1];
+        var points = new double[cuts.length + 1];
+        double previous = 0;
+        for (int i = 0; i <= cuts.length; i++) {
+            double next = i < cuts.length ? cuts[i] : 1;
+            if (!(next > previous) || next > 1) throw new IllegalArgumentException("Cuts must increase within the block");
+            shares[i] = axisShare(offset + previous, offset + next, range);
+            points[i] = offset + (previous + next) / 2;
+            previous = next;
         }
         return new Strips(shares, points);
     }

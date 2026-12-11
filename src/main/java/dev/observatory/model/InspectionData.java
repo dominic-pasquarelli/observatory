@@ -34,8 +34,15 @@ public final class InspectionData {
             return this == GUARDIAN_SPAWN || this == PILLAGER_SPAWN || this == PASSIVE_SPAWN || this == SPAWNER;
         }
     }
-    /** An explicit refresh or removal of the viewer's world overlay. */
-    public record WorldRequest(WorldLayer layer, int yOffset, int requestId) {}
+    /**
+     * An explicit refresh or removal of the viewer's world overlay. {@code target} picks one spawner block for
+     * the spawner layer; null takes the nearest.
+     */
+    public record WorldRequest(WorldLayer layer, int yOffset, int requestId, BlockPoint target) {
+        public WorldRequest(WorldLayer layer, int yOffset, int requestId) {
+            this(layer, yOffset, requestId, null);
+        }
+    }
     /** A fence anchor and clicked face, or an explicit removal of the current enclosure. */
     public record EnclosureRequest(int x, int y, int z, int face, int requestId, boolean clear) {}
     /**
@@ -113,10 +120,20 @@ public final class InspectionData {
         }
     }
     public record WorldTile(int x, int y, int z, int value) {}
-    /** nearbyCount is -1 when exact loaded population is unavailable. */
+    /**
+     * nearbyCount is -1 when the loaded population is unavailable. {@code check} holds the attempt blocks at
+     * every feet height, the nearby count's box, the attempt odds and nearby spawners; null when not inspected.
+     */
     public record SpawnerView(Point center, String entityId, int delay, int minDelay, int maxDelay, int spawnCount,
             int spawnRange, int activationRange, int nearbyCount, int nearbyLimit, boolean active,
-            boolean customPosition, boolean customRules) {}
+            boolean customPosition, boolean customRules, SpawnerData.Check check) {
+        public SpawnerView(Point center, String entityId, int delay, int minDelay, int maxDelay, int spawnCount,
+                int spawnRange, int activationRange, int nearbyCount, int nearbyLimit, boolean active,
+                boolean customPosition, boolean customRules) {
+            this(center, entityId, delay, minDelay, maxDelay, spawnCount, spawnRange, activationRange, nearbyCount,
+                    nearbyLimit, active, customPosition, customRules, null);
+        }
+    }
     public record WorldOverlay(WorldLayer layer, Point origin, int radius, List<WorldTile> tiles,
             boolean complete, String note, int requestId, long sampledAt, BlockBounds attemptBounds,
             List<StructureBox> structures, SpawnerView spawner) {

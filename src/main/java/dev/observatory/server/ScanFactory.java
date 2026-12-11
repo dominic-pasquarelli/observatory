@@ -3,6 +3,7 @@ package dev.observatory.server;
 import dev.observatory.api.ScanRequest;
 import dev.observatory.api.ScanResult;
 import dev.observatory.model.InspectionData.BlockBounds;
+import dev.observatory.model.InspectionData.BlockPoint;
 import dev.observatory.model.InspectionData.EnclosureStatus;
 import dev.observatory.model.InspectionData.EnclosureView;
 import dev.observatory.model.InspectionData.Point;
@@ -73,6 +74,12 @@ final class ScanFactory {
     }
 
     static WorldPlan world(ServerPlayer player, int radius, UUID selected, WorldLayer layer, int yOffset) {
+        return world(player, radius, selected, layer, yOffset, null);
+    }
+
+    /** {@code target} picks one spawner block for the spawner layer; other layers ignore it. */
+    static WorldPlan world(ServerPlayer player, int radius, UUID selected, WorldLayer layer, int yOffset,
+            BlockPoint target) {
         var level = player.serverLevel();
         var feet = player.blockPosition();
         long sampledAt = level.getGameTime();
@@ -83,8 +90,9 @@ final class ScanFactory {
             return new WorldPlan(layer, feet, radius, sampledAt, new StructureAreaScan(level, feet, radius), null, "");
         }
         if (layer == WorldLayer.SPAWNER) {
-            return new WorldPlan(layer, feet, radius, sampledAt,
-                    new SpawnerAreaScan(level, feet, radius, yOffset), null, "");
+            // Every feet height is checked at once, so the spawner layer has no height offset.
+            var picked = target == null ? null : new BlockPos(target.x(), target.y(), target.z());
+            return new WorldPlan(layer, feet, radius, sampledAt, new SpawnerAreaScan(level, feet, radius, picked), null, "");
         }
         int worldRadius = Math.min(radius, InspectionLimits.MAX_WORLD_RADIUS);
         var origin = feet.atY(Math.clamp(feet.getY() + yOffset, level.getMinBuildHeight(), level.getMaxBuildHeight() - 1));

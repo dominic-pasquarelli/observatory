@@ -2,6 +2,7 @@ package dev.observatory.network;
 
 import dev.observatory.model.InspectionData.*;
 import dev.observatory.model.InspectionLimits;
+import dev.observatory.model.SpawnerData;
 import io.netty.handler.codec.DecoderException;
 import io.netty.handler.codec.EncoderException;
 import java.util.ArrayList;
@@ -235,8 +236,13 @@ public final class SnapshotCodec {
         b.writeVarInt(world.radius());
         b.writeBoolean(world.complete());
         text(b, world.note());
-        CompactCodec.writeRaster(b, world.tiles(), InspectionLimits.MAX_WORLD_TILES,
-                WorldTile::x, WorldTile::y, WorldTile::z, WorldTile::value);
+        // Spawner tiles are rebuilt from the check's cells on read, so they are not sent twice.
+        if (world.layer() == WorldLayer.SPAWNER && !world.tiles().equals(
+                SpawnerData.legacyTiles(world.spawner() == null ? null : world.spawner().check()))) {
+            throw new EncoderException("Spawner tiles must come from the spawner check");
+        }
+        CompactCodec.writeRaster(b, world.layer() == WorldLayer.SPAWNER ? List.of() : world.tiles(),
+                InspectionLimits.MAX_WORLD_TILES, WorldTile::x, WorldTile::y, WorldTile::z, WorldTile::value);
         if (world.layer() == WorldLayer.GOLEM_SPAWN || world.layer() == WorldLayer.SPAWNER) {
             b.writeBoolean(world.attemptBounds() != null);
             if (world.attemptBounds() != null) writeBounds(b, world.attemptBounds());
@@ -287,6 +293,10 @@ public final class SnapshotCodec {
                         buf -> new StructureBox(text(buf), readBounds(buf), buf.readBoolean(), buf.readBoolean()))
                 : List.of();
         SpawnerView spawner = layer == WorldLayer.SPAWNER && b.readBoolean() ? readSpawner(b) : null;
+        if (layer == WorldLayer.SPAWNER) {
+            if (!tiles.isEmpty()) throw new DecoderException("Spawner tiles travel in the spawner check");
+            tiles = SpawnerData.legacyTiles(spawner == null ? null : spawner.check());
+        }
         return new WorldOverlay(layer, origin, radius, tiles, complete, note, requestId, sampledAt, bounds, structures, spawner);
     }
     private static void writeSpawner(FriendlyByteBuf b, SpawnerView spawner) {
@@ -303,6 +313,8 @@ public final class SnapshotCodec {
         b.writeBoolean(spawner.active());
         b.writeBoolean(spawner.customPosition());
         b.writeBoolean(spawner.customRules());
+        b.writeBoolean(spawner.check() != null);
+        if (spawner.check() != null) SpawnerCodec.write(b, spawner.check());
     }
     private static SpawnerView readSpawner(FriendlyByteBuf b) {
         Point center = point(b);
@@ -311,8 +323,10 @@ public final class SnapshotCodec {
         int range = b.readVarInt(), activation = b.readVarInt(), nearby = b.readVarInt(), limit = b.readVarInt();
         if (delay < -1 || minimum < 0 || maximum < 0 || count < 0 || range < 0 || activation < 0
                 || nearby < -1 || limit < 0) throw new DecoderException("Invalid spawner settings");
+        boolean active = b.readBoolean(), customPosition = b.readBoolean(), customRules = b.readBoolean();
+        var check = b.readBoolean() ? SpawnerCodec.read(b) : null;
         return new SpawnerView(center, type, delay, minimum, maximum, count, range, activation, nearby, limit,
-                b.readBoolean(), b.readBoolean(), b.readBoolean());
+                active, customPosition, customRules, check);
     }
     private static void writeBounds(FriendlyByteBuf b, BlockBounds bounds) {
         pos(b, bounds.minX(), bounds.minY(), bounds.minZ());

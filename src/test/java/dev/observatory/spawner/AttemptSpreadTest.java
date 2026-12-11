@@ -1,6 +1,8 @@
 package dev.observatory.spawner;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.Random;
@@ -62,6 +64,21 @@ class AttemptSpreadTest {
         var edge = AttemptSpread.strips(4, 4, 4);
         assertTrue(edge.shares()[0] > 0 && edge.shares()[1] > 0, "The reachable half of an edge column");
         assertEquals(0, edge.shares()[2] + edge.shares()[3], 1e-15, "Beyond 0.5 + range nothing lands");
+    }
+
+    @Test
+    void unevenCutsKeepTheShareAndSampleEachPieceMiddle() {
+        var even = AttemptSpread.strips(-2, 4, 4);
+        var cut = AttemptSpread.strips(-2, 4, new double[] {0.25, 0.5, 0.75});
+        assertArrayEquals(even.shares(), cut.shares(), 0);
+        assertArrayEquals(even.points(), cut.points(), 0);
+        var edges = AttemptSpread.strips(3, 4, new double[] {0.3, 0.7});
+        assertEquals(AttemptSpread.cellShare(3, 4), edges.total(), 1e-12);
+        assertArrayEquals(new double[] {3.15, 3.5, 3.85}, edges.points(), 1e-12);
+        assertEquals(1, AttemptSpread.strips(0, 2, new double[0]).size());
+        assertThrows(IllegalArgumentException.class, () -> AttemptSpread.strips(0, 2, new double[] {0.5, 0.5}));
+        assertThrows(IllegalArgumentException.class, () -> AttemptSpread.strips(0, 2, new double[] {0.6, 0.4}));
+        assertThrows(IllegalArgumentException.class, () -> AttemptSpread.strips(0, 2, new double[] {1}));
     }
 
     @Test

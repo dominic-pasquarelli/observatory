@@ -2,7 +2,7 @@ package dev.observatory.model;
 
 /** Protocol limits are fixed; configurable server limits may only narrow them. */
 public final class InspectionLimits {
-    public static final int PROTOCOL = 14;
+    public static final int PROTOCOL = 15;
     public static final int MAX_RADIUS = 64;
     public static final int MAX_MOBS = 48;
     public static final int MAX_PATH_NODES = 256;
@@ -15,6 +15,12 @@ public final class InspectionLimits {
     public static final int GOLEM_RADIUS = 8;
     public static final int GOLEM_VERTICAL_RANGE = 6;
     public static final int MAX_STRUCTURE_BOXES = 96;
+    /** A spawner check covers three feet heights of the World layer's square. */
+    public static final int MAX_SPAWNER_CELLS = 3 * MAX_WORLD_TILES;
+    /** Spawners listed for planning where to stand, nearest first. */
+    public static final int MAX_SPAWNER_SITES = 16;
+    /** Mobs drawn in a spawner's count box; the count itself is not capped by this. */
+    public static final int MAX_SPAWNER_BODIES = 32;
     public static final int MAX_ENCLOSURE_RADIUS = 24;
     public static final int MAX_ENCLOSURE_CELLS = (2 * MAX_ENCLOSURE_RADIUS + 1) * (2 * MAX_ENCLOSURE_RADIUS + 1);
     public static final int MAX_ENCLOSURE_ANIMALS = 96;

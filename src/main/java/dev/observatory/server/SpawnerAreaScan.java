@@ -1,104 +1,107 @@
 package dev.observatory.server;
 
 import dev.observatory.model.InspectionData.BlockBounds;
+import dev.observatory.model.InspectionData.BlockPoint;
 import dev.observatory.model.InspectionData.Point;
 import dev.observatory.model.InspectionData.SpawnerView;
 import dev.observatory.model.InspectionData.WorldLayer;
 import dev.observatory.model.InspectionData.WorldOverlay;
-import dev.observatory.model.InspectionData.WorldTile;
 import dev.observatory.model.InspectionLimits;
+import dev.observatory.model.SpawnerData;
+import dev.observatory.model.SpawnerData.Cell;
+import dev.observatory.model.SpawnerData.Kind;
+import dev.observatory.model.SpawnerData.Rules;
+import dev.observatory.model.SpawnerData.Site;
+import dev.observatory.spawner.AttemptSpread;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.util.Mth;
-import net.minecraft.world.Difficulty;
-import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.EntitySelector;
 import net.minecraft.world.entity.EntityType;
-import net.minecraft.world.entity.monster.Blaze;
-import net.minecraft.world.entity.monster.CaveSpider;
-import net.minecraft.world.entity.monster.Skeleton;
-import net.minecraft.world.entity.monster.Spider;
-import net.minecraft.world.entity.monster.Zombie;
-import net.minecraft.world.level.ChunkPos;
-import net.minecraft.world.level.LightLayer;
-import net.minecraft.world.level.SpawnData;
+import net.minecraft.world.level.BaseSpawner;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.SpawnerBlockEntity;
-import net.minecraft.world.level.entity.EntityTypeTest;
 import net.minecraft.world.phys.AABB;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
-import java.util.Map;
 import javax.annotation.Nullable;
 
-/** Read-only view of an ordinary block spawner and representative positions at one height. */
+/**
+ * Read-only check of one ordinary placed spawner: its settings, every block its random attempts can land in at
+ * all three feet heights, its nearby-mob count box, the attempt odds, and the spawners near the viewer.
+ *
+ * <p>Work runs in budgeted steps on the server thread: first the loaded chunks within the viewer's range are
+ * searched for spawners, then the chosen one is read, then one attempt block is checked per step. Each block is
+ * split into pieces weighted by where attempts land ({@link AttemptSpread}), cut wherever the mob's body meets a
+ * block boundary or a nearby entity ({@link SpawnerFit#cuts}), so a wall that clips only the edge of a block shows
+ * as a partial block with the share that really fits. Nothing here spawns, creates an entity, advances the spawner,
+ * draws from the level's random source or loads a chunk.
+ */
 final class SpawnerAreaScan implements WorldScan {
-    static final int UNKNOWN = 0;
-    static final int BLOCK_COLLISION = 1;
-    static final int RULE_BLOCKED = 2;
-    static final int CANDIDATE = 3;
-    static final int OUTSIDE_ATTEMPTS = 4;
-    static final int ENTITY_COLLISION = 5;
-    static final int LIQUID_OBSTRUCTION = 6;
-
     private static final int MAX_BLOCK_ENTITIES_PER_CHUNK = 256;
-    private static final int MAX_ENTITY_SAMPLE = 256;
-    private static final Map<EntityType<?>, Class<? extends Entity>> STANDARD_MOBS = Map.of(
-            EntityType.ZOMBIE, Zombie.class, EntityType.SKELETON, Skeleton.class, EntityType.SPIDER, Spider.class,
-            EntityType.CAVE_SPIDER, CaveSpider.class, EntityType.BLAZE, Blaze.class);
+    private static final int MAX_FOUND = 4096;
 
     private final BlockPos viewer;
     private final int viewerRadius;
     private final double viewerRadiusSquared;
+    private final SpawnerFit.Reach reach;
+    @Nullable private final BlockPos target;
     private final int firstChunkX;
     private final int firstChunkZ;
     private final int chunkColumns;
     private final int chunkCount;
-    private final int yOffset;
-    private final List<WorldTile> tiles = new ArrayList<>();
     private int nextChunk;
     private boolean partial;
-    private boolean initialized;
-    private double nearestDistanceSquared = Double.POSITIVE_INFINITY;
-    @Nullable private BlockPos nearest;
-    private BlockPos origin;
-    private int radius;
-    private int tileCount;
-    private String note = "Looking for loaded monster spawners nearby.";
-    @Nullable private SpawnerView view;
-    @Nullable private BlockBounds attemptBounds;
-    @Nullable private EntityType<?> entityType;
-    @Nullable private SpawnData.CustomSpawnRules rules;
-    private boolean standardMob;
-    private boolean unsupportedCells;
-    private boolean colliderSampleComplete;
-    private List<AABB> colliderBounds = List.of();
+    private final List<BlockPos> found = new ArrayList<>();
 
-    SpawnerAreaScan(ServerLevel level, BlockPos playerFeet, int radius, int yOffset) {
+    private boolean initialized;
+    @Nullable private BlockPos chosen;
+    private String note = "Looking for loaded monster spawners nearby.";
+    @Nullable private SpawnerView legacy;
+    @Nullable private BlockBounds attemptBounds;
+    private List<Site> sites = List.of();
+
+    @Nullable private EntityType<?> entityType;
+    @Nullable private SpawnerRules rules;
+    @Nullable private SpawnerFit fit;
+    private SpawnerCount.Result count = SpawnerCount.Result.UNAVAILABLE;
+    private boolean extraData;
+    private boolean invalidSettings;
+    private int range;
+    private int requiredRange;
+    private int radius;
+    private int planned;
+    private final List<Cell> cells = new ArrayList<>();
+    private boolean unsupportedCells;
+    private double fitSum;
+    private double passSum;
+    private double unknownSum;
+
+    SpawnerAreaScan(ServerLevel level, BlockPos playerFeet, int radius, @Nullable BlockPos target) {
         viewer = playerFeet.immutable();
-        origin = viewer;
         viewerRadius = Math.clamp(radius, 0, InspectionLimits.MAX_RADIUS);
         viewerRadiusSquared = (double) viewerRadius * viewerRadius;
+        reach = new SpawnerFit.Reach(viewer, viewerRadiusSquared);
+        this.target = target == null ? null : target.immutable();
         firstChunkX = (viewer.getX() - viewerRadius) >> 4;
         firstChunkZ = (viewer.getZ() - viewerRadius) >> 4;
         chunkColumns = ((viewer.getX() + viewerRadius) >> 4) - firstChunkX + 1;
         int chunkRows = ((viewer.getZ() + viewerRadius) >> 4) - firstChunkZ + 1;
         chunkCount = chunkColumns * chunkRows;
-        this.yOffset = Math.clamp(yOffset, -InspectionLimits.MAX_WORLD_OFFSET, InspectionLimits.MAX_WORLD_OFFSET);
     }
 
-    @Override public boolean complete() { return initialized && tiles.size() == tileCount; }
+    @Override public boolean complete() { return initialized && cells.size() == planned; }
 
     @Override public void advance(ServerLevel level, long deadline, int maxSteps) {
         var terrain = new WorldAreaScan.LoadedTerrain(level, viewer, viewerRadiusSquared);
         for (int step = 0; step < maxSteps && !complete() && System.nanoTime() < deadline; step++) {
             if (nextChunk < chunkCount) findInNextChunk(terrain);
-            else if (!initialized) inspectSpawner(level, terrain);
-            else sampleNextCell(level, terrain);
+            else if (!initialized) inspect(level, terrain);
+            else cells.add(checkNextCell(level, terrain));
         }
     }
 
@@ -118,173 +121,191 @@ final class SpawnerAreaScan implements WorldScan {
                 return;
             }
             BlockPos pos = entry.getKey();
-            if (entry.getValue().getClass() != SpawnerBlockEntity.class || entry.getValue().isRemoved()) continue;
-            double distanceSquared = viewer.distSqr(pos);
-            if (distanceSquared > viewerRadiusSquared || distanceSquared > nearestDistanceSquared
-                    || (distanceSquared == nearestDistanceSquared && pos.compareTo(nearest) >= 0)
-                    || !chunk.getBlockState(pos).is(Blocks.SPAWNER)) continue;
-            nearest = pos.immutable();
-            nearestDistanceSquared = distanceSquared;
+            // Only the vanilla block entity: subclasses may run other spawning logic.
+            if (entry.getValue().getClass() != SpawnerBlockEntity.class || entry.getValue().isRemoved()
+                    || viewer.distSqr(pos) > viewerRadiusSquared || !chunk.getBlockState(pos).is(Blocks.SPAWNER)) continue;
+            if (found.size() < MAX_FOUND) found.add(pos.immutable());
+            else partial = true;
         }
     }
 
-    private void inspectSpawner(ServerLevel level, WorldAreaScan.LoadedTerrain terrain) {
+    private void inspect(ServerLevel level, WorldAreaScan.LoadedTerrain terrain) {
         initialized = true;
-        var blockEntity = nearest == null ? null : terrain.getBlockEntity(nearest);
-        if (!(blockEntity instanceof SpawnerBlockEntity block) || block.isRemoved() || !terrain.getBlockState(nearest).is(Blocks.SPAWNER)) {
-            note = "No loaded ordinary monster spawner found within " + viewerRadius + " blocks.";
+        chosen = target != null ? (found.contains(target) ? target : null)
+                : found.stream().min(Comparator.comparingDouble((BlockPos pos) -> viewer.distSqr(pos))
+                        .thenComparing(pos -> pos)).orElse(null);
+        if (chosen != null && !(terrain.getBlockEntity(chosen) instanceof SpawnerBlockEntity
+                && terrain.getBlockState(chosen).is(Blocks.SPAWNER))) {
+            // Broken or replaced since the search found it.
+            found.remove(chosen);
+            chosen = null;
+        }
+        BlockPos anchor = chosen != null ? chosen : viewer;
+        found.sort(Comparator.comparingDouble((BlockPos pos) -> anchor.distSqr(pos)).thenComparing(pos -> pos));
+        sites = found.stream().limit(InspectionLimits.MAX_SPAWNER_SITES).map(pos -> site(level, terrain, pos)).toList();
+        if (chosen == null) {
+            note = target != null
+                    ? "The picked spawner at " + target.toShortString() + " is not a loaded monster spawner within "
+                            + viewerRadius + " blocks. Pick it again from closer."
+                    : "No loaded ordinary monster spawner found within " + viewerRadius + " blocks.";
             return;
         }
-        var spawner = block.getSpawner();
+        var spawner = ((SpawnerBlockEntity) terrain.getBlockEntity(chosen)).getSpawner();
         var data = spawner.nextSpawnData;
-        var entityTag = data == null ? null : data.getEntityToSpawn();
+        CompoundTag entityTag = data == null ? null : data.getEntityToSpawn();
         String id = entityTag == null ? "" : entityTag.getString("id");
         ResourceLocation key = ResourceLocation.tryParse(id);
         entityType = id.isEmpty() || key == null ? null : BuiltInRegistries.ENTITY_TYPE.getOptional(key).orElse(null);
-        standardMob = entityType != null && STANDARD_MOBS.containsKey(entityType) && entityTag.size() == 1;
-        rules = data == null ? null : data.getCustomSpawnRules().orElse(null);
+        extraData = entityTag != null && entityTag.size() > 1;
+        var custom = data == null ? null : data.getCustomSpawnRules().orElse(null);
+        rules = SpawnerRules.of(level, entityType, entityTag, custom);
         boolean customPosition = entityTag != null && !entityTag.getList("Pos", Tag.TAG_DOUBLE).isEmpty();
-        double x = nearest.getX() + 0.5;
-        double y = nearest.getY() + 0.5;
-        double z = nearest.getZ() + 0.5;
-        int attempts = Math.max(0, spawner.spawnRange);
-        int activeRange = spawner.requiredPlayerRange;
-        boolean active = level.hasNearbyAlivePlayer(x, y, z, activeRange);
-        int nearby = standardMob && spawner.spawnRange >= 0 ? nearbyCount(level, terrain, attempts) : -1;
-        view = new SpawnerView(new Point(x, y, z), InspectionLimits.text(id), Math.max(-1, spawner.spawnDelay),
-                Math.max(0, spawner.minSpawnDelay), Math.max(0, spawner.maxSpawnDelay), Math.max(0, spawner.spawnCount),
-                attempts, Math.max(0, activeRange), nearby, Math.max(0, spawner.maxNearbyEntities), active,
-                customPosition, rules != null);
-        origin = nearest.atY(Math.clamp(nearest.getY() + yOffset, level.getMinBuildHeight(), level.getMaxBuildHeight() - 1));
-        if (customPosition || spawner.spawnRange < 0) {
-            note = "This spawner has custom attempt positions or an unsupported spawn range. Its placement map is unavailable.";
+        range = spawner.spawnRange;
+        invalidSettings = spawner.spawnDelay < -1 || spawner.minSpawnDelay < 0 || spawner.maxSpawnDelay < 0
+                || spawner.spawnCount < 0 || spawner.maxNearbyEntities < 0;
+        requiredRange = spawner.requiredPlayerRange < 0 ? -1 : spawner.requiredPlayerRange;
+        boolean active = isActive(level, chosen, spawner);
+        count = SpawnerCount.count(level, terrain, reach, chosen, range, entityType);
+        legacy = new SpawnerView(new Point(chosen.getX() + 0.5, chosen.getY() + 0.5, chosen.getZ() + 0.5),
+                InspectionLimits.text(id), Math.max(-1, spawner.spawnDelay), Math.max(0, spawner.minSpawnDelay),
+                Math.max(0, spawner.maxSpawnDelay), Math.max(0, spawner.spawnCount), Math.max(0, range),
+                Math.max(0, spawner.requiredPlayerRange), count.count(), Math.max(0, spawner.maxNearbyEntities), active,
+                customPosition, custom != null);
+        if (customPosition || range < 0) {
+            note = "This spawner has stored spawn positions or an unsupported spawn range, so its attempt blocks aren't shown.";
             return;
         }
-        radius = Math.min(attempts, InspectionLimits.MAX_WORLD_RADIUS);
-        int width = radius * 2 + 1;
-        tileCount = width * width;
-        attemptBounds = new BlockBounds(nearest.getX() - attempts, nearest.getY() - 1, nearest.getZ() - attempts,
-                nearest.getX() + attempts, nearest.getY() + 1, nearest.getZ() + attempts);
-        note = attempts > radius ? "Showing the central part of this spawner's configured range. " : "";
-        if (spawner.spawnDelay < -1 || spawner.minSpawnDelay < 0 || spawner.maxSpawnDelay < 0
-                || spawner.spawnCount < 0 || activeRange < 0 || spawner.maxNearbyEntities < 0) {
-            note += "Invalid custom parameters are shown at safe display limits. ";
+        radius = Math.min(range, InspectionLimits.MAX_WORLD_RADIUS);
+        attemptBounds = new BlockBounds(chosen.getX() - range, chosen.getY() - 1, chosen.getZ() - range,
+                chosen.getX() + range, chosen.getY() + 1, chosen.getZ() + range);
+        planned = SpawnerData.Check.planned(radius);
+        var feet = new AABB(chosen.getX() - radius, chosen.getY() - 1, chosen.getZ() - radius,
+                chosen.getX() + radius + 1, chosen.getY() + 2, chosen.getZ() + radius + 1);
+        if (entityType != null) fit = SpawnerFit.capture(level, entityType, feet);
+        note = noteFor();
+    }
+
+    private String noteFor() {
+        String text = range > radius ? "Showing the central part of this spawner's range. " : "";
+        if (invalidSettings) text += "Invalid custom settings are shown at safe display limits. ";
+        if (entityType == null) return text + "The next spawn entry has no known mob type.";
+        if (!rules.modelled()) {
+            return text + "This mob's spawn rules" + (extraData ? " with its extra entity data" : "")
+                    + " aren't modelled; blocks show only where its body fits.";
         }
-        if (entityType == null) note += "The next spawn entry has no known entity type.";
-        else if (!standardMob && rules == null) note += "Center samples show known collisions. This entity or its custom data needs additional spawn checks.";
-        else note += "Center samples estimate local placement. Random positions, actual spawn checks and mod rules can change the result.";
-        if (entityType != null && Math.abs(origin.getY() - nearest.getY()) <= 1) captureColliders(level);
+        return text + "Estimated from blocks, light and mobs at the time of the check. Mods can change spawning.";
     }
 
-    private int nearbyCount(ServerLevel level, WorldAreaScan.LoadedTerrain terrain, int range) {
-        AABB area = new AABB(nearest).inflate(range);
-        if (!withinViewer(area) || !loaded(terrain, area)) return -1;
-        var matches = new ArrayList<Entity>();
-        EntityTypeTest<Entity, ? extends Entity> type = EntityTypeTest.forExactClass(STANDARD_MOBS.get(entityType));
-        level.getEntities(type, area, EntitySelector.NO_SPECTATORS, matches, MAX_ENTITY_SAMPLE);
-        return matches.size() < MAX_ENTITY_SAMPLE ? matches.size() : -1;
+    private static boolean isActive(ServerLevel level, BlockPos pos, BaseSpawner spawner) {
+        return level.hasNearbyAlivePlayer(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5, spawner.requiredPlayerRange);
     }
 
-    private void captureColliders(ServerLevel level) {
-        var area = new AABB(origin).inflate(radius + 1.0, 0, radius + 1.0).expandTowards(0, 4, 0);
-        // Oversized custom entities cannot be classified from this bounded sample.
-        if (entityType.getWidth() > 2 || entityType.getHeight() > 4) return;
-        var entities = new ArrayList<Entity>();
-        level.getEntities(EntityTypeTest.forClass(Entity.class), area, EntitySelector.CAN_BE_COLLIDED_WITH,
-                entities, MAX_ENTITY_SAMPLE);
-        colliderSampleComplete = entities.size() < MAX_ENTITY_SAMPLE;
-        colliderBounds = entities.stream().map(Entity::getBoundingBox).toList();
+    private Site site(ServerLevel level, WorldAreaScan.LoadedTerrain terrain, BlockPos pos) {
+        if (!(terrain.getBlockEntity(pos) instanceof SpawnerBlockEntity block)) {
+            return new Site(pos.getX(), pos.getY(), pos.getZ(), "", 0, false);
+        }
+        var spawner = block.getSpawner();
+        var data = spawner.nextSpawnData;
+        String id = data == null ? "" : data.getEntityToSpawn().getString("id");
+        int siteRange = spawner.requiredPlayerRange < 0 ? -1 : spawner.requiredPlayerRange;
+        return new Site(pos.getX(), pos.getY(), pos.getZ(), InspectionLimits.text(id), siteRange,
+                isActive(level, pos, spawner));
     }
 
-    private boolean withinViewer(AABB area) {
-        double x = Math.max(Math.abs(area.minX - viewer.getX()), Math.abs(area.maxX - viewer.getX()));
-        double y = Math.max(Math.abs(area.minY - viewer.getY()), Math.abs(area.maxY - viewer.getY()));
-        double z = Math.max(Math.abs(area.minZ - viewer.getZ()), Math.abs(area.maxZ - viewer.getZ()));
-        return x * x + y * y + z * z <= viewerRadiusSquared;
+    private Cell checkNextCell(ServerLevel level, WorldAreaScan.LoadedTerrain terrain) {
+        int index = cells.size();
+        int width = 2 * radius + 1;
+        int plane = width * width;
+        int dy = index / plane - 1;
+        int dz = index % plane / width - radius;
+        int dx = index % width - radius;
+        int x = chosen.getX() + dx, y = chosen.getY() + dy, z = chosen.getZ() + dz;
+        double weight = AttemptSpread.blockShare(dx, dy, dz, range);
+        try {
+            Cell cell = checkCell(level, terrain, dx, dz, x, y, z, weight);
+            if (cell.kind() == Kind.UNKNOWN) unknownSum += weight;
+            return cell;
+        } catch (RuntimeException exception) {
+            // Some modded block shapes or light reads need a live Level. Their blocks stay unknown.
+            unsupportedCells = true;
+            unknownSum += weight;
+            return new Cell(x, y, z, Kind.UNKNOWN, Kind.UNKNOWN, 0, 0);
+        }
     }
 
-    private static boolean loaded(WorldAreaScan.LoadedTerrain terrain, AABB area) {
-        for (int x = Mth.floor(area.minX) >> 4; x <= Mth.floor(area.maxX) >> 4; x++) {
-            for (int z = Mth.floor(area.minZ) >> 4; z <= Mth.floor(area.maxZ) >> 4; z++) {
-                if (terrain.chunk(x, z) == null) return false;
+    private Cell checkCell(ServerLevel level, WorldAreaScan.LoadedTerrain terrain, int dx, int dz,
+            int x, int y, int z, double weight) {
+        if (entityType == null || fit == null) return new Cell(x, y, z, Kind.UNKNOWN, Kind.UNKNOWN, 0, 0);
+        var alongX = AttemptSpread.strips(dx, range, fit.cuts(x, true, z));
+        var alongZ = AttemptSpread.strips(dz, range, fit.cuts(z, false, x));
+        double total = 0, fits = 0;
+        var failing = new double[Kind.values().length];
+        for (int i = 0; i < alongX.size(); i++) {
+            for (int j = 0; j < alongZ.size(); j++) {
+                double share = alongX.shares()[i] * alongZ.shares()[j];
+                if (share <= 0) continue;
+                total += share;
+                Kind result = fit.test(terrain, reach, chosen.getX() + alongX.points()[i], y,
+                        chosen.getZ() + alongZ.points()[j]);
+                if (result == Kind.UNKNOWN) return new Cell(x, y, z, Kind.UNKNOWN, Kind.UNKNOWN, 0, 0);
+                if (result == Kind.PASSES) fits += share;
+                else failing[result.ordinal()] += share;
             }
         }
-        return true;
-    }
-
-    private void sampleNextCell(ServerLevel level, WorldAreaScan.LoadedTerrain terrain) {
-        int width = radius * 2 + 1;
-        int x = origin.getX() - radius + tiles.size() % width;
-        int z = origin.getZ() - radius + tiles.size() / width;
-        BlockPos sample = new BlockPos(x, origin.getY(), z);
-        int value;
-        try {
-            value = sampleCell(level, terrain, sample);
-        } catch (RuntimeException exception) {
-            // Some modded block collision shapes depend on a live Level. Their positions stay unknown.
-            unsupportedCells = true;
-            value = UNKNOWN;
+        if (total <= 0) return new Cell(x, y, z, Kind.UNKNOWN, Kind.UNKNOWN, 0, 0);
+        double fitShare = Math.min(1, fits / total);
+        Kind blockedBy = Kind.BLOCKS;
+        for (Kind kind : Kind.values()) if (failing[kind.ordinal()] > failing[blockedBy.ordinal()]) blockedBy = kind;
+        fitSum += weight * fitShare;
+        var verdict = rules.check(level, terrain, new BlockPos(x, y, z));
+        int fitByte = share(fitShare), ruleByte = verdict.known() ? share(verdict.chance()) : 0;
+        if (fitShare <= 0) return new Cell(x, y, z, blockedBy, blockedBy, 0, ruleByte);
+        if (!rules.modelled()) {
+            return new Cell(x, y, z, Kind.NOT_MODELLED, fitShare < 1 ? blockedBy : Kind.NOT_MODELLED, fitByte, 0);
         }
-        tiles.add(new WorldTile(x, origin.getY(), z, value));
+        // Unsettled light: the caller counts the block's attempts as unknown.
+        if (!verdict.known()) return new Cell(x, y, z, Kind.UNKNOWN, Kind.UNKNOWN, fitByte, 0);
+        passSum += weight * fitShare * verdict.chance();
+        if (verdict.chance() <= 0) return new Cell(x, y, z, verdict.reason(), verdict.reason(), fitByte, 0);
+        if (fitShare >= 1 && verdict.chance() >= 1) return new Cell(x, y, z, Kind.PASSES, Kind.PASSES, 255, 255);
+        Kind limit = 1 - fitShare >= 1 - verdict.chance() ? blockedBy : verdict.reason();
+        return new Cell(x, y, z, Kind.PARTIAL, limit, fitByte, ruleByte);
     }
 
-    private int sampleCell(ServerLevel level, WorldAreaScan.LoadedTerrain terrain, BlockPos sample) {
-        if (Math.abs(sample.getY() - nearest.getY()) > 1) return OUTSIDE_ATTEMPTS;
-        if (entityType == null) return UNKNOWN;
-        int attempts = view.spawnRange();
-        double x = sampleCoordinate(sample.getX(), nearest.getX(), attempts);
-        double z = sampleCoordinate(sample.getZ(), nearest.getZ(), attempts);
-        AABB body = entityType.getSpawnAABB(x, sample.getY(), z);
-        AABB collisionRegion = body.inflate(1.01);
-        if (body.getXsize() > 4 || body.getYsize() > 8 || body.getZsize() > 4
-                || !withinViewer(collisionRegion) || !loaded(terrain, collisionRegion)) return UNKNOWN;
-        terrain.beginSample();
-        boolean collision = !terrain.noBlockCollision(null, body);
-        if (terrain.hasMissingData()) return UNKNOWN;
-        if (collision) return BLOCK_COLLISION;
-        if (colliderBounds.stream().anyMatch(other -> other.intersects(body.inflate(1.0E-7)))) return ENTITY_COLLISION;
-        if ((standardMob || rules != null) && !entityType.getCategory().isFriendly()
-                && level.getDifficulty() == Difficulty.PEACEFUL) return RULE_BLOCKED;
-        int light = checkLight(level, terrain, sample);
-        if (light != CANDIDATE) return light;
-        if (standardMob && containsLiquid(terrain, entityType.getDimensions().makeBoundingBox(x, sample.getY(), z))) {
-            return LIQUID_OBSTRUCTION;
-        }
-        return colliderSampleComplete && !terrain.hasMissingData() ? CANDIDATE : UNKNOWN;
+    /** A share in 0..255 that keeps 0 and 1 exact, so a partial share never rounds to none or all. */
+    static int share(double value) {
+        if (value <= 0) return 0;
+        if (value >= 1) return 255;
+        return Math.clamp(Math.round(value * 255), 1, 254);
     }
 
-    private static double sampleCoordinate(int cell, int center, int range) {
-        // Edge cells have only half a block in the random range; pick that half's midpoint.
-        if (range > 0 && cell - center == range) return cell + 0.25;
-        if (range > 0 && cell - center == -range) return cell + 0.75;
-        return cell + 0.5;
-    }
-
-    private int checkLight(ServerLevel level, WorldAreaScan.LoadedTerrain terrain, BlockPos sample) {
-        if (rules == null && !standardMob) return UNKNOWN;
-        if (rules == null && entityType == EntityType.BLAZE) return CANDIDATE;
-        var chunk = terrain.chunk(sample.getX() >> 4, sample.getZ() >> 4);
-        if (chunk == null || !chunk.isLightCorrect()) return UNKNOWN;
-        if (rules != null) return rules.isValidPosition(sample, level) ? CANDIDATE : RULE_BLOCKED;
-        var dimension = level.dimensionType();
-        int blockLight = level.getBrightness(LightLayer.BLOCK, sample);
-        int rawLight = level.getLightEngine().getRawBrightness(sample, level.isThundering() ? 10 : level.getSkyDarken());
-        return (blockLight > dimension.monsterSpawnBlockLightLimit()
-                || rawLight > dimension.monsterSpawnLightTest().getMaxValue()) ? RULE_BLOCKED : CANDIDATE;
-    }
-
-    private static boolean containsLiquid(WorldAreaScan.LoadedTerrain terrain, AABB area) {
-        for (BlockPos pos : BlockPos.betweenClosed(Mth.floor(area.minX), Mth.floor(area.minY), Mth.floor(area.minZ),
-                Mth.ceil(area.maxX) - 1, Mth.ceil(area.maxY) - 1, Mth.ceil(area.maxZ) - 1)) {
-            if (!terrain.getFluidState(pos).isEmpty()) return true;
-        }
-        return false;
+    private SpawnerData.Check check() {
+        if (chosen == null || legacy == null) return null;
+        boolean done = complete() && planned > 0;
+        double covered = 0;
+        for (int offset = -radius; offset <= radius; offset++) covered += AttemptSpread.cellShare(offset, Math.max(0, range));
+        double beyond = planned > 0 ? Math.max(0, 1 - covered * covered) : 1;
+        boolean passKnown = done && rules != null && rules.modelled();
+        var countBox = range >= 0 ? SpawnerCount.box(chosen, range) : null;
+        return new SpawnerData.Check(new BlockPoint(chosen.getX(), chosen.getY(), chosen.getZ()), target != null,
+                rules == null ? Rules.NO_ENTITY : rules.rules(), extraData, requiredRange, count.basis(), countBox,
+                count.bodies(), radius, cells, planned, passKnown ? (float) Math.min(1, passSum) : -1,
+                done ? (float) Math.min(1, fitSum) : -1,
+                done ? (float) Math.min(1, unknownSum + beyond) : -1, rules != null && rules.lightSampled(),
+                sites, found.size());
     }
 
     @Override public WorldOverlay snapshot() {
         String summary = note + (partial ? " Search coverage is partial." : "")
-                + (unsupportedCells ? " Some modded collision checks were unavailable." : "");
+                + (unsupportedCells ? " Some modded blocks couldn't be checked." : "");
+        var check = check();
+        BlockPos origin = chosen != null ? chosen : viewer;
+        var view = legacy == null ? null : new SpawnerView(legacy.center(), legacy.entityId(), legacy.delay(),
+                legacy.minDelay(), legacy.maxDelay(), legacy.spawnCount(), legacy.spawnRange(), legacy.activationRange(),
+                legacy.nearbyCount(), legacy.nearbyLimit(), legacy.active(), legacy.customPosition(),
+                legacy.customRules(), check);
         return new WorldOverlay(WorldLayer.SPAWNER, new Point(origin.getX(), origin.getY(), origin.getZ()), radius,
-                tiles, complete(), InspectionLimits.text(summary)).withAttemptBounds(attemptBounds).withSpawner(view);
+                SpawnerData.legacyTiles(check), complete(), InspectionLimits.text(summary))
+                .withAttemptBounds(attemptBounds).withSpawner(view);
     }
 }
