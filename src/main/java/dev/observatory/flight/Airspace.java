@@ -31,6 +31,8 @@ public final class Airspace {
     public static final int COLLIDES = 1 << 6;
     /** First bit free for species features. */
     public static final int FEATURE_SHIFT = 8;
+    /** The most cells one airspace may hold. */
+    public static final int MAX_CELLS = 4_000_000;
 
     private final int minX, minY, minZ, sizeX, sizeY, sizeZ;
     private final int minBuildHeight, maxBuildHeight;
@@ -117,7 +119,7 @@ public final class Airspace {
         public Builder(int minX, int minY, int minZ, int sizeX, int sizeY, int sizeZ, int minBuildHeight, int maxBuildHeight) {
             if (sizeX < 1 || sizeY < 1 || sizeZ < 1) throw new IllegalArgumentException("Empty airspace");
             long cells = (long) sizeX * sizeY * sizeZ;
-            if (cells > 4_000_000) throw new IllegalArgumentException("Airspace too large: " + cells + " cells");
+            if (cells > MAX_CELLS) throw new IllegalArgumentException("Airspace too large: " + cells + " cells");
             this.minX = minX;
             this.minY = minY;
             this.minZ = minZ;

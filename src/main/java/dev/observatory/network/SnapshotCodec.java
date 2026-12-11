@@ -35,6 +35,7 @@ public final class SnapshotCodec {
         overlay(b, s.scan(), reuse.scan(), reuse.scanFingerprint(), SnapshotCodec::writeScan);
         overlay(b, s.world(), reuse.world(), reuse.worldFingerprint(), SnapshotCodec::writeWorld);
         overlay(b, s.enclosure(), reuse.enclosure(), reuse.enclosureFingerprint(), SnapshotCodec::writeEnclosure);
+        overlay(b, s.apiary(), reuse.apiary(), reuse.apiaryFingerprint(), ApiaryCodec::write);
     }
 
     /** Reads a self-contained snapshot; one that references held overlays is rejected. */
@@ -58,9 +59,12 @@ public final class SnapshotCodec {
         int enclosureTag = tag(b);
         int enclosurePrint = enclosureTag == UNCHANGED ? b.readInt() : 0;
         EnclosureView enclosure = enclosureTag == FULL ? readEnclosure(b) : null;
+        int apiaryTag = tag(b);
+        int apiaryPrint = apiaryTag == UNCHANGED ? b.readInt() : 0;
+        var apiary = apiaryTag == FULL ? ApiaryCodec.read(b) : null;
         var reuse = new OverlayReuse(scanTag == UNCHANGED, scanPrint, worldTag == UNCHANGED, worldPrint,
-                enclosureTag == UNCHANGED, enclosurePrint);
-        return new Decoded(new Snapshot(tick, day, dimension, status, message, mobs, pois, scan, world, enclosure),
+                enclosureTag == UNCHANGED, enclosurePrint, apiaryTag == UNCHANGED, apiaryPrint);
+        return new Decoded(new Snapshot(tick, day, dimension, status, message, mobs, pois, scan, world, enclosure, apiary),
                 reuse.any() ? reuse : OverlayReuse.NONE);
     }
 
@@ -516,10 +520,10 @@ public final class SnapshotCodec {
         if (number < 0) throw new DecoderException("Invalid trade number");
         return number;
     }
-    private static void text(FriendlyByteBuf b,String s){b.writeUtf(InspectionLimits.text(s),InspectionLimits.MAX_TEXT);}
-    private static String text(FriendlyByteBuf b){return b.readUtf(InspectionLimits.MAX_TEXT);}
-    private static void point(FriendlyByteBuf b,Point p){b.writeDouble(p.x());b.writeDouble(p.y());b.writeDouble(p.z());}
-    private static Point point(FriendlyByteBuf b){
+    static void text(FriendlyByteBuf b,String s){b.writeUtf(InspectionLimits.text(s),InspectionLimits.MAX_TEXT);}
+    static String text(FriendlyByteBuf b){return b.readUtf(InspectionLimits.MAX_TEXT);}
+    static void point(FriendlyByteBuf b,Point p){b.writeDouble(p.x());b.writeDouble(p.y());b.writeDouble(p.z());}
+    static Point point(FriendlyByteBuf b){
         double x=b.readDouble(),y=b.readDouble(),z=b.readDouble();
         if(!Double.isFinite(x)||!Double.isFinite(y)||!Double.isFinite(z))throw new DecoderException("Nonfinite position");
         return new Point(x,y,z);

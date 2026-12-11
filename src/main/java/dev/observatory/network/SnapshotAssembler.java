@@ -1,5 +1,6 @@
 package dev.observatory.network;
 
+import dev.observatory.model.ApiaryData;
 import dev.observatory.model.InspectionData.AreaScan;
 import dev.observatory.model.InspectionData.EnclosureView;
 import dev.observatory.model.InspectionData.Snapshot;
@@ -18,6 +19,7 @@ public final class SnapshotAssembler {
     private AreaScan scan;
     private WorldOverlay world;
     private EnclosureView enclosure;
+    private ApiaryData.View apiary;
     private boolean resync;
 
     public Snapshot assemble(SnapshotPayload payload) {
@@ -30,14 +32,18 @@ public final class SnapshotAssembler {
                 : reuse.world() ? held(world, reuse.worldFingerprint(), OverlayDelta::fingerprint) : null;
         EnclosureView nextEnclosure = snapshot.enclosure() != null ? snapshot.enclosure()
                 : reuse.enclosure() ? held(enclosure, reuse.enclosureFingerprint(), OverlayDelta::fingerprint) : null;
+        ApiaryData.View nextApiary = snapshot.apiary() != null ? snapshot.apiary()
+                : reuse.apiary() ? held(apiary, reuse.apiaryFingerprint(), OverlayDelta::fingerprint) : null;
         scan = nextScan;
         world = nextWorld;
         enclosure = nextEnclosure;
-        if (nextScan == snapshot.scan() && nextWorld == snapshot.world() && nextEnclosure == snapshot.enclosure()) {
+        apiary = nextApiary;
+        if (nextScan == snapshot.scan() && nextWorld == snapshot.world() && nextEnclosure == snapshot.enclosure()
+                && nextApiary == snapshot.apiary()) {
             return snapshot;
         }
         return new Snapshot(snapshot.gameTick(), snapshot.dayTime(), snapshot.dimension(), snapshot.status(),
-                snapshot.message(), snapshot.mobs(), snapshot.pois(), nextScan, nextWorld, nextEnclosure);
+                snapshot.message(), snapshot.mobs(), snapshot.pois(), nextScan, nextWorld, nextEnclosure, nextApiary);
     }
 
     /** True once after a reference couldn't be restored. */

@@ -143,19 +143,29 @@ public final class WalkRules extends WalkNodeEvaluator {
                 for (int dz = -1; dz <= 1; dz++) {
                     if (dx == 0 && dz == 0) continue;
                     pos.set(x + dx, y + dy, z + dz);
-                    PathType type = getPathTypeFromState(level, pos);
-                    BlockState state = level.getBlockState(pos);
-                    PathType hooked = state.getAdjacentBlockPathType(level, pos, null, type);
-                    if (hooked != null) return hooked;
-                    hooked = state.getFluidState().getAdjacentBlockPathType(level, pos, null, type);
-                    if (hooked != null) return hooked;
-                    if (type == PathType.DAMAGE_OTHER) return PathType.DANGER_OTHER;
-                    if (type == PathType.DAMAGE_FIRE || type == PathType.LAVA) return PathType.DANGER_FIRE;
-                    if (type == PathType.WATER) return PathType.WATER_BORDER;
-                    if (type == PathType.DAMAGE_CAUTIOUS) return PathType.DAMAGE_CAUTIOUS;
+                    PathType adjacent = adjacentType(level, pos, level.getBlockState(pos), getPathTypeFromState(level, pos));
+                    if (adjacent != null) return adjacent;
                 }
             }
         }
         return fallback;
+    }
+
+    /**
+     * What one block of checkNeighbourBlocks makes of the position beside it: NeoForge's block
+     * hook, then its fluid hook, then the vanilla danger types. Null when the block doesn't
+     * matter to its neighbours. {@code type} is the block's own {@link #stateType}.
+     */
+    @Nullable
+    public static PathType adjacentType(BlockGetter level, BlockPos pos, BlockState state, PathType type) {
+        PathType hooked = state.getAdjacentBlockPathType(level, pos, null, type);
+        if (hooked != null) return hooked;
+        hooked = state.getFluidState().getAdjacentBlockPathType(level, pos, null, type);
+        if (hooked != null) return hooked;
+        if (type == PathType.DAMAGE_OTHER) return PathType.DANGER_OTHER;
+        if (type == PathType.DAMAGE_FIRE || type == PathType.LAVA) return PathType.DANGER_FIRE;
+        if (type == PathType.WATER) return PathType.WATER_BORDER;
+        if (type == PathType.DAMAGE_CAUTIOUS) return PathType.DAMAGE_CAUTIOUS;
+        return null;
     }
 }

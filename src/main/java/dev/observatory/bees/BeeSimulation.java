@@ -75,15 +75,14 @@ public final class BeeSimulation {
                          int honeyDeliveries, int pollinations) {}
 
     /**
+     * @param runs runs completed; with {@code cancelled}, a cut-short run's ticks still count
      * @param beesPerRun bees at the start of each run
      * @param dwell outside bee-ticks per airspace cell, over all runs
      * @param pollinations completed pollinations per flower cell index, over all runs
-     * @param honey honey deliveries per hive, over all runs
-     */
-    /**
      * @param events the first {@link #MAX_EVENTS} events
      * @param eventCounts every event, by kind then by what the bee was doing
      * @param deaths deaths by harm
+     * @param honey honey deliveries per hive, over all runs
      */
     public record Result(int runs, int days, int beesPerRun, int[] dwell, Map<Integer, Integer> pollinations,
                          List<Event> events, int[][] eventCounts, int[] deaths, List<List<Cell>> trails, int[] honey,
@@ -149,6 +148,7 @@ public final class BeeSimulation {
 
     private Result runAll() {
         int beesPerRun = 0;
+        int completed = 0;
         boolean stopped = false;
         long ticks = (long) options.days() * DAY;
         for (run = 0; run < options.runs() && !stopped; run++) {
@@ -173,6 +173,9 @@ public final class BeeSimulation {
                 outside.removeIf(bee -> bee.state != State.OUTSIDE);
                 if (outside.isEmpty() && hives.stream().allMatch(hive -> hive.occupants.isEmpty())) break;
             }
+            // A run cut short has no end state; what it saw so far still counts in the totals.
+            if (stopped) break;
+            completed++;
             for (Agent bee : all) {
                 switch (bee.state) {
                     case INSIDE -> endHome++;
@@ -187,7 +190,7 @@ public final class BeeSimulation {
         }
         Totals totals = new Totals(outsideTicks, nightOutsideTicks, homelessTicks, beyondWanderTicks, beyondForgetTicks,
                 trappedTicks, endHome, endHomeless, endLeft, endDied, honeyDeliveries, completedPollinations);
-        return new Result(options.runs(), options.days(), beesPerRun, dwell, Map.copyOf(pollinations), List.copyOf(events),
+        return new Result(completed, options.days(), beesPerRun, dwell, Map.copyOf(pollinations), List.copyOf(events),
                 eventCounts, deaths, List.copyOf(trails), honey, totals, stopped);
     }
 
