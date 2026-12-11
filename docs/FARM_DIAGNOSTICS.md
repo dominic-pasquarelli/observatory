@@ -22,11 +22,7 @@ Check the legend for placement, light or spawn-list blockers, source boundaries,
 
 ## Placed monster spawners
 
-Choose **World → Mob spawner** near a vanilla spawner block. Observatory selects the nearest loaded spawner within inspection range. **Y 0** is its block height. Normal randomized attempts span **Y −1**, **Y 0**, and **Y +1**. The scan samples up to 24 blocks horizontally from the spawner, subject to the inspection radius and its configured range. If fixed spawn positions are stored, the scan leaves the geometry unknown.
-
-The panel shows the stored next mob type, player activation range, delay and reset range, attempts per cycle, and nearby limit. The nearby count is available for ordinary zombies, skeletons, spiders, cave spiders, and blazes when the count volume is loaded and within inspection range. Use these readings to distinguish an inactive spawner or a saturated local population from a blocked cell.
-
-The tile legend and aimed HUD readout report block, fluid, entity, and supported light or spawn-rule checks. Candidates refer to representative positions within each cell. Vanilla attempts can use fractional positions, and custom mobs or rules can add requirements. The standard blaze check can pass at light levels that block an ordinary zombie. Placed spawners use their player activation check independently of `doMobSpawning`. Refresh to capture changed terrain, players, or mobs. Trial and minecart spawners are outside this layer.
+Placed spawners have their own check: where attempts can land and what stops them, the box where mobs count against the limit, the player range, and the spot that runs the most nearby spawners. [Spawner check](SPAWNERS.md)
 
 ## Horse breeding
 

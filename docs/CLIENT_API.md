@@ -74,13 +74,15 @@ Pins are session-local, kept separately for each dimension, and capped at 16 per
 | Rank possible breeding pairs and outline the recommended horses | `ObservatoryPanel.setPairingGoal(goal)`, `recommendedPairs()`, and `setRecommendedPairHighlighted(highlighted)` |
 | Highlight a known pair directly or clear its outlines | `ObservatoryClient.highlightPair(first, second)` and `clearHighlightedPair()` |
 
-Terrain scans require a fresh nearby ground mob. Golem sampling requires a fresh nearby villager selection. The chosen layer controls the Y offset range, and structure borders use all heights. Enclosure animal and pair controls use a fresh closed enclosure observation. `locateHighlightedAnimal()` closes the panel and exits inspect-click mode when it sets a marker. Repeating the action for that animal clears its marker. [World layer details](ONBOARDING.md#world-overlay-controls) · [Enclosure details](MOB_TERRAIN.md)
+Terrain scans require a fresh nearby ground mob. Golem sampling requires a fresh nearby villager selection. The chosen layer controls the Y offset range, and structure borders and the spawner check use all heights. Enclosure animal and pair controls use a fresh closed enclosure observation. `locateHighlightedAnimal()` closes the panel and exits inspect-click mode when it sets a marker. Repeating the action for that animal clears its marker. [World layer details](ONBOARDING.md#world-overlay-controls) · [Enclosure details](MOB_TERRAIN.md)
 
 The [Bees tab](BEES.md) has no Java calls of its own yet. `ObservatoryPanel.open(Tab.BEES)` opens it, and `pickInWorld()` followed by a click on a hive in Inspect mode starts a check.
 
 The [Village tab](VILLAGE_CHECK.md) has no Java calls of its own yet either. `ObservatoryPanel.open(Tab.VILLAGE)` opens it, and `pickInWorld()` followed by a click on a bell in Inspect mode starts a check. `Tab.VILLAGE` is appended after `Tab.BEES`, so earlier tab ordinals keep their meaning.
 
 [Wander odds](WANDER_ODDS.md) have no Java calls of their own yet. They are started from the panel: **Wander odds** in the Inspector, or **Wander** in the Village and Enclosure tabs. `ObservatoryClient.selectMob(id)` followed by `ObservatoryPanel.open(Tab.INSPECTOR)` leaves the player one click away.
+
+The [spawner check](SPAWNERS.md) has no Java call for picking one spawner yet. `ObservatoryClient.scanWorld(WorldLayer.SPAWNER, 0)` checks the nearest loaded spawner, or refreshes the clicked one while the layer stays on it. `pickInWorld()` followed by a click on a spawner in Inspect mode checks that one, and `clearWorldScan()` forgets it.
 
 These calls drive scans associated with the client view. For independent background jobs with UUID handles and cancellation, use [server scan jobs](API.md#start-and-manage-scan-jobs).
 

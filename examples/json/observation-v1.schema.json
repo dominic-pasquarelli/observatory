@@ -231,7 +231,68 @@
         "nearbyLimit": {"type": "integer"},
         "active": {"type": "boolean"},
         "customPosition": {"type": "boolean"},
-        "customRules": {"type": "boolean"}
+        "customRules": {"type": "boolean"},
+        "check": {"anyOf": [{"$ref": "#/$defs/SpawnerCheck"}, {"type": "null"}]}
+      }
+    },
+    "SpawnerCheck": {
+      "type": "object",
+      "required": ["block", "clicked", "rules", "extraData", "range", "countBasis", "countBox", "counted", "cellRadius", "cells", "plannedCells", "passOdds", "fitOdds", "unknownOdds", "lightSampled", "sites", "sitesFound"],
+      "properties": {
+        "block": {"$ref": "#/$defs/BlockPoint"},
+        "clicked": {"type": "boolean"},
+        "rules": {"type": "string"},
+        "extraData": {"type": "boolean"},
+        "range": {"type": "integer", "minimum": -1},
+        "countBasis": {"type": "string"},
+        "countBox": {"anyOf": [{"$ref": "#/$defs/BlockBounds"}, {"type": "null"}]},
+        "counted": {"type": "array", "items": {"$ref": "#/$defs/SpawnerBody"}},
+        "cellRadius": {"type": "integer", "minimum": 0},
+        "cells": {"type": "array", "items": {"$ref": "#/$defs/SpawnerCell"}},
+        "plannedCells": {"type": "integer", "minimum": 0},
+        "passOdds": {"type": "number"},
+        "fitOdds": {"type": "number"},
+        "unknownOdds": {"type": "number"},
+        "lightSampled": {"type": "boolean"},
+        "sites": {"type": "array", "items": {"$ref": "#/$defs/SpawnerSite"}},
+        "sitesFound": {"type": "integer", "minimum": 0}
+      }
+    },
+    "SpawnerCell": {
+      "type": "object",
+      "required": ["x", "y", "z", "kind", "limit", "fit", "rule"],
+      "properties": {
+        "x": {"type": "integer"},
+        "y": {"type": "integer"},
+        "z": {"type": "integer"},
+        "kind": {"type": "string"},
+        "limit": {"type": "string"},
+        "fit": {"type": "integer", "minimum": 0, "maximum": 255},
+        "rule": {"type": "integer", "minimum": 0, "maximum": 255}
+      }
+    },
+    "SpawnerBody": {
+      "type": "object",
+      "required": ["minX", "minY", "minZ", "maxX", "maxY", "maxZ"],
+      "properties": {
+        "minX": {"type": "number"},
+        "minY": {"type": "number"},
+        "minZ": {"type": "number"},
+        "maxX": {"type": "number"},
+        "maxY": {"type": "number"},
+        "maxZ": {"type": "number"}
+      }
+    },
+    "SpawnerSite": {
+      "type": "object",
+      "required": ["x", "y", "z", "entityId", "range", "active"],
+      "properties": {
+        "x": {"type": "integer"},
+        "y": {"type": "integer"},
+        "z": {"type": "integer"},
+        "entityId": {"type": "string"},
+        "range": {"type": "integer", "minimum": -1},
+        "active": {"type": "boolean"}
       }
     },
     "StructureBox": {

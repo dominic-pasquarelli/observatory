@@ -23,7 +23,8 @@ Start with [NEXT](NEXT.md) to resume work. This small index is maintained by han
 | [Ship control relay](SHIP_CONTROL.md) | Controller manifests, flight intents, command queues, acknowledgements and controller credentials |
 | [Villager tools](VILLAGER_TOOLS.md) | Intended user behavior and overlay interpretation |
 | [Mob terrain and enclosures](MOB_TERRAIN.md) | Fence selection, enclosure rosters and horse pairing, gate comparisons and path design |
-| [Farm diagnostics](FARM_DIAGNOSTICS.md) | Species spawn overlays, monster spawner data, horse comparison, and allay diagnostics |
+| [Farm diagnostics](FARM_DIAGNOSTICS.md) | Species spawn overlays, horse comparison, and allay diagnostics |
+| [Spawner check](SPAWNERS.md) | Checking a placed spawner: where attempts land and what stops them, the count box to clear, the player range, the spot that runs several spawners, and the odds |
 | [Bee check](BEES.md) | Checking an apiary from a hive: reachable airspace, flowers and hazards, observed problems, and the replayed bee model with its limits |
 | [Village check](VILLAGE_CHECK.md) | Checking a village from a bell or one villager: the walk area, each villager's planned routes now and through a day, where they fall short, and why |
 | [Wander odds](WANDER_ODDS.md) | Where a selected mob's random strolls are likely to go: next-pick odds, area pull and path cost, why deep ground draws more wanders, and which mobs are modelled |

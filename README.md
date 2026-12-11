@@ -42,6 +42,7 @@ Use the **Open Observatory** shortcut or enter `/observatory` to open the non-pa
 | Check an outdoor apiary | In inspect mode, left-click a beehive or bee nest. **Bees** shows where bees can fly, the flowers and hazards they reach, and a model of where they get lost or die. [Bee check](docs/BEES.md) |
 | Predict where villagers walk | In inspect mode, left-click a bell, or select a villager and open **Village**. It shows the ground villagers can walk, the routes they would take to their beds, workstations and bell, now and through the day, and where a route stops short. [Village check](docs/VILLAGE_CHECK.md) |
 | See where a mob is likely to wander | Select a mob and choose **Wander odds** in the **Inspector**, or **Wander** in **Village** or **Enclosure**. Heat tiles show each spot's chance of being its next random stroll target, the pull of each spot over the area it can walk, or the route cost per block. [Wander odds](docs/WANDER_ODDS.md) |
+| Check a mob spawner | In inspect mode, left-click a spawner. **World → Mob spawner** shows where its attempts can spawn and what stops them, the box where mobs count against its limit, the player range, the spot that runs the most nearby spawners, and the odds. [Spawner check](docs/SPAWNERS.md) |
 | Map a farm, structure, or terrain layer | Open **World**, click the layer name to pick a layer, and use **Scan area**. [World layers](docs/ONBOARDING.md#world-overlay-controls) |
 | Review movement | Select a mob and use **Routes** to record its trail or visit heatmap. [Route controls](docs/ONBOARDING.md#route-recording-controls) |
 | Find blocks by color | Open **Palette** and type a hex color or a block name, use **Pick block**, blend a gradient or mix similar-looking blocks for texture. Flag costly blocks to rank them lower or hide them. Results show as block textures; **Preview** shows them as a wall. Save the blocks you choose in a palette. [Block color palette](docs/PALETTE.md) |
@@ -62,6 +63,7 @@ For a first smoke test and server settings, use [onboarding](docs/ONBOARDING.md)
 | Understand tool meaning and intended behavior | [Villager tools](docs/VILLAGER_TOOLS.md) |
 | See how livestock can leave a pen or reach a path | [Mob terrain and enclosures](docs/MOB_TERRAIN.md) |
 | Diagnose spawn spaces and inspect horses or allays | [Farm diagnostics](docs/FARM_DIAGNOSTICS.md) |
+| See why a mob spawner stops, what to clear and where to stand | [Spawner check](docs/SPAWNERS.md) |
 | Keep outdoor bees from wandering off or dying | [Bee check](docs/BEES.md) |
 | Plan paths, doors and beds so villagers reach their places | [Village check](docs/VILLAGE_CHECK.md) |
 | Find out why animals or villagers drift toward one spot | [Wander odds](docs/WANDER_ODDS.md) |
