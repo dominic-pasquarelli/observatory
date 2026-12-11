@@ -2,7 +2,7 @@ package dev.observatory.model;
 
 /** Protocol limits are fixed; configurable server limits may only narrow them. */
 public final class InspectionLimits {
-    public static final int PROTOCOL = 11;
+    public static final int PROTOCOL = 12;
     public static final int MAX_RADIUS = 64;
     public static final int MAX_MOBS = 48;
     public static final int MAX_PATH_NODES = 256;
@@ -27,6 +27,16 @@ public final class InspectionLimits {
     public static final int MAX_SCHEDULE = 64;
     public static final int MAX_NOTES = 8;
     public static final int MAX_TRADE_OFFERS = 24;
+    /** Horizontal radius of a bee check's surveyed box around the clicked hive. */
+    public static final int MAX_APIARY_RADIUS = 48;
+    /** The box spans this far below and above the clicked hive. */
+    public static final int APIARY_BELOW = 16;
+    public static final int APIARY_ABOVE = 24;
+    public static final int MAX_APIARY_COLUMNS = (2 * MAX_APIARY_RADIUS + 1) * (2 * MAX_APIARY_RADIUS + 1);
+    public static final int MAX_APIARY_HIVES = 16;
+    public static final int MAX_APIARY_BEES = 48;
+    public static final int MAX_APIARY_MARKERS = 1024;
+    public static final int MAX_APIARY_TRAILS = 4;
     private InspectionLimits() {}
 
     public static int radius(int requested) { return Math.clamp(requested, 8, MAX_RADIUS); }

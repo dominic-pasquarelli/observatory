@@ -51,8 +51,13 @@ public final class ObservatoryScreen extends Screen implements PanelHost {
     }
 
     public ObservatoryScreen(boolean showEnclosure) {
+        this(showEnclosure ? Tab.ENCLOSURE : null);
+    }
+
+    /** Opens on {@code focus}, such as the tab of a block just clicked in the world, or on the usual tab when null. */
+    ObservatoryScreen(Tab focus) {
         super(Component.literal("Observatory"));
-        ClientPanel.opened(showEnclosure);
+        ClientPanel.opened(focus);
     }
 
     @Override
@@ -82,6 +87,7 @@ public final class ObservatoryScreen extends Screen implements PanelHost {
             case ROUTES -> new RoutesSection(this, layout);
             case ENCLOSURE -> new EnclosureSection(this, layout);
             case PALETTE -> new PaletteSection(this, layout);
+            case BEES -> new ApiarySection(this, layout);
         };
     }
 

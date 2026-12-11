@@ -122,10 +122,14 @@ public final class ClientGameEvents {
                     ClientState.inspectEnclosure(position, block.getDirection());
                     return;
                 }
+                if (state.is(BlockTags.BEEHIVES)) {
+                    ApiaryClient.inspect(position);
+                    return;
+                }
             }
         }
         game.player.displayClientMessage(Component.literal(ClientState.serverToolsAvailable()
-                ? "Aim at a mob, fence, gate or wall." : "Aim at a visible mob."), true);
+                ? "Aim at a mob, fence, gate, wall or beehive." : "Aim at a visible mob."), true);
     }
 
     /** A palette pick takes the next click: left takes the aimed block's color, right cancels. */

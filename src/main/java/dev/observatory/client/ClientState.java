@@ -290,6 +290,7 @@ public final class ClientState {
             clearRouteRecording();
             clearWorld();
             resetEnclosure();
+            ApiaryClient.reset();
         }
         if (authorized) {
             serverDenied = false;
@@ -325,6 +326,7 @@ public final class ClientState {
             highlightedPair = Set.of();
             clearLocatedEnclosureAnimal();
         }
+        snapshot = ApiaryClient.accept(snapshot, authorized);
         receivedNanos = System.nanoTime();
     }
     public static void select(UUID id) {
@@ -356,6 +358,7 @@ public final class ClientState {
             pendingScan = ScanMode.NONE;
             clearWorld();
             resetEnclosure();
+            ApiaryClient.reset();
             stopRouteRecording();
         }
         request();
@@ -497,10 +500,17 @@ public final class ClientState {
         clearLocatedEnclosureAnimal();
         snapshot = snapshot.withEnclosure(null);
     }
+    /** Drops the held bee check from the current snapshot; the request state lives in {@link ApiaryClient}. */
+    static void dropApiary() {
+        snapshot = snapshot.withApiary(null);
+    }
     private static void flushQuery() {
         if (!queryPending || ticks - lastSentTick < 8) return;
         if (ObservatoryNetwork.canQuery()) {
-            ObservatoryNetwork.sendQuery(new QueryPayload(enabled, radius, selected, pendingScan, pendingWorld, pendingEnclosure));
+            ObservatoryNetwork.sendQuery(new QueryPayload(enabled, radius, selected, pendingScan, pendingWorld, pendingEnclosure,
+                    ApiaryClient.takePending()));
+        } else {
+            ApiaryClient.takePending();
         }
         queryPending = false;
         pendingScan = ScanMode.NONE;
@@ -518,7 +528,7 @@ public final class ClientState {
         setInspect(!inspect);
         Minecraft game = Minecraft.getInstance();
         if (game.player != null) game.player.displayClientMessage(Component.literal(inspect
-                ? serverToolsAvailable() ? "Inspect: click a mob or fence." : "Inspect: click a mob."
+                ? serverToolsAvailable() ? "Inspect: click a mob, fence or beehive." : "Inspect: click a mob."
                 : "Observatory inspect OFF"), true);
     }
     public static void setInspect(boolean value) {
@@ -566,6 +576,7 @@ public final class ClientState {
             pendingScan = ScanMode.NONE;
             clearWorld();
             resetEnclosure();
+            ApiaryClient.reset();
             stopRouteRecording();
             if (enabled) request();
         }
@@ -575,6 +586,7 @@ public final class ClientState {
             stopRouteRecording();
             clearWorld();
             resetEnclosure();
+            ApiaryClient.reset();
             snapshot = Snapshot.message("waiting", useLocal ? "Waiting for client observations." : "Waiting for server data.");
             receivedNanos = 0;
             if (enabled) request();
@@ -599,6 +611,7 @@ public final class ClientState {
         localSource = false;
         clearWorld();
         resetEnclosure();
+        ApiaryClient.reset();
         worldOffset = 0;
         clearRouteRecording();
         ClientPanel.reset();

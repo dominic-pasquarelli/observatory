@@ -176,7 +176,7 @@ public final class InspectionData {
     }
     public record Snapshot(long gameTick, long dayTime, String dimension,
             String status, String message, List<MobView> mobs,
-            List<PoiView> pois, AreaScan scan, WorldOverlay world, EnclosureView enclosure) {
+            List<PoiView> pois, AreaScan scan, WorldOverlay world, EnclosureView enclosure, ApiaryData.View apiary) {
         public Snapshot {
             mobs = List.copyOf(mobs);
             pois = List.copyOf(pois);
@@ -189,11 +189,18 @@ public final class InspectionData {
                 List<MobView> mobs, List<PoiView> pois, AreaScan scan, WorldOverlay world) {
             this(gameTick, dayTime, dimension, status, message, mobs, pois, scan, world, null);
         }
+        public Snapshot(long gameTick, long dayTime, String dimension, String status, String message,
+                List<MobView> mobs, List<PoiView> pois, AreaScan scan, WorldOverlay world, EnclosureView enclosure) {
+            this(gameTick, dayTime, dimension, status, message, mobs, pois, scan, world, enclosure, null);
+        }
         public Snapshot withWorld(WorldOverlay overlay) {
-            return new Snapshot(gameTick, dayTime, dimension, status, message, mobs, pois, scan, overlay, enclosure);
+            return new Snapshot(gameTick, dayTime, dimension, status, message, mobs, pois, scan, overlay, enclosure, apiary);
         }
         public Snapshot withEnclosure(EnclosureView view) {
-            return new Snapshot(gameTick, dayTime, dimension, status, message, mobs, pois, scan, world, view);
+            return new Snapshot(gameTick, dayTime, dimension, status, message, mobs, pois, scan, world, view, apiary);
+        }
+        public Snapshot withApiary(ApiaryData.View view) {
+            return new Snapshot(gameTick, dayTime, dimension, status, message, mobs, pois, scan, world, enclosure, view);
         }
         public static Snapshot message(String status, String message) {
             return new Snapshot(0, 0, "", status, message, List.of(), List.of(), null);

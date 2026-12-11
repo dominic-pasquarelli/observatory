@@ -4,6 +4,7 @@ import dev.observatory.ObservatoryConfig;
 import dev.observatory.api.Observation;
 import dev.observatory.api.ScanJob;
 import dev.observatory.api.ScanRequest;
+import dev.observatory.model.ApiaryData;
 import dev.observatory.api.ObservatoryServer.InspectResult;
 import dev.observatory.api.ObservatoryServer.InspectStatus;
 import dev.observatory.api.ObservatoryServer.StartResult;
@@ -49,6 +50,8 @@ public final class SubscriptionService {
     private static final int MAX_SNAPSHOT_DEFERRAL_TICKS = 5;
     private static final int WORLD_SAMPLE_LIFETIME = 1200;
     private static final int ENCLOSURE_SAMPLE_LIFETIME = 2400;
+    /** A bee check is a model of one moment; after this long it asks for a rescan. */
+    private static final int APIARY_SAMPLE_LIFETIME = 6000;
     private static final long MAX_CACHED_AGE_NANOS = TimeUnit.SECONDS.toNanos(15);
     private static long clock;
     private static long lastApiSnapshotTick = Long.MIN_VALUE;
@@ -86,6 +89,13 @@ public final class SubscriptionService {
                 || enclosure.inspectionRadius() > subscription.radius
                 || clock - enclosure.started() >= ENCLOSURE_SAMPLE_LIFETIME)) {
             snapshot = snapshot.withEnclosure(null);
+        }
+        var apiary = subscription.apiary;
+        var apiarySample = snapshot.apiary();
+        if (apiarySample != null && (apiary == null || apiary.requestId() != apiarySample.requestId()
+                || apiary.sampledAt() != apiarySample.sampledAt()
+                || clock - apiary.started() >= APIARY_SAMPLE_LIFETIME)) {
+            snapshot = snapshot.withApiary(null);
         }
         return Optional.of(new Observation(Observation.Source.AUTHORITATIVE, cached.selected(),
                 TimeUnit.NANOSECONDS.toMillis(Math.max(0, age)), snapshot));
@@ -167,7 +177,8 @@ public final class SubscriptionService {
     }
 
     public static void handle(ServerPlayer player, boolean enabled, int radius,
-            UUID selected, ScanMode scan, WorldRequest world, EnclosureRequest enclosure, boolean resync) {
+            UUID selected, ScanMode scan, WorldRequest world, EnclosureRequest enclosure, ApiaryData.Request apiary,
+            boolean resync) {
         if (!enabled) {
             removeSubscription(player.getUUID());
             return;
@@ -194,7 +205,7 @@ public final class SubscriptionService {
         if (resync) subscription.sent.reset();
         // Never discard the newest request because a client/server clock differs.
         // Applying state and starting scans happen later under the work budget.
-        subscription.rates.offer(clock, bounded, selected, scan, world, enclosure);
+        subscription.rates.offer(clock, bounded, selected, scan, world, enclosure, apiary);
     }
 
     public static void tick(MinecraftServer server) {
@@ -228,6 +239,7 @@ public final class SubscriptionService {
         if (subscription == null) return SubscriptionWorkQueue.Result.REMOVE;
         ServerPlayer player = server.getPlayerList().getPlayer(id);
         if (player == null || SubscriptionPolicy.expired(clock, subscription.renewedAt)) {
+            setApiary(subscription, null);
             SUBSCRIPTIONS.remove(id);
             RATES.remove(id);
             LAST_DENIAL.remove(id);
@@ -267,6 +279,19 @@ public final class SubscriptionService {
                 notice(subscription, reason);
             }
         }
+        var apiary = subscription.apiary;
+        if (apiary != null) {
+            String reason = null;
+            if (clock - apiary.started() >= APIARY_SAMPLE_LIFETIME) {
+                reason = "Bee check expired. Use Rescan to refresh it.";
+            } else if (!ScanFactory.withinRadius(player, apiary.scan().anchor(), subscription.radius)) {
+                reason = "Bee check cleared because its hive is now outside the inspection radius.";
+            }
+            if (reason != null) {
+                setApiary(subscription, null);
+                notice(subscription, reason);
+            }
+        }
         if (subscription.world != null) {
             var world = subscription.world;
             if (clock - world.started >= WORLD_SAMPLE_LIFETIME) {
@@ -284,7 +309,8 @@ public final class SubscriptionService {
         boolean scanRunning = subscription.scan != null && !subscription.scan.complete();
         boolean worldRunning = subscription.world != null && subscription.world.running();
         boolean enclosureRunning = subscription.enclosure != null && subscription.enclosure.running();
-        if (!subscription.rates.snapshotDue(clock) && !scanRunning && !worldRunning && !enclosureRunning
+        boolean apiaryRunning = subscription.apiary != null && subscription.apiary.scan().running();
+        if (!subscription.rates.snapshotDue(clock) && !scanRunning && !worldRunning && !enclosureRunning && !apiaryRunning
                 && !subscription.rates.queryReady(clock)) return SubscriptionWorkQueue.Result.IDLE;
         try {
             InspectionRequestBuffer.Query query = subscription.rates.poll(clock);
@@ -301,6 +327,7 @@ public final class SubscriptionService {
                 subscription.initialized = true;
                 if (query.world() != null) applyWorldRequest(subscription, player, query.world());
                 if (query.enclosure() != null) applyEnclosureRequest(subscription, player, query.enclosure());
+                if (query.apiary() != null) applyApiaryRequest(subscription, player, query.apiary());
             }
             if (!subscription.initialized) return SubscriptionWorkQueue.Result.IDLE;
             Mob selected = MobInspector.selected(player, subscription.selected, subscription.radius);
@@ -332,7 +359,8 @@ public final class SubscriptionService {
                 Snapshot snapshot = MobInspector.snapshot(player, subscription.radius,
                         ObservatoryConfig.maxMobs.get(), subscription.selected, terrainSnapshot(subscription, selected))
                         .withWorld(subscription.world == null ? null : subscription.world.snapshot())
-                        .withEnclosure(subscription.enclosure == null ? null : subscription.enclosure.snapshot());
+                        .withEnclosure(subscription.enclosure == null ? null : subscription.enclosure.snapshot())
+                        .withApiary(subscription.apiary == null ? null : subscription.apiary.snapshot());
                 snapshot = InspectionNotices.withNotice(snapshot, subscription.notice);
                 subscription.notice = null;
                 // Finished overlays are referenced, not re-encoded, once the viewer holds them.
@@ -365,12 +393,35 @@ public final class SubscriptionService {
         subscription.enclosure = new EnclosureInspection(anchor, subscription.radius, clock, request.requestId(), plan);
     }
 
+    private static void applyApiaryRequest(Subscription subscription, ServerPlayer player, ApiaryData.Request request) {
+        if (request.clear()) {
+            setApiary(subscription, null);
+            return;
+        }
+        var anchor = new BlockPos(request.x(), request.y(), request.z());
+        var level = player.serverLevel();
+        ApiaryScan scan;
+        if (!ScanFactory.withinRadius(player, anchor, subscription.radius)) {
+            scan = ApiaryScan.unavailable(anchor, "Move closer to check this hive.");
+        } else {
+            int area = Math.min(InspectionLimits.MAX_APIARY_RADIUS, ObservatoryConfig.maxRadius.get());
+            scan = new ApiaryScan(level, anchor, area, request.fillHives());
+        }
+        setApiary(subscription, new ApiaryInspection(scan, clock, request.requestId(), level.getGameTime()));
+    }
+
+    /** Replaces the viewer's bee check, stopping any background work of the old one. */
+    private static void setApiary(Subscription subscription, ApiaryInspection next) {
+        if (subscription.apiary != null && subscription.apiary != next) subscription.apiary.scan().cancel();
+        subscription.apiary = next;
+    }
+
     private static void advanceScans(Subscription subscription, ServerPlayer player, long deadline) {
         // Give each scanner a turn at the front of the shared tick budget. A failure ends
         // only the scanner that raised it; the others and the live mob list continue.
         var level = player.serverLevel();
-        for (int step = 0; step < 3 && System.nanoTime() < deadline; step++) {
-            switch ((int) ((clock + step) % 3)) {
+        for (int step = 0; step < 4 && System.nanoTime() < deadline; step++) {
+            switch ((int) ((clock + step) % 4)) {
                 case 0 -> {
                     var world = subscription.world;
                     if (world == null) break;
@@ -403,6 +454,17 @@ public final class SubscriptionService {
                         subscription.enclosure = null;
                         notice(subscription, "Enclosure scan stopped: a block or animal couldn't be read safely. "
                                 + "See the server log.");
+                    }
+                }
+                case 3 -> {
+                    var apiary = subscription.apiary;
+                    if (apiary == null || !apiary.scan().running()) break;
+                    try {
+                        apiary.scan().advance(deadline);
+                    } catch (RuntimeException failure) {
+                        ScanFailures.report("bee check", apiary.scan().anchor().toShortString(), failure);
+                        setApiary(subscription, null);
+                        notice(subscription, "Bee check stopped: a block couldn't be read safely. See the server log.");
                     }
                 }
                 default -> { }
@@ -447,6 +509,8 @@ public final class SubscriptionService {
     }
 
     public static void clear() {
+        SUBSCRIPTIONS.values().forEach(subscription -> setApiary(subscription, null));
+        ApiaryWorker.shutdown();
         SUBSCRIPTIONS.clear();
         RATES.clear();
         LAST_DENIAL.clear();
@@ -457,7 +521,8 @@ public final class SubscriptionService {
     }
 
     private static void removeSubscription(UUID player) {
-        SUBSCRIPTIONS.remove(player);
+        Subscription removed = SUBSCRIPTIONS.remove(player);
+        if (removed != null) setApiary(removed, null);
         WORK.remove(player);
         InspectionRateState rates = RATES.get(player);
         if (rates != null) rates.pause(clock);
@@ -469,6 +534,7 @@ public final class SubscriptionService {
         subscription.scan = null;
         subscription.world = null;
         subscription.enclosure = null;
+        setApiary(subscription, null);
         subscription.latest = null;
         subscription.selected = null;
         subscription.initialized = false;
@@ -513,6 +579,7 @@ public final class SubscriptionService {
         private GeometryScan scan;
         private WorldInspection world;
         private EnclosureInspection enclosure;
+        private ApiaryInspection apiary;
         private CachedObservation latest;
         /** Explanation carried by the next snapshot, then cleared. */
         private String notice;
@@ -530,6 +597,10 @@ public final class SubscriptionService {
             int requestId, ScanFactory.EnclosurePlan plan) {
         boolean running() { return !plan.complete(); }
         EnclosureView snapshot() { return plan.snapshot(requestId); }
+    }
+
+    private record ApiaryInspection(ApiaryScan scan, long started, int requestId, long sampledAt) {
+        ApiaryData.View snapshot() { return scan.snapshot().withRequest(requestId, sampledAt); }
     }
 
     private record WorldInspection(WorldRequest request, ScanFactory.WorldPlan plan, long started) {

@@ -1,7 +1,7 @@
 ---
 title: Implementation milestones
 status: living
-updated: 2026-12-10
+updated: 2026-12-11
 ---
 
 # Observatory roadmap
@@ -59,3 +59,9 @@ The seed explorer predicts biomes, structure starts, slime chunks and the spawn 
 Find blocks by color in the panel: nearest blocks to a hex color or another block, multi-stop gradients, texture mixes kept to one look, harmonies, high-effort blocks avoided or hidden, picking a placed block with its biome tint, and saved palettes copied as hex or block IDs. Results show as texture tiles, and preview walls show blocks side by side. Colors and tiles come from the client's loaded models and textures, so resource packs and mods count. [Block color palette](PALETTE.md)
 
 Acceptance: face colors read in game match the same textures averaged outside it; picking leaves the aimed block, the player's inventory and the server untouched; catalog building keeps each tick within its budget and restarts after a resource reload; an unreadable palette file is kept rather than overwritten; tiles show the side the face filter names; walls give each block its share; a mix stays within its spread and, by default, its base's look; hidden blocks are never suggested and avoided blocks rank lower, with flags kept across restarts. Modded blocks and resource packs in the owner's pack are checked separately from vanilla.
+
+## 9. Bee check
+
+Check an outdoor apiary from a clicked beehive or bee nest: the airspace bees can reach under their own flight rules, the flowers and hazards within it, observed problems such as a blocked hive front, and a model of vanilla bees replayed on a copy of the terrain over several days, with time spent, losses and deaths drawn in the world. Hives and bees from other mods are listed as unsupported. [Bee check](BEES.md)
+
+Acceptance: the copied flight rules, routes and random targets match the engine; a check changes no hive, bee, path, time or chunk; observed findings and model estimates stay separate in data and UI, and the survey box never reads as a flight limit; the model's tendencies agree with real bees watched for several days in the owner's apiary layouts; modded hives and bees are not modelled.

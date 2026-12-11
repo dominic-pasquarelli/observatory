@@ -1,12 +1,48 @@
 ---
 title: Validation and audit evidence
 status: living
-updated: 2026-12-10
+updated: 2026-12-11
 ---
 
 # Validation and audit evidence
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
+
+## 2026-12-11 — Alpha.46 bee check
+
+Scope: the new [bee check](BEES.md): pure flight and bee modules, the server scan and worker, protocol 12, and the **Bees** tab and overlay. It covers compile, unit tests, GameTests on a clean server and graphical runs in a clean integrated world. It does not cover real bees watched over days, a dedicated server with a connected client, or the owner's pack.
+
+Environment: Linux cloud container, Java 21, NeoForge 21.1.265 development client and GameTest server, Xvfb with Mesa software rendering, flat Survival worlds.
+
+Checks on the final tree:
+
+- **`./gradlew check build`:** passed, 435 Java tests with none failing or skipped. New tests:
+  - the pure flight search and bee model (`FlightCoreTest`, `BeeSimulationTest`);
+  - the codec's limits and a worst-case bee view under 192 KiB (`ApiaryCodecTest`). A worst-case snapshot with that view measured 590,718 bytes, under the 1 MiB limit;
+  - report ordering, the marker cap, and that a flower sealed from the bees isn't marked (`ApiaryReportTest`);
+  - the panel text (`ApiaryTextTest`) and the bee request rate (`InspectionRequestBufferTest`).
+- **`./gradlew runGameTestServer`:** all 48 required tests passed, 5 of them new.
+  - **Path types and costs:** the copied flight rules matched `getPathTypeOfMob`, the bee's malus and `GoalUtils.hasMalus` for 28 sample blocks.
+  - **Routes:** `FlightSearch` matched `bee.getNavigation().createPath` node by node for 36 routes around a wall. The log line reads "28 routes reached, 8 fell short, all as the engine": long detours defeat the engine's own search, and the model reproduces that.
+  - **Random targets:** 300 seeded hover targets matched.
+  - **Side effects:** before and after a check, in the same tick, the hive's saved data, block state, the bee's saved data, its navigation path, the day time and the loaded chunk count were unchanged. The check then finished with the wither rose marked.
+  - **Blocked front:** a blocked hive front reported no reachable air and kept every bee home.
+- **`scripts/bee-smoke.sh`:** passed three times. The last run was on the final tree:
+  - Clicking a hive with three bees in Inspect mode opened **Bees**. The check finished in about 3 s: a 48-block survey with 244,630 reachable air cells.
+  - **Now** named the reachable wither rose. **Model** reported, over 8 runs, 21 of 24 bees home, 3 deaths at the rose and one bee that forgot its hive.
+  - The overlay stayed drawn after closing the panel. **Full hives** started a new check, and **Heat** and **Clear** worked.
+  - The spread between checks of the same hive is large. Across the three passing runs, the first check gave 1 to 3 deaths of 24 and 30, 46 and 92 honey deliveries, and one **Full hives** check lost 4 of 24. [Bee check](BEES.md) documents this, and showing the spread across runs is a follow-up in NEXT.
+- **`scripts/client-smoke.sh`:** passed with the eighth tab.
+
+Found and fixed:
+
+- The hover-target GameTest's capture reached chunks that weren't ticking, so the test box was narrowed.
+- The smoke's first fixture put the hive at the edge of Survival reach, so nothing was targeted. The player now stands closer.
+- The summary read **23 of 24 bees home** for a hive of three, because the counts add up every run. It now reads **8 runs × 3 bees: 23 of 24 home**.
+- The 22-block ring had the same yellow as the hottest heat tiles. It is now white.
+- Every flower in the survey was marked, but the panel counted them as reachable. Flowers are now marked only where bees can reach them, as hazards already were, and a unit test covers a sealed flower.
+
+Limitations: the model is an estimate checked against the engine's rules, not against real bees. Gate 55's manual part, a dedicated server with a client, and the owner's pack remain. [Gate 55](TESTING_AND_UPDATES.md#validation-gates)
 
 ## 2026-12-10 — Alpha.45 seed explorer on a dedicated server
 

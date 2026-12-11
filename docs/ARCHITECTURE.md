@@ -1,7 +1,7 @@
 ---
 title: Architecture and extension model
 status: living
-updated: 2026-12-09
+updated: 2026-12-11
 ---
 
 # Architecture and extension model
@@ -19,6 +19,7 @@ This is the architecture contract. [NEXT](NEXT.md) owns implementation coverage 
 | Client interface | Panel tabs, direct layer picker, nearby and enclosure lists, selection, timeline, legends, and display preferences |
 | Client renderer | Batched paths, terrain tiles, outlines, icons, labels, translucent volumes, and elevated perimeter curtains |
 | Block color palette | Read block face colors from the client's loaded models and textures, match them in OKLab, draw blocks as flat texture tiles and preview walls, and keep saved palettes in the client profile. Client-only, with a pure color, mix and wall-layout engine shared with the SDK. [ADR 0018](decisions/0018-client-block-color-palette.md) · [ADR 0019](decisions/0019-palette-textures-walls-and-variation.md) |
+| Bee check | Copy loaded terrain around a hive on the server thread (`server.pathing.AirspaceCapture`), type it with the bees' flight rules without the shared path cache (`FlyRules`), and on one background thread flood the reachable airspace and replay a vanilla bee model. The search, flood, random targets and model are pure modules (`dev.observatory.flight`, `dev.observatory.bees`). Observed findings and model estimates travel separately. [Bee check](BEES.md) · [ADR 0024](decisions/0024-bee-check.md) |
 | Browser map | Publish immutable terrain, marker and optional craft model frames over loopback HTTP. Render pixels overhead or sampled terrain and model geometry in a tilted browser view. |
 | Platform adapter | NeoForge lifecycle, commands, keybinds, render hooks, networking, and accessors; other loader adapters later |
 | Optional integrations | Mod-specific mechanics, alternate navigation, and moving coordinate frames |

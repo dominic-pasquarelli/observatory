@@ -1,5 +1,6 @@
 package dev.observatory.server;
 
+import dev.observatory.model.ApiaryData;
 import dev.observatory.model.InspectionData.WorldRequest;
 import dev.observatory.model.InspectionData.WorldLayer;
 import dev.observatory.model.InspectionData.EnclosureRequest;
@@ -37,6 +38,33 @@ class InspectionRequestBufferTest {
         var retained = buffer.poll(40);
         assertNull(retained.enclosure());
         assertEquals(light, retained.world());
+    }
+
+    @Test
+    void beeChecksStartAtMostEveryFiveSecondsWhileClearsAreImmediate() {
+        var buffer = new InspectionRequestBuffer();
+        var first = new ApiaryData.Request(0, 64, 0, 1, false, false);
+        var older = new ApiaryData.Request(0, 64, 0, 2, false, false);
+        var latest = new ApiaryData.Request(4, 64, 0, 3, false, true);
+        buffer.offer(16, null, NONE, null, null, first);
+        assertEquals(first, buffer.poll(0).apiary());
+        buffer.offer(16, null, NONE, null, null, older);
+        buffer.offer(16, null, NONE, null, null, latest);
+        buffer.offer(16, null, NONE);
+        assertNull(buffer.poll(InspectionRequestBuffer.APIARY_INTERVAL_TICKS - 1),
+                "A second check must wait out the interval, held through keepalives");
+        assertEquals(latest, buffer.poll(InspectionRequestBuffer.APIARY_INTERVAL_TICKS).apiary(),
+                "The newest pick replaces a held one");
+
+        long start = InspectionRequestBuffer.APIARY_INTERVAL_TICKS;
+        var clear = ApiaryData.Request.clearing(4);
+        buffer.offer(16, null, NONE, null, null, new ApiaryData.Request(0, 64, 0, 5, false, false));
+        buffer.offer(16, null, NONE, null, null, clear);
+        assertEquals(clear, buffer.poll(start + 5).apiary(), "Clearing never waits and drops the held pick");
+        var again = new ApiaryData.Request(0, 64, 0, 6, false, false);
+        buffer.offer(16, null, NONE, null, null, again);
+        assertNull(buffer.poll(start + 50), "A clear must not restart the interval early");
+        assertEquals(again, buffer.poll(start + InspectionRequestBuffer.APIARY_INTERVAL_TICKS).apiary());
     }
 
     @Test

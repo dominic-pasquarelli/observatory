@@ -71,12 +71,13 @@ public final class ClientPanel {
         return true;
     }
 
-    static void opened(boolean enclosure) {
+    static void opened(Tab focus) {
         UUID selected = ClientState.selected();
-        if (enclosure) changeTab(Tab.ENCLOSURE);
+        if (focus != null) changeTab(focus);
         else if (!explicitTab) {
             if (selected != null && !Objects.equals(selected, lastSelection)) changeTab(Tab.INSPECTOR);
             else if (tab == Tab.ENCLOSURE && !ClientState.hasEnclosureAnchor()
+                    || tab == Tab.BEES && !ApiaryClient.hasAnchor() && ClientState.clientOnly()
                     || tab == Tab.WORLD && ClientState.clientOnly()
                     || tab == Tab.INSPECTOR && selected == null) changeTab(Tab.NEARBY);
         }

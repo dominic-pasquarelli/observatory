@@ -1,6 +1,7 @@
 package dev.observatory.network;
 
 import dev.observatory.Observatory;
+import dev.observatory.model.ApiaryData;
 import dev.observatory.model.InspectionData.EnclosureRequest;
 import dev.observatory.model.InspectionData.ScanMode;
 import dev.observatory.model.InspectionData.WorldRequest;
@@ -12,18 +13,26 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
 import java.util.UUID;
 
-/** A viewer's current request. {@code resync} asks the server to resend every overlay in full. */
+/**
+ * A viewer's current request. {@code resync} asks the server to resend every overlay in full.
+ * {@code apiary} picks a hive for the bee check, clears it, or is null to leave it as it is.
+ */
 public record QueryPayload(boolean enabled, int radius, UUID selected, ScanMode scan, WorldRequest world,
-        EnclosureRequest enclosure, boolean resync) implements CustomPacketPayload {
+        EnclosureRequest enclosure, ApiaryData.Request apiary, boolean resync) implements CustomPacketPayload {
     public static final Type<QueryPayload> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(Observatory.MOD_ID, "query_v8"));
 
     public QueryPayload(boolean enabled, int radius, UUID selected, ScanMode scan, WorldRequest world,
             EnclosureRequest enclosure) {
-        this(enabled, radius, selected, scan, world, enclosure, false);
+        this(enabled, radius, selected, scan, world, enclosure, null, false);
+    }
+
+    public QueryPayload(boolean enabled, int radius, UUID selected, ScanMode scan, WorldRequest world,
+            EnclosureRequest enclosure, ApiaryData.Request apiary) {
+        this(enabled, radius, selected, scan, world, enclosure, apiary, false);
     }
 
     QueryPayload withResync() {
-        return new QueryPayload(enabled, radius, selected, scan, world, enclosure, true);
+        return new QueryPayload(enabled, radius, selected, scan, world, enclosure, apiary, true);
     }
 
     public static final StreamCodec<RegistryFriendlyByteBuf, QueryPayload> CODEC = StreamCodec.of(QueryPayload::write, QueryPayload::read);
@@ -54,6 +63,8 @@ public record QueryPayload(boolean enabled, int radius, UUID selected, ScanMode 
                 buf.writeByte(query.enclosure.face());
             }
         }
+        buf.writeBoolean(query.apiary != null);
+        if (query.apiary != null) ApiaryCodec.writeRequest(buf, query.apiary);
         buf.writeBoolean(query.resync);
     }
     private static QueryPayload read(RegistryFriendlyByteBuf buf) {
@@ -87,7 +98,8 @@ public record QueryPayload(boolean enabled, int radius, UUID selected, ScanMode 
                 enclosure = new EnclosureRequest(x, y, z, face, requestId, false);
             }
         }
-        return new QueryPayload(enabled, radius, selected, scan, world, enclosure, buf.readBoolean());
+        ApiaryData.Request apiary = buf.readBoolean() ? ApiaryCodec.readRequest(buf) : null;
+        return new QueryPayload(enabled, radius, selected, scan, world, enclosure, apiary, buf.readBoolean());
     }
     @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
 }
