@@ -1,6 +1,7 @@
 package dev.observatory.server;
 
 import dev.observatory.model.ApiaryData;
+import dev.observatory.model.VillageData;
 import dev.observatory.model.InspectionData.WorldRequest;
 import dev.observatory.model.InspectionData.WorldLayer;
 import dev.observatory.model.InspectionData.EnclosureRequest;
@@ -65,6 +66,28 @@ class InspectionRequestBufferTest {
         buffer.offer(16, null, NONE, null, null, again);
         assertNull(buffer.poll(start + 50), "A clear must not restart the interval early");
         assertEquals(again, buffer.poll(start + InspectionRequestBuffer.APIARY_INTERVAL_TICKS).apiary());
+    }
+
+    @Test
+    void villageChecksAreThrottledApartFromBeeChecks() {
+        var buffer = new InspectionRequestBuffer();
+        var bee = new ApiaryData.Request(0, 64, 0, 1, false, false);
+        var bell = VillageData.Request.bell(10, 64, 10, 2);
+        buffer.offer(16, null, NONE, null, null, bee, bell);
+        var first = buffer.poll(0);
+        assertEquals(bee, first.apiary());
+        assertEquals(bell, first.village(), "A bee check doesn't hold back a village check");
+        var villager = VillageData.Request.villager(new UUID(3, 4), 3);
+        buffer.offer(16, null, NONE, null, null, null, villager);
+        buffer.offer(16, null, NONE);
+        assertNull(buffer.poll(InspectionRequestBuffer.VILLAGE_INTERVAL_TICKS - 1),
+                "A second village check waits out the interval, held through keepalives");
+        assertEquals(villager, buffer.poll(InspectionRequestBuffer.VILLAGE_INTERVAL_TICKS).village());
+        var clear = VillageData.Request.clearing(5);
+        buffer.offer(16, null, NONE, null, null, null, VillageData.Request.bell(0, 64, 0, 4));
+        buffer.offer(16, null, NONE, null, null, null, clear);
+        assertEquals(clear, buffer.poll(InspectionRequestBuffer.VILLAGE_INTERVAL_TICKS + 5).village(),
+                "Clearing never waits and drops the held pick");
     }
 
     @Test

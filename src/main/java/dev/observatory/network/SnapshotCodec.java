@@ -36,6 +36,7 @@ public final class SnapshotCodec {
         overlay(b, s.world(), reuse.world(), reuse.worldFingerprint(), SnapshotCodec::writeWorld);
         overlay(b, s.enclosure(), reuse.enclosure(), reuse.enclosureFingerprint(), SnapshotCodec::writeEnclosure);
         overlay(b, s.apiary(), reuse.apiary(), reuse.apiaryFingerprint(), ApiaryCodec::write);
+        overlay(b, s.village(), reuse.village(), reuse.villageFingerprint(), VillageCodec::write);
     }
 
     /** Reads a self-contained snapshot; one that references held overlays is rejected. */
@@ -62,9 +63,14 @@ public final class SnapshotCodec {
         int apiaryTag = tag(b);
         int apiaryPrint = apiaryTag == UNCHANGED ? b.readInt() : 0;
         var apiary = apiaryTag == FULL ? ApiaryCodec.read(b) : null;
+        int villageTag = tag(b);
+        int villagePrint = villageTag == UNCHANGED ? b.readInt() : 0;
+        var village = villageTag == FULL ? VillageCodec.read(b) : null;
         var reuse = new OverlayReuse(scanTag == UNCHANGED, scanPrint, worldTag == UNCHANGED, worldPrint,
-                enclosureTag == UNCHANGED, enclosurePrint, apiaryTag == UNCHANGED, apiaryPrint);
-        return new Decoded(new Snapshot(tick, day, dimension, status, message, mobs, pois, scan, world, enclosure, apiary),
+                enclosureTag == UNCHANGED, enclosurePrint, apiaryTag == UNCHANGED, apiaryPrint,
+                villageTag == UNCHANGED, villagePrint);
+        return new Decoded(new Snapshot(tick, day, dimension, status, message, mobs, pois, scan, world, enclosure, apiary,
+                village),
                 reuse.any() ? reuse : OverlayReuse.NONE);
     }
 

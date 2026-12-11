@@ -180,7 +180,7 @@ public final class MobInspector {
         }
     }
 
-    private static Optional<PoiSection> cachedPoiSection(ServerLevel level, BlockPos pos) {
+    static Optional<PoiSection> cachedPoiSection(ServerLevel level, BlockPos pos) {
         // Unlike getOrLoad, SectionStorage.get leaves absent POI columns untouched.
         var cached = level.getPoiManager().get(SectionPos.asLong(pos));
         return cached == null ? Optional.empty() : cached;
@@ -581,7 +581,7 @@ public final class MobInspector {
                 value.dimension().location().toString(), value.pos().getX(), value.pos().getY(), value.pos().getZ())));
     }
 
-    private static <T> Optional<T> memory(Brain<?> brain, MemoryModuleType<T> type) {
+    static <T> Optional<T> memory(Brain<?> brain, MemoryModuleType<T> type) {
         // Modified brains can omit modules. Check registration before reading.
         return brain.getMemories().containsKey(type) ? brain.getMemory(type) : Optional.empty();
     }

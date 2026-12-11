@@ -25,7 +25,7 @@ final class InspectionNotices {
         if (notice == null || notice.isBlank()) return snapshot;
         return new Snapshot(snapshot.gameTick(), snapshot.dayTime(), snapshot.dimension(), snapshot.status(),
                 join(snapshot.message(), notice), snapshot.mobs(), snapshot.pois(), snapshot.scan(),
-                snapshot.world(), snapshot.enclosure(), snapshot.apiary());
+                snapshot.world(), snapshot.enclosure(), snapshot.apiary(), snapshot.village());
     }
 
     /** Places an explanation ahead of the scan's existing note within the text limit. */

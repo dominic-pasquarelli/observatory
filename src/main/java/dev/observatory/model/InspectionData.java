@@ -176,10 +176,16 @@ public final class InspectionData {
     }
     public record Snapshot(long gameTick, long dayTime, String dimension,
             String status, String message, List<MobView> mobs,
-            List<PoiView> pois, AreaScan scan, WorldOverlay world, EnclosureView enclosure, ApiaryData.View apiary) {
+            List<PoiView> pois, AreaScan scan, WorldOverlay world, EnclosureView enclosure, ApiaryData.View apiary,
+            VillageData.View village) {
         public Snapshot {
             mobs = List.copyOf(mobs);
             pois = List.copyOf(pois);
+        }
+        public Snapshot(long gameTick, long dayTime, String dimension, String status, String message,
+                List<MobView> mobs, List<PoiView> pois, AreaScan scan, WorldOverlay world, EnclosureView enclosure,
+                ApiaryData.View apiary) {
+            this(gameTick, dayTime, dimension, status, message, mobs, pois, scan, world, enclosure, apiary, null);
         }
         public Snapshot(long gameTick, long dayTime, String dimension, String status, String message,
                 List<MobView> mobs, List<PoiView> pois, AreaScan scan) {
@@ -194,13 +200,16 @@ public final class InspectionData {
             this(gameTick, dayTime, dimension, status, message, mobs, pois, scan, world, enclosure, null);
         }
         public Snapshot withWorld(WorldOverlay overlay) {
-            return new Snapshot(gameTick, dayTime, dimension, status, message, mobs, pois, scan, overlay, enclosure, apiary);
+            return new Snapshot(gameTick, dayTime, dimension, status, message, mobs, pois, scan, overlay, enclosure, apiary, village);
         }
         public Snapshot withEnclosure(EnclosureView view) {
-            return new Snapshot(gameTick, dayTime, dimension, status, message, mobs, pois, scan, world, view, apiary);
+            return new Snapshot(gameTick, dayTime, dimension, status, message, mobs, pois, scan, world, view, apiary, village);
         }
         public Snapshot withApiary(ApiaryData.View view) {
-            return new Snapshot(gameTick, dayTime, dimension, status, message, mobs, pois, scan, world, enclosure, view);
+            return new Snapshot(gameTick, dayTime, dimension, status, message, mobs, pois, scan, world, enclosure, view, village);
+        }
+        public Snapshot withVillage(VillageData.View view) {
+            return new Snapshot(gameTick, dayTime, dimension, status, message, mobs, pois, scan, world, enclosure, apiary, view);
         }
         public static Snapshot message(String status, String message) {
             return new Snapshot(0, 0, "", status, message, List.of(), List.of(), null);

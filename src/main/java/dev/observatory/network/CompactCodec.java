@@ -1,5 +1,6 @@
 package dev.observatory.network;
 
+import dev.observatory.model.InspectionData.BlockPoint;
 import dev.observatory.model.InspectionData.Point;
 import io.netty.handler.codec.DecoderException;
 import io.netty.handler.codec.EncoderException;
@@ -221,6 +222,46 @@ final class CompactCodec {
             path.add(new Point(x, y, z));
         }
         return List.copyOf(path);
+    }
+
+    /**
+     * A walked route of block positions: the first in full, then each step as three signed
+     * bytes. Walking moves a block or a short fall at a time, so a step never needs more; one
+     * that does can't be sent.
+     */
+    static void writeSteps(FriendlyByteBuf b, List<BlockPoint> route, int max) {
+        if (route.size() > max) throw new EncoderException("Snapshot list exceeds protocol limit");
+        b.writeVarInt(route.size());
+        if (route.isEmpty()) return;
+        BlockPoint previous = route.getFirst();
+        b.writeInt(previous.x());
+        b.writeInt(previous.y());
+        b.writeInt(previous.z());
+        for (int index = 1; index < route.size(); index++) {
+            BlockPoint next = route.get(index);
+            long dx = (long) next.x() - previous.x(), dy = (long) next.y() - previous.y(), dz = (long) next.z() - previous.z();
+            if (!fitsByte(dx) || !fitsByte(dy) || !fitsByte(dz)) throw new EncoderException("Route step too long to send");
+            b.writeByte((int) dx);
+            b.writeByte((int) dy);
+            b.writeByte((int) dz);
+            previous = next;
+        }
+    }
+
+    static List<BlockPoint> readSteps(FriendlyByteBuf b, int max) {
+        int count = count(b, max);
+        if (count == 0) return List.of();
+        var route = new ArrayList<BlockPoint>(count);
+        long x = b.readInt(), y = b.readInt(), z = b.readInt();
+        route.add(new BlockPoint((int) x, (int) y, (int) z));
+        for (int index = 1; index < count; index++) {
+            x += b.readByte();
+            y += b.readByte();
+            z += b.readByte();
+            if (x != (int) x || y != (int) y || z != (int) z) throw new DecoderException("Route leaves the world");
+            route.add(new BlockPoint((int) x, (int) y, (int) z));
+        }
+        return List.copyOf(route);
     }
 
     private static <T> int rowStep(List<T> tiles, ToIntFunction<T> z, int z0) {

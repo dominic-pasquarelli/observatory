@@ -2,7 +2,7 @@ package dev.observatory.model;
 
 /** Protocol limits are fixed; configurable server limits may only narrow them. */
 public final class InspectionLimits {
-    public static final int PROTOCOL = 12;
+    public static final int PROTOCOL = 13;
     public static final int MAX_RADIUS = 64;
     public static final int MAX_MOBS = 48;
     public static final int MAX_PATH_NODES = 256;
@@ -37,6 +37,26 @@ public final class InspectionLimits {
     public static final int MAX_APIARY_BEES = 48;
     public static final int MAX_APIARY_MARKERS = 1024;
     public static final int MAX_APIARY_TRAILS = 4;
+    /** Horizontal radius of a village check's box around the bell or villager. */
+    public static final int MAX_VILLAGE_RADIUS = 48;
+    /** The box spans this far below and above its anchor. */
+    public static final int VILLAGE_BELOW = 24;
+    public static final int VILLAGE_ABOVE = 24;
+    /** Standing spots the walk area may hold; past this it stops and reports itself unfinished. */
+    public static final int MAX_VILLAGE_AREA = 65_536;
+    /** Standing spots sent; a larger walk area is sent in part and marked so. */
+    public static final int MAX_VILLAGE_CELLS = 32_768;
+    public static final int MAX_VILLAGE_RESIDENTS = 48;
+    public static final int MAX_VILLAGE_POIS = 512;
+    /** Distinct POI type ids in one check; a place of a further type is sent without its id. */
+    public static final int MAX_VILLAGE_POI_TYPES = 64;
+    public static final int MAX_VILLAGE_SCHEDULES = 8;
+    public static final int MAX_VILLAGE_SPANS = 32;
+    /** Three routes from now and three through a day for every resident. */
+    public static final int MAX_VILLAGE_ROUTES = 6 * MAX_VILLAGE_RESIDENTS;
+    public static final int MAX_VILLAGE_ROUTE_NODES = 256;
+    public static final int MAX_VILLAGE_MARKERS = 512;
+    public static final int MAX_VILLAGE_FINDINGS = 12;
     private InspectionLimits() {}
 
     public static int radius(int requested) { return Math.clamp(requested, 8, MAX_RADIUS); }
