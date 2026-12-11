@@ -66,7 +66,7 @@ Routes run over the blocks as they stand, with doors as the villager's own rules
 - **Villagers and places:** the check reads the loaded villagers in the box with their remembered bed, workstation and bell, profession, schedule and current activity, and the beds, workstations and bells registered in the box. It reads remembered places, not the nearest bed. It never claims or releases a place or changes a memory.
 - **Walk area:** a flood from the bell and each villager over the blocks, with an adult villager's walking rules: steps, jumps, drops, doors, fences, water and hazards. It covers up to 65,536 standing spots and draws the 32,768 nearest the bell.
 - **Routes:** each route is planned with a copy of the engine's own path search, with the villager's search range and budget. GameTests compare the copy with the engine route by route.
-- **Not planned:** random wandering and strolls, gossip and trading, panicking, other mobs and players pushing villagers, block changes while they walk, and how long walking takes. A route the check calls arriving can still be blocked by a door that another villager or a player closes.
+- **Not planned:** random wandering and strolls ([Wander odds](WANDER_ODDS.md) shows where a selected villager's strolls are likely to go), gossip and trading, panicking, other mobs and players pushing villagers, block changes while they walk, and how long walking takes. A route the check calls arriving can still be blocked by a door that another villager or a player closes.
 
 The [model replay](NEXT.md#deferred-work-and-recall), which estimates where villagers spend time over several days, is a separate later step.
 

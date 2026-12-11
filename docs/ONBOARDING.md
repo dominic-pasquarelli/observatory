@@ -41,6 +41,8 @@ Use **Open Observatory** or enter `/observatory` to open the inspector in any ga
 
 In the world, use **Toggle mob inspection**, then left-click a mob to select it, a fence, wall, or closed gate to open **Enclosure**, a beehive or bee nest to open [Bees](BEES.md), or a bell to open [Village](VILLAGE_CHECK.md). Press the same shortcut again to restore the usual left-click action. [Enclosure controls](MOB_TERRAIN.md#inspect-a-pen)
 
+With a mob selected, **Inspector → Wander odds** shows where its random strolls are likely to go. **Overlays → Wander heat** switches the heat tiles between next pick, area pull and path cost. [Wander odds](WANDER_ODDS.md)
+
 | Client mods | Open Observatory | Toggle mob inspection |
 | --- | --- | --- |
 | Default | **O** | **I** |

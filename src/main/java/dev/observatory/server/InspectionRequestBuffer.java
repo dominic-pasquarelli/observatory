@@ -6,21 +6,24 @@ import dev.observatory.model.InspectionData.EnclosureRequest;
 import dev.observatory.model.InspectionData.WorldLayer;
 import dev.observatory.model.InspectionData.WorldRequest;
 import dev.observatory.model.VillageData;
+import dev.observatory.model.WanderData;
 import java.util.Objects;
 import java.util.UUID;
 
 /** One latest desired query, with a sticky scan intent for that same selection. */
 final class InspectionRequestBuffer {
     record Query(int radius, UUID selected, ScanMode scan, WorldRequest world, EnclosureRequest enclosure,
-            ApiaryData.Request apiary, VillageData.Request village) {
+            ApiaryData.Request apiary, VillageData.Request village, WanderData.Request wander) {
         Query(int radius, UUID selected, ScanMode scan, WorldRequest world, EnclosureRequest enclosure) {
-            this(radius, selected, scan, world, enclosure, null, null);
+            this(radius, selected, scan, world, enclosure, null, null, null);
         }
     }
     /** A bee check costs seconds of background work, so a viewer may start one at most this often. */
     static final int APIARY_INTERVAL_TICKS = 100;
     /** A village check costs seconds of server-thread slices; the same limit applies. */
     static final int VILLAGE_INTERVAL_TICKS = 100;
+    /** A wander check costs a fraction of a second of slices and background work. */
+    static final int WANDER_INTERVAL_TICKS = 60;
     private record Desired(int radius, UUID selected) {}
 
     private Desired desired;
@@ -32,6 +35,8 @@ final class InspectionRequestBuffer {
             new ThrottledRequest<>(APIARY_INTERVAL_TICKS, ApiaryData.Request::clear);
     private final ThrottledRequest<VillageData.Request> village =
             new ThrottledRequest<>(VILLAGE_INTERVAL_TICKS, VillageData.Request::clear);
+    private final ThrottledRequest<WanderData.Request> wander =
+            new ThrottledRequest<>(WANDER_INTERVAL_TICKS, WanderData.Request::clear);
     private long lastApplied = Long.MIN_VALUE;
     private long lastScan = Long.MIN_VALUE;
 
@@ -54,6 +59,11 @@ final class InspectionRequestBuffer {
 
     void offer(int radius, UUID selected, ScanMode scan, WorldRequest world, EnclosureRequest enclosure,
             ApiaryData.Request apiary, VillageData.Request village) {
+        offer(radius, selected, scan, world, enclosure, apiary, village, null);
+    }
+
+    void offer(int radius, UUID selected, ScanMode scan, WorldRequest world, EnclosureRequest enclosure,
+            ApiaryData.Request apiary, VillageData.Request village, WanderData.Request wander) {
         if (desired == null || !Objects.equals(desired.selected(), selected) || scan != ScanMode.NONE) {
             pendingScan = scan;
         }
@@ -62,12 +72,13 @@ final class InspectionRequestBuffer {
         if (enclosure != null) pendingEnclosure = enclosure;
         this.apiary.offer(apiary);
         this.village.offer(village);
+        this.wander.offer(wander);
     }
 
     boolean ready(long tick) {
         return desired != null && SubscriptionPolicy.mayRenew(tick, lastApplied)
                 && (!desired.equals(applied) || pendingScan != ScanMode.NONE && scanReady(tick)
-                        || worldReady(tick) || enclosureReady(tick) || apiary.ready(tick) || village.ready(tick));
+                        || worldReady(tick) || enclosureReady(tick) || apiary.ready(tick) || village.ready(tick) || wander.ready(tick));
     }
 
     Query poll(long tick) {
@@ -77,6 +88,7 @@ final class InspectionRequestBuffer {
         EnclosureRequest enclosure = enclosureReady(tick) ? pendingEnclosure : null;
         ApiaryData.Request apiary = this.apiary.take(tick);
         VillageData.Request village = this.village.take(tick);
+        WanderData.Request wander = this.wander.take(tick);
         if (scan != ScanMode.NONE) {
             pendingScan = ScanMode.NONE;
         }
@@ -88,7 +100,7 @@ final class InspectionRequestBuffer {
         }
         applied = desired;
         lastApplied = tick;
-        return new Query(desired.radius(), desired.selected(), scan, world, enclosure, apiary, village);
+        return new Query(desired.radius(), desired.selected(), scan, world, enclosure, apiary, village, wander);
     }
 
     void cancelPending() {
@@ -99,6 +111,7 @@ final class InspectionRequestBuffer {
         pendingEnclosure = null;
         apiary.cancel();
         village.cancel();
+        wander.cancel();
     }
 
     private boolean scanReady(long tick) {

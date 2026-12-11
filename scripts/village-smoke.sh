@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Drives the Village tab of a real client: click a bell in Inspect mode, read the check, see the
-# overlay, check one selected villager, hide a layer and clear the check.
+# overlay, check one selected villager, hide a layer, check its wander odds, switch their heat
+# layer in the Overlays tab, see the heat tiles and clear the check.
 # Run inside a disposable X11 display, for example with xvfb-run.
 set -euo pipefail
 
@@ -109,8 +110,23 @@ shot village-villager
 wait_for_marker VILLAGE_DAY_TOGGLE 45
 click_marker VILLAGE_DAY_TOGGLE
 wait_for_marker VILLAGE_DAY_HIDDEN 45
+wait_for_marker VILLAGE_WANDER_BUTTON 45
+click_marker VILLAGE_WANDER_BUTTON
+wait_for_marker VILLAGE_WANDER_READY 120
+grep -E "Observatory smoke VILLAGE_WANDER_READY|Wander smoke line" "$log" | sed -E 's/.*(Observatory smoke |Wander smoke line: )//'
+shot wander-panel
+xdotool key --clearmodifiers 3
+wait_for_marker VILLAGE_WANDER_HEAT 45
+click_marker VILLAGE_WANDER_HEAT
+wait_for_marker VILLAGE_WANDER_AREA 45
+xdotool key --clearmodifiers Escape
+wait_for_marker VILLAGE_WANDER_OVERLAY 45
+shot wander-overlay
+xdotool key --clearmodifiers o
+wait_for_marker VILLAGE_WANDER_REOPENED 45
+xdotool key --clearmodifiers 9
 wait_for_marker VILLAGE_CLEAR_BUTTON 45
 click_marker VILLAGE_CLEAR_BUTTON
 wait_for_marker VILLAGE_SMOKE_COMPLETE 60
 shot village-cleared
-echo "Village tab, bell click, overlay, selected villager, tab key 9, layer toggle and clear verified. Evidence: $output"
+echo "Village tab, bell click, overlay, selected villager, tab key 9, layer toggle, wander odds, heat layer switch and clear verified. Evidence: $output"

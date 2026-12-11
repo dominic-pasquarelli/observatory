@@ -12,6 +12,7 @@ import dev.observatory.client.gui.FittedText;
 import dev.observatory.client.gui.PanelStyle;
 import dev.observatory.model.InspectionData.MobView;
 import dev.observatory.model.InspectionData.Snapshot;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -30,6 +31,11 @@ final class InspectorSection extends AbstractSection {
             Component.literal("Estimate connected walking surfaces around the selected mob."));
     private static final Tooltip GATES_HELP = Tooltip.create(
             Component.literal("Show the additional surfaces that opening nearby fence gates could connect."));
+    private static final Tooltip WANDER_HELP = Tooltip.create(Component.literal(
+            "Show where this mob's random wandering is likely to take it: next pick, area pull and path cost."));
+    private static final Tooltip WANDER_CLEAR_HELP = Tooltip.create(Component.literal("Hide the wander odds and their heat tiles."));
+    private static final Component WANDER_LABEL = Component.literal("Wander odds");
+    private static final Component WANDER_CLEAR_LABEL = Component.literal("Clear wander");
     private static final Tooltip NOW_HELP = Tooltip.create(Component.translatable("observatory_debug.inspector.now.tooltip"));
     private static final Component FOLLOWING_NOW = Component.translatable("observatory_debug.reason.following_now");
     private static final int NOW_WIDTH = 40;
@@ -45,7 +51,7 @@ final class InspectorSection extends AbstractSection {
     private static final Component UNPIN_LABEL = Component.literal("Unpin mob");
     private static final int PIN_WIDTH = 88;
     private static final int DESELECT_WIDTH = 72;
-    private Button tradeButton, horseMateButton, terrainButton, gatesButton, pinButton, deselectButton, nowButton;
+    private Button tradeButton, horseMateButton, terrainButton, gatesButton, wanderButton, pinButton, deselectButton, nowButton;
     private List<MobView> horseCandidates = List.of();
     private Tooltip mateHelp;
     private Snapshot displayed;
@@ -77,11 +83,13 @@ final class InspectorSection extends AbstractSection {
                     ClientPanel.followSchedulePreviewNow();
                     updateDetails();
                 }));
-        int half = (innerWidth() - GAP) / 2;
-        terrainButton = host.place(button("Scan terrain", innerLeft(), footer() - 23, half,
+        int third = (innerWidth() - 2 * GAP) / 3;
+        terrainButton = host.place(button("Scan terrain", innerLeft(), footer() - 23, third,
                 () -> ClientState.scanTerrain(false)));
-        gatesButton = host.place(button("Compare open gates", innerLeft() + half + GAP, footer() - 23,
-                innerWidth() - half - GAP, () -> ClientState.scanTerrain(true)));
+        gatesButton = host.place(button("Compare open gates", innerLeft() + third + GAP, footer() - 23, third,
+                () -> ClientState.scanTerrain(true)));
+        int wanderLeft = innerLeft() + 2 * (third + GAP);
+        wanderButton = host.place(button(WANDER_LABEL, wanderLeft, footer() - 23, innerRight() - wanderLeft, this::toggleWander));
         pinButton = host.place(button("Pin mob", innerLeft(), footer(), PIN_WIDTH, ClientState::togglePin));
         pinButton.setTooltip(PIN_HELP);
         deselectButton = host.place(button(Component.translatable("observatory_debug.inspector.deselect"),
@@ -113,6 +121,9 @@ final class InspectorSection extends AbstractSection {
         if (scanBlocked == null && !ClientState.isFresh()) scanBlocked = Reasons.NOT_FRESH;
         Availability.apply(terrainButton, scanBlocked, TERRAIN_HELP);
         Availability.apply(gatesButton, scanBlocked, GATES_HELP);
+        boolean wanderHeld = WanderClient.forSelected();
+        Availability.apply(wanderButton, wanderHeld ? null : scanBlocked, wanderHeld ? WANDER_CLEAR_HELP : WANDER_HELP);
+        wanderButton.setMessage(wanderHeld ? WANDER_CLEAR_LABEL : WANDER_LABEL);
         Availability.apply(horseMateButton, horseCandidates.isEmpty() ? Reasons.NO_MATES
                 : ClientState.isFresh() ? null : Reasons.NOT_FRESH, mateHelp);
         Availability.apply(nowButton, ClientPanel.schedulePreviewFollowsNow() ? FOLLOWING_NOW : null, NOW_HELP);
@@ -132,7 +143,16 @@ final class InspectorSection extends AbstractSection {
                 ClientState.serverToolsAvailable(), ClientPanel.schedulePreview(mob), currentHorseMate(),
                 ClientPanel.horseMate() != null, InspectorText::registryItemName));
         tradeButton.visible = mob != null && mob.trades() != null;
-        details.setLines(detail.lines(), detail.anchor());
+        List<Component> wander = WanderClient.forSelected() ? WanderLines.block(WanderClient.view(), WanderClient.pending(),
+                mob == null ? "" : typeName(mob.type())) : List.of();
+        if (wander.isEmpty()) {
+            details.setLines(detail.lines(), detail.anchor());
+        } else {
+            var lines = new ArrayList<Component>(wander);
+            lines.add(Component.empty());
+            lines.addAll(detail.lines());
+            details.setLines(lines, detail.anchor() < 0 ? -1 : detail.anchor() + wander.size() + 1);
+        }
     }
 
     private void updateHorseMateButton(MobView selected) {
@@ -146,6 +166,13 @@ final class InspectorSection extends AbstractSection {
                 : mate.name() + " at " + coords(mate.position()) + ". Click to cycle, or Shift-click to go back.";
         mateHelp = Tooltip.create(Component.literal(tip));
         horseMateButton.setTooltip(mateHelp);
+    }
+
+    private void toggleWander() {
+        if (WanderClient.forSelected()) WanderClient.clear();
+        else WanderClient.checkSelected();
+        updateDetails();
+        details.scrollToTop();
     }
 
     private MobView currentHorseMate() {

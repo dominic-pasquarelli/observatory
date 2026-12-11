@@ -40,6 +40,8 @@ final class VillageSection extends AbstractSection {
             "Check every loaded villager around the picked bell"));
     private static final Tooltip VILLAGER_HELP = Tooltip.create(Component.literal(
             "Check only the villager selected in Observatory"));
+    private static final Tooltip WANDER_HELP = Tooltip.create(Component.literal(
+            "Show where the selected villager's random strolls are likely to take it, in the Inspector"));
     private static final Component RUNNING = Component.translatable("observatory_debug.reason.village_running");
     private static final Component NO_TARGET = Component.translatable("observatory_debug.reason.no_village_target");
     private static final Component NO_BELL = Component.translatable("observatory_debug.reason.no_bell");
@@ -50,7 +52,7 @@ final class VillageSection extends AbstractSection {
     private final List<IconButton> layerButtons = new ArrayList<>();
     private final List<Tooltip> layerHelp = new ArrayList<>();
     private IconButton villageButton, villagerButton, pickButton;
-    private Button rescanButton, clearButton;
+    private Button rescanButton, clearButton, wanderButton;
     private DetailPane details;
     // Header text, rebuilt only when what it describes changes.
     private View shownView;
@@ -86,12 +88,13 @@ final class VillageSection extends AbstractSection {
         details = host.place(new DetailPane(font, innerLeft(), detailTop, innerWidth() - 8, Component.literal("Village check")));
         details.setHeight(Math.max(17, footer() - 4 - detailTop));
 
-        int actionWidth = (innerWidth() - 72 - 3 * GAP) / 3;
+        int actionWidth = (innerWidth() - 72 - 4 * GAP) / 4;
         int step = actionWidth + GAP;
         pickButton = host.place(new IconButton("Pick bell", Items.BELL, innerLeft(), footer(), actionWidth,
                 ClientPanel::pickInWorld, false));
         rescanButton = host.place(button("Rescan", innerLeft() + step, footer(), actionWidth, VillageClient::refresh));
         clearButton = host.place(button("Clear", innerLeft() + 2 * step, footer(), actionWidth, VillageClient::clear));
+        wanderButton = host.place(button("Wander", innerLeft() + 3 * step, footer(), actionWidth, ClientPanel::wanderSelected));
         shownReady = false;
     }
 
@@ -164,6 +167,8 @@ final class VillageSection extends AbstractSection {
                 : busy ? RUNNING : null, VILLAGE_HELP);
         Availability.apply(villagerButton, restriction != null ? restriction : selectedVillager == null ? Reasons.NO_VILLAGER
                 : busy ? RUNNING : null, VILLAGER_HELP);
+        Availability.apply(wanderButton, restriction != null ? restriction : selectedVillager == null ? Reasons.NO_VILLAGER
+                : ClientState.isFresh() ? null : Reasons.NOT_FRESH, WANDER_HELP);
         boolean village = picked && VillageClient.scope() == Scope.VILLAGE;
         boolean villager = picked && VillageClient.scope() == Scope.VILLAGER;
         // The scope in use is marked; it stays clickable only when clicking would check something new.

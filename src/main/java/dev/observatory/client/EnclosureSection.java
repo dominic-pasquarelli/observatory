@@ -36,6 +36,8 @@ final class EnclosureSection extends AbstractSection {
     private static final Tooltip PICK_HELP = Tooltip.create(Component.literal("Return to the world to click a fence"));
     private static final Tooltip CLEAR_HELP = Tooltip.create(Component.literal("Hide the enclosure and its markers"));
     private static final Tooltip LOCATE_HELP = Tooltip.create(Component.literal("Show or hide the selected animal's marker"));
+    private static final Tooltip WANDER_HELP = Tooltip.create(Component.literal(
+            "Show where the selected animal's random strolls are likely to take it, in the Inspector"));
     private static final Tooltip INSPECT_HELP = Tooltip.create(Component.literal("Inspect the selected animal"));
     private static final Component HIGHLIGHT_PAIR = Component.literal("Highlight pair");
     private static final Component HIDE_PAIR = Component.literal("Hide pair");
@@ -60,7 +62,7 @@ final class EnclosureSection extends AbstractSection {
     private List<FormattedCharSequence> noteLines = List.of();
     private final List<IconButton> pairingGoalButtons = new ArrayList<>();
     private EnclosureList enclosureList;
-    private Button enclosureClearButton, highlightPairButton, enclosureInspectButton;
+    private Button enclosureClearButton, highlightPairButton, enclosureInspectButton, enclosureWanderButton;
     private IconButton enclosureScanButton, enclosureLocateButton;
     private HorsePairing.Goal shownPairingGoal;
     private HorsePairing.Pair recommendedPair;
@@ -87,7 +89,7 @@ final class EnclosureSection extends AbstractSection {
 
         int listTop = contentTop() + GOALS_TOP + 48;
         enclosureList = host.place(new EnclosureList(listTop, footer() - listTop - 4));
-        int actionWidth = (innerWidth() - 72 - 4 * GAP) / 4;
+        int actionWidth = (innerWidth() - 72 - 5 * GAP) / 5;
         int actionStep = actionWidth + GAP;
         enclosureScanButton = host.place(new IconButton("Pick fence", Items.OAK_FENCE,
                 innerLeft(), footer(), actionWidth, this::scanEnclosure, false));
@@ -100,6 +102,9 @@ final class EnclosureSection extends AbstractSection {
         enclosureInspectButton = host.place(button("Inspect", innerLeft() + 3 * actionStep,
                 footer(), actionWidth, this::inspectEnclosureAnimal));
         enclosureInspectButton.setTooltip(INSPECT_HELP);
+        enclosureWanderButton = host.place(button("Wander", innerLeft() + 4 * actionStep,
+                footer(), actionWidth, ClientPanel::wanderHighlightedAnimal));
+        enclosureWanderButton.setTooltip(WANDER_HELP);
         hideMarker = Component.literal(font.width("Hide marker") + IconButton.LABEL_PADDING <= actionWidth ? "Hide marker" : "Hide");
     }
 
@@ -244,6 +249,7 @@ final class EnclosureSection extends AbstractSection {
         Component animalBlocked = !closed ? Reasons.NO_ENCLOSURE
                 : enclosureList.getSelected() == null ? Reasons.NO_ANIMAL : stale;
         Availability.apply(enclosureInspectButton, animalBlocked, INSPECT_HELP);
+        Availability.apply(enclosureWanderButton, restriction != null ? restriction : animalBlocked, WANDER_HELP);
         Availability.apply(enclosureLocateButton, restriction != null ? restriction : animalBlocked, LOCATE_HELP);
 
         EnclosureRow selected = enclosureList.getSelected();

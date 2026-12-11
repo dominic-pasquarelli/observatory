@@ -6,6 +6,7 @@ import dev.observatory.api.ScanJob;
 import dev.observatory.api.ScanRequest;
 import dev.observatory.model.ApiaryData;
 import dev.observatory.model.VillageData;
+import dev.observatory.model.WanderData;
 import dev.observatory.api.ObservatoryServer.InspectResult;
 import dev.observatory.api.ObservatoryServer.InspectStatus;
 import dev.observatory.api.ObservatoryServer.StartResult;
@@ -55,6 +56,8 @@ public final class SubscriptionService {
     private static final int APIARY_SAMPLE_LIFETIME = 6000;
     /** A village check reads one moment; villagers move on, so after this long it asks for a rescan. */
     private static final int VILLAGE_SAMPLE_LIFETIME = 6000;
+    /** A wander check reads where the mob stood; after this long it asks for a rescan. */
+    private static final int WANDER_SAMPLE_LIFETIME = 6000;
     private static final long MAX_CACHED_AGE_NANOS = TimeUnit.SECONDS.toNanos(15);
     private static long clock;
     private static long lastApiSnapshotTick = Long.MIN_VALUE;
@@ -106,6 +109,13 @@ public final class SubscriptionService {
                 || village.sampledAt() != villageSample.sampledAt()
                 || clock - village.started() >= VILLAGE_SAMPLE_LIFETIME)) {
             snapshot = snapshot.withVillage(null);
+        }
+        var wander = subscription.wander;
+        var wanderSample = snapshot.wander();
+        if (wanderSample != null && (wander == null || wander.requestId() != wanderSample.requestId()
+                || wander.sampledAt() != wanderSample.sampledAt()
+                || clock - wander.started() >= WANDER_SAMPLE_LIFETIME)) {
+            snapshot = snapshot.withWander(null);
         }
         return Optional.of(new Observation(Observation.Source.AUTHORITATIVE, cached.selected(),
                 TimeUnit.NANOSECONDS.toMillis(Math.max(0, age)), snapshot));
@@ -188,7 +198,7 @@ public final class SubscriptionService {
 
     public static void handle(ServerPlayer player, boolean enabled, int radius,
             UUID selected, ScanMode scan, WorldRequest world, EnclosureRequest enclosure, ApiaryData.Request apiary,
-            VillageData.Request village, boolean resync) {
+            VillageData.Request village, WanderData.Request wander, boolean resync) {
         if (!enabled) {
             removeSubscription(player.getUUID());
             return;
@@ -215,7 +225,7 @@ public final class SubscriptionService {
         if (resync) subscription.sent.reset();
         // Never discard the newest request because a client/server clock differs.
         // Applying state and starting scans happen later under the work budget.
-        subscription.rates.offer(clock, bounded, selected, scan, world, enclosure, apiary, village);
+        subscription.rates.offer(clock, bounded, selected, scan, world, enclosure, apiary, village, wander);
     }
 
     public static void tick(MinecraftServer server) {
@@ -251,6 +261,7 @@ public final class SubscriptionService {
         if (player == null || SubscriptionPolicy.expired(clock, subscription.renewedAt)) {
             setApiary(subscription, null);
             setVillage(subscription, null);
+            setWander(subscription, null);
             SUBSCRIPTIONS.remove(id);
             RATES.remove(id);
             LAST_DENIAL.remove(id);
@@ -316,6 +327,19 @@ public final class SubscriptionService {
                 notice(subscription, reason);
             }
         }
+        var wander = subscription.wander;
+        if (wander != null) {
+            String reason = null;
+            if (clock - wander.started() >= WANDER_SAMPLE_LIFETIME) {
+                reason = "Wander odds expired. Check the mob again to refresh them.";
+            } else if (!ScanFactory.withinRadius(player, wander.scan().anchor(), subscription.radius)) {
+                reason = "Wander odds cleared because the mob is now outside the inspection radius.";
+            }
+            if (reason != null) {
+                setWander(subscription, null);
+                notice(subscription, reason);
+            }
+        }
         if (subscription.world != null) {
             var world = subscription.world;
             if (clock - world.started >= WORLD_SAMPLE_LIFETIME) {
@@ -335,8 +359,9 @@ public final class SubscriptionService {
         boolean enclosureRunning = subscription.enclosure != null && subscription.enclosure.running();
         boolean apiaryRunning = subscription.apiary != null && subscription.apiary.scan().running();
         boolean villageRunning = subscription.village != null && subscription.village.scan().running();
+        boolean wanderRunning = subscription.wander != null && subscription.wander.scan().running();
         if (!subscription.rates.snapshotDue(clock) && !scanRunning && !worldRunning && !enclosureRunning && !apiaryRunning
-                && !villageRunning && !subscription.rates.queryReady(clock)) return SubscriptionWorkQueue.Result.IDLE;
+                && !villageRunning && !wanderRunning && !subscription.rates.queryReady(clock)) return SubscriptionWorkQueue.Result.IDLE;
         try {
             InspectionRequestBuffer.Query query = subscription.rates.poll(clock);
             if (query != null) {
@@ -354,6 +379,7 @@ public final class SubscriptionService {
                 if (query.enclosure() != null) applyEnclosureRequest(subscription, player, query.enclosure());
                 if (query.apiary() != null) applyApiaryRequest(subscription, player, query.apiary());
                 if (query.village() != null) applyVillageRequest(subscription, player, query.village());
+                if (query.wander() != null) applyWanderRequest(subscription, player, query.wander());
             }
             if (!subscription.initialized) return SubscriptionWorkQueue.Result.IDLE;
             Mob selected = MobInspector.selected(player, subscription.selected, subscription.radius);
@@ -387,7 +413,8 @@ public final class SubscriptionService {
                         .withWorld(subscription.world == null ? null : subscription.world.snapshot())
                         .withEnclosure(subscription.enclosure == null ? null : subscription.enclosure.snapshot())
                         .withApiary(subscription.apiary == null ? null : subscription.apiary.snapshot())
-                        .withVillage(subscription.village == null ? null : subscription.village.snapshot());
+                        .withVillage(subscription.village == null ? null : subscription.village.snapshot())
+                        .withWander(subscription.wander == null ? null : subscription.wander.snapshot());
                 snapshot = InspectionNotices.withNotice(snapshot, subscription.notice);
                 subscription.notice = null;
                 // Finished overlays are referenced, not re-encoded, once the viewer holds them.
@@ -443,6 +470,32 @@ public final class SubscriptionService {
         subscription.apiary = next;
     }
 
+    private static void applyWanderRequest(Subscription subscription, ServerPlayer player, WanderData.Request request) {
+        if (request.clear()) {
+            setWander(subscription, null);
+            return;
+        }
+        var level = player.serverLevel();
+        var entity = request.mob() == null ? null : level.getEntity(request.mob());
+        WanderScan scan;
+        if (!(entity instanceof net.minecraft.world.entity.Mob mob) || !mob.isAlive()) {
+            BlockPos at = entity == null ? player.blockPosition() : entity.blockPosition();
+            scan = WanderScan.unavailable(request.mob(), "", at, WanderData.Status.UNKNOWN, "Select a loaded mob to check it.");
+        } else if (!ScanFactory.withinRadius(player, mob.blockPosition(), subscription.radius)) {
+            scan = WanderScan.unavailable(mob.getUUID(), "", mob.blockPosition(), WanderData.Status.UNKNOWN,
+                    "Move closer to check this mob.");
+        } else {
+            scan = WanderScan.of(level, mob, Math.min(InspectionLimits.MAX_WANDER_RADIUS, ObservatoryConfig.maxRadius.get()));
+        }
+        setWander(subscription, new WanderInspection(scan, clock, request.requestId(), level.getGameTime()));
+    }
+
+    /** Replaces the viewer's wander check, releasing the old one's chunk references. */
+    private static void setWander(Subscription subscription, WanderInspection next) {
+        if (subscription.wander != null && subscription.wander != next) subscription.wander.scan().cancel();
+        subscription.wander = next;
+    }
+
     private static void applyVillageRequest(Subscription subscription, ServerPlayer player, VillageData.Request request) {
         if (request.clear()) {
             setVillage(subscription, null);
@@ -480,8 +533,8 @@ public final class SubscriptionService {
         // Give each scanner a turn at the front of the shared tick budget. A failure ends
         // only the scanner that raised it; the others and the live mob list continue.
         var level = player.serverLevel();
-        for (int step = 0; step < 5 && System.nanoTime() < deadline; step++) {
-            switch ((int) ((clock + step) % 5)) {
+        for (int step = 0; step < 6 && System.nanoTime() < deadline; step++) {
+            switch ((int) ((clock + step) % 6)) {
                 case 0 -> {
                     var world = subscription.world;
                     if (world == null) break;
@@ -539,6 +592,17 @@ public final class SubscriptionService {
                                 + "See the server log.");
                     }
                 }
+                case 5 -> {
+                    var wander = subscription.wander;
+                    if (wander == null || !wander.scan().running()) break;
+                    try {
+                        wander.scan().advance(deadline);
+                    } catch (RuntimeException failure) {
+                        ScanFailures.report("wander check", wander.scan().anchor().toShortString(), failure);
+                        setWander(subscription, null);
+                        notice(subscription, "Wander check stopped: a block or mob couldn't be read safely. See the server log.");
+                    }
+                }
                 default -> { }
             }
         }
@@ -584,8 +648,9 @@ public final class SubscriptionService {
         SUBSCRIPTIONS.values().forEach(subscription -> {
             setApiary(subscription, null);
             setVillage(subscription, null);
+            setWander(subscription, null);
         });
-        ApiaryWorker.shutdown();
+        ModelWorker.shutdown();
         SUBSCRIPTIONS.clear();
         RATES.clear();
         LAST_DENIAL.clear();
@@ -600,6 +665,7 @@ public final class SubscriptionService {
         if (removed != null) {
             setApiary(removed, null);
             setVillage(removed, null);
+            setWander(removed, null);
         }
         WORK.remove(player);
         InspectionRateState rates = RATES.get(player);
@@ -614,6 +680,7 @@ public final class SubscriptionService {
         subscription.enclosure = null;
         setApiary(subscription, null);
         setVillage(subscription, null);
+        setWander(subscription, null);
         subscription.latest = null;
         subscription.selected = null;
         subscription.initialized = false;
@@ -660,6 +727,7 @@ public final class SubscriptionService {
         private EnclosureInspection enclosure;
         private ApiaryInspection apiary;
         private VillageInspection village;
+        private WanderInspection wander;
         private CachedObservation latest;
         /** Explanation carried by the next snapshot, then cleared. */
         private String notice;
@@ -685,6 +753,10 @@ public final class SubscriptionService {
 
     private record VillageInspection(VillageScan scan, long started, int requestId, long sampledAt) {
         VillageData.View snapshot() { return scan.snapshot().withRequest(requestId, sampledAt); }
+    }
+
+    private record WanderInspection(WanderScan scan, long started, int requestId, long sampledAt) {
+        WanderData.View snapshot() { return scan.snapshot().withRequest(requestId, sampledAt); }
     }
 
     private record WorldInspection(WorldRequest request, ScanFactory.WorldPlan plan, long started) {

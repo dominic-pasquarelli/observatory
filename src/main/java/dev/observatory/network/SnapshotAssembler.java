@@ -6,6 +6,7 @@ import dev.observatory.model.InspectionData.EnclosureView;
 import dev.observatory.model.InspectionData.Snapshot;
 import dev.observatory.model.InspectionData.WorldOverlay;
 import dev.observatory.model.VillageData;
+import dev.observatory.model.WanderData;
 
 import java.util.function.ToIntFunction;
 
@@ -22,6 +23,7 @@ public final class SnapshotAssembler {
     private EnclosureView enclosure;
     private ApiaryData.View apiary;
     private VillageData.View village;
+    private WanderData.View wander;
     private boolean resync;
 
     public Snapshot assemble(SnapshotPayload payload) {
@@ -38,18 +40,21 @@ public final class SnapshotAssembler {
                 : reuse.apiary() ? held(apiary, reuse.apiaryFingerprint(), OverlayDelta::fingerprint) : null;
         VillageData.View nextVillage = snapshot.village() != null ? snapshot.village()
                 : reuse.village() ? held(village, reuse.villageFingerprint(), OverlayDelta::fingerprint) : null;
+        WanderData.View nextWander = snapshot.wander() != null ? snapshot.wander()
+                : reuse.wander() ? held(wander, reuse.wanderFingerprint(), OverlayDelta::fingerprint) : null;
         scan = nextScan;
         world = nextWorld;
         enclosure = nextEnclosure;
         apiary = nextApiary;
         village = nextVillage;
+        wander = nextWander;
         if (nextScan == snapshot.scan() && nextWorld == snapshot.world() && nextEnclosure == snapshot.enclosure()
-                && nextApiary == snapshot.apiary() && nextVillage == snapshot.village()) {
+                && nextApiary == snapshot.apiary() && nextVillage == snapshot.village() && nextWander == snapshot.wander()) {
             return snapshot;
         }
         return new Snapshot(snapshot.gameTick(), snapshot.dayTime(), snapshot.dimension(), snapshot.status(),
                 snapshot.message(), snapshot.mobs(), snapshot.pois(), nextScan, nextWorld, nextEnclosure, nextApiary,
-                nextVillage);
+                nextVillage, nextWander);
     }
 
     /** True once after a reference couldn't be restored. */

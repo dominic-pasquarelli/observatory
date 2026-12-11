@@ -508,14 +508,19 @@ public final class ClientState {
     static void dropVillage() {
         snapshot = snapshot.withVillage(null);
     }
+    /** Drops the held wander check from the current snapshot; the request state lives in {@link WanderClient}. */
+    static void dropWander() {
+        snapshot = snapshot.withWander(null);
+    }
     private static void flushQuery() {
         if (!queryPending || ticks - lastSentTick < 8) return;
         if (ObservatoryNetwork.canQuery()) {
             ObservatoryNetwork.sendQuery(new QueryPayload(enabled, radius, selected, pendingScan, pendingWorld, pendingEnclosure,
-                    ApiaryClient.takePending(), VillageClient.takePending()));
+                    ApiaryClient.takePending(), VillageClient.takePending(), WanderClient.takePending()));
         } else {
             ApiaryClient.takePending();
             VillageClient.takePending();
+            WanderClient.takePending();
         }
         queryPending = false;
         pendingScan = ScanMode.NONE;

@@ -8,6 +8,47 @@ updated: 2026-12-11
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
 
+## 2026-12-11 — Alpha.48 wander odds
+
+Scope: the new [wander odds](WANDER_ODDS.md):
+- pure best-of-ten odds (`dev.observatory.wander`);
+- the engine's random-position checks copied over loaded terrain (`WanderSampler`);
+- each mob's rule read from its goals or brain (`WanderRule`);
+- the server scan and model worker;
+- protocol 14;
+- the Inspector, Village, Enclosure and Overlays controls and the heat overlay.
+
+It covers compile, unit tests, GameTests on a clean server and graphical runs in a clean integrated world. It does not cover real mobs watched over days, a dedicated server with a connected client, or the owner's pack.
+
+Environment: Linux cloud container, Java 21, NeoForge 21.1.265 development client and GameTest server, Xvfb with Mesa software rendering, flat Survival worlds.
+
+Checks on the final tree:
+
+- **`./gradlew check build`:** passed, 479 Java tests with none failing or skipped. The 18 new tests cover:
+  - the exact odds against a replay of the engine's ten-draw loop, ties going to the first draw, the area pull equal to the average of single starts, and a deep column against a ledge (`WanderGridTest`);
+  - the codec's limits and rejections, including a bad box or share in either rule, and a worst-case view under 80 KiB (`WanderCodecTest`). The worst-case snapshot with every overlay stays under the 1 MiB limit (`SnapshotCodecTest`);
+  - the panel text, which keeps next pick, area pull and path cost apart, never rounds a real chance to zero, and never calls the box a wander distance (`WanderTextTest`);
+  - the even-share scale (`WanderHeatTest`).
+- **`./gradlew runGameTestServer`:** all 54 required tests passed, 4 of them new.
+  - **Draws:** for a villager, a cow and a creeper, every offset in a 21×15×21 box matched `LandRandomPos` and the `GoalUtils` checks, scores included. The log line reads "7378 kept, 4886 moved to the surface, 32312 dropped, 0 differences".
+  - **Deep ground:** the engine sent 5 draws to the top of a floating 5-block pillar and 1 to a one-block ledge, and the odds came out exactly 5 times as high.
+  - **Rules:** a cow, creeper, iron golem, villager outside a village, spider, tethered sheep, and a cow in a one-block pool each got the rule its goals give. The cow in water drew from the wider box with the plain-stroll fallback.
+  - **Side effects:** a whole check on a cow by grass and stone left saved data, navigation, the time and the loaded chunks unchanged. Next-pick odds and staying put added up to one, and grass drew more than twice the pull of stone.
+- **`scripts/village-smoke.sh`:** passed in a clean integrated world. After the village steps, it clicked **Wander** for the selected farmer, and the Inspector showed its odds:
+  - The next pick followed the stroll near its workstation: 2.3% stays put and 5.6% unreachable. The odds and staying put added up to one.
+  - The area pull covered 2,242 standing spots. Its likeliest spot was the top of the two-high stone wall around the walled-in bed, at 3.2 times an even share, outlined as out of reach.
+  - **Wander heat** switched to **Area pull** in Overlays, and the heat tiles drew in the world.
+- **`scripts/client-smoke.sh`:** passed with the new footers: the Inspector's three scan buttons, and the Enclosure tab's five buttons, whose **Hide marker** label still fits and was clicked.
+
+Found and fixed:
+
+- The view carried only the area rule, so a villager at work showed its free-stroll box for both answers, and "not drawn" looked like "no odds". The view now carries the next-pick and area rules separately.
+- In water, the water-avoiding stroll draws again with the plain stroll when every draw fails. The model left that out, overstating "stays put". It is now modelled, and the rules GameTest covers a cow in water.
+- The first overlay colored odds against the likeliest spot. On near-even ground every tile came out a teal close to grass, and the deep-ground spot barely stood out. Tiles are now colored against an even share: faint white near even, magenta likelier and blue less likely, so the red and amber reach marks keep their meaning. The panel gives the likeliest spot as a multiple of an even share. Before that change it read "under 0.1%" for the area pull.
+- The parity test's engine calls wrote the shared path type cache inside neighbouring tests' areas, failing a pen test. They now invalidate that area afterwards.
+
+Limitations: the odds are checked against the engine's draw rules, not against where real mobs went over many strolls. Gate 57's manual part, a dedicated server with a client, and the owner's pack remain. [Gate 57](TESTING_AND_UPDATES.md#validation-gates)
+
 ## 2026-12-11 — Alpha.47 village check
 
 Scope: the new [village check](VILLAGE_CHECK.md): an engine-equivalent ground route search, a mapping flood, the server scan and report, protocol 13, and the **Village** tab and overlay. It covers compile, unit tests, GameTests on a clean server and graphical runs in a clean integrated world. It does not cover real villagers watched through a day, a dedicated server with a connected client, or the owner's pack.
