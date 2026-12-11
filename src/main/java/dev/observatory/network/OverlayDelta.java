@@ -93,7 +93,7 @@ public final class OverlayDelta {
 
     static int fingerprint(WanderData.View wander) {
         return Objects.hash(wander.status().ordinal(), wander.requestId(), wander.sampledAt(), wander.progress(),
-                wander.type(), wander.source().ordinal(), wander.starts(), wander.cells().size(), wander.allCells(),
+                wander.type(), wander.area(), wander.next(), wander.starts(), wander.cells().size(), wander.allCells(),
                 wander.notes(), Float.floatToIntBits(wander.nextScale()), Float.floatToIntBits(wander.pullScale()));
     }
 }

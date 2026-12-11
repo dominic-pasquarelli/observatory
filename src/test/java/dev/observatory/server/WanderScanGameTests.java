@@ -38,6 +38,13 @@ public final class WanderScanGameTests {
         Mob spider = spawn(helper, EntityType.SPIDER, new BlockPos(2, 1, 9));
         Mob tethered = spawn(helper, EntityType.SHEEP, new BlockPos(8, 1, 9));
         tethered.restrictTo(tethered.blockPosition(), 5);
+        // A one-block pool walled two high, so the water stays put and the cow stays in it.
+        for (var side : new BlockPos[] {new BlockPos(11, 0, 9), new BlockPos(13, 0, 9), new BlockPos(12, 0, 8), new BlockPos(12, 0, 10)}) {
+            helper.setBlock(side.above(), Blocks.STONE);
+            helper.setBlock(side.above(2), Blocks.STONE);
+        }
+        helper.setBlock(new BlockPos(12, 1, 9), Blocks.WATER);
+        Mob swimmer = spawn(helper, EntityType.COW, new BlockPos(12, 1, 9));
 
         WanderRule rule = WanderRule.next(level, cow);
         helper.assertTrue(rule.source() == Source.STROLL_DRY && rule.sampler() == Sampler.LAND && rule.horizontal() == 10
@@ -54,7 +61,15 @@ public final class WanderScanGameTests {
         helper.assertTrue(rule.supported() && rule.note() != null && rule.note().contains("climbs"),
                 "A spider picks like a creeper but climbs, so reach is left open: " + rule);
         helper.assertTrue(!WanderRule.next(level, tethered).supported(), "A tethered mob's picks bend toward its tether");
-        helper.succeed();
+        // Being in water is read on the mob's next tick.
+        helper.succeedWhen(() -> {
+            helper.assertTrue(swimmer.isInWaterOrBubble(), "The cow is in its pool");
+            WanderRule wet = WanderRule.next(level, swimmer);
+            helper.assertTrue(wet.horizontal() == 15 && wet.fallback() && wet.exactShare() == 0,
+                    "In water a cow draws from the wider box and falls back to the plain stroll: " + wet);
+            WanderRule area = WanderRule.area(level, swimmer);
+            helper.assertTrue(area.horizontal() == 10 && !area.fallback(), "Its area pull stays the dry stroll: " + area);
+        });
     }
 
     @GameTest(template = "empty", skyAccess = true, timeoutTicks = 200)

@@ -236,6 +236,23 @@ public final class ClientPanel {
         return true;
     }
 
+    /** Checks the wander odds of the animal highlighted in the Enclosure tab and shows them in the Inspector. */
+    public static boolean wanderHighlightedAnimal() {
+        game();
+        UUID mob = highlightedAnimal();
+        if (!isEnclosureAnimal(mob) || !WanderClient.check(mob)) return false;
+        selectTab(Tab.INSPECTOR);
+        return true;
+    }
+
+    /** Checks the wander odds of the selected mob and shows them in the Inspector. */
+    public static boolean wanderSelected() {
+        game();
+        if (!WanderClient.checkSelected()) return false;
+        selectTab(Tab.INSPECTOR);
+        return true;
+    }
+
     public static boolean locateHighlightedAnimal() {
         game();
         UUID mob = highlightedAnimal();

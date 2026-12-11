@@ -143,7 +143,7 @@ final class WanderScan {
     private boolean uses(Sampler sampler) {
         for (WanderRule rule : new WanderRule[] {next, area}) {
             if (!rule.supported()) continue;
-            if (rule.sampler() == sampler || sampler == Sampler.EXACT && rule.exactShare() > 0) return true;
+            if (rule.sampler() == sampler || sampler == Sampler.EXACT && (rule.exactShare() > 0 || rule.fallback())) return true;
         }
         return false;
     }
@@ -253,8 +253,8 @@ final class WanderScan {
             case SAMPLE -> 40 + (int) (40 * ((land == null ? 1 : land.progress()) + (exact == null ? 1 : exact.progress())) / 2);
             case MODEL -> 85;
         };
-        return new View(Status.SCANNING, 0, 0, mob, type, area.source(), area.sampler(), 0, 0, area.preference(), 0,
-                point(start), radius, progress, 0, 0, 0, 0, 0, 0, 0, List.of(), 0, List.of());
+        return new View(Status.SCANNING, 0, 0, mob, type, area.data(), next.data(), point(start), radius, progress, 0, 0, 0, 0,
+                0, 0, 0, List.of(), 0, List.of());
     }
 
     private static Point point(BlockPos pos) { return new Point(pos.getX(), pos.getY(), pos.getZ()); }
@@ -276,6 +276,14 @@ final class WanderScan {
                     for (int t = 0; t < pick.odds().length; t++) nextOdds.addTo(part.targets[t], part.weight * pick.odds()[t]);
                     nextNone += part.weight * pick.none();
                     nextUnknown += part.weight * pick.unknown();
+                }
+                if (next.fallback()) {
+                    // WaterAvoidingRandomStrollGoal in water: when no land draw works, the plain stroll's pick.
+                    var pick = exact.next(start.getX(), start.getY(), start.getZ(), WanderRule.FALLBACK_HORIZONTAL, WanderRule.FALLBACK_VERTICAL);
+                    double failed = nextNone;
+                    for (int t = 0; t < pick.odds().length; t++) nextOdds.addTo(exactTargets[t], failed * pick.odds()[t]);
+                    nextNone = failed * pick.none();
+                    nextUnknown = Math.max(nextUnknown, pick.unknown());
                 }
             }
             if (cancelled.getAsBoolean()) return null;
@@ -313,8 +321,8 @@ final class WanderScan {
             if (startCount == 0) allNotes.add(0, "No standing spot here counts toward the area pull.");
             if (allNotes.size() > InspectionLimits.MAX_WANDER_NOTES) allNotes.subList(InspectionLimits.MAX_WANDER_NOTES, allNotes.size()).clear();
             allNotes.replaceAll(InspectionLimits::text);
-            return new View(Status.READY, 0, 0, mob, type, area.source(), area.sampler(), area.horizontal(), area.vertical(),
-                    area.preference(), area.share(), new Point(start.getX(), start.getY(), start.getZ()), radius, 100,
+            return new View(Status.READY, 0, 0, mob, type, area.data(), next.data(),
+                    new Point(start.getX(), start.getY(), start.getZ()), radius, 100,
                     (float) nextScale, fraction(next.supported() ? nextNone : 0), fraction(unreachable), fraction(nextUnknown),
                     (float) pullScale, fraction(pullNone), startCount, ranked, all, allNotes);
         }

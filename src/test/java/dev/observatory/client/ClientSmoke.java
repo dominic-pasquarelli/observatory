@@ -11,6 +11,8 @@ import dev.observatory.network.ObservatoryNetwork;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.ObjectSelectionList;
+import net.minecraft.client.gui.components.events.ContainerEventHandler;
+import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.narration.NarratedElementType;
 import net.minecraft.client.gui.narration.NarrationElementOutput;
 import net.minecraft.client.gui.narration.NarrationThunk;
@@ -658,6 +660,22 @@ public final class ClientSmoke {
                 markScreenPoint(marker, widget.getX() + widget.getWidth() / 2.0, widget.getY() + widget.getHeight() / 2.0);
                 return true;
             }
+        }
+        return false;
+    }
+
+    /** As {@link #locate}, but also looks inside row lists such as the Overlays tab's switches. */
+    static boolean locateNested(Screen screen, String label, String marker) {
+        return locateIn(screen.children(), label, marker);
+    }
+
+    private static boolean locateIn(List<? extends GuiEventListener> children, String label, String marker) {
+        for (var child : children) {
+            if (child instanceof AbstractWidget widget && matches(widget, label)) {
+                markScreenPoint(marker, widget.getX() + widget.getWidth() / 2.0, widget.getY() + widget.getHeight() / 2.0);
+                return true;
+            }
+            if (child instanceof ContainerEventHandler container && locateIn(container.children(), label, marker)) return true;
         }
         return false;
     }

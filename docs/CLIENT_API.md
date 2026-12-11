@@ -80,6 +80,8 @@ The [Bees tab](BEES.md) has no Java calls of its own yet. `ObservatoryPanel.open
 
 The [Village tab](VILLAGE_CHECK.md) has no Java calls of its own yet either. `ObservatoryPanel.open(Tab.VILLAGE)` opens it, and `pickInWorld()` followed by a click on a bell in Inspect mode starts a check. `Tab.VILLAGE` is appended after `Tab.BEES`, so earlier tab ordinals keep their meaning.
 
+[Wander odds](WANDER_ODDS.md) have no Java calls of their own yet. They are started from the panel: **Wander odds** in the Inspector, or **Wander** in the Village and Enclosure tabs. `ObservatoryClient.selectMob(id)` followed by `ObservatoryPanel.open(Tab.INSPECTOR)` leaves the player one click away.
+
 These calls drive scans associated with the client view. For independent background jobs with UUID handles and cancellation, use [server scan jobs](API.md#start-and-manage-scan-jobs).
 
 ## Control route capture and playback

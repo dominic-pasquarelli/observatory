@@ -1,5 +1,6 @@
 package dev.observatory.server;
 
+import dev.observatory.model.WanderData;
 import dev.observatory.model.WanderData.Preference;
 import dev.observatory.model.WanderData.Sampler;
 import dev.observatory.model.WanderData.Source;
@@ -38,13 +39,19 @@ import net.minecraft.world.level.LevelReader;
  *
  * @param exactShare the chance a pick skips the move to the surface: the water-avoiding stroll
  *     sometimes falls back to the plain stroll's pick
+ * @param fallback whether a pick whose draws all fail draws again with the plain stroll's rule
+ *     in its 21-block box, as the water-avoiding stroll does while the mob is in water
  * @param share the least fraction of the mob's wander picks this rule makes
  * @param accuracy how close, in blocks summed along each axis, the route search must reach: the
  *     stroll goals search to within 1, a villager's brain to the block itself
  * @param note a plain note about this rule, or null
  */
-record WanderRule(Source source, Sampler sampler, int horizontal, int vertical, float exactShare, Preference preference,
+record WanderRule(Source source, Sampler sampler, int horizontal, int vertical, float exactShare, boolean fallback,
+        Preference preference,
         float share, int accuracy, @Nullable String note, @Nullable String unsupported) {
+
+    /** The plain stroll's draw box, which a fallback pick uses. */
+    static final int FALLBACK_HORIZONTAL = 10, FALLBACK_VERTICAL = 7;
 
     /** Vanilla scores by the class that declares {@code getWalkTargetValue}. */
     private static final Map<Class<?>, Preference> SCORES = Map.of(
@@ -54,10 +61,16 @@ record WanderRule(Source source, Sampler sampler, int horizontal, int vertical, 
             Silverfish.class, Preference.INFESTABLE);
 
     static WanderRule unsupported(String reason) {
-        return new WanderRule(Source.STROLL, Sampler.LAND, 0, 0, 0, Preference.NONE, 0, 0, null, reason);
+        return new WanderRule(Source.STROLL, Sampler.LAND, 0, 0, 0, false, Preference.NONE, 0, 0, null, reason);
     }
 
     boolean supported() { return unsupported == null; }
+
+    /** What a viewer is told of this rule, or null when it is unsupported. */
+    @Nullable
+    WanderData.Rule data() {
+        return supported() ? new WanderData.Rule(source, sampler, horizontal, vertical, preference, share) : null;
+    }
 
     /** The rule for the mob's next pick, from where and how it is now. */
     static WanderRule next(ServerLevel level, Mob mob) { return read(level, mob, true); }
@@ -82,7 +95,7 @@ record WanderRule(Source source, Sampler sampler, int horizontal, int vertical, 
         if (strolls.isEmpty()) return unsupported("It has no random stroll goal that these odds model.");
         if (strolls.size() == 2 && strolls.stream().anyMatch(goal -> goal.getClass() == GolemRandomStrollInVillageGoal.class)
                 && strolls.stream().anyMatch(goal -> goal.getClass() == MoveBackToVillageGoal.class)) {
-            return new WanderRule(Source.GOLEM, Sampler.LAND, 10, 7, 0, preference, 0.3F, 1,
+            return new WanderRule(Source.GOLEM, Sampler.LAND, 10, 7, 0, false, preference, 0.3F, 1,
                     "Some of its picks head for villagers or workstations instead; only its picks anywhere are drawn.",
                     null);
         }
@@ -92,22 +105,23 @@ record WanderRule(Source source, Sampler sampler, int horizontal, int vertical, 
         String climbs = climbs(mob) ? "It climbs walls, so spots it can't walk to may still be reached; reach isn't marked."
                 : null;
         if (stroll.getClass() == WaterAvoidingRandomStrollGoal.class) {
-            float fallback = Math.clamp(((WaterAvoidingRandomStrollGoal) stroll).probability, 0F, 1F);
+            float plain = Math.clamp(((WaterAvoidingRandomStrollGoal) stroll).probability, 0F, 1F);
             if (now && mob.isInWaterOrBubble()) {
-                return new WanderRule(Source.STROLL_DRY, Sampler.LAND, 15, 7, 0, preference, 1, 1,
-                        "It is in water, so it draws from a wider box until it is out.", null);
+                return new WanderRule(Source.STROLL_DRY, Sampler.LAND, 15, 7, 0, true, preference, 1, 1,
+                        "It is in water, so it draws from a wider box until it is out, and draws again with the plain"
+                        + " stroll if none of those work.", null);
             }
-            return new WanderRule(Source.STROLL_DRY, Sampler.LAND, 10, 7, fallback, preference, 1, 1, climbs, null);
+            return new WanderRule(Source.STROLL_DRY, Sampler.LAND, 10, 7, plain, false, preference, 1, 1, climbs, null);
         }
         if (stroll.getClass() == RandomStrollGoal.class) {
-            return new WanderRule(Source.STROLL, Sampler.EXACT, 10, 7, 0, preference, 1, 1, climbs, null);
+            return new WanderRule(Source.STROLL, Sampler.EXACT, 10, 7, 0, false, preference, 1, 1, climbs, null);
         }
         return unsupported("It uses its own stroll goal (" + stroll.getClass().getSimpleName() + ").");
     }
 
     private static WanderRule villager(ServerLevel level, Villager villager, Preference preference, boolean now) {
         if (villager.getClass() != Villager.class) return unsupported("A mod replaces this villager's class.");
-        if (!now) return new WanderRule(Source.VILLAGER_IDLE, Sampler.LAND, 10, 7, 0, preference, 1, 0, null, null);
+        if (!now) return new WanderRule(Source.VILLAGER_IDLE, Sampler.LAND, 10, 7, 0, false, preference, 1, 0, null, null);
         var brain = villager.getBrain();
         Activity activity = brain.getActiveNonCoreActivity().orElse(null);
         // StrollAroundPoi: within 4 blocks of the workstation at work, 40 of the bell at a meeting.
@@ -116,7 +130,7 @@ record WanderRule(Source source, Sampler sampler, int horizontal, int vertical, 
             String note = activity == Activity.WORK
                     ? "At work it mixes these strolls with walks to its workstation."
                     : "At a meeting it mixes these strolls with gathering at the bell.";
-            return new WanderRule(Source.VILLAGER_NEAR_PLACE, Sampler.LAND, 8, 6, 0, preference, 1, 0, note, null);
+            return new WanderRule(Source.VILLAGER_NEAR_PLACE, Sampler.LAND, 8, 6, 0, false, preference, 1, 0, note, null);
         }
         if (activity == Activity.WORK || activity == Activity.MEET) {
             return unsupported("It is walking to its " + (activity == Activity.WORK ? "workstation" : "meeting bell")
@@ -127,7 +141,7 @@ record WanderRule(Source source, Sampler sampler, int horizontal, int vertical, 
                     + " odds don't model.");
         }
         String note = activity == Activity.REST ? "It is resting now; these are its odds when it next strolls freely." : null;
-        return new WanderRule(Source.VILLAGER_IDLE, Sampler.LAND, 10, 7, 0, preference, 1, 0, note, null);
+        return new WanderRule(Source.VILLAGER_IDLE, Sampler.LAND, 10, 7, 0, false, preference, 1, 0, note, null);
     }
 
     private static boolean near(Villager villager, MemoryModuleType<GlobalPos> memory, double distance) {

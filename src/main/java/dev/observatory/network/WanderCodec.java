@@ -6,6 +6,7 @@ import dev.observatory.model.WanderData;
 import dev.observatory.model.WanderData.Cell;
 import dev.observatory.model.WanderData.Preference;
 import dev.observatory.model.WanderData.Request;
+import dev.observatory.model.WanderData.Rule;
 import dev.observatory.model.WanderData.Sampler;
 import dev.observatory.model.WanderData.Source;
 import dev.observatory.model.WanderData.Status;
@@ -15,6 +16,7 @@ import io.netty.handler.codec.EncoderException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import javax.annotation.Nullable;
 import net.minecraft.network.FriendlyByteBuf;
 
 /**
@@ -45,12 +47,9 @@ final class WanderCodec {
         b.writeBoolean(view.mob() != null);
         if (view.mob() != null) b.writeUUID(view.mob());
         SnapshotCodec.text(b, view.type());
-        b.writeByte(view.source().ordinal());
-        b.writeByte(view.sampler().ordinal());
-        b.writeByte(view.horizontal());
-        b.writeByte(view.vertical());
-        b.writeByte(view.preference().ordinal());
-        for (float chance : new float[] {view.share(), view.nextScale(), view.nextNone(), view.nextUnreachable(),
+        writeRule(b, view.area());
+        writeRule(b, view.next());
+        for (float chance : new float[] {view.nextScale(), view.nextNone(), view.nextUnreachable(),
                 view.nextUnknown(), view.pullScale(), view.pullNone()}) {
             if (!fraction(chance)) throw new EncoderException("Wander chance out of range");
             b.writeFloat(chance);
@@ -88,14 +87,9 @@ final class WanderCodec {
         long sampledAt = b.readLong();
         UUID mob = b.readBoolean() ? b.readUUID() : null;
         String type = SnapshotCodec.text(b);
-        Source source = enumValue(b.readUnsignedByte(), Source.values(), "wander source");
-        Sampler sampler = enumValue(b.readUnsignedByte(), Sampler.values(), "wander sampler");
-        int horizontal = b.readUnsignedByte(), vertical = b.readUnsignedByte();
-        if (horizontal > InspectionLimits.MAX_WANDER_HORIZONTAL || vertical > InspectionLimits.MAX_WANDER_VERTICAL) {
-            throw new DecoderException("Invalid wander box");
-        }
-        Preference preference = enumValue(b.readUnsignedByte(), Preference.values(), "wander preference");
-        var chances = new float[7];
+        Rule area = readRule(b);
+        Rule next = readRule(b);
+        var chances = new float[6];
         for (int i = 0; i < chances.length; i++) {
             chances[i] = b.readFloat();
             if (!fraction(chances[i])) throw new DecoderException("Invalid wander chance");
@@ -125,9 +119,37 @@ final class WanderCodec {
         if (noteCount < 0 || noteCount > InspectionLimits.MAX_WANDER_NOTES) throw new DecoderException("Too many wander notes");
         var notes = new ArrayList<String>(noteCount);
         for (int i = 0; i < noteCount; i++) notes.add(SnapshotCodec.text(b));
-        return new View(status, requestId, sampledAt, mob, type, source, sampler, horizontal, vertical, preference, chances[0],
-                start, radius, progress, chances[1], chances[2], chances[3], chances[4], chances[5], chances[6], starts,
-                List.copyOf(cells), allCells, notes);
+        return new View(status, requestId, sampledAt, mob, type, area, next, start, radius, progress, chances[0], chances[1],
+                chances[2], chances[3], chances[4], chances[5], starts, List.copyOf(cells), allCells, notes);
+    }
+
+    private static void writeRule(FriendlyByteBuf b, @Nullable Rule rule) {
+        b.writeBoolean(rule != null);
+        if (rule == null) return;
+        if (rule.horizontal() < 0 || rule.horizontal() > InspectionLimits.MAX_WANDER_HORIZONTAL || rule.vertical() < 0
+                || rule.vertical() > InspectionLimits.MAX_WANDER_VERTICAL) throw new EncoderException("Invalid wander box");
+        if (!fraction(rule.share())) throw new EncoderException("Wander share out of range");
+        b.writeByte(rule.source().ordinal());
+        b.writeByte(rule.sampler().ordinal());
+        b.writeByte(rule.horizontal());
+        b.writeByte(rule.vertical());
+        b.writeByte(rule.preference().ordinal());
+        b.writeFloat(rule.share());
+    }
+
+    @Nullable
+    private static Rule readRule(FriendlyByteBuf b) {
+        if (!b.readBoolean()) return null;
+        Source source = enumValue(b.readUnsignedByte(), Source.values(), "wander source");
+        Sampler sampler = enumValue(b.readUnsignedByte(), Sampler.values(), "wander sampler");
+        int horizontal = b.readUnsignedByte(), vertical = b.readUnsignedByte();
+        if (horizontal > InspectionLimits.MAX_WANDER_HORIZONTAL || vertical > InspectionLimits.MAX_WANDER_VERTICAL) {
+            throw new DecoderException("Invalid wander box");
+        }
+        Preference preference = enumValue(b.readUnsignedByte(), Preference.values(), "wander preference");
+        float share = b.readFloat();
+        if (!fraction(share)) throw new DecoderException("Invalid wander share");
+        return new Rule(source, sampler, horizontal, vertical, preference, share);
     }
 
     private static boolean fraction(float value) { return value >= 0 && value <= 1; }

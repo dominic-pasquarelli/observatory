@@ -27,6 +27,7 @@ final class OverlaysSection extends AbstractSection {
     private WidgetRowList overlays;
     private CycleButton<Boolean> scopeButton;
     private CycleButton<Integer> radiusButton;
+    private CycleButton<WanderClient.Layer> wanderButton;
     private OpacitySlider opacitySlider;
     /** The server's applied radius last shown on the radius button; 0 when it isn't limiting. */
     private int shownLimit = -1;
@@ -80,6 +81,16 @@ final class OverlaysSection extends AbstractSection {
                 .append("  ").append(swatch(OverlayRenderer.CLAIMED_POI_COLOR_RGB))
                 .append(Component.translatable("observatory_debug.overlays.poi_claimed"))));
         addServerOverlays(pois, bell);
+        wanderButton = CycleButton.builder((WanderClient.Layer layer) -> Component.literal(WanderText.layerName(layer)))
+                .withValues(WanderClient.Layer.values()).withInitialValue(WanderClient.layer())
+                .withTooltip(layer -> Tooltip.create(Component.literal(WanderText.layerHelp(layer))))
+                .create(0, 0, half, BUTTON_HEIGHT, Component.literal("Wander heat"), (widget, value) -> WanderClient.setLayer(value));
+        var reach = toggle("Reach marks", WanderClient::marks, WanderClient::setMarks, half);
+        reach.setTooltip(Tooltip.create(Component.empty().append(swatch(WanderOverlay.UNREACHABLE_COLOR))
+                .append(Component.literal("Wander picks it can't walk to.  "))
+                .append(swatch(WanderOverlay.UNKNOWN_COLOR))
+                .append(Component.literal("Picks whose reach is unknown."))));
+        addServerOverlays(wanderButton, reach);
         opacitySlider = new OpacitySlider(overlays.getRowWidth());
         overlays.add(opacitySlider);
     }
@@ -115,6 +126,7 @@ final class OverlaysSection extends AbstractSection {
         Component restriction = Reasons.serverTools();
         scopeButton.setValue(ClientState.showAll);
         radiusButton.setValue(ClientState.radius);
+        if (wanderButton.getValue() != WanderClient.layer()) wanderButton.setValue(WanderClient.layer());
         int limit = serverLimit(ClientState.radius);
         if (limit != shownLimit) {
             shownLimit = limit;

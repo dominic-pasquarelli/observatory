@@ -8,6 +8,7 @@ import dev.observatory.model.VillageData.Purpose;
 import dev.observatory.model.VillageData.Scope;
 import dev.observatory.model.VillageData.Status;
 import dev.observatory.model.VillageData.View;
+import dev.observatory.model.WanderData;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import net.minecraft.client.Minecraft;
@@ -48,8 +49,9 @@ import org.slf4j.LoggerFactory;
 
 /**
  * Test fixture for {@code scripts/village-smoke.sh}: a real client clicks a bell in Inspect mode,
- * reads the Village tab, sees the overlay, checks one selected villager, hides a layer and
- * clears the check, while this fixture says where to click and checks what each input did.
+ * reads the Village tab, sees the overlay, checks one selected villager, hides a layer, checks the
+ * villager's wander odds and switches their heat layer, and clears the check, while this fixture
+ * says where to click and checks what each input did.
  * Excluded from the distributable JAR.
  */
 @EventBusSubscriber(modid = "observatory_debug", value = Dist.CLIENT)
@@ -72,7 +74,8 @@ public final class VillageSmoke {
 
     private enum Stage {
         TITLE, WORLD, BLOCKS, FIXTURE, AIM, CLICKED, PANEL_SHOWN, OVERLAY, OVERLAY_SHOWN, REOPENED, VILLAGE_TAB, VILLAGER_CLICK,
-        VILLAGER_READY, DAY_CLICK, DAY_HIDDEN, CLEAR_CLICK, CLEARED, DONE
+        VILLAGER_READY, DAY_CLICK, DAY_HIDDEN, WANDER_CLICK, WANDER_READY, WANDER_HEAT_CLICK, WANDER_WORLD, WANDER_WORLD_SHOWN,
+        WANDER_REOPEN, CLEAR_TAB, CLEAR_CLICK, CLEARED, DONE
     }
 
     @SubscribeEvent
@@ -133,6 +136,18 @@ public final class VillageSmoke {
                 stage = Stage.REOPENED;
                 mark("VILLAGE_OVERLAY_RENDERED");
             }
+            case WANDER_WORLD -> {
+                if (game.screen != null) return;
+                WanderData.View view = WanderClient.view();
+                require(WanderOverlay.drawable(view) && WanderClient.layer() == WanderClient.Layer.AREA
+                        && WanderOverlay.hasTiles(view), "The area pull's heat tiles are drawn after closing the panel");
+                wait = SHOT_TICKS;
+                stage = Stage.WANDER_WORLD_SHOWN;
+            }
+            case WANDER_WORLD_SHOWN -> {
+                stage = Stage.WANDER_REOPEN;
+                mark("VILLAGE_WANDER_OVERLAY");
+            }
             case CLEARED -> {
                 var snapshot = ClientState.snapshot();
                 if (VillageClient.hasTarget() || snapshot.village() != null || !ClientState.isFresh()) return;
@@ -154,6 +169,7 @@ public final class VillageSmoke {
             mark("VILLAGE_INSPECTOR_SHOWN");
             return;
         }
+        if (wanderStage(screen, tab)) return;
         if (tab != ObservatoryPanel.Tab.VILLAGE) return;
         View view = VillageClient.view();
         switch (stage) {
@@ -191,6 +207,9 @@ public final class VillageSmoke {
                 mark("VILLAGE_DAY_HIDDEN");
             }
             case DAY_HIDDEN -> {
+                if (ClientSmoke.locate(screen, "Wander", "VILLAGE_WANDER_BUTTON")) stage = Stage.WANDER_CLICK;
+            }
+            case CLEAR_TAB -> {
                 if (ClientSmoke.locate(screen, "Clear", "VILLAGE_CLEAR_BUTTON")) stage = Stage.CLEAR_CLICK;
             }
             case CLEAR_CLICK -> {
@@ -198,6 +217,68 @@ public final class VillageSmoke {
                 stage = Stage.CLEARED;
             }
             default -> {}
+        }
+    }
+
+    /**
+     * The wander steps: the Village tab's Wander button opens the Inspector with the farmer's
+     * odds, the Overlays tab's heat switch moves to the area pull, then the panel reopens.
+     * Returns true when this frame belonged to one of them.
+     */
+    private static boolean wanderStage(ObservatoryScreen screen, ObservatoryPanel.Tab tab) {
+        switch (stage) {
+            case WANDER_CLICK -> {
+                WanderData.View wander = WanderClient.view();
+                if (tab != ObservatoryPanel.Tab.INSPECTOR || wander == null || wander.status() != WanderData.Status.READY
+                        || WanderClient.pending()) return true;
+                checkWander(wander);
+                wait = SHOT_TICKS;
+                stage = Stage.WANDER_READY;
+                return true;
+            }
+            case WANDER_READY -> {
+                if (tab != ObservatoryPanel.Tab.OVERLAYS) return true;
+                require(WanderClient.layer() == WanderClient.Layer.NEXT, "Wander heat starts on the next pick");
+                if (ClientSmoke.locateNested(screen, "Wander heat: Next pick", "VILLAGE_WANDER_HEAT")) {
+                    stage = Stage.WANDER_HEAT_CLICK;
+                }
+                return true;
+            }
+            case WANDER_HEAT_CLICK -> {
+                if (WanderClient.layer() != WanderClient.Layer.AREA) return true;
+                stage = Stage.WANDER_WORLD;
+                mark("VILLAGE_WANDER_AREA");
+                return true;
+            }
+            case WANDER_REOPEN -> {
+                stage = Stage.CLEAR_TAB;
+                mark("VILLAGE_WANDER_REOPENED");
+                return true;
+            }
+            default -> {
+                return false;
+            }
+        }
+    }
+
+    private static void checkWander(WanderData.View view) {
+        require(placed.farmer().equals(view.mob()) && placed.farmer().equals(ClientState.selected())
+                && WanderClient.forSelected(), "The wander check is for the selected farmer");
+        require(view.area() != null && view.area().source() == WanderData.Source.VILLAGER_IDLE && view.starts() > 0
+                && !view.cells().isEmpty(), "The farmer's area pull follows its free stroll: " + view.area() + " starts="
+                + view.starts() + " notes=" + view.notes());
+        double next = 0;
+        for (WanderData.Cell cell : view.cells()) next += view.next(cell);
+        if (view.next() != null) {
+            require(view.cells().size() == view.allCells() && Math.abs(next + view.nextNone() - 1) < 0.02,
+                    "Next-pick odds and no pick add up to one: " + (next + view.nextNone()));
+        }
+        String name = PanelText.typeName(view.type());
+        mark("VILLAGE_WANDER_READY next=" + (view.next() == null ? "none" : view.next().source()) + " starts=" + view.starts()
+                + " cells=" + view.cells().size() + " stays=" + WanderText.percent(view.nextNone()) + " title="
+                + WanderText.title(view, false, name).replace(' ', '_'));
+        for (WanderText.Line line : WanderText.details(view)) {
+            if (!line.text().isEmpty()) LOGGER.info("Wander smoke line: {}", line.text());
         }
     }
 

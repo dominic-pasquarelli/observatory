@@ -78,16 +78,28 @@ public final class WanderData {
     }
 
     /**
-     * @param type the mob's entity type id
-     * @param share the least fraction of the mob's wander picks these odds cover: 1 unless the
+     * The vanilla wander rule one answer follows.
+     *
+     * @param horizontal the draw box's reach across, in blocks either way
+     * @param vertical the draw box's reach up and down
+     * @param share the least fraction of the mob's wander picks this rule makes: 1 unless the
      *     mob also picks targets another way, as an iron golem heads for villagers and workstations
+     */
+    public record Rule(Source source, Sampler sampler, int horizontal, int vertical, Preference preference, float share) {}
+
+    /**
+     * @param type the mob's entity type id
+     * @param area the rule the area pull follows, or null when nothing was checked
+     * @param next the rule the next pick follows from where the mob stood, or null when the next
+     *     pick couldn't be drawn; the notes say why
      * @param start the block the mob stood in when checked; next-pick odds are from here
      * @param radius the checked box's horizontal radius around the start
      * @param progress percent done while scanning
      * @param nextScale the largest next-pick chance, which {@link #ODDS_SCALE} stands for
      * @param nextNone the chance the next pick finds nothing in its ten draws and the mob stays
      * @param nextUnreachable the chance the next pick is a spot it can't walk to
-     * @param nextUnknown the chance a draw lands in unloaded chunks, counted as nothing
+     * @param nextUnknown the share of single draws that land in unloaded chunks; they count as
+     *     draws that find nothing, so the odds near unloaded ground are uncertain
      * @param pullScale the largest area-pull chance
      * @param pullNone the area's average chance of no pick
      * @param starts standing spots averaged for the area pull
@@ -95,24 +107,23 @@ public final class WanderData {
      * @param allCells every such spot, even past the cells sent
      * @param notes plain-language notes on limits and anything left unknown
      */
-    public record View(Status status, int requestId, long sampledAt, @Nullable UUID mob, String type, Source source,
-            Sampler sampler, int horizontal, int vertical, Preference preference, float share, Point start, int radius,
-            int progress, float nextScale, float nextNone, float nextUnreachable, float nextUnknown, float pullScale,
-            float pullNone, int starts, List<Cell> cells, int allCells, List<String> notes) {
+    public record View(Status status, int requestId, long sampledAt, @Nullable UUID mob, String type, @Nullable Rule area,
+            @Nullable Rule next, Point start, int radius, int progress, float nextScale, float nextNone,
+            float nextUnreachable, float nextUnknown, float pullScale, float pullNone, int starts, List<Cell> cells,
+            int allCells, List<String> notes) {
         public View {
             cells = List.copyOf(cells);
             notes = List.copyOf(notes);
         }
 
         public static View unavailable(Status status, @Nullable UUID mob, String type, Point start, String note) {
-            return new View(status, 0, 0, mob, type, Source.STROLL, Sampler.LAND, 0, 0, Preference.NONE, 0, start, 0, 0,
-                    0, 0, 0, 0, 0, 0, 0, List.of(), 0, List.of(note));
+            return new View(status, 0, 0, mob, type, null, null, start, 0, 0, 0, 0, 0, 0, 0, 0, 0, List.of(), 0,
+                    List.of(note));
         }
 
         public View withRequest(int requestId, long sampledAt) {
-            return new View(status, requestId, sampledAt, mob, type, source, sampler, horizontal, vertical, preference, share,
-                    start, radius, progress, nextScale, nextNone, nextUnreachable, nextUnknown, pullScale, pullNone, starts,
-                    cells, allCells, notes);
+            return new View(status, requestId, sampledAt, mob, type, area, next, start, radius, progress, nextScale,
+                    nextNone, nextUnreachable, nextUnknown, pullScale, pullNone, starts, cells, allCells, notes);
         }
 
         public double next(Cell cell) { return cell.next() / (double) ODDS_SCALE * nextScale; }

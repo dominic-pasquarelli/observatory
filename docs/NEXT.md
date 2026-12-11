@@ -8,6 +8,14 @@ updated: 2026-12-11
 
 ## Active focus
 
+Alpha.48 adds [wander odds](WANDER_ODDS.md): heat tiles showing where a selected mob's random strolls are likely to go ([ADR 0026](decisions/0026-wander-odds.md)). **Wander odds** in the Inspector, or **Wander** in the Village and Enclosure tabs, checks the mob. **Overlays → Wander heat** picks one of three layers:
+
+- **Next pick:** each spot's exact chance of being the next random stroll target from where the mob stood. Spots on deep ground draw more, because the engine moves draws inside the ground up to the surface.
+- **Area pull:** the same chance averaged over every spot the mob can walk to in the checked box.
+- **Path cost:** the route search's extra cost per standing spot.
+
+Odds are colored against an even share, and red outlines mark picks the mob can't walk to. Villagers, animals and monsters with vanilla strolls, and iron golems' strolls anywhere, are modelled; other brains, flyers, swimmers and modded strolls show as not modelled. Protocol 14, so clients and servers must both run alpha.48. **Next:** the manual part of [gate 57](TESTING_AND_UPDATES.md#validation-gates) with real animals and villagers.
+
 Alpha.47 adds a [village check](VILLAGE_CHECK.md) to predict where villagers walk ([ADR 0025](decisions/0025-village-check.md)). In Inspect mode, left-clicking a bell opens a new **Village** tab for every loaded villager around it; **Selected villager** checks one. It shows:
 
 - **Walk area:** the ground the villagers' own walking rules connect, within the checked box. Where ground leaves the box is marked, never called a wander limit.
@@ -111,27 +119,28 @@ Alpha.39 adds airfields, SIDs and STARs built from shared fixes, with altitude a
 
 ## Resume in order
 
-1. Run the manual part of [gate 56](TESTING_AND_UPDATES.md#validation-gates) in a cloned world with a real village: compare the check's beds, workstations, bells and schedules with the game, watch a villager the check calls short at the time its schedule sends it there, open a path and rescan, and swap a wooden door for an iron one. Repeat once on a dedicated server and in the owner's pack. `scripts/village-smoke.sh` repeats the automated part.
-2. Run the manual part of [gate 55](TESTING_AND_UPDATES.md#validation-gates) in a cloned world: build the test apiary, compare the check with real bees over a few in-game days, block a hive front, move flowers past 32 blocks, and add a long wall. Repeat once on a dedicated server and in the owner's pack. `scripts/bee-smoke.sh` repeats the automated part.
-3. Run the manual part of [gate 54](TESTING_AND_UPDATES.md#validation-gates) in a copy of the owner's pack, since `/locate` saves chunk stubs:
+1. Run the manual part of [gate 57](TESTING_AND_UPDATES.md#validation-gates) in a cloned world: build the floating pillar and ledge beside a penned animal and count where it stops over a day or two, compare a real pen's area pull with where animals gather, check villagers at work, at a meeting, in free time and outside the village, and a cow in water. Repeat once on a dedicated server and in the owner's pack. `scripts/village-smoke.sh` repeats the automated part.
+2. Run the manual part of [gate 56](TESTING_AND_UPDATES.md#validation-gates) in a cloned world with a real village: compare the check's beds, workstations, bells and schedules with the game, watch a villager the check calls short at the time its schedule sends it there, open a path and rescan, and swap a wooden door for an iron one. Repeat once on a dedicated server and in the owner's pack. `scripts/village-smoke.sh` repeats the automated part.
+3. Run the manual part of [gate 55](TESTING_AND_UPDATES.md#validation-gates) in a cloned world: build the test apiary, compare the check with real bees over a few in-game days, block a hive front, move flowers past 32 blocks, and add a long wall. Repeat once on a dedicated server and in the owner's pack. `scripts/bee-smoke.sh` repeats the automated part.
+4. Run the manual part of [gate 54](TESTING_AND_UPDATES.md#validation-gates) in a copy of the owner's pack, since `/locate` saves chunk stubs:
     - Check a modded structure and a few vanilla ones against `/locate`, then fly there.
     - Compare biomes with the F3 screen.
     - Check that **Compare loaded chunks** shows no orange where players explored.
     - Update a worldgen mod and recheck.
 
     `python3 scripts/seed_smoke.py` repeats the automated part.
-4. Run [gate 53](TESTING_AND_UPDATES.md#validation-gates) on a real GPU against a large explored world: zoom across the Explore hand-over, through surface and relief, and across the edge of saved detail, and compare overview colors with detail. Note any view that waits noticeably before it changes.
-5. Run [gate 52](TESTING_AND_UPDATES.md#validation-gates) in a cloned world: build the four test pens, watch animals for a few in-game days, and repeat one pen on a dedicated server and in the owner's pack. Then start the queued work below, beginning with the terrain scan on the shared walking rules.
-6. Run [gate 51](TESTING_AND_UPDATES.md#validation-gates) in a cloned profile of the current pack: time the palette's first read, compare suggested modded blocks and a **Variation** wall with **Similar look** against the same blocks placed side by side, flag a few costly modded blocks and restart, and pick grass in two biomes. To repeat the mod profile check first, use `scripts/fetch_test_mods.py` as [testing](TESTING_AND_UPDATES.md) describes.
-7. Run [gate 50](TESTING_AND_UPDATES.md#validation-gates) for map editing on a real mouse, trackpad and touch screen, and from a remote browser. [Edit on the map](NAVIGATION.md#edit-on-the-map)
-8. Qualify the [ComputerCraft winch observations](COMPATIBILITY.md#computercraft-rope-observations)
+5. Run [gate 53](TESTING_AND_UPDATES.md#validation-gates) on a real GPU against a large explored world: zoom across the Explore hand-over, through surface and relief, and across the edge of saved detail, and compare overview colors with detail. Note any view that waits noticeably before it changes.
+6. Run [gate 52](TESTING_AND_UPDATES.md#validation-gates) in a cloned world: build the four test pens, watch animals for a few in-game days, and repeat one pen on a dedicated server and in the owner's pack. Then start the queued work below, beginning with the terrain scan on the shared walking rules.
+7. Run [gate 51](TESTING_AND_UPDATES.md#validation-gates) in a cloned profile of the current pack: time the palette's first read, compare suggested modded blocks and a **Variation** wall with **Similar look** against the same blocks placed side by side, flag a few costly modded blocks and restart, and pick grass in two biomes. To repeat the mod profile check first, use `scripts/fetch_test_mods.py` as [testing](TESTING_AND_UPDATES.md) describes.
+8. Run [gate 50](TESTING_AND_UPDATES.md#validation-gates) for map editing on a real mouse, trackpad and touch screen, and from a remote browser. [Edit on the map](NAVIGATION.md#edit-on-the-map)
+9. Qualify the [ComputerCraft winch observations](COMPATIBILITY.md#computercraft-rope-observations)
    in a closed-world copy of World 5 with the pinned mods. Verify the ordinary
    Create Avionics peripheral, compare rest length before and after one
    measured jog, and compare the loaded payload pose with the map. Verify
    a disconnected or unloaded endpoint omits the payload. Review the latest
    [audit entry](audit-log.md) before changing the loaded game profile.
-9. Review the [visual and connected-server checks](TESTING_AND_UPDATES.md#validation-gates). Include a closed pen with two eligible horses, an open gate followed by a rescan, and a client without an authorized Observatory channel.
-10. Repeat in a cloned CurseForge profile with the current pack. Use the [enclosure playtest](MOB_TERRAIN.md) to check a gate and a trench on stationary terrain before investigating moving structures.
+10. Review the [visual and connected-server checks](TESTING_AND_UPDATES.md#validation-gates). Include a closed pen with two eligible horses, an open gate followed by a rescan, and a client without an authorized Observatory channel.
+11. Repeat in a cloned CurseForge profile with the current pack. Use the [enclosure playtest](MOB_TERRAIN.md) to check a gate and a trench on stationary terrain before investigating moving structures.
 
 Build and install commands are in [onboarding](ONBOARDING.md) and [testing and updates](TESTING_AND_UPDATES.md). The [audit log](audit-log.md) records which version and environment each check covered.
 
@@ -144,7 +153,7 @@ Build and install commands are in [onboarding](ONBOARDING.md) and [testing and u
 | Bee follow-ups: the spread across model runs (lowest to highest) so a reader can tell noise from a real difference, more runs for small apiaries, the aimed-tile readout over bee cells, a Java SDK call and JSON export, a browser map layer, rain and night toggles for the model, and adapters for modded bees and hives | Gate 55 with real bees shows which matter and where the model misleads. [ADR 0024](decisions/0024-bee-check.md) |
 | Seed explorer in the in-game panel and the Java SDK; search for a biome or structure by name across the world; a seed tile cache kept between restarts | Gate 54 confirms predictions on a dedicated server and in the owner's pack. [ADR 0023](decisions/0023-seed-explorer.md) |
 | Terrain scan on the shared walking rules (`server.pathing`), with an open-gate comparison through a block-state override in `LoadedTerrain` | Next session; gate 52 confirms the pen check's rules match watched animals. [ADR 0021](decisions/0021-walking-rule-pen-check.md) |
-| Wander preference map: where random strolls and villager wandering tend to go, from the AI's own position choices | After the terrain scan uses the walking rules |
+| Wander follow-ups: a Java SDK call and JSON export, a browser map layer, the aimed-tile readout over wander cells, iron golems' picks toward villagers and workstations, a villager's stroll back toward its village, brain-driven mobs such as goats, frogs, axolotls and camels, and how often a mob strolls | Gate 57 shows which matter. [Wander odds](WANDER_ODDS.md) |
 | Villager desire lines: routes villagers walk often between beds, jobs and the meeting point, to place paths and doors | With the village model replay; the village check already plans each route once |
 | Goat long jumps and frog movement in pen checks | Gate 52 shows goats or frogs leaving pens the check calls closed |
 | More ground movement types and elevation controls | First pen and trench playtests show which terrain cases need better coverage |

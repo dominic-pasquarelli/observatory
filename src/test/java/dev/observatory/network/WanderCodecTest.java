@@ -12,6 +12,7 @@ import dev.observatory.model.WanderData;
 import dev.observatory.model.WanderData.Cell;
 import dev.observatory.model.WanderData.Preference;
 import dev.observatory.model.WanderData.Request;
+import dev.observatory.model.WanderData.Rule;
 import dev.observatory.model.WanderData.Sampler;
 import dev.observatory.model.WanderData.Source;
 import dev.observatory.model.WanderData.Status;
@@ -34,9 +35,15 @@ class WanderCodecTest {
     private static final Point START = new Point(-300, 64, 1200);
     private static final UUID COW = new UUID(3, 4);
 
+    private static final Rule DRY = new Rule(Source.STROLL_DRY, Sampler.LAND, 10, 7, Preference.GRASS, 1);
+
     private static View view(List<Cell> cells, List<String> notes) {
-        return new View(Status.READY, 7, 1234, COW, "minecraft:cow", Source.STROLL_DRY, Sampler.LAND, 10, 7,
-                Preference.GRASS, 1, START, 24, 100, 0.02F, 0.001F, 0.15F, 0, 0.004F, 0.002F, 812, cells, cells.size(), notes);
+        return view(DRY, new Rule(Source.VILLAGER_NEAR_PLACE, Sampler.LAND, 8, 6, Preference.NONE, 0.3F), cells, notes);
+    }
+
+    private static View view(Rule area, Rule next, List<Cell> cells, List<String> notes) {
+        return new View(Status.READY, 7, 1234, COW, "minecraft:cow", area, next, START, 24, 100, 0.02F, 0.001F, 0.15F, 0,
+                0.004F, 0.002F, 812, cells, cells.size(), notes);
     }
 
     @Test
@@ -48,6 +55,8 @@ class WanderCodecTest {
         assertEquals(view, roundTrip(snapshot(view)).wander());
         View unsupported = View.unavailable(Status.UNSUPPORTED, COW, "minecraft:spider", START, "It climbs walls.");
         assertEquals(unsupported, roundTrip(snapshot(unsupported)).wander());
+        View notDrawn = view(DRY, null, cells, List.of("Next pick not drawn: it is walking to its workstation."));
+        assertEquals(notDrawn, roundTrip(snapshot(notDrawn)).wander());
     }
 
     @Test
@@ -71,9 +80,8 @@ class WanderCodecTest {
                 1200, 1, 1, 0, 0)), List.of())));
         // Flags and a box no vanilla mob uses, as a hostile peer could send them.
         assertRejected(view(List.of(new Cell(-300, 64, 1200, 1, 1, 0, 1 << 6)), List.of()));
-        View wide = new View(Status.READY, 0, 0, COW, "", Source.STROLL, Sampler.EXACT, 40, 7, Preference.NONE, 1, START, 24, 0,
-                0, 0, 0, 0, 0, 0, 0, List.of(), 0, List.of());
-        assertRejected(wide);
+        assertRejected(view(new Rule(Source.STROLL, Sampler.EXACT, 40, 7, Preference.NONE, 1), null, List.of(), List.of()));
+        assertRejected(view(DRY, new Rule(Source.STROLL, Sampler.EXACT, 10, 7, Preference.NONE, 2), List.of(), List.of()));
     }
 
     @Test
@@ -113,8 +121,7 @@ class WanderCodecTest {
     }
 
     private static View share(float share) {
-        return new View(Status.READY, 0, 0, COW, "", Source.STROLL, Sampler.EXACT, 10, 7, Preference.NONE, share, START, 24, 0,
-                0, 0, 0, 0, 0, 0, 0, List.of(), 0, List.of());
+        return view(new Rule(Source.STROLL, Sampler.EXACT, 10, 7, Preference.NONE, share), null, List.of(), List.of());
     }
 
     private static void write(View view) {
@@ -136,12 +143,17 @@ class WanderCodecTest {
             buf.writeBoolean(true);
             buf.writeUUID(view.mob());
             SnapshotCodec.text(buf, view.type());
-            buf.writeByte(view.source().ordinal());
-            buf.writeByte(view.sampler().ordinal());
-            buf.writeByte(view.horizontal());
-            buf.writeByte(view.vertical());
-            buf.writeByte(view.preference().ordinal());
-            for (int i = 0; i < 7; i++) buf.writeFloat(0);
+            for (Rule rule : new Rule[] {view.area(), view.next()}) {
+                buf.writeBoolean(rule != null);
+                if (rule == null) continue;
+                buf.writeByte(rule.source().ordinal());
+                buf.writeByte(rule.sampler().ordinal());
+                buf.writeByte(rule.horizontal());
+                buf.writeByte(rule.vertical());
+                buf.writeByte(rule.preference().ordinal());
+                buf.writeFloat(rule.share());
+            }
+            for (int i = 0; i < 6; i++) buf.writeFloat(0);
             SnapshotCodec.point(buf, view.start());
             buf.writeVarInt(view.radius());
             buf.writeByte(view.progress());
