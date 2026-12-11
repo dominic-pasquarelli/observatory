@@ -8,6 +8,39 @@ updated: 2026-12-11
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
 
+## 2026-12-11 — Alpha.49 spawner check
+
+Scope: the new [spawner check](SPAWNERS.md):
+- pure attempt spread, light odds, spawn rate and player-range coverage (`dev.observatory.spawner`);
+- the server check with exact cuts at body and entity edges (`SpawnerAreaScan`, `SpawnerFit`), copied spawn rules (`SpawnerRules`) and the count box (`SpawnerCount`);
+- protocol 15 with a picked target and the optional check;
+- the Inspect click, the World layer's controls, the overlay, the aimed readout and the live range line.
+
+It covers compile, unit tests, GameTests on a clean server and a graphical run in a clean integrated world. It does not cover a spawner watched over real time, a dedicated server with a connected client, or the owner's pack.
+
+Environment: Linux cloud container, Java 21, NeoForge 21.1.265 development client and GameTest server, Xvfb with Mesa software rendering, flat Survival world.
+
+Checks on the final tree:
+
+- **`./gradlew check build`:** passed, 506 Java tests with none failing or skipped. The 27 new tests cover:
+  - the attempt spread against the engine's position formula, uneven cuts, light odds, rates and player-range coverage, including the strict range edge and any-distance spawners (`dev.observatory.spawner`);
+  - the codec: round trips with tiles rebuilt from the check, a full radius-24 check under 40 KB, the encoder refusing forged tiles or misplaced cells, the decoder rejecting bad rules, odds, bodies and site counts, and a target allowed only on the spawner layer (`SpawnerCodecTest`);
+  - the panel and HUD text, which labels rates as estimates, names what stops most attempts and never rounds a real share to zero (`SpawnerTextTest`).
+- **`./gradlew runGameTestServer`:** all 56 required tests passed, 4 of them for spawners.
+  - **Parity:** in a sealed dark room with a light, a block, water, a boat, zombies and a husk, 20,000 attempts were replayed through `noCollision`, `SpawnPlacements.checkSpawnRules`, `checkSpawnRules` and `checkSpawnObstruction` on a created, never added, zombie. The log line reads "fit 0.5675377 checked vs 0.5665 replayed, pass 0.5597187 vs 0.55895", within the 0.012 tolerance.
+  - **Kinds and count:** each obstacle read as its own kind, the block beside the spawner as partial, and the count matched the engine's exact-class count (2 zombies, not the husk or the one outside the box).
+  - **Side effects:** the spawner's timer and next mob, the game time and the entity count were unchanged. An empty spawner got no spawn entry, and an unloaded area loaded no chunk.
+  - **Picking:** a picked spawner won over a nearer one, a picked non-spawner and one beyond the inspection radius were refused, nearby sites kept their own ranges, and all were idle with no player.
+- **`scripts/client-smoke.sh`:** passed. It scanned the nearest spawner from the World layer, then in Inspect mode aimed at the spawner, clicked it and drew the picked check. Markers read "SPAWNER_PICK_RENDERED fit 0.6234667 pass 0.0 cells 243" (a daylit room, so too bright) and "SPAWNER_LIVE Spawner 7.6 of 16 blocks · running". The aimed readout and the later stages, SDK controls and JSON exports passed, and the export carried `spawner.check`.
+
+Found and fixed:
+
+- Sampling a 4×4 grid of points per block overstated body fit by about 1.4 points against the replay. Blocks are now cut exactly where the body meets a block or entity edge, and the tolerance was tightened.
+- The encoder could send World tiles that disagreed with the check. Spawner tiles are now rebuilt from the check on both ends, and the encoder refuses a mismatch.
+- The aimed readout showed "0.0%" for a column that gets a tiny share of attempts. It now reads "<0.1%".
+
+Limitations: the odds are checked against the engine's own checks, not against real spawns over time. The manual part of gate 58, a dedicated server with a client, and the owner's pack remain. [Gate 58](TESTING_AND_UPDATES.md#validation-gates)
+
 ## 2026-12-11 — Alpha.48 wander odds
 
 Scope: the new [wander odds](WANDER_ODDS.md):
