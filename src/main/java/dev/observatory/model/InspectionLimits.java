@@ -2,7 +2,7 @@ package dev.observatory.model;
 
 /** Protocol limits are fixed; configurable server limits may only narrow them. */
 public final class InspectionLimits {
-    public static final int PROTOCOL = 13;
+    public static final int PROTOCOL = 14;
     public static final int MAX_RADIUS = 64;
     public static final int MAX_MOBS = 48;
     public static final int MAX_PATH_NODES = 256;
@@ -57,6 +57,24 @@ public final class InspectionLimits {
     public static final int MAX_VILLAGE_ROUTE_NODES = 256;
     public static final int MAX_VILLAGE_MARKERS = 512;
     public static final int MAX_VILLAGE_FINDINGS = 12;
+    /** Horizontal radius of a wander check's box around the mob. */
+    public static final int MAX_WANDER_RADIUS = 24;
+    /** The box spans this far below and above the mob. */
+    public static final int WANDER_BELOW = 12;
+    public static final int WANDER_ABOVE = 12;
+    /** Standing spots the area may hold; past this the area pull is left out and marked unfinished. */
+    public static final int MAX_WANDER_AREA = 32_768;
+    /**
+     * Spots sent; the ones with the lowest odds are left out past this, and the view says so.
+     * Kept small enough that a snapshot with every overlay at its largest fits the 1 MiB packet.
+     */
+    public static final int MAX_WANDER_CELLS = 6_144;
+    public static final int MAX_WANDER_NOTES = 8;
+    /** A wander box is at most 15 blocks to each side of the mob and 7 above and below. */
+    public static final int MAX_WANDER_HORIZONTAL = 15;
+    public static final int MAX_WANDER_VERTICAL = 7;
+    /** How far across a wander cell may lie from the mob: the box, a draw box and a wide body. */
+    public static final int WANDER_CELL_REACH = MAX_WANDER_RADIUS + MAX_WANDER_HORIZONTAL + 2;
     private InspectionLimits() {}
 
     public static int radius(int requested) { return Math.clamp(requested, 8, MAX_RADIUS); }

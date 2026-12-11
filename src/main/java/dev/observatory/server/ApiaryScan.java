@@ -394,7 +394,7 @@ final class ApiaryScan {
                 TRAIL_EVERY, InspectionLimits.MAX_ROUTE_POINTS);
         var report = new ApiaryReport.Context(anchorPoint, radius, hives, bees, modelled, List.copyOf(notes), fillHives,
                 copy.unknownChunks());
-        boolean queued = ApiaryWorker.submit(() -> model(copy, rules, start, modelledBees, options, report));
+        boolean queued = ModelWorker.submit(() -> model(copy, rules, start, modelledBees, options, report));
         if (!queued) {
             result = observed(Status.UNKNOWN, 100, "Other bee checks are running on this server. Try again shortly.");
         }

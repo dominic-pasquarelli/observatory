@@ -6,20 +6,20 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 /**
- * One low-priority daemon thread for bee models, away from the server tick. Jobs receive only
+ * One low-priority daemon thread for bee and wander models, away from the server tick. Jobs receive only
  * immutable captured data. A full queue refuses new work rather than silently dropping queued
  * work, so a viewer is told the server is busy.
  */
-final class ApiaryWorker {
+final class ModelWorker {
     private static final int QUEUE = 4;
     private static ThreadPoolExecutor executor;
 
-    private ApiaryWorker() {}
+    private ModelWorker() {}
 
     /** Queues a job, or returns false when the queue is full. */
     static synchronized boolean submit(Runnable job) {
         if (executor == null) {
-            var factory = Thread.ofPlatform().daemon().priority(Thread.MIN_PRIORITY).name("Observatory bee model ", 1).factory();
+            var factory = Thread.ofPlatform().daemon().priority(Thread.MIN_PRIORITY).name("Observatory model ", 1).factory();
             executor = new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(QUEUE), factory,
                     new ThreadPoolExecutor.AbortPolicy());
         }

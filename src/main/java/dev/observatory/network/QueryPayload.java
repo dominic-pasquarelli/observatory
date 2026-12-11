@@ -7,6 +7,7 @@ import dev.observatory.model.InspectionData.ScanMode;
 import dev.observatory.model.InspectionData.WorldRequest;
 import dev.observatory.model.InspectionLimits;
 import dev.observatory.model.VillageData;
+import dev.observatory.model.WanderData;
 import io.netty.handler.codec.DecoderException;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
@@ -17,30 +18,35 @@ import java.util.UUID;
 /**
  * A viewer's current request. {@code resync} asks the server to resend every overlay in full.
  * {@code apiary} picks a hive for the bee check, clears it, or is null to leave it as it is;
- * {@code village} does the same for the village check.
+ * {@code village} does the same for the village check, and {@code wander} for the wander check.
  */
 public record QueryPayload(boolean enabled, int radius, UUID selected, ScanMode scan, WorldRequest world,
-        EnclosureRequest enclosure, ApiaryData.Request apiary, VillageData.Request village, boolean resync)
-        implements CustomPacketPayload {
+        EnclosureRequest enclosure, ApiaryData.Request apiary, VillageData.Request village, WanderData.Request wander,
+        boolean resync) implements CustomPacketPayload {
     public static final Type<QueryPayload> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(Observatory.MOD_ID, "query_v8"));
 
     public QueryPayload(boolean enabled, int radius, UUID selected, ScanMode scan, WorldRequest world,
             EnclosureRequest enclosure) {
-        this(enabled, radius, selected, scan, world, enclosure, null, null, false);
+        this(enabled, radius, selected, scan, world, enclosure, null, null, null, false);
     }
 
     public QueryPayload(boolean enabled, int radius, UUID selected, ScanMode scan, WorldRequest world,
             EnclosureRequest enclosure, ApiaryData.Request apiary) {
-        this(enabled, radius, selected, scan, world, enclosure, apiary, null, false);
+        this(enabled, radius, selected, scan, world, enclosure, apiary, null, null, false);
     }
 
     public QueryPayload(boolean enabled, int radius, UUID selected, ScanMode scan, WorldRequest world,
             EnclosureRequest enclosure, ApiaryData.Request apiary, VillageData.Request village) {
-        this(enabled, radius, selected, scan, world, enclosure, apiary, village, false);
+        this(enabled, radius, selected, scan, world, enclosure, apiary, village, null, false);
+    }
+
+    public QueryPayload(boolean enabled, int radius, UUID selected, ScanMode scan, WorldRequest world,
+            EnclosureRequest enclosure, ApiaryData.Request apiary, VillageData.Request village, WanderData.Request wander) {
+        this(enabled, radius, selected, scan, world, enclosure, apiary, village, wander, false);
     }
 
     QueryPayload withResync() {
-        return new QueryPayload(enabled, radius, selected, scan, world, enclosure, apiary, village, true);
+        return new QueryPayload(enabled, radius, selected, scan, world, enclosure, apiary, village, wander, true);
     }
 
     public static final StreamCodec<RegistryFriendlyByteBuf, QueryPayload> CODEC = StreamCodec.of(QueryPayload::write, QueryPayload::read);
@@ -75,6 +81,8 @@ public record QueryPayload(boolean enabled, int radius, UUID selected, ScanMode 
         if (query.apiary != null) ApiaryCodec.writeRequest(buf, query.apiary);
         buf.writeBoolean(query.village != null);
         if (query.village != null) VillageCodec.writeRequest(buf, query.village);
+        buf.writeBoolean(query.wander != null);
+        if (query.wander != null) WanderCodec.writeRequest(buf, query.wander);
         buf.writeBoolean(query.resync);
     }
     private static QueryPayload read(RegistryFriendlyByteBuf buf) {
@@ -110,7 +118,8 @@ public record QueryPayload(boolean enabled, int radius, UUID selected, ScanMode 
         }
         ApiaryData.Request apiary = buf.readBoolean() ? ApiaryCodec.readRequest(buf) : null;
         VillageData.Request village = buf.readBoolean() ? VillageCodec.readRequest(buf) : null;
-        return new QueryPayload(enabled, radius, selected, scan, world, enclosure, apiary, village, buf.readBoolean());
+        WanderData.Request wander = buf.readBoolean() ? WanderCodec.readRequest(buf) : null;
+        return new QueryPayload(enabled, radius, selected, scan, world, enclosure, apiary, village, wander, buf.readBoolean());
     }
     @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
 }

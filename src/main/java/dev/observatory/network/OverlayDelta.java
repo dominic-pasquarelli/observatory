@@ -6,6 +6,7 @@ import dev.observatory.model.InspectionData.EnclosureView;
 import dev.observatory.model.InspectionData.Snapshot;
 import dev.observatory.model.InspectionData.WorldOverlay;
 import dev.observatory.model.VillageData;
+import dev.observatory.model.WanderData;
 
 import java.util.Objects;
 
@@ -23,6 +24,7 @@ public final class OverlayDelta {
     private EnclosureView enclosure;
     private ApiaryData.View apiary;
     private VillageData.View village;
+    private WanderData.View wander;
 
     /** Compares with what was last sent, then records this snapshot as sent. */
     public OverlayReuse next(Snapshot snapshot) {
@@ -33,14 +35,17 @@ public final class OverlayDelta {
         world = snapshot.world();
         boolean apiarySame = snapshot.apiary() != null && same(apiary, snapshot.apiary());
         boolean villageSame = snapshot.village() != null && same(village, snapshot.village());
+        boolean wanderSame = snapshot.wander() != null && same(wander, snapshot.wander());
         enclosure = snapshot.enclosure();
         apiary = snapshot.apiary();
         village = snapshot.village();
+        wander = snapshot.wander();
         return new OverlayReuse(scanSame, scanSame ? fingerprint(scan) : 0,
                 worldSame, worldSame ? fingerprint(world) : 0,
                 enclosureSame, enclosureSame ? fingerprint(enclosure) : 0,
                 apiarySame, apiarySame ? fingerprint(apiary) : 0,
-                villageSame, villageSame ? fingerprint(village) : 0);
+                villageSame, villageSame ? fingerprint(village) : 0,
+                wanderSame, wanderSame ? fingerprint(wander) : 0);
     }
 
     /** Forget what was sent, so the next snapshot carries every overlay in full. */
@@ -50,6 +55,7 @@ public final class OverlayDelta {
         enclosure = null;
         apiary = null;
         village = null;
+        wander = null;
     }
 
     private static boolean same(Object sent, Object current) {
@@ -83,5 +89,11 @@ public final class OverlayDelta {
         return Objects.hash(village.status().ordinal(), village.scope().ordinal(), village.requestId(), village.sampledAt(),
                 village.progress(), village.note(), village.residents().size(), village.pois().size(), village.routes().size(),
                 village.cells().size(), village.markers().size(), village.findings(), village.walkCells());
+    }
+
+    static int fingerprint(WanderData.View wander) {
+        return Objects.hash(wander.status().ordinal(), wander.requestId(), wander.sampledAt(), wander.progress(),
+                wander.type(), wander.source().ordinal(), wander.starts(), wander.cells().size(), wander.allCells(),
+                wander.notes(), Float.floatToIntBits(wander.nextScale()), Float.floatToIntBits(wander.pullScale()));
     }
 }

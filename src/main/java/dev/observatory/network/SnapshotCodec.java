@@ -37,6 +37,7 @@ public final class SnapshotCodec {
         overlay(b, s.enclosure(), reuse.enclosure(), reuse.enclosureFingerprint(), SnapshotCodec::writeEnclosure);
         overlay(b, s.apiary(), reuse.apiary(), reuse.apiaryFingerprint(), ApiaryCodec::write);
         overlay(b, s.village(), reuse.village(), reuse.villageFingerprint(), VillageCodec::write);
+        overlay(b, s.wander(), reuse.wander(), reuse.wanderFingerprint(), WanderCodec::write);
     }
 
     /** Reads a self-contained snapshot; one that references held overlays is rejected. */
@@ -66,11 +67,14 @@ public final class SnapshotCodec {
         int villageTag = tag(b);
         int villagePrint = villageTag == UNCHANGED ? b.readInt() : 0;
         var village = villageTag == FULL ? VillageCodec.read(b) : null;
+        int wanderTag = tag(b);
+        int wanderPrint = wanderTag == UNCHANGED ? b.readInt() : 0;
+        var wander = wanderTag == FULL ? WanderCodec.read(b) : null;
         var reuse = new OverlayReuse(scanTag == UNCHANGED, scanPrint, worldTag == UNCHANGED, worldPrint,
                 enclosureTag == UNCHANGED, enclosurePrint, apiaryTag == UNCHANGED, apiaryPrint,
-                villageTag == UNCHANGED, villagePrint);
+                villageTag == UNCHANGED, villagePrint, wanderTag == UNCHANGED, wanderPrint);
         return new Decoded(new Snapshot(tick, day, dimension, status, message, mobs, pois, scan, world, enclosure, apiary,
-                village),
+                village, wander),
                 reuse.any() ? reuse : OverlayReuse.NONE);
     }
 
