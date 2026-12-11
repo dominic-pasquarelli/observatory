@@ -13,7 +13,6 @@ import dev.observatory.model.InspectionData.EnclosureView;
 import dev.observatory.model.InspectionData.MobView;
 import dev.observatory.model.InspectionData.Point;
 import dev.observatory.model.InspectionData.Snapshot;
-import dev.observatory.model.InspectionData.SpawnerView;
 import dev.observatory.model.InspectionData.StructureBox;
 import dev.observatory.model.InspectionData.Tile;
 import dev.observatory.model.InspectionData.WorldLayer;
@@ -67,8 +66,6 @@ public final class OverlayRenderer {
     private static final float[] STRUCTURE_EDGE = rgb(STRUCTURE_COLOR);
     private static final float[] PIECE_EDGE = rgb(PIECE_COLOR);
     private static final float[] ALLAY_SOURCE_EDGE = rgb(ALLAY_SOURCE_COLOR);
-    private static final float[] SPAWNER_ATTEMPT_EDGE = rgb(SPAWNER_ATTEMPT_COLOR);
-    private static final float[] SPAWNER_ACTIVATION_EDGE = rgb(SPAWNER_ACTIVATION_COLOR);
     private static final float[] PAIR_HIGHLIGHT = rgb(PAIR_HIGHLIGHT_COLOR);
     private static final float[] ENCLOSURE_LOCATE = rgb(ENCLOSURE_LOCATE_COLOR);
     private static final float[] BELL_EDGE = rgb(BELL_COLOR);
@@ -124,7 +121,10 @@ public final class OverlayRenderer {
             boolean enclosureFocused = ClientState.enclosureFocused();
             WorldOverlay world = live && !enclosureFocused && !ClientState.worldScanPending() ? snapshot.world() : null;
             if (world != null && world.layer() != ClientState.worldLayer) world = null;
-            if (world != null) drawWorld(pose, camera, world, alpha);
+            Vec3 feet = minecraft.player == null ? null
+                    : minecraft.player.getPosition(event.getPartialTick().getGameTimeDeltaPartialTick(false));
+            if (world != null && world.layer() == WorldLayer.SPAWNER) drawSpawner(pose, camera, world, feet, alpha);
+            else if (world != null) drawWorld(pose, camera, world, alpha);
             ApiaryData.View apiary = live && ApiaryClient.hasAnchor() ? snapshot.apiary() : null;
             if (!ApiaryOverlay.drawable(apiary)) apiary = null;
             if (apiary != null) drawApiaryMap(pose, camera, apiary, alpha);
@@ -140,7 +140,8 @@ public final class OverlayRenderer {
             VertexConsumer lines = buffers.getBuffer(RenderType.lines());
             if (recorded) drawRecordedRoute(pose, lines, camera, route.samples(), !showVisits, alpha);
             if (!live) return;
-            if (world != null) drawWorldBounds(pose, lines, camera, world, alpha);
+            if (world != null && world.layer() == WorldLayer.SPAWNER) SpawnerOverlay.drawLines(pose, lines, camera, world, feet, alpha);
+            else if (world != null) drawWorldBounds(pose, lines, camera, world, alpha);
             if (apiary != null) ApiaryOverlay.draw(pose, lines, camera, apiary, alpha);
             if (village != null) VillageOverlay.draw(pose, lines, camera, village, alpha);
             if (wander != null) WanderOverlay.draw(pose, lines, camera, wander, alpha);
@@ -255,6 +256,8 @@ public final class OverlayRenderer {
         ApiaryOverlay.reset();
         VillageOverlay.reset();
         WanderOverlay.reset();
+        SpawnerOverlay.reset();
+        SpawnerClient.resetPlan();
         if (allocation != null) {
             allocation.close();
             allocation = null;
@@ -462,12 +465,21 @@ public final class OverlayRenderer {
                         || (world.layer() == WorldLayer.GOLEM_SPAWN && tile.value() == 1)
                         || switch (world.layer()) {
                             case GUARDIAN_SPAWN, PILLAGER_SPAWN -> tile.value() == 5;
-                            case SPAWNER -> tile.value() == 4;
                             default -> false;
                         };
                 int argb = FastColor.ARGB32.color(Math.round(alpha * (subdued ? 90 : 158)), rgb);
                 quad(pose, quads, camera, tile.x(), tile.y() + 0.018, tile.z(), size, padding, argb);
             }
+        } finally {
+            buffers.endBatch(renderType);
+        }
+    }
+
+    private static void drawSpawner(PoseStack pose, Vec3 camera, WorldOverlay world, Vec3 feet, float alpha) {
+        RenderType renderType = RenderType.debugQuads();
+        VertexConsumer quads = buffers.getBuffer(renderType);
+        try {
+            SpawnerOverlay.drawQuads(pose, quads, camera, world, feet, alpha);
         } finally {
             buffers.endBatch(renderType);
         }
@@ -494,15 +506,7 @@ public final class OverlayRenderer {
 
     private static void drawWorldBounds(PoseStack pose, VertexConsumer lines, Vec3 camera, WorldOverlay world, float alpha) {
         if (world.attemptBounds() != null) {
-            float[] color = world.layer() == WorldLayer.SPAWNER ? SPAWNER_ATTEMPT_EDGE : GOLEM_BOUNDS_EDGE;
-            box(pose, lines, camera, bounds(world.attemptBounds()), color, alpha * 0.8F);
-        }
-        SpawnerView spawner = world.spawner();
-        if (spawner != null) {
-            Point point = spawner.center();
-            box(pose, lines, camera, AABB.ofSize(new Vec3(point.x(), point.y(), point.z()), 1.05, 1.05, 1.05),
-                    SPAWNER_ATTEMPT_EDGE, alpha);
-            drawRange(pose, lines, camera, point, spawner.activationRange(), SPAWNER_ACTIVATION_EDGE, alpha * 0.75F);
+            box(pose, lines, camera, bounds(world.attemptBounds()), GOLEM_BOUNDS_EDGE, alpha * 0.8F);
         }
         for (StructureBox structure : world.structures()) {
             AABB shape = bounds(structure.bounds());

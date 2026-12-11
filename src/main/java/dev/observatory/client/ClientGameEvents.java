@@ -130,10 +130,19 @@ public final class ClientGameEvents {
                     VillageClient.inspect(position);
                     return;
                 }
+                if (SpawnerClient.isSpawner(state)) {
+                    SpawnerClient.inspect(position);
+                    return;
+                }
+                if (SpawnerClient.isTrialSpawner(state)) {
+                    game.player.displayClientMessage(Component.literal(
+                            "Trial spawners follow different rules; the spawner check covers monster spawners."), true);
+                    return;
+                }
             }
         }
         game.player.displayClientMessage(Component.literal(ClientState.serverToolsAvailable()
-                ? "Aim at a mob, fence, gate, wall, beehive or bell." : "Aim at a visible mob."), true);
+                ? "Aim at a mob, fence, gate, wall, beehive, bell or spawner." : "Aim at a visible mob."), true);
     }
 
     /** A palette pick takes the next click: left takes the aimed block's color, right cancels. */
@@ -188,11 +197,13 @@ public final class ClientGameEvents {
                     : Component.translatable("observatory_debug.inspect_hint", key);
             event.getGuiGraphics().drawString(game.font, hint, 8, 8, 0xFFFFFF, true);
         }
-        String readout = AimedTileReadout.text();
-        if (readout != null) {
+        int y = ClientState.inspect ? 20 : 8;
+        for (String line : new String[] {AimedTileReadout.text(), SpawnerClient.liveText()}) {
+            if (line == null) continue;
             int available = event.getGuiGraphics().guiWidth() - 16;
-            String shown = game.font.width(readout) <= available ? readout : game.font.plainSubstrByWidth(readout, available);
-            event.getGuiGraphics().drawString(game.font, shown, 8, ClientState.inspect ? 20 : 8, 0xFFFFFF, true);
+            String shown = game.font.width(line) <= available ? line : game.font.plainSubstrByWidth(line, available);
+            event.getGuiGraphics().drawString(game.font, shown, 8, y, 0xFFFFFF, true);
+            y += 12;
         }
     }
 

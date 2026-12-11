@@ -68,6 +68,8 @@ public final class ClientState {
     private static boolean queryPending;
     private static ScanMode pendingScan = ScanMode.NONE;
     private static WorldRequest pendingWorld;
+    /** The spawner picked with an Inspect click; null checks the nearest. Kept by Refresh, cleared by a new layer. */
+    private static BlockPoint worldTarget;
     private static int worldRequestId;
     private static long worldRequestedNanos;
     private static boolean serverDenied;
@@ -399,7 +401,8 @@ public final class ClientState {
         if (!enabled) setEnabled(true);
         setEnclosureFocus(false);
         int offset = Math.clamp(worldOffset, -InspectionLimits.MAX_WORLD_OFFSET, InspectionLimits.MAX_WORLD_OFFSET);
-        pendingWorld = new WorldRequest(worldLayer, offset, nextWorldRequestId());
+        pendingWorld = new WorldRequest(worldLayer, offset, nextWorldRequestId(),
+                worldLayer == WorldLayer.SPAWNER ? worldTarget : null);
         worldRequestedNanos = worldLayer == WorldLayer.NONE ? 0 : System.nanoTime();
         snapshot = snapshot.withWorld(null);
         request();
@@ -410,15 +413,27 @@ public final class ClientState {
             MobView mob = selectedView();
             if (!freshObservation(requireClientThread()) || mob == null || !"villager".equals(mob.category())) return false;
         }
+        if (layer != worldLayer) worldTarget = null;
         worldLayer = layer;
         worldOffset = switch (layer) {
-            case STRUCTURES -> 0;
+            case STRUCTURES, SPAWNER -> 0;
             case GOLEM_SPAWN -> Math.clamp(yOffset, -InspectionLimits.GOLEM_VERTICAL_RANGE, InspectionLimits.GOLEM_VERTICAL_RANGE);
             default -> Math.clamp(yOffset, -InspectionLimits.MAX_WORLD_OFFSET, InspectionLimits.MAX_WORLD_OFFSET);
         };
         requestWorldScan();
         return true;
     }
+    /** Checks one picked spawner; later refreshes keep it until the layer changes or the scan is cleared. */
+    public static boolean scanSpawner(BlockPoint spawner) {
+        if (!serverToolsAvailable()) return false;
+        worldLayer = WorldLayer.SPAWNER;
+        worldOffset = 0;
+        worldTarget = spawner;
+        requestWorldScan();
+        return true;
+    }
+    /** The spawner picked for the World spawner layer, or null for the nearest. */
+    public static BlockPoint worldTarget() { return worldTarget; }
     public static boolean clearWorldScan() {
         if (worldLayer == WorldLayer.NONE) return false;
         clearWorld();
@@ -435,6 +450,7 @@ public final class ClientState {
     }
     private static void clearWorld() {
         worldLayer = WorldLayer.NONE;
+        worldTarget = null;
         pendingWorld = null;
         worldRequestedNanos = 0;
         snapshot = snapshot.withWorld(null);
@@ -538,7 +554,7 @@ public final class ClientState {
         setInspect(!inspect);
         Minecraft game = Minecraft.getInstance();
         if (game.player != null) game.player.displayClientMessage(Component.literal(inspect
-                ? serverToolsAvailable() ? "Inspect: click a mob, fence, beehive or bell." : "Inspect: click a mob."
+                ? serverToolsAvailable() ? "Inspect: click a mob, fence, beehive, bell or spawner." : "Inspect: click a mob."
                 : "Observatory inspect OFF"), true);
     }
     public static void setInspect(boolean value) {
