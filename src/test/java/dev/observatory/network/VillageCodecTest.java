@@ -197,7 +197,7 @@ class VillageCodecTest {
                 Collections.nCopies(InspectionLimits.MAX_VILLAGE_POIS, poi),
                 Collections.nCopies(InspectionLimits.MAX_VILLAGE_ROUTES, route), cells,
                 Collections.nCopies(InspectionLimits.MAX_VILLAGE_MARKERS, new Marker(-1_000_000, 64, 1_000_000, MarkerKind.EXIT)),
-                stats, Collections.nCopies(InspectionLimits.MAX_VILLAGE_FINDINGS, new Finding("f".repeat(256))),
+                stats, Collections.nCopies(InspectionLimits.MAX_VILLAGE_FINDINGS, new Finding(VillageData.Level.WARNING, "f".repeat(256))),
                 InspectionLimits.MAX_VILLAGE_AREA, Integer.MAX_VALUE);
     }
 
@@ -227,7 +227,7 @@ class VillageCodecTest {
         var cells = List.of(new BlockPoint(200, 70, -39), new BlockPoint(201, 70, -39), new BlockPoint(240, 46, -80));
         var markers = List.of(new Marker(248, 70, -40, MarkerKind.EXIT), new Marker(195, 70, -42, MarkerKind.SHORT_END));
         var stats = new Stats(2, 0, 0, 2, 1, 1, 0, 1, 1, 0, 1, 1, 0);
-        var findings = List.of(new Finding("1 villager can't walk to its workstation."));
+        var findings = List.of(new Finding(VillageData.Level.WARNING, "1 villager can't walk to its workstation."));
         return new View(Status.READY, Scope.VILLAGE, ANCHOR, 48, 100, "Village check: 2 villagers, 3 planned routes.", 9,
                 123_456, List.of(adult), residents, pois, routes, cells, markers, stats, findings, 6_000, 2);
     }

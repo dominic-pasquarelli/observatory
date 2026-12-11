@@ -43,6 +43,7 @@ final class PanelIcons {
             case ENCLOSURE -> Items.OAK_FENCE;
             case PALETTE -> Items.PAINTING;
             case BEES -> Items.BEEHIVE;
+            case VILLAGE -> Items.BELL;
         };
     }
 

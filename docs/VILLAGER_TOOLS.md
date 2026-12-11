@@ -1,12 +1,12 @@
 ---
 title: Villager tools and overlay semantics
 status: living
-updated: 2026-12-02
+updated: 2026-12-11
 ---
 
 # Villager tools
 
-This is the intended behavior and interpretation contract. See [NEXT](NEXT.md) for which tools are implemented and how they have been verified.
+This is the intended behavior and interpretation contract. See [NEXT](NEXT.md) for which tools are implemented and how they have been verified. The [village check](VILLAGE_CHECK.md) is the first tool for predicting where villagers walk: the walk area and each villager's planned routes to its bed, workstation and bell.
 
 Observatory is a general Minecraft inspection and debugging mod. Villager behavior is the first module because it can immediately help design villages in which residents use public paths, work, gather and return home. Other modules should later use the same inspector, layer controls and server permissions.
 

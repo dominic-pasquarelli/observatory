@@ -126,10 +126,14 @@ public final class ClientGameEvents {
                     ApiaryClient.inspect(position);
                     return;
                 }
+                if (VillageClient.isBell(position)) {
+                    VillageClient.inspect(position);
+                    return;
+                }
             }
         }
         game.player.displayClientMessage(Component.literal(ClientState.serverToolsAvailable()
-                ? "Aim at a mob, fence, gate, wall or beehive." : "Aim at a visible mob."), true);
+                ? "Aim at a mob, fence, gate, wall, beehive or bell." : "Aim at a visible mob."), true);
     }
 
     /** A palette pick takes the next click: left takes the aimed block's color, right cancels. */

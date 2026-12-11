@@ -166,8 +166,15 @@ public final class VillageData {
         public static final Stats NONE = new Stats(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
     }
 
-    /** A short plain-language result, most important first. */
-    public record Finding(String text) {}
+    /**
+     * How a finding reads. WARNING: a route or place to look at, or an answer the check couldn't
+     * complete. GOOD: everything planned arrives. NOTE: context, such as where walkable ground
+     * leaves the box.
+     */
+    public enum Level { WARNING, GOOD, NOTE }
+
+    /** A short plain-language result. A view lists warnings first, then the all-clear, then notes. */
+    public record Finding(Level level, String text) {}
 
     /**
      * @param radius the checked box's horizontal radius around the anchor

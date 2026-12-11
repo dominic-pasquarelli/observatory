@@ -8,6 +8,14 @@ updated: 2026-12-11
 
 ## Active focus
 
+Alpha.47 adds a [village check](VILLAGE_CHECK.md) to predict where villagers walk ([ADR 0025](decisions/0025-village-check.md)). In Inspect mode, left-clicking a bell opens a new **Village** tab for every loaded villager around it; **Selected villager** checks one. It shows:
+
+- **Walk area:** the ground the villagers' own walking rules connect, within the checked box. Where ground leaves the box is marked, never called a wander limit.
+- **Planned routes:** what each villager's own path search would plan to its remembered bed, workstation and bell, from where it stands and between those places in its schedule's order. Each route arrives, stops short (red pin), is too far to plan, or is unknown. Routes are labelled as plans, not recordings.
+- **Findings:** which villagers can't reach which place, how far short, and what the game does about it (a bed or workstation given up after 60 seconds).
+
+Modded villagers are listed as unsupported. Protocol 13, so clients and servers must both run alpha.47. This is the rules check the owner chose first; the multi-day model replay comes next. **Next:** the manual part of [gate 56](TESTING_AND_UPDATES.md#validation-gates) in a real village, then the model replay.
+
 Alpha.46 adds a [bee check](BEES.md) for outdoor apiaries ([ADR 0024](decisions/0024-bee-check.md)). In Inspect mode, left-clicking a beehive or bee nest opens a new **Bees** tab. It shows:
 
 - **Seen now:** the airspace bees can fly to under their own flight rules, the flowers and hazards they reach, and problems such as a blocked hive front or too few hive spaces.
@@ -46,6 +54,7 @@ Alpha.39 adds airfields, SIDs and STARs built from shared fixes, with altitude a
 
 | Area | State |
 | --- | --- |
+| Alpha.47 village check | `check build` passed with 461 Java tests. All 50 required GameTests passed, 2 of them new. In those GameTests, the copied ground route search matched the villager's own path search node by node: 137 routes reached and 127 fell short, all as the engine did. A side-effect GameTest found the villagers' saved data, navigation, brain memories, POI tickets, time and loaded chunks unchanged. `scripts/village-smoke.sh` clicked a bell in a clean integrated world. It found 2 villagers; 7 of 9 planned routes arrived. The walled bed's 2 routes fell short with pins where they stopped, and findings named that villager. **Selected villager**, key `9`, the **Day** toggle and **Clear** worked. `scripts/bee-smoke.sh` and `scripts/client-smoke.sh` still passed with the ninth tab. Real villagers through a day, a dedicated server with a client, and the pack are untested. [Village check](VILLAGE_CHECK.md) · [Audit log](audit-log.md#2026-12-11--alpha47-village-check) |
 | Alpha.46 bee check | `check build` passed with 435 Java tests, and all 48 required GameTests passed (5 new). In those GameTests, flight path types and costs matched the engine across 28 sample blocks; 36 routes matched node by node, including the 8 the engine's own search gives up on; and 300 seeded random targets matched. A side-effect GameTest found the hive, bee, navigation, time and loaded chunks unchanged. `scripts/bee-smoke.sh` clicked a hive in a clean integrated world: the check finished in about 3 s over a 48-block survey, marked the wither rose, flowers and cactus, and modelled deaths at the rose. Results vary a lot between checks: honey deliveries for the same hive were 30, 46 and 92 across three runs. **Full hives**, a layer toggle and **Clear** worked, and `scripts/client-smoke.sh` still passed with the eighth tab. Real bees over days, a dedicated server with a client, and the pack are untested. [Bee check](BEES.md) · [Audit log](audit-log.md#2026-12-11--alpha46-bee-check) |
 | Alpha.45 seed explorer | Tests: `check build` passed with 405 Java tests, plus 43 required GameTests, 164 Node tests and 51 Chromium tests. One GameTest pins the replayed fill order to the engine's. `scripts/seed_smoke.py` passed on a disposable dedicated server with normal worldgen and seed 8675309:<br>• **Structures:** every structure type `/locate` found inside the checked area matched a prediction, and `/locate` confirmed 31 sampled predictions at their own chunk.<br>• **Slime chunks:** 16,384 matched an independent implementation.<br>• **Side effects:** predicting a far area created no save file.<br>• **Comparison:** about 425 force-loaded chunks showed no differences; a `/fillbiome` chunk did; after a datapack moved villages, the earlier village read as unexpected.<br>Fixed along the way: exact biome ties showed as false differences, and the biome opacity faded the other layers. Untested: modded worldgen, the owner's pack, a graphical client and a real GPU. [Explore the seed](WORLD_MAP.md#explore-the-seed) · [Audit log](audit-log.md#2026-12-10--alpha45-seed-explorer-on-a-dedicated-server) |
 | Alpha.44 per-view terrain swaps | `check build` passed, along with 155 Node and 45 Chromium tests. One timing-sensitive pan test failed once in an earlier run. A mocked world in software-rendered Chromium showed one level across the view during Explore, 2D and pan sequences, with the overview and detail colors matched. That run still showed pale relief chunk edges once slow pages reached the 2.5 s limit. No real GPU, server or pack run yet. [Audit log](audit-log.md#2026-12-10--alpha44-per-view-terrain-swaps) |
@@ -102,26 +111,27 @@ Alpha.39 adds airfields, SIDs and STARs built from shared fixes, with altitude a
 
 ## Resume in order
 
-1. Run the manual part of [gate 55](TESTING_AND_UPDATES.md#validation-gates) in a cloned world: build the test apiary, compare the check with real bees over a few in-game days, block a hive front, move flowers past 32 blocks, and add a long wall. Repeat once on a dedicated server and in the owner's pack. `scripts/bee-smoke.sh` repeats the automated part.
-2. Run the manual part of [gate 54](TESTING_AND_UPDATES.md#validation-gates) in a copy of the owner's pack, since `/locate` saves chunk stubs:
+1. Run the manual part of [gate 56](TESTING_AND_UPDATES.md#validation-gates) in a cloned world with a real village: compare the check's beds, workstations, bells and schedules with the game, watch a villager the check calls short at the time its schedule sends it there, open a path and rescan, and swap a wooden door for an iron one. Repeat once on a dedicated server and in the owner's pack. `scripts/village-smoke.sh` repeats the automated part.
+2. Run the manual part of [gate 55](TESTING_AND_UPDATES.md#validation-gates) in a cloned world: build the test apiary, compare the check with real bees over a few in-game days, block a hive front, move flowers past 32 blocks, and add a long wall. Repeat once on a dedicated server and in the owner's pack. `scripts/bee-smoke.sh` repeats the automated part.
+3. Run the manual part of [gate 54](TESTING_AND_UPDATES.md#validation-gates) in a copy of the owner's pack, since `/locate` saves chunk stubs:
     - Check a modded structure and a few vanilla ones against `/locate`, then fly there.
     - Compare biomes with the F3 screen.
     - Check that **Compare loaded chunks** shows no orange where players explored.
     - Update a worldgen mod and recheck.
 
     `python3 scripts/seed_smoke.py` repeats the automated part.
-3. Run [gate 53](TESTING_AND_UPDATES.md#validation-gates) on a real GPU against a large explored world: zoom across the Explore hand-over, through surface and relief, and across the edge of saved detail, and compare overview colors with detail. Note any view that waits noticeably before it changes.
-4. Run [gate 52](TESTING_AND_UPDATES.md#validation-gates) in a cloned world: build the four test pens, watch animals for a few in-game days, and repeat one pen on a dedicated server and in the owner's pack. Then start the queued work below, beginning with the terrain scan on the shared walking rules.
-5. Run [gate 51](TESTING_AND_UPDATES.md#validation-gates) in a cloned profile of the current pack: time the palette's first read, compare suggested modded blocks and a **Variation** wall with **Similar look** against the same blocks placed side by side, flag a few costly modded blocks and restart, and pick grass in two biomes. To repeat the mod profile check first, use `scripts/fetch_test_mods.py` as [testing](TESTING_AND_UPDATES.md) describes.
-6. Run [gate 50](TESTING_AND_UPDATES.md#validation-gates) for map editing on a real mouse, trackpad and touch screen, and from a remote browser. [Edit on the map](NAVIGATION.md#edit-on-the-map)
-7. Qualify the [ComputerCraft winch observations](COMPATIBILITY.md#computercraft-rope-observations)
+4. Run [gate 53](TESTING_AND_UPDATES.md#validation-gates) on a real GPU against a large explored world: zoom across the Explore hand-over, through surface and relief, and across the edge of saved detail, and compare overview colors with detail. Note any view that waits noticeably before it changes.
+5. Run [gate 52](TESTING_AND_UPDATES.md#validation-gates) in a cloned world: build the four test pens, watch animals for a few in-game days, and repeat one pen on a dedicated server and in the owner's pack. Then start the queued work below, beginning with the terrain scan on the shared walking rules.
+6. Run [gate 51](TESTING_AND_UPDATES.md#validation-gates) in a cloned profile of the current pack: time the palette's first read, compare suggested modded blocks and a **Variation** wall with **Similar look** against the same blocks placed side by side, flag a few costly modded blocks and restart, and pick grass in two biomes. To repeat the mod profile check first, use `scripts/fetch_test_mods.py` as [testing](TESTING_AND_UPDATES.md) describes.
+7. Run [gate 50](TESTING_AND_UPDATES.md#validation-gates) for map editing on a real mouse, trackpad and touch screen, and from a remote browser. [Edit on the map](NAVIGATION.md#edit-on-the-map)
+8. Qualify the [ComputerCraft winch observations](COMPATIBILITY.md#computercraft-rope-observations)
    in a closed-world copy of World 5 with the pinned mods. Verify the ordinary
    Create Avionics peripheral, compare rest length before and after one
    measured jog, and compare the loaded payload pose with the map. Verify
    a disconnected or unloaded endpoint omits the payload. Review the latest
    [audit entry](audit-log.md) before changing the loaded game profile.
-8. Review the [visual and connected-server checks](TESTING_AND_UPDATES.md#validation-gates). Include a closed pen with two eligible horses, an open gate followed by a rescan, and a client without an authorized Observatory channel.
-9. Repeat in a cloned CurseForge profile with the current pack. Use the [enclosure playtest](MOB_TERRAIN.md) to check a gate and a trench on stationary terrain before investigating moving structures.
+9. Review the [visual and connected-server checks](TESTING_AND_UPDATES.md#validation-gates). Include a closed pen with two eligible horses, an open gate followed by a rescan, and a client without an authorized Observatory channel.
+10. Repeat in a cloned CurseForge profile with the current pack. Use the [enclosure playtest](MOB_TERRAIN.md) to check a gate and a trench on stationary terrain before investigating moving structures.
 
 Build and install commands are in [onboarding](ONBOARDING.md) and [testing and updates](TESTING_AND_UPDATES.md). The [audit log](audit-log.md) records which version and environment each check covered.
 
@@ -129,15 +139,17 @@ Build and install commands are in [onboarding](ONBOARDING.md) and [testing and u
 
 | Work | Revisit when |
 | --- | --- |
+| Village model replay: replay vanilla villagers over several in-game days on a copy of the terrain, labelled as an estimate, to show where they spend time and which routes they walk most (the owner's chosen second step) | Next session, after the rules check's routes are compared with real villagers in gate 56. [ADR 0025](decisions/0025-village-check.md) |
+| Village follow-ups: a Java SDK call and JSON export, a browser map layer, the aimed-tile readout over walk cells, timing a walk against the give-up time, babies' play routes, and adapters for modded villagers | Gate 56 shows which matter. [Village check](VILLAGE_CHECK.md) |
 | Bee follow-ups: the spread across model runs (lowest to highest) so a reader can tell noise from a real difference, more runs for small apiaries, the aimed-tile readout over bee cells, a Java SDK call and JSON export, a browser map layer, rain and night toggles for the model, and adapters for modded bees and hives | Gate 55 with real bees shows which matter and where the model misleads. [ADR 0024](decisions/0024-bee-check.md) |
 | Seed explorer in the in-game panel and the Java SDK; search for a biome or structure by name across the world; a seed tile cache kept between restarts | Gate 54 confirms predictions on a dedicated server and in the owner's pack. [ADR 0023](decisions/0023-seed-explorer.md) |
 | Terrain scan on the shared walking rules (`server.pathing`), with an open-gate comparison through a block-state override in `LoadedTerrain` | Next session; gate 52 confirms the pen check's rules match watched animals. [ADR 0021](decisions/0021-walking-rule-pen-check.md) |
 | Wander preference map: where random strolls and villager wandering tend to go, from the AI's own position choices | After the terrain scan uses the walking rules |
-| Villager desire lines: routes villagers walk often between beds, jobs and the meeting point, to place paths and doors | After the wander map, using the recorder's visit data |
+| Villager desire lines: routes villagers walk often between beds, jobs and the meeting point, to place paths and doors | With the village model replay; the village check already plans each route once |
 | Goat long jumps and frog movement in pen checks | Gate 52 shows goats or frogs leaving pens the check calls closed |
 | More ground movement types and elevation controls | First pen and trench playtests show which terrain cases need better coverage |
 | Trial spawners and more species' spawn rules | Farm playtests identify the next useful conditions and confirm the current layers' limits |
-| Reachable bed checks, bell behavior and observed golem spawns | The terrain and nominal bell overlays have been validated in-game |
+| Bell behavior and observed golem spawns | The terrain and nominal bell overlays have been validated in-game; reachable beds are now part of the [village check](VILLAGE_CHECK.md) |
 | Full-day capture and movement density across multiple mobs | The short single-mob recorder has evidence for sampling fidelity and resource use |
 | Additional browser diagnostic layers | In-pack portal testing identifies the next views to expose, such as village points of interest or spawner conditions. [Map contract](WORLD_MAP.md) |
 | Continuous diagnostics beyond the map and airship telemetry | An integration needs another observed data type. Use the [API and JSON exports](API.md) to define that data first. |

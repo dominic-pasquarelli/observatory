@@ -10,6 +10,7 @@ import dev.observatory.model.InspectionLimits;
 import dev.observatory.model.VillageData;
 import dev.observatory.model.VillageData.Activity;
 import dev.observatory.model.VillageData.Finding;
+import dev.observatory.model.VillageData.Level;
 import dev.observatory.model.VillageData.Outcome;
 import dev.observatory.model.VillageData.Poi;
 import dev.observatory.model.VillageData.PoiKind;
@@ -86,8 +87,22 @@ class VillageReportTest {
     @Test
     void anAllClearOnlyWhenEveryRouteArrives() {
         var routes = List.of(route(0, null, Purpose.HOME, Outcome.REACHED, 0), route(0, null, Purpose.WORK, Outcome.CLOSE, 1));
-        View view = VillageReport.build(context(List.of(farmer()), routes, 0, true));
-        assertTrue(view.findings().stream().anyMatch(finding -> finding.text().startsWith("Every planned route arrives")));
+        View view = VillageReport.build(context(List.of(farmer()), routes, 12, true));
+        List<Level> levels = view.findings().stream().map(Finding::level).toList();
+        Finding clear = view.findings().stream().filter(finding -> finding.text().startsWith("Every planned route arrives"))
+                .findFirst().orElseThrow();
+        assertEquals(Level.GOOD, clear.level());
+        assertEquals(Level.NOTE, levels.getLast(), "Where ground leaves the box is context, not a warning");
+        assertEquals(levels.stream().sorted().toList(), levels, "Warnings first, then the all-clear, then notes");
+    }
+
+    @Test
+    void warningsComeFirst() {
+        var routes = List.of(route(0, null, Purpose.HOME, Outcome.SHORT, 5));
+        View view = VillageReport.build(context(List.of(farmer()), routes, 12, true));
+        assertEquals(Level.WARNING, view.findings().getFirst().level());
+        assertTrue(view.findings().getFirst().text().startsWith("1 villager can't walk to its bed"));
+        assertEquals(Level.NOTE, view.findings().getLast().level());
     }
 
     @Test

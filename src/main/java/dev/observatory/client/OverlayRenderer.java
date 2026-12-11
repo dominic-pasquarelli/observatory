@@ -20,6 +20,7 @@ import dev.observatory.model.InspectionData.WorldLayer;
 import dev.observatory.model.InspectionData.WorldOverlay;
 import dev.observatory.model.InspectionData.WorldTile;
 import dev.observatory.model.RouteHistory;
+import dev.observatory.model.VillageData;
 import java.util.List;
 import java.util.UUID;
 import net.minecraft.client.Minecraft;
@@ -126,6 +127,9 @@ public final class OverlayRenderer {
             ApiaryData.View apiary = live && ApiaryClient.hasAnchor() ? snapshot.apiary() : null;
             if (!ApiaryOverlay.drawable(apiary)) apiary = null;
             if (apiary != null) drawApiaryMap(pose, camera, apiary, alpha);
+            VillageData.View village = live && VillageClient.hasTarget() ? snapshot.village() : null;
+            if (!VillageOverlay.drawable(village)) village = null;
+            if (village != null) drawVillageMap(pose, camera, village, alpha);
             boolean showVisits = recorded && ClientState.routeHeatmap;
             if (showVisits) drawRouteHeatmap(pose, camera, route.visitHeatmap(ClientState.routePlaybackIndex), alpha);
 
@@ -134,6 +138,7 @@ public final class OverlayRenderer {
             if (!live) return;
             if (world != null) drawWorldBounds(pose, lines, camera, world, alpha);
             if (apiary != null) ApiaryOverlay.draw(pose, lines, camera, apiary, alpha);
+            if (village != null) VillageOverlay.draw(pose, lines, camera, village, alpha);
             float partialTick = event.getPartialTick().getGameTimeDeltaPartialTick(false);
             EnclosureView enclosure = snapshot.enclosure();
             if (enclosure != null && !ClientState.enclosurePending()) {
@@ -243,6 +248,7 @@ public final class OverlayRenderer {
         buffers = null;
         EnclosureOverlay.reset();
         ApiaryOverlay.reset();
+        VillageOverlay.reset();
         if (allocation != null) {
             allocation.close();
             allocation = null;
@@ -355,6 +361,17 @@ public final class OverlayRenderer {
         }
     }
 
+    private static void drawVillageMap(PoseStack pose, Vec3 camera, VillageData.View view, float alpha) {
+        if (!VillageOverlay.hasMap(view)) return;
+        RenderType renderType = RenderType.debugQuads();
+        VertexConsumer quads = buffers.getBuffer(renderType);
+        try {
+            VillageOverlay.drawMap(pose, quads, camera, view, alpha);
+        } finally {
+            buffers.endBatch(renderType);
+        }
+    }
+
     private static void drawApiaryMap(PoseStack pose, Vec3 camera, ApiaryData.View view, float alpha) {
         if (!ApiaryOverlay.hasMap(view)) return;
         RenderType renderType = RenderType.debugQuads();
@@ -441,10 +458,16 @@ public final class OverlayRenderer {
 
     static void quad(PoseStack pose, VertexConsumer quads, Vec3 camera,
             double x, double y, double z, double size, double padding, int argb) {
-        float x0 = (float) (x + padding - camera.x);
-        float z0 = (float) (z + padding - camera.z);
-        float x1 = (float) (x + size - padding - camera.x);
-        float z1 = (float) (z + size - padding - camera.z);
+        rect(pose, quads, camera, x + padding, z + padding, x + size - padding, z + size - padding, y, argb);
+    }
+
+    /** A flat horizontal rectangle from (fromX, fromZ) to (toX, toZ) at height y; call inside a quad batch. */
+    static void rect(PoseStack pose, VertexConsumer quads, Vec3 camera,
+            double fromX, double fromZ, double toX, double toZ, double y, int argb) {
+        float x0 = (float) (fromX - camera.x);
+        float z0 = (float) (fromZ - camera.z);
+        float x1 = (float) (toX - camera.x);
+        float z1 = (float) (toZ - camera.z);
         float relativeY = (float) (y - camera.y);
         quads.addVertex(pose.last(), x0, relativeY, z0).setColor(argb);
         quads.addVertex(pose.last(), x0, relativeY, z1).setColor(argb);

@@ -132,14 +132,17 @@ public final class VillageScanGameTests {
         ServerLevel level = helper.getLevel();
         Villager villager = helper.spawn(EntityType.VILLAGER, at);
         BlockPos head = helper.absolutePos(bedFoot.south());
-        level.getPoiManager().take(type -> type.is(PoiTypes.HOME), (type, pos) -> pos.equals(head), head, 1);
+        helper.assertTrue(level.getPoiManager().take(type -> type.is(PoiTypes.HOME), (type, pos) -> pos.equals(head), head, 1)
+                .isPresent(), "The bed is claimed");
         villager.getBrain().setMemory(MemoryModuleType.HOME, GlobalPos.of(level.dimension(), head));
         BlockPos bell = helper.absolutePos(BELL);
-        level.getPoiManager().take(type -> type.is(PoiTypes.MEETING), (type, pos) -> pos.equals(bell), bell, 1);
+        helper.assertTrue(level.getPoiManager().take(type -> type.is(PoiTypes.MEETING), (type, pos) -> pos.equals(bell), bell, 1)
+                .isPresent(), "The bell is claimed");
         villager.getBrain().setMemory(MemoryModuleType.MEETING_POINT, GlobalPos.of(level.dimension(), bell));
         if (job != null) {
             BlockPos station = helper.absolutePos(job);
-            level.getPoiManager().take(type -> type.is(PoiTypes.FARMER), (type, pos) -> pos.equals(station), station, 1);
+            helper.assertTrue(level.getPoiManager().take(type -> type.is(PoiTypes.FARMER), (type, pos) -> pos.equals(station),
+                    station, 1).isPresent(), "The workstation is claimed");
             villager.getBrain().setMemory(MemoryModuleType.JOB_SITE, GlobalPos.of(level.dimension(), station));
         }
         return villager;

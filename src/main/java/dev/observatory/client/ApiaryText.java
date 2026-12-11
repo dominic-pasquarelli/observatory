@@ -184,7 +184,7 @@ final class ApiaryText {
     }
 
     /** A count with thousands separators, as 244,630. */
-    static String number(long value) { return String.format(Locale.ROOT, "%,d", value); }
+    static String number(long value) { return Words.number(value); }
 
     /** What a marker shows, as a short label. */
     static String markerName(MarkerKind kind) {
@@ -215,12 +215,7 @@ final class ApiaryText {
         return total;
     }
 
-    static String count(int value, String noun) {
-        if (value == 1) return "1 " + noun;
-        boolean consonantY = noun.length() > 1 && noun.endsWith("y") && "aeiou".indexOf(noun.charAt(noun.length() - 2)) < 0;
-        String plural = consonantY ? noun.substring(0, noun.length() - 1) + "ies" : noun + "s";
-        return value + " " + plural;
-    }
+    static String count(int value, String noun) { return Words.count(value, noun); }
 
     private static String times(int value) { return value == 1 ? "once" : value + " times"; }
 

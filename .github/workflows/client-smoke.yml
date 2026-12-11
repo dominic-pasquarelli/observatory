@@ -12,6 +12,7 @@ on:
       - 'scripts/client-smoke.sh'
       - 'scripts/palette-smoke.sh'
       - 'scripts/bee-smoke.sh'
+      - 'scripts/village-smoke.sh'
       - 'examples/json/**'
       - 'examples/java/**'
       - '.github/workflows/client-smoke.yml'
@@ -115,5 +116,35 @@ jobs:
             build/bee-smoke/session.*/client.log
             build/bee-smoke/session.*/*.png
             build/bee-smoke/session.*/game/crash-reports
+          if-no-files-found: ignore
+          retention-days: 14
+
+  villages:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - name: Install virtual display and software OpenGL
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth xdotool libgl1-mesa-dri libglx-mesa0 imagemagick
+      - name: Check a village from the Village tab in an integrated Survival world
+        run: xvfb-run -a -s '-screen 0 1280x960x24' bash scripts/village-smoke.sh
+      - name: Upload village smoke evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: observatory-village-smoke
+          path: |
+            build/village-smoke/session.*/client.log
+            build/village-smoke/session.*/*.png
+            build/village-smoke/session.*/game/crash-reports
           if-no-files-found: ignore
           retention-days: 14

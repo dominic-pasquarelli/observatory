@@ -65,3 +65,9 @@ Acceptance: face colors read in game match the same textures averaged outside it
 Check an outdoor apiary from a clicked beehive or bee nest: the airspace bees can reach under their own flight rules, the flowers and hazards within it, observed problems such as a blocked hive front, and a model of vanilla bees replayed on a copy of the terrain over several days, with time spent, losses and deaths drawn in the world. Hives and bees from other mods are listed as unsupported. [Bee check](BEES.md)
 
 Acceptance: the copied flight rules, routes and random targets match the engine; a check changes no hive, bee, path, time or chunk; observed findings and model estimates stay separate in data and UI, and the survey box never reads as a flight limit; the model's tendencies agree with real bees watched for several days in the owner's apiary layouts; modded hives and bees are not modelled.
+
+## 10. Village check
+
+Predict where villagers walk, from a clicked bell or one selected villager: the ground their walking rules connect, the routes their own path search would plan to each remembered bed, workstation and bell, from where they stand and between those places through their schedule, and where a route stops short or a place is too far to plan. Villagers from other mods are listed as unsupported. A later step replays villagers over several days as a labelled estimate of where they spend time. [Village check](VILLAGE_CHECK.md)
+
+Acceptance: the copied route search matches the engine node by node; a check changes no villager, memory, path, POI ticket, time or chunk; planned routes stay separate from live paths and recordings in data and UI, and the checked box never reads as a wander limit; routes the check calls short match villagers that fail to arrive in the owner's village layouts, and routes it calls arriving match villagers that do; modded villagers are not planned.

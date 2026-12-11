@@ -123,7 +123,10 @@ final class VillageCodec {
             b.writeVarInt(value);
         }
         list(b, view.findings(), InspectionLimits.MAX_VILLAGE_FINDINGS);
-        for (VillageData.Finding finding : view.findings()) SnapshotCodec.text(b, finding.text());
+        for (VillageData.Finding finding : view.findings()) {
+            b.writeByte(finding.level().ordinal());
+            SnapshotCodec.text(b, finding.text());
+        }
         b.writeVarInt(view.walkCells());
         b.writeVarInt(view.unknownChunks());
     }
@@ -219,7 +222,10 @@ final class VillageCodec {
                 totals[8], totals[9], totals[10], totals[11], totals[12]);
         int findingCount = count(b, InspectionLimits.MAX_VILLAGE_FINDINGS);
         var findings = new ArrayList<VillageData.Finding>(findingCount);
-        for (int index = 0; index < findingCount; index++) findings.add(new VillageData.Finding(SnapshotCodec.text(b)));
+        for (int index = 0; index < findingCount; index++) {
+            VillageData.Level level = enumValue(b.readUnsignedByte(), VillageData.Level.values(), "finding level");
+            findings.add(new VillageData.Finding(level, SnapshotCodec.text(b)));
+        }
         int walkCells = b.readVarInt(), unknownChunks = b.readVarInt();
         if (walkCells < cells.size() || walkCells > InspectionLimits.MAX_VILLAGE_AREA || unknownChunks < 0) {
             throw new DecoderException("Invalid village check counts");

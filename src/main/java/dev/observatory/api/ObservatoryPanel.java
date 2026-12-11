@@ -19,7 +19,7 @@ import java.util.concurrent.CompletableFuture;
 public final class ObservatoryPanel {
     private ObservatoryPanel() {}
 
-    public enum Tab { NEARBY, INSPECTOR, OVERLAYS, WORLD, ROUTES, ENCLOSURE, PALETTE, BEES }
+    public enum Tab { NEARBY, INSPECTOR, OVERLAYS, WORLD, ROUTES, ENCLOSURE, PALETTE, BEES, VILLAGE }
     public enum NearbyCategory { ALL, VILLAGER, LIVESTOCK, HOSTILE, OTHER }
     public enum ExportStatus { SAVED, BUSY, NO_OBSERVATION, FAILED }
 
