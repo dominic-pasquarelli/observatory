@@ -36,6 +36,12 @@ final class InspectorSection extends AbstractSection {
     private static final Tooltip WANDER_CLEAR_HELP = Tooltip.create(Component.literal("Hide the wander odds and their heat tiles."));
     private static final Component WANDER_LABEL = Component.literal("Wander odds");
     private static final Component WANDER_CLEAR_LABEL = Component.literal("Clear wander");
+    private static final Tooltip TELEPORT_HELP = Tooltip.create(Component.literal(
+            "Show where this enderman's teleports can land, with the odds of each try. See docs/ENDERMEN.md."));
+    private static final Tooltip TELEPORT_CLEAR_HELP = Tooltip.create(Component.literal("Hide the teleport odds and their tiles."));
+    private static final Component GATES_LABEL = Component.literal("Compare open gates");
+    private static final Component TELEPORT_LABEL = Component.literal("Teleport odds");
+    private static final Component TELEPORT_CLEAR_LABEL = Component.literal("Clear teleport");
     private static final Tooltip NOW_HELP = Tooltip.create(Component.translatable("observatory_debug.inspector.now.tooltip"));
     private static final Component FOLLOWING_NOW = Component.translatable("observatory_debug.reason.following_now");
     private static final int NOW_WIDTH = 40;
@@ -86,8 +92,7 @@ final class InspectorSection extends AbstractSection {
         int third = (innerWidth() - 2 * GAP) / 3;
         terrainButton = host.place(button("Scan terrain", innerLeft(), footer() - 23, third,
                 () -> ClientState.scanTerrain(false)));
-        gatesButton = host.place(button("Compare open gates", innerLeft() + third + GAP, footer() - 23, third,
-                () -> ClientState.scanTerrain(true)));
+        gatesButton = host.place(button(GATES_LABEL, innerLeft() + third + GAP, footer() - 23, third, this::gatesOrTeleport));
         int wanderLeft = innerLeft() + 2 * (third + GAP);
         wanderButton = host.place(button(WANDER_LABEL, wanderLeft, footer() - 23, innerRight() - wanderLeft, this::toggleWander));
         pinButton = host.place(button("Pin mob", innerLeft(), footer(), PIN_WIDTH, ClientState::togglePin));
@@ -120,7 +125,17 @@ final class InspectorSection extends AbstractSection {
         if (scanBlocked == null && !"ground".equals(mob.navigation())) scanBlocked = Reasons.NOT_GROUND;
         if (scanBlocked == null && !ClientState.isFresh()) scanBlocked = Reasons.NOT_FRESH;
         Availability.apply(terrainButton, scanBlocked, TERRAIN_HELP);
-        Availability.apply(gatesButton, scanBlocked, GATES_HELP);
+        if (TeleportClient.covers(mob)) {
+            boolean teleportHeld = TeleportClient.forSelected();
+            Component teleportBlocked = Reasons.serverTools();
+            if (teleportBlocked == null) teleportBlocked = Reasons.selection();
+            if (teleportBlocked == null && !ClientState.isFresh()) teleportBlocked = Reasons.NOT_FRESH;
+            Availability.apply(gatesButton, teleportHeld ? null : teleportBlocked, teleportHeld ? TELEPORT_CLEAR_HELP : TELEPORT_HELP);
+            gatesButton.setMessage(teleportHeld ? TELEPORT_CLEAR_LABEL : TELEPORT_LABEL);
+        } else {
+            Availability.apply(gatesButton, scanBlocked, GATES_HELP);
+            gatesButton.setMessage(GATES_LABEL);
+        }
         boolean wanderHeld = WanderClient.forSelected();
         Availability.apply(wanderButton, wanderHeld ? null : scanBlocked, wanderHeld ? WANDER_CLEAR_HELP : WANDER_HELP);
         wanderButton.setMessage(wanderHeld ? WANDER_CLEAR_LABEL : WANDER_LABEL);
@@ -143,8 +158,13 @@ final class InspectorSection extends AbstractSection {
                 ClientState.serverToolsAvailable(), ClientPanel.schedulePreview(mob), currentHorseMate(),
                 ClientPanel.horseMate() != null, InspectorText::registryItemName));
         tradeButton.visible = mob != null && mob.trades() != null;
-        List<Component> wander = WanderClient.forSelected() ? WanderLines.block(WanderClient.view(), WanderClient.pending(),
-                mob == null ? "" : typeName(mob.type())) : List.of();
+        List<Component> wander = new ArrayList<>(WanderClient.forSelected() ? WanderLines.block(WanderClient.view(),
+                WanderClient.pending(), mob == null ? "" : typeName(mob.type())) : List.of());
+        if (TeleportClient.forSelected()) {
+            List<Component> teleport = TeleportText.block(TeleportClient.view(), TeleportClient.pending());
+            if (!teleport.isEmpty() && !wander.isEmpty()) wander.add(Component.empty());
+            wander.addAll(teleport);
+        }
         if (wander.isEmpty()) {
             details.setLines(detail.lines(), detail.anchor());
         } else {
@@ -166,6 +186,17 @@ final class InspectorSection extends AbstractSection {
                 : mate.name() + " at " + coords(mate.position()) + ". Click to cycle, or Shift-click to go back.";
         mateHelp = Tooltip.create(Component.literal(tip));
         horseMateButton.setTooltip(mateHelp);
+    }
+
+    private void gatesOrTeleport() {
+        if (!TeleportClient.covers(ClientState.selectedView())) {
+            ClientState.scanTerrain(true);
+            return;
+        }
+        if (TeleportClient.forSelected()) TeleportClient.clear();
+        else TeleportClient.checkSelected();
+        updateDetails();
+        details.scrollToTop();
     }
 
     private void toggleWander() {

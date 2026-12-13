@@ -27,6 +27,7 @@ final class OverlaysSection extends AbstractSection {
     private CycleButton<Boolean> scopeButton;
     private CycleButton<Integer> radiusButton;
     private CycleButton<WanderClient.Layer> wanderButton;
+    private CycleButton<TeleportClient.Layer> teleportButton;
     private OpacitySlider opacitySlider;
     /** The server's applied radius last shown on the radius button; 0 when it isn't limiting. */
     private int shownLimit = -1;
@@ -110,6 +111,13 @@ final class OverlaysSection extends AbstractSection {
         serverOverlay(wanderButton, reach);
         overlays.group(group("wander"), null, columns, List.of(wanderButton, reach));
 
+        teleportButton = CycleButton.builder((TeleportClient.Layer layer) -> Component.literal(TeleportText.layerName(layer)))
+                .withValues(TeleportClient.Layer.values()).withInitialValue(TeleportClient.layer())
+                .withTooltip(layer -> Tooltip.create(Component.literal(TeleportText.layerHelp(layer))))
+                .create(0, 0, cell, BUTTON_HEIGHT, Component.literal("Teleport"), (widget, value) -> TeleportClient.setLayer(value));
+        serverOverlay(teleportButton);
+        overlays.group(group("teleport"), null, columns, List.of(teleportButton));
+
         opacitySlider = new OpacitySlider(cell);
         var labels = toggle("Labels", () -> ClientState.labels, value -> ClientState.labels = value, cell);
         labels.setTooltip(Tooltip.create(Component.translatable("observatory_debug.overlays.labels.tooltip")));
@@ -152,6 +160,7 @@ final class OverlaysSection extends AbstractSection {
         scopeButton.setValue(ClientState.showAll);
         radiusButton.setValue(ClientState.radius);
         if (wanderButton.getValue() != WanderClient.layer()) wanderButton.setValue(WanderClient.layer());
+        if (teleportButton.getValue() != TeleportClient.layer()) teleportButton.setValue(TeleportClient.layer());
         int limit = serverLimit(ClientState.radius);
         if (limit != shownLimit) {
             shownLimit = limit;

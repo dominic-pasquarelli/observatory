@@ -2,6 +2,7 @@ package dev.observatory.server;
 
 import dev.observatory.model.ApiaryData;
 import dev.observatory.model.VillageData;
+import dev.observatory.model.TeleportData;
 import dev.observatory.model.WanderData;
 import dev.observatory.model.InspectionData.ScanMode;
 import dev.observatory.model.InspectionData.EnclosureRequest;
@@ -40,8 +41,13 @@ final class InspectionRateState {
 
     void offer(long tick, int radius, UUID selected, ScanMode scan, WorldRequest world, EnclosureRequest enclosure,
             ApiaryData.Request apiary, VillageData.Request village, WanderData.Request wander) {
+        offer(tick, radius, selected, scan, world, enclosure, apiary, village, wander, null);
+    }
+
+    void offer(long tick, int radius, UUID selected, ScanMode scan, WorldRequest world, EnclosureRequest enclosure,
+            ApiaryData.Request apiary, VillageData.Request village, WanderData.Request wander, TeleportData.Request teleport) {
         touched = tick;
-        requests.offer(radius, selected, scan, world, enclosure, apiary, village, wander);
+        requests.offer(radius, selected, scan, world, enclosure, apiary, village, wander, teleport);
     }
 
     void pause(long tick) {

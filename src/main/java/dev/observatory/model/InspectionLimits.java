@@ -2,7 +2,7 @@ package dev.observatory.model;
 
 /** Protocol limits are fixed; configurable server limits may only narrow them. */
 public final class InspectionLimits {
-    public static final int PROTOCOL = 16;
+    public static final int PROTOCOL = 17;
     public static final int MAX_RADIUS = 64;
     public static final int MAX_MOBS = 48;
     public static final int MAX_PATH_NODES = 256;
@@ -83,6 +83,20 @@ public final class InspectionLimits {
     public static final int MAX_WANDER_VERTICAL = 7;
     /** How far across a wander cell may lie from the mob: the box, a draw box and a wide body. */
     public static final int WANDER_CELL_REACH = MAX_WANDER_RADIUS + MAX_WANDER_HORIZONTAL + 2;
+    /**
+     * Random-teleport landing blocks sent; the ones with the lowest odds are left out past this, and the
+     * view says so. A random teleport reaches about 4,200 columns, most with one or two floors.
+     */
+    public static final int MAX_TELEPORT_CELLS = 4_096;
+    /** Chase-teleport landing blocks sent: its square is 8 blocks across. */
+    public static final int MAX_CHASE_CELLS = 1_024;
+    public static final int MAX_TELEPORT_NOTES = 8;
+    /** How far across a landing block may lie from the enderman: the random square and a chase's reach. */
+    public static final int TELEPORT_CELL_REACH = 40;
+    /** How far below its lowest draw a column is followed down; deeper drops count as unknown. */
+    public static final int MAX_TELEPORT_DESCENT = 384;
+    /** Blocks an enderman could pick up, or spots it could place, sent with its details. */
+    public static final int MAX_ENDERMAN_BLOCKS = 16;
     private InspectionLimits() {}
 
     public static int radius(int requested) { return Math.clamp(requested, 8, MAX_RADIUS); }

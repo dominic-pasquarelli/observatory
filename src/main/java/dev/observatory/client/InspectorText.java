@@ -71,6 +71,10 @@ final class InspectorText {
             describeWarden(mob.warden(), lines);
             lines.add(Component.empty());
         }
+        if (mob.enderman() != null) {
+            TeleportText.describe(mob.enderman(), lines);
+            lines.add(Component.empty());
+        }
         describeMovement(mob, !input.serverTools(), lines);
         if (input.serverTools()) {
             describeTerrain(mob, input.snapshot().scan(), lines);
