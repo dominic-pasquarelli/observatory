@@ -137,6 +137,31 @@ final class TeleportScan {
         return new TeleportScan(level, enderman, viewer);
     }
 
+    /** One draw's outcome and, when it gets as far as a body test, the feet height it was tested at. */
+    record Prediction(Outcome outcome, double feet) {}
+
+    /**
+     * Server thread: what one draw at exactly {@code (x, y, z)} does, by the same descent and body test the
+     * shares are built from, without the integration across the column. For parity tests against the engine.
+     */
+    Prediction predict(double x, double y, double z) {
+        int bx = Mth.floor(x), bz = Mth.floor(z);
+        if (terrain.chunk(bx >> 4, bz >> 4) == null) return new Prediction(Outcome.UNKNOWN, Double.NaN);
+        int drawn = Mth.floor(y);
+        var column = new ColumnReader(bx, bz, drawn - 1 - InspectionLimits.MAX_TELEPORT_DESCENT, drawn);
+        var descent = Descent.of(column, y, minY);
+        if (!descent.landed()) {
+            return new Prediction(switch (descent.fail()) {
+                case NO_FLOOR -> Outcome.NO_FLOOR;
+                case WATER_FLOOR -> Outcome.WATER_FLOOR;
+                case UNKNOWN -> Outcome.UNKNOWN;
+            }, Double.NaN);
+        }
+        double feet = y - descent.steps();
+        var body = new BodyFit(bx, bz, feet);
+        return new Prediction(body.missing ? Outcome.UNKNOWN : body.test(x, z), feet);
+    }
+
     BlockPos anchor() { return BlockPos.containing(start.x(), start.y(), start.z()); }
 
     UUID mob() { return mob; }

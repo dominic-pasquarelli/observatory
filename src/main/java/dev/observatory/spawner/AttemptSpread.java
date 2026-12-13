@@ -1,5 +1,7 @@
 package dev.observatory.spawner;
 
+import java.util.function.DoubleBinaryOperator;
+
 /**
  * Where a placed spawner's random attempts land, as exact shares of all attempts.
  *
@@ -68,7 +70,7 @@ public final class AttemptSpread {
      * share given by {@code share} over its absolute range {@code [offset + from, offset + to)}. Lets another
      * random draw, such as an enderman's even spread, reuse the same exact cutting.
      */
-    public static Strips strips(int offset, double[] cuts, java.util.function.DoubleBinaryOperator share) {
+    public static Strips strips(int offset, double[] cuts, DoubleBinaryOperator share) {
         var shares = new double[cuts.length + 1];
         var points = new double[cuts.length + 1];
         double previous = 0;

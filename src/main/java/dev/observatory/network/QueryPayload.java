@@ -56,6 +56,12 @@ public record QueryPayload(boolean enabled, int radius, UUID selected, ScanMode 
         this(enabled, radius, selected, scan, world, enclosure, apiary, village, wander, teleport, false);
     }
 
+    public QueryPayload(boolean enabled, int radius, UUID selected, ScanMode scan, WorldRequest world,
+            EnclosureRequest enclosure, ApiaryData.Request apiary, VillageData.Request village, WanderData.Request wander,
+            boolean resync) {
+        this(enabled, radius, selected, scan, world, enclosure, apiary, village, wander, null, resync);
+    }
+
     QueryPayload withResync() {
         return new QueryPayload(enabled, radius, selected, scan, world, enclosure, apiary, village, wander, teleport, true);
     }
