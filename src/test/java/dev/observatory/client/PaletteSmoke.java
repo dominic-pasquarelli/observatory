@@ -18,6 +18,7 @@ import dev.observatory.palette.EffortFlags.Effort;
 import dev.observatory.palette.Harmony;
 import dev.observatory.palette.SwatchFilter;
 import dev.observatory.palette.SwatchIndex;
+import dev.observatory.palette.RoomPlan;
 import dev.observatory.palette.Variation;
 import dev.observatory.palette.WallPattern;
 import java.io.IOException;
@@ -88,7 +89,8 @@ public final class PaletteSmoke {
         RESULT_ROW, ADD_CLICK, ADDED, FLAG_CLICK, FLAGGED, FLAG_SHOWN, FLAG_AVOID_CLICK, FLAG_HIDDEN, FLAG_HIDE_CLICK, FLAG_CLEARED,
         FLAGS_CLICK, FLAGS_OFF, PICK_CLICK, WORLD_CLICK, PICKED,
         LIST_VIEW, LIST_SHOWN, GRADIENT, GRADIENT_SHOWN, GRADIENT_WALL, GRADIENT_WALL_SHOWN, VARIATION, VARIATION_SHOWN,
-        VARIATION_SIMILAR_SWAP, LOOK_CLICK, LOOK_CHANGED, VARIATION_SCATTER, VARIATION_SCATTER_SHOWN, HARMONY,
+        VARIATION_SIMILAR_SWAP, LOOK_CLICK, LOOK_CHANGED, VARIATION_SCATTER, VARIATION_SCATTER_SHOWN, VARIATION_FADE, VARIATION_FADE_SHOWN,
+        ROOM, ROOM_SHOWN, HARMONY,
         HARMONY_SHOWN, HARMONY_WALL, HARMONY_WALL_SHOWN, PALETTES, PALETTES_SHOWN, PALETTES_WALL, PALETTES_WALL_SHOWN,
         RELOAD, RELOADED, KEY_PICK, KEY_PICKED, TAB_KEY, TAB_KEY_OPEN, COMPLETE, DONE
     }
@@ -242,14 +244,26 @@ public final class PaletteSmoke {
             }
             case GRADIENT_SHOWN -> {
                 if (!(game.screen instanceof ObservatoryScreen screen)) return;
-                var strip = walls(screen);
-                require(strip.size() == 1 && strip.getFirst().columns() >= GRADIENT_STEPS && strip.getFirst().rows() == 1,
-                        "The gradient has no texture strip");
+                var sample = largestWall(screen);
+                require(sample != null && sample.rows() >= 3 && sample.columns() >= GRADIENT_STEPS, "The gradient has no sample wall");
                 require(tiles(screen) != null && tiles(screen).items().size() == GRADIENT_STEPS, "The gradient steps are not tiles");
                 shown("PALETTE_GRADIENT_SHOWN", Stage.GRADIENT_WALL);
             }
             case GRADIENT_WALL -> {
-                ObservatoryPalette.setPreview(true);
+                // Refining one step: Swap pins another block there, the rest stay distinct, and Auto lets it go.
+                var before = ObservatoryPalette.gradientShown().steps().stream().map(match -> match.swatch().block()).toList();
+                require(ObservatoryPalette.swapGradientStep(4), "Swap found no other block for a gradient step");
+                var swapped = ObservatoryPalette.gradientShown().steps().stream().map(match -> match.swatch().block()).toList();
+                require(!swapped.get(4).equals(before.get(4)), "Swap kept the gradient step " + before.get(4));
+                require(new HashSet<>(swapped).size() == GRADIENT_STEPS, "A swapped gradient repeats a block: " + swapped);
+                require(ObservatoryPalette.chooseGradientStep(1, before.get(4)), "Could not choose a block for a gradient step");
+                var chosen = ObservatoryPalette.gradientShown().steps().stream().map(match -> match.swatch().block()).toList();
+                require(chosen.get(1).equals(before.get(4)) && chosen.get(4).equals(swapped.get(4)), "Chosen steps did not hold: " + chosen);
+                require(new HashSet<>(chosen).size() == GRADIENT_STEPS, "A chosen gradient repeats a block: " + chosen);
+                require(ObservatoryPalette.releaseGradientStep(1), "Auto did not release a chosen step");
+                require(!ObservatoryPalette.releaseGradientStep(1), "Auto released a step twice");
+                mark("PALETTE_STEP_SWAPPED " + before.get(4) + " -> " + swapped.get(4));
+                PalettePanel.setGradientUp(true);
                 stage = Stage.GRADIENT_WALL_SHOWN;
                 wait = 20;
             }
@@ -257,12 +271,12 @@ public final class PaletteSmoke {
                 if (!(game.screen instanceof ObservatoryScreen screen)) return;
                 var wall = largestWall(screen);
                 require(wall != null && wall.rows() >= 3 && wall.columns() >= GRADIENT_STEPS, "No gradient wall");
-                require(tiles(screen) == null, "The wall did not replace the results");
+                require(tiles(screen) != null && tiles(screen).items().size() == GRADIENT_STEPS, "The gradient steps left the wall's side");
                 mark("PALETTE_WALL " + wall.columns() + "x" + wall.rows());
                 shown("PALETTE_GRADIENT_WALL_SHOWN", Stage.VARIATION);
             }
             case VARIATION -> {
-                ObservatoryPalette.setPreview(false);
+                PalettePanel.setGradientUp(false);
                 ObservatoryPalette.setMode(ObservatoryPalette.Mode.VARIATION);
                 require(ObservatoryPalette.chooseSource("minecraft:stone"), "No stone");
                 ObservatoryPalette.setMixBlocks(4);
@@ -297,7 +311,7 @@ public final class PaletteSmoke {
                         "The any-look mix stays bunched near its base: " + anyLook.members());
                 LOGGER.info("Palette smoke mix oak planks similar look {} complete={}",
                         planks.members().stream().map(match -> match.swatch().block()).toList(), planks.complete());
-                require(mix.weights().equals(List.of(2, 1, 1, 1)), "Mix weights " + mix.weights());
+                require(mix.weights().equals(List.of(40, 20, 20, 20)), "Mix shares " + mix.weights());
                 var wall = largestWall(screen);
                 require(wall != null && wall.rows() >= 3, "The mix has no wall");
                 require(tiles(screen) != null && tiles(screen).items().size() == 4, "The mix blocks are not tiles");
@@ -326,13 +340,70 @@ public final class PaletteSmoke {
                         ObservatoryPalette.state().mixRules(), BlockSwatch.Face.ALL), "Swap chose another material: " + after);
                 require(ObservatoryPalette.state().mixRules().look() == Variation.Look.ANY, "Look did not change");
                 ObservatoryPalette.changeMixWeight(0, 2);
-                require(ObservatoryPalette.mix().weights().getFirst() == 4, "Weight did not change");
+                require(ObservatoryPalette.mix().weights().getFirst() == 42, "Share did not change: " + ObservatoryPalette.mix().weights());
+                ObservatoryPalette.setMixShare(3, 1);
+                var shares = ObservatoryPalette.mix().weights();
+                require(shares.get(3) == 1 && shares.stream().mapToInt(Integer::intValue).sum() == 100, "A 1% share did not hold: " + shares);
+                // A locked block survives Shuffle; the unlocked one beside it does not.
+                require(ObservatoryPalette.lockMixBlock(2, true), "Could not lock a mix block");
+                String kept = ObservatoryPalette.mix().members().get(2).swatch().block();
+                require(ObservatoryPalette.rerollMix(), "Shuffle found no other blocks");
+                var shuffled = ObservatoryPalette.mix().members().stream().map(match -> match.swatch().block()).toList();
+                require(shuffled.contains(kept) && ObservatoryPalette.mix().locked().contains(kept), "Shuffle dropped the locked " + kept);
+                require(!shuffled.contains(after), "Shuffle kept the unlocked " + after + ": " + shuffled);
+                require(!ObservatoryPalette.swapMixBlock(shuffled.indexOf(kept)), "Swap replaced a locked block");
+                mark("PALETTE_SHUFFLED kept " + kept + " " + shuffled);
                 ObservatoryPalette.setWallStyle(ObservatoryPalette.Mode.VARIATION, WallPattern.Style.SCATTER);
                 mark("PALETTE_SWAPPED " + before + " -> " + after);
                 stage = Stage.VARIATION_SCATTER_SHOWN;
                 wait = 20;
             }
-            case VARIATION_SCATTER_SHOWN -> shown("PALETTE_VARIATION_SCATTER_SHOWN", Stage.HARMONY);
+            case VARIATION_SCATTER_SHOWN -> shown("PALETTE_VARIATION_SCATTER_SHOWN", Stage.VARIATION_FADE);
+            case VARIATION_FADE -> {
+                ObservatoryPalette.setMixBlocks(7);
+                var grown = ObservatoryPalette.mix();
+                LOGGER.info("Palette smoke mix of seven {} shares {}", grown.members().stream().map(match -> match.swatch().block()).toList(),
+                        grown.weights());
+                require(grown.members().size() == 7 && grown.weights().stream().mapToInt(Integer::intValue).sum() == 100,
+                        "The mix did not grow to seven blocks: " + grown.members().size() + " " + grown.weights());
+                ObservatoryPalette.setMixShare(0, 55);
+                ObservatoryPalette.setWallStyle(ObservatoryPalette.Mode.VARIATION, WallPattern.Style.FADE);
+                stage = Stage.VARIATION_FADE_SHOWN;
+                wait = 20;
+            }
+            case VARIATION_FADE_SHOWN -> {
+                if (!(game.screen instanceof ObservatoryScreen screen)) return;
+                require(tiles(screen) != null && tiles(screen).items().size() == 7, "Seven mix blocks are not all tiles");
+                require(largestWall(screen) != null, "The fading mix has no wall");
+                shown("PALETTE_VARIATION_FADE_SHOWN", Stage.ROOM);
+            }
+            case ROOM -> {
+                ObservatoryPalette.setMode(ObservatoryPalette.Mode.ROOM);
+                ObservatoryPalette.setRoomSize(new RoomPlan.Size(9, 11, 5));
+                ObservatoryPalette.setRoomScheme(RoomPlan.Scheme.MATCHING);
+                require(ObservatoryPalette.requireInRoom("minecraft:bookshelf"), "No bookshelf for the room");
+                require(ObservatoryPalette.requireInRoom("minecraft:red_carpet"), "No red carpet for the room");
+                stage = Stage.ROOM_SHOWN;
+                wait = 20;
+            }
+            case ROOM_SHOWN -> {
+                if (!(game.screen instanceof ObservatoryScreen screen)) return;
+                var room = ObservatoryPalette.room();
+                var used = new HashSet<String>(List.of("minecraft:bookshelf", "minecraft:red_carpet"));
+                for (var surface : room.surfaces()) {
+                    LOGGER.info("Palette smoke room {} {} counts {}", surface.surface(), surface.blocks().stream()
+                            .map(match -> match.swatch().block()).toList(), surface.counts());
+                    require(surface.complete() && !surface.blocks().isEmpty(), "The room has no " + surface.surface());
+                    require(surface.counts().stream().mapToInt(Integer::intValue).sum() == surface.area(),
+                            "Block counts do not cover the " + surface.surface() + ": " + surface.counts() + " of " + surface.area());
+                    for (var match : surface.blocks()) {
+                        require(used.add(match.swatch().block()), "The room uses " + match.swatch().block() + " twice");
+                    }
+                }
+                require(room.surfaces().size() == 3, "The room does not plan three surfaces");
+                require(tiles(screen) != null && tiles(screen).items().size() >= 2 + 3, "The room's blocks are not tiles");
+                shown("PALETTE_ROOM_SHOWN", Stage.HARMONY);
+            }
             case HARMONY -> {
                 ObservatoryPalette.setMode(ObservatoryPalette.Mode.HARMONY);
                 require(ObservatoryPalette.chooseSource("minecraft:red_terracotta"), "No red terracotta");
@@ -680,7 +751,7 @@ public final class PaletteSmoke {
     /** The results grid; in Variation, the mix's own tiles. */
     private static TileGrid<?> tiles(Screen screen) {
         for (var child : screen.children()) {
-            if (child instanceof TileGrid<?> grid) return grid;
+            if (child instanceof TileGrid<?> grid && grid.visible) return grid;
         }
         return null;
     }

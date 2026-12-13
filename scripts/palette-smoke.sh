@@ -155,6 +155,10 @@ click_marker PALETTE_LOOK
 wait_for_marker PALETTE_LOOK_CHANGED 45
 wait_for_marker PALETTE_VARIATION_SCATTER_SHOWN 60
 shot variation-scatter
+wait_for_marker PALETTE_VARIATION_FADE_SHOWN 60
+shot variation-fade
+wait_for_marker PALETTE_ROOM_SHOWN 60
+shot room
 wait_for_marker PALETTE_HARMONY_SHOWN 60
 shot harmony
 wait_for_marker PALETTE_HARMONY_WALL_SHOWN 60
@@ -171,6 +175,6 @@ wait_for_marker PALETTE_TAB_KEY_READY 45
 xdotool key --clearmodifiers 9
 wait_for_marker PALETTE_TAB_KEY_OPEN 45
 wait_for_marker PALETTE_COMPLETE 45
-grep -E "Observatory smoke PALETTE_(ADDED|FLAGGED|FLAG_HIDDEN|FLAG_CLEARED|PICKED|WALL|SIMILAR_SWAP|SWAPPED|RELOADED)|Palette smoke (gradient|mix|clipboard|file)" "$log" \
+grep -E "Observatory smoke PALETTE_(ADDED|FLAGGED|FLAG_HIDDEN|FLAG_CLEARED|PICKED|WALL|STEP_SWAPPED|SIMILAR_SWAP|SWAPPED|SHUFFLED|RELOADED)|Palette smoke (gradient|mix|room|clipboard|file)" "$log" \
     | sed -E 's/.*(Observatory smoke |Palette smoke )//'
 echo "Palette searches, picking, gradients, harmonies, saved palettes and reload verified. Evidence: $output"

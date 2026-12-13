@@ -61,9 +61,28 @@ public final class PalettePanel {
     private static View view = View.TILES;
     private static boolean preview;
     private static final Map<Mode, Style> wallStyles = new EnumMap<>(Map.of(
-            Mode.GRADIENT, Style.BLEND, Mode.VARIATION, Style.PATCHES, Mode.HARMONY, Style.BANDS, Mode.PALETTES, Style.BANDS));
+            Mode.GRADIENT, Style.BLEND, Mode.VARIATION, Style.PATCHES, Mode.HARMONY, Style.BANDS, Mode.PALETTES, Style.BANDS,
+            Mode.ROOM, Style.PATCHES));
     private static long wallSeed = 1;
+    private static Fade fade = Fade.SOFT;
+    private static boolean gradientUp;
+    private static boolean choosing;
+    private static String roomQuery = "";
     private static final VariationMix mix = new VariationMix(PalettePanel::changed);
+    private static final GradientPlan gradient = new GradientPlan(PalettePanel::changed);
+    private static final RoomDesign room = new RoomDesign(PalettePanel::changed);
+
+    /** How wide the band is where the shades of a {@link Style#FADE} wall mix. */
+    public enum Fade {
+        CRISP(0), SOFT(0.5), WIDE(1);
+
+        private final double amount;
+
+        Fade(double amount) { this.amount = amount; }
+
+        /** The {@code fade} argument of {@link dev.observatory.palette.WallPattern#layout}. */
+        public double amount() { return amount; }
+    }
 
     private PalettePanel() {}
 
@@ -85,6 +104,7 @@ public final class PalettePanel {
         if (mode == Objects.requireNonNull(value, "mode")) return;
         mode = value;
         highlighted = null;
+        choosing = false;
         changed();
     }
 
@@ -323,7 +343,7 @@ public final class PalettePanel {
         changed();
     }
 
-    /** True when Gradient, Harmony and Palettes show a preview wall in place of their results. */
+    /** True when Harmony and Palettes show a preview wall in place of their results. */
     public static boolean preview() { return preview; }
 
     public static void setPreview(boolean value) {
@@ -334,14 +354,21 @@ public final class PalettePanel {
     }
 
     /** True when the current mode shows its wall now. */
-    public static boolean showsWall() { return mode == Mode.VARIATION || (preview && mode != Mode.MATCH); }
+    public static boolean showsWall() {
+        return switch (mode) {
+            case GRADIENT, VARIATION -> true;
+            case HARMONY, PALETTES -> preview;
+            case MATCH, ROOM -> false;
+        };
+    }
 
     /** The wall layouts a mode offers, first the default. */
     public static List<Style> wallStyles(Mode value) {
         return switch (value) {
             case MATCH -> List.of();
             case GRADIENT -> List.of(Style.BLEND, Style.BANDS);
-            case VARIATION -> List.of(Style.PATCHES, Style.SCATTER);
+            case VARIATION -> List.of(Style.PATCHES, Style.FADE, Style.SCATTER);
+            case ROOM -> List.of(Style.PATCHES, Style.FADE, Style.SCATTER);
             case HARMONY, PALETTES -> List.of(Style.BANDS, Style.BLEND, Style.SCATTER, Style.PATCHES);
         };
     }
@@ -363,8 +390,70 @@ public final class PalettePanel {
         changed();
     }
 
+    /** How far the shades of a fading-patches wall mix into each other. */
+    public static Fade fade() { return fade; }
+
+    public static void setFade(Fade value) {
+        game();
+        if (fade == Objects.requireNonNull(value, "fade")) return;
+        fade = value;
+        changed();
+    }
+
+    /** True when the gradient's sample wall runs from its first step at the bottom to its last at the top. */
+    public static boolean gradientUp() { return gradientUp; }
+
+    public static void setGradientUp(boolean value) {
+        game();
+        if (gradientUp == value) return;
+        gradientUp = value;
+        changed();
+    }
+
+    /**
+     * True while Gradient or Variation lists blocks to choose from for the selected step or mix
+     * block, in place of the sample wall.
+     */
+    public static boolean choosing() { return choosing; }
+
+    public static void setChoosing(boolean value) {
+        game();
+        if (choosing == value) return;
+        choosing = value;
+        changed();
+    }
+
     /** The Variation mode's mix; its blocks follow {@link #source()} and {@link #filter()}. */
     public static VariationMix mix() { return mix; }
+
+    /** The Gradient mode's blocks and pinned steps; they follow {@link #stops()}, {@link #steps()} and {@link #filter()}. */
+    public static GradientPlan gradient() { return gradient; }
+
+    /** The Room mode's required blocks, size and scheme. */
+    public static RoomDesign room() { return room; }
+
+    /** The Room mode's search text: part of the name of a block the room must contain. */
+    public static String roomQuery() { return roomQuery; }
+
+    public static void setRoomQuery(String text) {
+        game();
+        String value = Objects.requireNonNull(text, "text");
+        value = value.substring(0, Math.min(MAX_QUERY_LENGTH, value.length()));
+        if (value.equals(roomQuery)) return;
+        roomQuery = value;
+        highlighted = null;
+        changed();
+    }
+
+    /** Adds a catalog block to the room's required blocks and clears the search; false when unknown or the list is full. */
+    public static boolean requireInRoom(String block) {
+        game();
+        var swatch = BlockColorCatalog.index().find(block);
+        if (swatch.isEmpty() || !room.require(swatch.get())) return false;
+        roomQuery = "";
+        changed();
+        return true;
+    }
 
     /** The block highlighted in the current result list, or null. */
     public static String highlighted() { return highlighted; }
@@ -380,7 +469,8 @@ public final class PalettePanel {
 
     /**
      * Closes the panel so the next left click on a block takes its color: into the source in Match,
-     * Variation and Harmony, or into the selected stop in Gradient. A right click cancels.
+     * Variation and Harmony, into the selected stop in Gradient, or as a required block in Room. A
+     * right click cancels.
      */
     public static boolean pickInWorld() {
         var minecraft = game();
@@ -398,6 +488,7 @@ public final class PalettePanel {
         if (aimed.isEmpty()) return false;
         var choice = ColorChoice.block(aimed.get(), BlockColorCatalog.name(aimed.get().block()));
         if (picking instanceof PickStop stop && stop.index() < stops.size()) setStop(stop.index(), choice);
+        else if (mode == Mode.ROOM) requireAimed(aimed.get());
         else setSource(choice);
         picking = null;
         ClientPanel.open(Tab.PALETTE);
@@ -418,8 +509,16 @@ public final class PalettePanel {
         if (aimed.isEmpty()) return false;
         if (mode == Mode.PALETTES) setMode(Mode.MATCH);
         if (mode == Mode.GRADIENT) setStop(selectedStop, ColorChoice.block(aimed.get(), BlockColorCatalog.name(aimed.get().block())));
+        else if (mode == Mode.ROOM) requireAimed(aimed.get());
         else setSource(ColorChoice.block(aimed.get(), BlockColorCatalog.name(aimed.get().block())));
         return ClientPanel.open(Tab.PALETTE);
+    }
+
+    /** A block picked in the world joins the room as the catalog knows it, without its biome tint. */
+    private static void requireAimed(BlockSwatch aimed) {
+        room.require(BlockColorCatalog.index().find(aimed.block()).orElse(aimed));
+        roomQuery = "";
+        changed();
     }
 
     // Saved palettes
@@ -502,5 +601,6 @@ public final class PalettePanel {
     public static void reset() {
         picking = null;
         highlighted = null;
+        choosing = false;
     }
 }

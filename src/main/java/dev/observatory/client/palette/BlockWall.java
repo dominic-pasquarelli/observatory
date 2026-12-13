@@ -26,7 +26,8 @@ public final class BlockWall extends AbstractWidget {
         public Entry(String block, int rgb) { this(block, rgb, null); }
     }
 
-    private record Content(List<Entry> entries, List<Integer> weights, Style style, long seed, Face face) {}
+    private record Content(List<Entry> entries, List<Integer> weights, Style style, long seed, Face face, double fade,
+            boolean upward) {}
 
     private final int preferredCell;
     private final Function<Entry, Component> describe;
@@ -48,11 +49,21 @@ public final class BlockWall extends AbstractWidget {
 
     /** Sets what to show; the layout is recomputed only when something changed. */
     public void setContent(List<Entry> entries, List<Integer> weights, Style style, long seed, Face face) {
+        setContent(entries, weights, style, seed, face, 0.5, false);
+    }
+
+    /**
+     * @param fade how far the shades of a {@link Style#FADE} wall mix; see {@link WallPattern#layout}
+     * @param upward true to run bands from the first entry at the bottom to the last at the top,
+     *     the way a gradient is usually built on a wall, instead of left to right
+     */
+    public void setContent(List<Entry> entries, List<Integer> weights, Style style, long seed, Face face, double fade,
+            boolean upward) {
         if (entries.size() != weights.size()) throw new IllegalArgumentException("One weight per entry");
-        var next = new Content(List.copyOf(entries), List.copyOf(weights), style, seed, face);
+        var next = new Content(List.copyOf(entries), List.copyOf(weights), style, seed, face, fade, upward);
         if (next.equals(content)) return;
         boolean sameLayout = content != null && content.weights.equals(next.weights) && content.style == next.style
-                && content.seed == next.seed;
+                && content.seed == next.seed && content.fade == next.fade && content.upward == next.upward;
         content = next;
         if (!sameLayout) cells = null;
     }
@@ -77,19 +88,34 @@ public final class BlockWall extends AbstractWidget {
         columns = Math.max(1, Math.min(WallPattern.MAX_SIZE, getWidth() / cell));
         rows = strip ? 1 : Math.max(1, Math.min(WallPattern.MAX_SIZE, getHeight() / cell));
         boolean banded = content.style == Style.BANDS || content.style == Style.BLEND;
-        if (banded && columns < count) {
+        boolean upward = content.upward && banded && !strip;
+        if (upward && rows < count) {
+            // Every entry needs at least one row: shrink the cells.
+            rows = Math.min(WallPattern.MAX_SIZE, count);
+            cell = Math.max(2, getHeight() / rows);
+            columns = Math.max(1, Math.min(WallPattern.MAX_SIZE, getWidth() / cell));
+        } else if (!upward && banded && columns < count) {
             // Every entry needs at least one column: shrink the cells.
             columns = Math.min(WallPattern.MAX_SIZE, count);
             cell = Math.max(2, getWidth() / columns);
             if (!strip) rows = Math.max(1, Math.min(WallPattern.MAX_SIZE, getHeight() / cell));
-        } else if (banded && content.style == Style.BANDS && content.weights.stream().distinct().count() == 1) {
+        } else if (!upward && banded && content.style == Style.BANDS && content.weights.stream().distinct().count() == 1) {
             // Equal bands look tidier when each is the same number of columns wide.
             columns = columns / count * count;
         }
         if (strip) cell = Math.min(cell, getWidth() / columns);
         left = getX() + (getWidth() - columns * cell) / 2;
         top = getY() + (getHeight() - rows * cell) / 2;
-        cells = WallPattern.layout(content.weights, columns, rows, content.style, content.seed);
+        if (!upward) {
+            cells = WallPattern.layout(content.weights, columns, rows, content.style, content.seed, content.fade);
+            return;
+        }
+        // Lay the bands out along the height, then stand them up with the first entry at the bottom.
+        int[] flat = WallPattern.layout(content.weights, rows, columns, content.style, content.seed, content.fade);
+        cells = new int[columns * rows];
+        for (int row = 0; row < rows; row++) {
+            for (int column = 0; column < columns; column++) cells[row * columns + column] = flat[column * rows + rows - 1 - row];
+        }
     }
 
     @Nullable private Entry entryAt(double mouseX, double mouseY) {

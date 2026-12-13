@@ -18,10 +18,10 @@ import java.util.Set;
  */
 public final class Variation {
     public static final int MIN_BLOCKS = 2;
-    public static final int MAX_BLOCKS = 6;
+    public static final int MAX_BLOCKS = 12;
     public static final int DEFAULT_BLOCKS = 4;
-    /** Weights are whole parts from 1 to this. */
-    public static final int MAX_WEIGHT = 9;
+    /** The most blocks {@link #candidates} lists. */
+    public static final int MAX_CANDIDATES = 120;
     /**
      * How much more a change of hue or saturation counts than the same change of lightness. Natural
      * weathering mostly lightens and darkens a surface; a grey wall with brown or purple blocks in
@@ -113,6 +113,18 @@ public final class Variation {
      */
     public static Result suggest(SwatchIndex index, ColorChoice source, int count, Rules rules, SwatchFilter filter,
             Set<String> excluded) {
+        return suggest(index, source, count, rules, filter, excluded, List.of());
+    }
+
+    /**
+     * Like {@link #suggest(SwatchIndex, ColorChoice, int, Rules, SwatchFilter, Set)}, but {@code kept}
+     * blocks join the mix first, right after the base and in the order given, whether or not they
+     * fit the rules: the player locked them. Blocks the index does not have, the base itself and
+     * repeats are skipped. The remaining places are filled as usual, as far as possible from the
+     * base and the kept blocks.
+     */
+    public static Result suggest(SwatchIndex index, ColorChoice source, int count, Rules rules, SwatchFilter filter,
+            Set<String> excluded, List<String> kept) {
         validate(count);
         BlockSwatch base = source.swatch();
         Match baseMatch;
@@ -128,6 +140,14 @@ public final class Variation {
         members.add(base);
         var result = new ArrayList<Match>(count);
         result.add(baseMatch);
+        int baseColor = base.color(filter.face());
+        for (String block : kept) {
+            if (members.size() >= count) break;
+            BlockSwatch swatch = index.find(block).orElse(null);
+            if (swatch == null || members.contains(swatch)) continue;
+            members.add(swatch);
+            result.add(new Match(swatch, swatch.color(filter.face()), ColorMath.deltaE(baseColor, swatch.color(filter.face()))));
+        }
         while (members.size() < count) {
             Optional<Match> next = furthest(index, members, rules, filter, excluded, List.of());
             if (next.isEmpty()) break;
@@ -153,6 +173,54 @@ public final class Variation {
         var tried = new ArrayList<OkLab>();
         for (String block : skip) index.find(block).ifPresent(swatch -> tried.add(ColorMath.toOkLab(swatch.color(filter.face()))));
         return furthest(index, kept, rules, filter, skip, tried);
+    }
+
+    /**
+     * Every block that could stand in a mix around {@code base}: within the spread and fitting the
+     * rules, nearest the base's color first, at most {@link #MAX_CANDIDATES}. Each match's ΔE is
+     * its plain distance from the base. For choosing a block by hand instead of taking a suggestion.
+     */
+    public static List<Match> candidates(SwatchIndex index, BlockSwatch base, Rules rules, SwatchFilter filter,
+            Set<String> excluded) {
+        var face = filter.face();
+        OkLab lab = ColorMath.toOkLab(base.color(face));
+        var skip = new HashSet<>(excluded);
+        skip.add(base.block());
+        var result = new ArrayList<Match>();
+        for (Match candidate : index.within(lab, filter, rules.spread().radius(), skip)) {
+            if (!fits(base, candidate.swatch(), rules, face)) continue;
+            if (difference(lab, ColorMath.toOkLab(candidate.shownColor())) > rules.spread().radius()) continue;
+            result.add(candidate);
+            if (result.size() >= MAX_CANDIDATES) break;
+        }
+        return List.copyOf(result);
+    }
+
+    /**
+     * The order that lays a mix out as patches fading into the base, for {@link WallPattern.Style#FADE}:
+     * blocks darker than the base first, the most different first; then the base (index 0 of
+     * {@code colors}); then the lighter blocks, the most different last. Neighbors in this order
+     * touch on the wall, so each patch has the most different block at its core and steps back
+     * through the in-between shades to the base around it.
+     *
+     * @param colors the base's color first, then every other block's
+     * @return positions into {@code colors}
+     */
+    public static List<Integer> fadeOrder(List<Integer> colors) {
+        if (colors.isEmpty()) return List.of();
+        OkLab base = ColorMath.toOkLab(colors.getFirst());
+        double[] signed = new double[colors.size()];
+        var order = new ArrayList<Integer>(colors.size());
+        for (int i = 0; i < colors.size(); i++) {
+            OkLab lab = ColorMath.toOkLab(colors.get(i));
+            signed[i] = i == 0 ? 0 : (lab.l() < base.l() ? -1 : 1) * Math.max(difference(base, lab), 1e-9);
+            order.add(i);
+        }
+        order.sort((first, second) -> {
+            int compared = Double.compare(signed[first], signed[second]);
+            return compared != 0 ? compared : Integer.compare(first, second);
+        });
+        return List.copyOf(order);
     }
 
     /**

@@ -11,6 +11,10 @@ public final class WallPattern {
     public static final int MAX_SIZE = 64;
     /** Patch size in cells for {@link Style#PATCHES}. */
     private static final double PATCH_SCALE = 2.6;
+    /** Patch size in cells for {@link Style#FADE}: larger, so patches read as separate spots. */
+    private static final double FADE_SCALE = 3.4;
+    /** How far the widest fade stirs neighboring shades together, as a part of the noise range. */
+    private static final double FADE_JITTER = 0.34;
 
     public enum Style {
         /** Left to right, one column band per entry, as wide as its weight. */
@@ -26,7 +30,14 @@ public final class WallPattern {
          * Clumps of each block, in proportion to its weight. Neighbors in the list touch most, so
          * order the entries by lightness for patches that shade naturally.
          */
-        PATCHES
+        PATCHES,
+        /**
+         * Patches that fade into their surroundings: like {@link #PATCHES}, but larger, and where two
+         * shades meet their cells are stirred together over a band whose width is the layout's
+         * {@code fade}. Order the entries with {@link Variation#fadeOrder} so the base lies between
+         * its darker and lighter blocks.
+         */
+        FADE
     }
 
     private WallPattern() {}
@@ -36,6 +47,15 @@ public final class WallPattern {
      * @return the entry index of each cell, row by row from the top-left corner
      */
     public static int[] layout(List<Integer> weights, int width, int height, Style style, long seed) {
+        return layout(weights, width, height, style, seed, 0.5);
+    }
+
+    /**
+     * @param fade for {@link Style#FADE}, how wide the band is where neighboring shades mix: 0 for
+     *     crisp patch edges, 1 for the widest fade. Other styles ignore it.
+     */
+    public static int[] layout(List<Integer> weights, int width, int height, Style style, long seed, double fade) {
+        if (!(fade >= 0 && fade <= 1)) throw new IllegalArgumentException("Fade must be 0 to 1");
         if (weights.isEmpty() || weights.stream().anyMatch(weight -> weight < 0)
                 || weights.stream().mapToInt(Integer::intValue).sum() <= 0) {
             throw new IllegalArgumentException("Weights must be non-negative and not all zero");
@@ -54,6 +74,10 @@ public final class WallPattern {
             case PATCHES -> ranked(weights, width, height, (x, y) ->
                     smooth(x / PATCH_SCALE, y / PATCH_SCALE, seed) * 0.75
                             + smooth(x / (PATCH_SCALE / 2), y / (PATCH_SCALE / 2), seed + 1) * 0.25);
+            case FADE -> ranked(weights, width, height, (x, y) ->
+                    smooth(x / FADE_SCALE, y / FADE_SCALE, seed) * 0.85
+                            + smooth(x / (FADE_SCALE / 2), y / (FADE_SCALE / 2), seed + 1) * 0.15
+                            + (hash(x, y, seed ^ 0x2545F4914F6CDD1DL) - 0.5) * FADE_JITTER * fade);
         };
     }
 

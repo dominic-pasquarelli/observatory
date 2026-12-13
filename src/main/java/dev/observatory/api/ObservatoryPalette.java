@@ -8,6 +8,7 @@ import dev.observatory.palette.EffortFlags;
 import dev.observatory.palette.Gradients;
 import dev.observatory.palette.Harmony;
 import dev.observatory.palette.PaletteBook;
+import dev.observatory.palette.RoomPlan;
 import dev.observatory.palette.SwatchFilter;
 import dev.observatory.palette.SwatchIndex;
 import dev.observatory.palette.Variation;
@@ -27,7 +28,8 @@ import java.util.Set;
 public final class ObservatoryPalette {
     private ObservatoryPalette() {}
 
-    public enum Mode { MATCH, GRADIENT, VARIATION, HARMONY, PALETTES }
+    /** {@code ROOM} was added after {@code PALETTES}, so earlier values keep their ordinals. */
+    public enum Mode { MATCH, GRADIENT, VARIATION, HARMONY, PALETTES, ROOM }
     public enum Phase { IDLE, INDEXING, READY }
     public enum CopyFormat { HEX, IDS }
     /** How results are shown: texture tiles with a details line, or rows of text. */
@@ -44,8 +46,8 @@ public final class ObservatoryPalette {
      * The Palette tab's current choices. View, preview and the mix settings last for the session.
      *
      * @param filter includes the effort flags and whether they are on
-     * @param preview true when Gradient, Harmony or Palettes show a wall instead of the results;
-     *     Variation always shows its wall
+     * @param preview true when Harmony or Palettes show a wall instead of the results; Gradient and
+     *     Variation always show their wall
      */
     public record State(Mode mode, SwatchFilter filter, String query, ColorChoice source, List<ColorChoice> stops,
             int selectedStop, int steps, boolean eachOnce, Harmony harmony, boolean picking, View view, boolean preview,
@@ -55,10 +57,11 @@ public final class ObservatoryPalette {
      * The Variation mode's mix.
      *
      * @param members the base first; see {@link Variation.Result}
-     * @param weights parts of the wall for each member, in the same order
+     * @param weights percent of the wall for each member, in the same order; they add up to 100
      * @param complete false when fewer blocks than asked for fit the spread
+     * @param locked the members that stay through {@link #rerollMix()} and rule changes
      */
-    public record Mix(List<SwatchIndex.Match> members, List<Integer> weights, boolean complete) {}
+    public record Mix(List<SwatchIndex.Match> members, List<Integer> weights, boolean complete, Set<String> locked) {}
 
     // The block color catalog
 
@@ -104,7 +107,7 @@ public final class ObservatoryPalette {
     /** The current mix, as the Variation mode shows it; empty until that mode has been shown once. */
     public static Mix mix() {
         var mix = PalettePanel.mix();
-        return new Mix(mix.members(), mix.weights(), mix.complete());
+        return new Mix(mix.members(), mix.shares(), mix.complete(), mix.lockedBlocks());
     }
 
     public static void setView(View view) { PalettePanel.setView(view); }
@@ -124,11 +127,59 @@ public final class ObservatoryPalette {
     public static void setMixMaterial(Variation.Material material) { PalettePanel.mix().setMaterial(material); }
     public static void setMixLook(Variation.Look look) { PalettePanel.mix().setLook(look); }
 
-    /** Adds or removes parts of a mix member's weight, from 1 to {@link Variation#MAX_WEIGHT}. */
-    public static void changeMixWeight(int position, int delta) { PalettePanel.mix().changeWeight(position, delta); }
+    /** Adds or removes percentage points of a mix member's share; the others keep their proportions. */
+    public static void changeMixWeight(int position, int delta) {
+        PalettePanel.mix().setShare(position, PalettePanel.mix().percent(position) + delta);
+    }
 
-    /** Replaces a mix member other than the base; false when no other block fits. */
+    /** Gives a mix member an exact share from 1 percent up; the others keep their proportions. */
+    public static void setMixShare(int position, int percent) { PalettePanel.mix().setShare(position, percent); }
+
+    /** Replaces an unlocked mix member other than the base; false when no other block fits. */
     public static boolean swapMixBlock(int position) { return PalettePanel.mix().swap(position); }
+
+    /** Locks a mix member other than the base so rerolls and rule changes keep it, or unlocks it. */
+    public static boolean lockMixBlock(int position, boolean locked) { return PalettePanel.mix().setLocked(position, locked); }
+
+    /** Replaces every unlocked mix member except the base; false when no other blocks fit. */
+    public static boolean rerollMix() { return PalettePanel.mix().reroll(); }
+
+    /** Puts a block of the caller's choosing in the mix and locks it; false for the base or an unknown block. */
+    public static boolean chooseMixBlock(int position, String block) { return PalettePanel.mix().choose(position, block); }
+
+    /** Takes a member other than the base out of the mix; a mix keeps at least two blocks. */
+    public static boolean removeMixBlock(int position) { return PalettePanel.mix().remove(position); }
+
+    /** The Gradient mode's current blocks, as the tab shows them, including pinned steps. */
+    public static Gradients.Result gradientShown() { return PalettePanel.gradient().result(); }
+
+    /** Pins the next closest block to a gradient step, counted from 0; false when there is none. */
+    public static boolean swapGradientStep(int step) { return PalettePanel.gradient().swap(step); }
+
+    /** Pins a block of the caller's choosing to a gradient step; false when the catalog does not have it. */
+    public static boolean chooseGradientStep(int step, String block) { return PalettePanel.gradient().choose(step, block); }
+
+    /** Lets a pinned gradient step take the suggested block again. */
+    public static boolean releaseGradientStep(int step) { return PalettePanel.gradient().release(step); }
+
+    /**
+     * Wall, floor and ceiling mixes for a room that must contain {@code required}; see {@link RoomPlan#plan}.
+     * Each surface starts from its first suggestion.
+     */
+    public static RoomPlan.Result roomPlan(List<RoomPlan.Required> required, RoomPlan.Size size, RoomPlan.Scheme scheme,
+            int blocksPerSurface, SwatchFilter filter) {
+        return RoomPlan.plan(BlockColorCatalog.index(), required, size, scheme, blocksPerSurface, Variation.Rules.DEFAULT,
+                filter, java.util.Map.of());
+    }
+
+    /** The Room mode's current plan, as the tab shows it; empty until that mode has been shown once. */
+    public static RoomPlan.Result room() { return PalettePanel.room().result(); }
+
+    /** Adds a block the room must contain, or one more of it; false when unknown or the list is full. */
+    public static boolean requireInRoom(String block) { return PalettePanel.requireInRoom(block); }
+
+    public static void setRoomSize(RoomPlan.Size size) { PalettePanel.room().setSize(size); }
+    public static void setRoomScheme(RoomPlan.Scheme scheme) { PalettePanel.room().setScheme(scheme); }
 
     public static void setMode(Mode mode) { PalettePanel.setMode(mode); }
     /** Sets the face, pool, texture and mod filters; the effort flags and their switch are kept. */
