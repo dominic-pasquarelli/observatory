@@ -302,7 +302,7 @@ public final class SiteSmoke {
         });
     }
 
-    /** A 5 by 5 oak deck under the player with a polished andesite shaft, and a kit with the style's blocks. */
+    /** A 5 by 5 oak deck under the player with a polished andesite shaft, one oak block outside it, and a kit with the style's blocks. */
     private static BlockPos installFixture(ServerLevel level) {
         var player = kit.player(level);
         BlockPos feet = player.blockPosition();
@@ -310,7 +310,10 @@ public final class SiteSmoke {
             for (int dz = -4; dz <= 4; dz++) {
                 for (int dy = 0; dy <= 3; dy++) level.setBlockAndUpdate(feet.offset(dx, dy, dz), Blocks.AIR.defaultBlockState());
                 boolean deck = Math.abs(dx) <= 2 && Math.abs(dz) <= 2;
-                var floor = !deck ? Blocks.GRASS_BLOCK : dx == 1 && dz == 1 ? Blocks.POLISHED_ANDESITE : Blocks.OAK_PLANKS;
+                // Oak just outside the deck too, so one click breaks it when the smoke checks nothing refills there.
+                boolean outsideOak = dx == -3 && dz == -1;
+                var floor = outsideOak ? Blocks.OAK_PLANKS : !deck ? Blocks.GRASS_BLOCK
+                        : dx == 1 && dz == 1 ? Blocks.POLISHED_ANDESITE : Blocks.OAK_PLANKS;
                 level.setBlockAndUpdate(feet.offset(dx, -1, dz), floor.defaultBlockState());
             }
         }
