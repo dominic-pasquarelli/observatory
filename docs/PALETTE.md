@@ -181,7 +181,7 @@ How the surfaces are chosen:
 
 - The target color starts from the average of the required blocks, weighted by their counts. With none listed it starts from a neutral grey-brown.
 - The floor is darker than the walls and the ceiling lighter. Walls keep away from the required blocks' lightness, so dark shelves get paler walls and pale furniture gets darker ones.
-- Walls are matched on their side faces, the floor and ceiling on their top faces. Each surface is a [Variation](#mix-blocks-for-texture) mix with the default rules: Medium spread, Same material, Similar look.
+- Walls are matched on their side faces, the floor and ceiling on their top faces. Each surface is a [Variation](#mix-blocks-for-texture) mix that starts with the default rules: Medium spread, Same material, Similar look. When too few blocks fit, it allows any look, then a bold spread. Ores, machines and blocks with a front are not chosen to cover a surface.
 - No block is used on two surfaces, and required blocks are not used as a surface.
 
 Select a surface's color or one of its blocks, then:

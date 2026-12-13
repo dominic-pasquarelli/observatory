@@ -4,7 +4,9 @@ import dev.observatory.palette.BlockSwatch.Face;
 import dev.observatory.palette.ColorMath.OkLab;
 import dev.observatory.palette.SwatchIndex.Match;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.Set;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -19,6 +21,8 @@ import java.util.Objects;
  * <p>This is a starting point for a build, not a rule of design: it compares average colors only.
  */
 public final class RoomPlan {
+    /** How many extra near blocks are read to find bases that suit a whole surface. */
+    private static final int BASE_SEARCH = 24;
     public static final int MAX_REQUIRED = 8;
     public static final int MAX_COUNT = 999;
     public static final int MIN_SIDE = 2;
@@ -126,7 +130,7 @@ public final class RoomPlan {
             int target = target(anchor, surface, scheme);
             SwatchFilter faced = filter.withFace(surface.face());
             int skip = Math.max(0, skipped.getOrDefault(surface, 0));
-            var bases = index.nearest(target, faced, skip + 1, used);
+            var bases = bases(index, target, faced, skip + 1, used);
             if (bases.isEmpty()) {
                 surfaces.add(new SurfacePlan(surface, target, List.of(), List.of(), size.area(surface), List.of(), false));
                 continue;
@@ -136,8 +140,7 @@ public final class RoomPlan {
             List<Match> blocks = List.of(base);
             boolean complete = true;
             if (blocksPerSurface > 1) {
-                var mix = Variation.suggest(index, ColorChoice.block(base.swatch(), base.swatch().block()), blocksPerSurface,
-                        rules, faced, used);
+                var mix = mix(index, base, blocksPerSurface, rules, faced, used);
                 var members = new ArrayList<>(mix.members());
                 // The base's distance is from the surface's target, not from itself.
                 members.set(0, base);
@@ -151,6 +154,32 @@ public final class RoomPlan {
             surfaces.add(new SurfacePlan(surface, target, blocks, shares, size.area(surface), List.copyOf(counts), complete));
         }
         return new Result(anchor, List.copyOf(surfaces));
+    }
+
+    /**
+     * The closest blocks fit to cover a surface: ores, blocks with a front, machines and the like
+     * are passed over, as they are for a mix, unless nothing else is near.
+     */
+    private static List<Match> bases(SwatchIndex index, int target, SwatchFilter faced, int wanted, Set<String> used) {
+        var near = index.nearest(target, faced, wanted + BASE_SEARCH, used);
+        var plain = near.stream().filter(match -> Collections.disjoint(match.swatch().traits(), Variation.KEEP_OUT)).limit(wanted).toList();
+        return plain.isEmpty() ? near.stream().limit(wanted).toList() : plain;
+    }
+
+    /**
+     * A mix around the base under the rules. When too few blocks fit, the look rule is dropped,
+     * then the spread widened, so a surface gets its blocks where the catalog has them at all.
+     */
+    private static Variation.Result mix(SwatchIndex index, Match base, int count, Variation.Rules rules, SwatchFilter faced,
+            Set<String> used) {
+        var source = ColorChoice.block(base.swatch(), base.swatch().block());
+        var result = Variation.suggest(index, source, count, rules, faced, used);
+        if (result.complete()) return result;
+        var anyLook = Variation.suggest(index, source, count, rules.withLook(Variation.Look.ANY), faced, used);
+        if (anyLook.complete() || rules.spread() == Variation.Spread.BOLD) return anyLook;
+        var wide = Variation.suggest(index, source, count,
+                rules.withLook(Variation.Look.ANY).withSpread(Variation.Spread.BOLD), faced, used);
+        return wide.members().size() > anyLook.members().size() ? wide : anyLook;
     }
 
     /** The color the required blocks read as together: their side faces averaged by count in linear light. */

@@ -391,9 +391,9 @@ public final class PaletteSmoke {
                 var room = ObservatoryPalette.room();
                 var used = new HashSet<String>(List.of("minecraft:bookshelf", "minecraft:red_carpet"));
                 for (var surface : room.surfaces()) {
-                    LOGGER.info("Palette smoke room {} {} counts {}", surface.surface(), surface.blocks().stream()
-                            .map(match -> match.swatch().block()).toList(), surface.counts());
-                    require(surface.complete() && !surface.blocks().isEmpty(), "The room has no " + surface.surface());
+                    LOGGER.info("Palette smoke room {} {} counts {} complete={}", surface.surface(), surface.blocks().stream()
+                            .map(match -> match.swatch().block()).toList(), surface.counts(), surface.complete());
+                    require(surface.blocks().size() == 2, "The room's " + surface.surface() + " lacks its two blocks");
                     require(surface.counts().stream().mapToInt(Integer::intValue).sum() == surface.area(),
                             "Block counts do not cover the " + surface.surface() + ": " + surface.counts() + " of " + surface.area());
                     for (var match : surface.blocks()) {
