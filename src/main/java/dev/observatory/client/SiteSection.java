@@ -74,6 +74,7 @@ final class SiteSection extends AbstractSection {
         }
         pane.addFooter(footer());
         shownKey = pane.rebuildKey();
+        dirty = false;
         shownTool = SiteTools.tool();
         refresh();
     }

@@ -114,7 +114,7 @@ final class SitePaintPane implements SitePane {
         SitePlan plan = SiteSession.plan();
         var book = SiteSession.book();
         return List.of(book.active(), book.sites().size(), plan == null ? "" : plan.name(), plan == null ? "" : plan.box(),
-                plan == null ? 0 : plan.paint().isEmpty() ? 0 : 1, String.valueOf(SiteSession.problem()));
+                String.valueOf(SiteSession.problem()));
     }
 
     @Override public Header header() {

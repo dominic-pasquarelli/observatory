@@ -237,6 +237,8 @@ public final class SiteSmoke {
         kit.add(game -> {
             expected = planned(spot[0]);
             spot[0] = at(-1, -2, -1);
+            // Hand swap acts while the player holds one of the plan's blocks.
+            game.player.getInventory().selected = 0;
             return expected != null;
         });
         clickBlock(spot, Direction.UP, "right");
