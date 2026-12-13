@@ -17,6 +17,7 @@ import dev.observatory.client.gui.RowList;
 import dev.observatory.model.InspectionData.MobView;
 import dev.observatory.model.InspectionData.Point;
 import dev.observatory.model.InspectionData.Snapshot;
+import dev.observatory.model.InspectionData.SpawnerRow;
 import java.util.List;
 import java.util.Objects;
 import net.minecraft.Util;
@@ -36,7 +37,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import org.lwjgl.glfw.GLFW;
 
-/** Nearby: the filterable list of observed mobs. */
+/** Nearby: the filterable list of observed mobs and loaded monster spawners. */
 final class NearbySection extends AbstractSection {
     private static final int MIN_SEARCH_WIDTH = 90;
     private static final int CHIP_HEIGHT = 12;
@@ -46,18 +47,23 @@ final class NearbySection extends AbstractSection {
     private static final Component UNPIN_HINT = Component.translatable("observatory_debug.nearby.unpin.tooltip");
     private int chipWidth;
     private static final Tooltip INSPECT_HELP = Tooltip.create(Component.translatable("observatory_debug.nearby.inspect.tooltip"));
+    private static final Tooltip CHECK_SPAWNER_HELP = Tooltip.create(
+            Component.translatable("observatory_debug.nearby.spawner.inspect.tooltip"));
+    private static final String SPAWNERS_TRUNCATED =
+            Component.translatable("observatory_debug.nearby.spawners.truncated").getString();
     private static final Tooltip SORT_HELP = Tooltip.create(
             Component.translatable("observatory_debug.nearby.sort.tooltip"));
     private CycleButton<NearbyCategory> categoryButton;
     private CycleButton<NearbyOrder.Sort> sortButton;
     private EditBox searchField;
-    private MobList nearby;
+    private NearbyList nearby;
     private Button inspectButton;
     private Snapshot displayed;
     private NearbyCategory shownCategory;
     private String shownSearch;
     private String summary = "";
     private int summaryCount = -1, summaryTotal = -1;
+    private boolean summaryTruncated;
     private Component messageHint = Component.empty();
 
     NearbySection(PanelHost host, PanelLayout layout) { super(host, layout); }
@@ -69,7 +75,7 @@ final class NearbySection extends AbstractSection {
         int categoryWidth = Math.min(108, innerWidth() / 2);
         categoryButton = host.place(CycleButton.builder(PanelText::categoryLabel).withValues(NearbyCategory.values())
                 .withInitialValue(ClientPanel.category()).displayOnlyValue()
-                .create(innerLeft(), contentTop(), categoryWidth, BUTTON_HEIGHT, Component.literal("Mob category"),
+                .create(innerLeft(), contentTop(), categoryWidth, BUTTON_HEIGHT, Component.literal("Nearby category"),
                         (button, selected) -> ClientPanel.setFilter(selected, ClientPanel.search())));
         int x = innerLeft() + categoryWidth + GAP;
         int sortWidth = 12;
@@ -86,17 +92,17 @@ final class NearbySection extends AbstractSection {
             x += sortWidth + GAP;
         }
         searchField = host.place(new EditBox(font, x, contentTop(), innerRight() - x, BUTTON_HEIGHT,
-                Component.literal("Search nearby mobs")));
+                Component.literal("Search nearby mobs and spawners")));
         searchField.setMaxLength(64);
         searchField.setHint(Component.literal("Search name or type"));
         searchField.setValue(ClientPanel.search());
         searchField.setResponder(value -> ClientPanel.setFilter(ClientPanel.category(), value));
         int listTop = contentTop() + 37;
-        nearby = host.place(new MobList(listTop, footer() - listTop - 4));
+        nearby = host.place(new NearbyList(listTop, footer() - listTop - 4));
         inspectButton = host.place(button("Inspect", innerRight() - 150, footer(), 72, this::inspectHighlighted));
         var pick = host.place(new IconButton("Pick in world", Items.SPYGLASS, innerLeft(), footer(), 111,
                 ClientPanel::pickInWorld, false));
-        pick.setTooltip(Tooltip.create(Component.literal("Click a mob or fence in the world")));
+        pick.setTooltip(Tooltip.create(Component.translatable("observatory_debug.nearby.pick.tooltip")));
     }
 
     @Override public void tick(Snapshot snapshot, boolean changed) {
@@ -117,19 +123,20 @@ final class NearbySection extends AbstractSection {
             updateNearby(true);
         }
         nearby.updateSelection();
-        Availability.apply(inspectButton, nearby.getSelected() == null ? Reasons.NO_ROW : Reasons.live(), INSPECT_HELP);
+        Availability.apply(inspectButton, nearby.getSelected() == null ? Reasons.NO_ROW : Reasons.live(),
+                nearby.getSelected() instanceof SpawnerEntry ? CHECK_SPAWNER_HELP : INSPECT_HELP);
     }
 
     @Override public GuiEventListener initialFocus() { return searchField; }
 
     private void updateNearby(boolean resetScroll) {
-        // Order every reported mob first, so changing the filter never reshuffles the rows that remain.
+        // Order every reported row first, so changing the filter never reshuffles the rows that remain.
         Snapshot snapshot = ClientState.snapshot();
-        List<MobView> ordered = NearbyOrder.arrange(ClientPanel.nearbyOrder(), snapshot.mobs(),
+        List<NearbyRow> ordered = NearbyOrder.arrange(ClientPanel.nearbyOrder(), NearbyRows.of(snapshot),
                 ClientPanel.nearbySort(), viewer());
-        // A waiting or expired snapshot has no mobs; keep the order for when they are reported again.
-        if ("ok".equals(snapshot.status())) ClientPanel.setNearbyOrder(NearbyOrder.ids(ordered));
-        nearby.update(ClientPanel.matchingMobs(ordered), resetScroll);
+        // A waiting or expired snapshot has no rows; keep the order for when they are reported again.
+        if ("ok".equals(snapshot.status())) ClientPanel.setNearbyOrder(NearbyOrder.keys(ordered));
+        nearby.update(NearbyRows.matching(ordered, ClientPanel.category(), ClientPanel.search()), resetScroll);
     }
 
     private Point viewer() {
@@ -145,15 +152,18 @@ final class NearbySection extends AbstractSection {
         });
     }
 
-    private void inspectHighlighted() { ClientPanel.inspectHighlightedMob(); }
+    private void inspectHighlighted() { ClientPanel.inspectHighlightedRow(); }
 
     @Override public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY) {
         int count = nearby.children().size();
-        int total = displayed.mobs().size();
-        if (count != summaryCount || total != summaryTotal) {
+        int total = displayed.mobs().size() + displayed.spawners().rows().size();
+        boolean truncated = displayed.spawners().truncated();
+        if (count != summaryCount || total != summaryTotal || truncated != summaryTruncated) {
             summaryCount = count;
             summaryTotal = total;
-            summary = count == total ? total + " reported" : count + " of " + total + " reported";
+            summaryTruncated = truncated;
+            summary = (count == total ? total + " reported" : count + " of " + total + " reported")
+                    + (truncated ? " · " + SPAWNERS_TRUNCATED : "");
         }
         int y = contentTop() + 24;
         graphics.drawString(font, summary, innerLeft(), y, PanelStyle.MUTED);
@@ -163,28 +173,36 @@ final class NearbySection extends AbstractSection {
         }
     }
 
-    private final class MobList extends RowList<MobRow> {
-        MobList(int y, int height) {
+    private final class NearbyList extends RowList<NearbyEntry> {
+        NearbyList(int y, int height) {
             super(minecraft(), innerLeft(), y, innerWidth(), height);
         }
 
-        @Override protected Object keyOf(MobRow row) { return row.mob.id(); }
-        @Override protected void onChosen(MobRow row) { ClientPanel.setNearbyRow(row == null ? null : row.mob.id()); }
+        @Override protected Object keyOf(NearbyEntry row) { return row.key(); }
+        @Override protected void onChosen(NearbyEntry row) { ClientPanel.setNearbyRow(row == null ? null : row.key()); }
 
-        void update(List<MobView> mobs, boolean resetScroll) {
-            reconcile(mobs, MobView::id, MobRow::new, (row, mob) -> row.mob = mob);
+        void update(List<NearbyRow> rows, boolean resetScroll) {
+            reconcile(rows, NearbyRow::key, row -> switch (row) {
+                case NearbyRow.OfMob mob -> new MobRow(mob.mob());
+                case NearbyRow.OfSpawner spawner -> new SpawnerEntry(spawner.spawner());
+            }, NearbyEntry::refresh);
             updateSelection();
             if (resetScroll) setScrollAmount(0);
             else clampScrollAmount();
         }
 
-        void updateSelection() { showSelected(ClientPanel.highlightedNearby()); }
+        void updateSelection() { showSelected(ClientPanel.highlightedNearbyKey()); }
 
         @Override
         protected void renderDecorations(GuiGraphics graphics, int mouseX, int mouseY) {
             if (!children().isEmpty()) return;
             boolean ready = "ok".equals(displayed.status());
-            String message = ready ? "No reported mobs match this filter." : displayed.message();
+            boolean spawnersOnly = ClientPanel.category() == NearbyCategory.SPAWNERS;
+            boolean nothingReported = spawnersOnly ? displayed.spawners().rows().isEmpty()
+                    : displayed.mobs().isEmpty() && displayed.spawners().rows().isEmpty();
+            String message = !ready ? displayed.message()
+                    : spawnersOnly && nothingReported ? "No loaded monster spawner is reported nearby."
+                    : spawnersOnly ? "No reported spawners match this search." : "No reported mobs match this filter.";
             if (message.isBlank()) message = "Waiting for nearby mobs…";
             int y = getY() + 8;
             int center = getX() + getWidth() / 2;
@@ -194,16 +212,19 @@ final class NearbySection extends AbstractSection {
                 y += 11;
             }
             if (ready && y + 11 <= getBottom()) {
-                String hint = displayed.mobs().isEmpty() ? "Move closer to a mob or increase the overlay radius."
-                        : "Try a different category or search.";
+                String hint = !nothingReported ? "Try a different category or search."
+                        : !spawnersOnly ? "Move closer to a mob or increase the overlay radius."
+                        // Spawner rows come from the server; the client view has none to show.
+                        : ClientState.clientOnly() ? ClientState.serverToolsRestriction()
+                        : "Move closer to a spawner or increase the overlay radius.";
                 graphics.drawCenteredString(font, fit(hint, getWidth() - 12), center, y + 2, PanelStyle.MUTED);
             }
         }
 
         @Override
         public boolean keyPressed(int key, int scanCode, int modifiers) {
-            if (key == GLFW.GLFW_KEY_P && getSelected() != null) {
-                getSelected().togglePin();
+            if (key == GLFW.GLFW_KEY_P && getSelected() instanceof MobRow mob) {
+                mob.togglePin();
                 return true;
             }
             if (inspectButton.active && (key == GLFW.GLFW_KEY_ENTER || key == GLFW.GLFW_KEY_KP_ENTER || key == GLFW.GLFW_KEY_SPACE)) {
@@ -214,12 +235,94 @@ final class NearbySection extends AbstractSection {
         }
     }
 
-    private final class MobRow extends ObjectSelectionList.Entry<MobRow> {
-        private MobView mob;
-        private final ItemStack icon;
+    /** What every Nearby row shares: its key, its distance and a double-click that inspects it. */
+    private abstract class NearbyEntry extends ObjectSelectionList.Entry<NearbyEntry> {
         private long lastClick = -1;
         private int shownDistance = -1;
         private String distanceText = "";
+
+        abstract Object key();
+        abstract void refresh(NearbyRow row);
+        abstract Point position();
+
+        /** True when the click landed on a control inside the row rather than on the row itself. */
+        boolean clickedControl(double mouseX, double mouseY) { return false; }
+
+        @Override public boolean mouseClicked(double mouseX, double mouseY, int button) {
+            if (button != 0) return false;
+            if (clickedControl(mouseX, mouseY)) return true;
+            long now = Util.getMillis();
+            boolean inspect = nearby.getSelected() == this && lastClick >= 0 && now - lastClick < 325;
+            lastClick = now;
+            nearby.setSelected(this);
+            if (inspect && ClientState.isFresh()) inspectHighlighted();
+            return true;
+        }
+
+        /** Whole blocks from the viewer to the row's last observed position. */
+        int distance() {
+            var player = minecraft().player;
+            if (player == null) return 0;
+            Point position = position();
+            double dx = player.getX() - position.x(), dy = player.getY() - position.y(), dz = player.getZ() - position.z();
+            return (int) Math.round(Math.sqrt(dx * dx + dy * dy + dz * dz));
+        }
+
+        String distanceText() {
+            int distance = distance();
+            if (distance != shownDistance) {
+                shownDistance = distance;
+                distanceText = Component.translatable("observatory_debug.nearby.distance", distance).getString();
+            }
+            return distanceText;
+        }
+    }
+
+    /** A loaded monster spawner. Inspecting it checks that spawner in the World tab; it has no pin. */
+    private final class SpawnerEntry extends NearbyEntry {
+        private SpawnerRow spawner;
+        private final ItemStack icon = new ItemStack(Items.SPAWNER);
+        private final FittedText fittedName = new FittedText();
+        private final FittedText fittedInfo = new FittedText();
+        private SpawnerRow textFor;
+        private String name = "", info = "";
+
+        SpawnerEntry(SpawnerRow spawner) { this.spawner = spawner; }
+
+        @Override Object key() { return spawner.block(); }
+        @Override void refresh(NearbyRow row) { spawner = ((NearbyRow.OfSpawner) row).spawner(); }
+        @Override Point position() { return spawner.center(); }
+
+        @Override public Component getNarration() {
+            return Component.literal(SpawnerText.name(spawner) + ", " + SpawnerText.status(spawner) + ", ")
+                    .append(Component.translatable("observatory_debug.nearby.distance.narration", distance()))
+                    .append(". ").append(Component.translatable("observatory_debug.nearby.spawner.row"));
+        }
+
+        @Override
+        public void render(GuiGraphics graphics, int index, int y, int x, int width, int height,
+                int mouseX, int mouseY, boolean hovered, float partialTick) {
+            if (hovered && nearby.getSelected() != this) graphics.fill(x, y, x + width - 3, y + height, 0x32FFFFFF);
+            graphics.renderItem(icon, x + 1, y + 3);
+            if (spawner != textFor) {
+                // Rebuilt once per snapshot rather than every frame.
+                textFor = spawner;
+                name = SpawnerText.name(spawner);
+                info = SpawnerText.info(spawner);
+            }
+            String distance = distanceText();
+            int right = x + width - 6;
+            graphics.drawString(font, distance, right - font.width(distance), y + 2, PanelStyle.MUTED);
+            int nameRoom = right - font.width(distance) - 6 - (x + 22);
+            graphics.drawString(font, fittedName.fit(font, name, nameRoom), x + 22, y + 2, PanelStyle.WHITE);
+            graphics.drawString(font, fittedInfo.fit(font, info, right - (x + 22)), x + 22, y + 13,
+                    SpawnerText.statusColor(spawner));
+        }
+    }
+
+    private final class MobRow extends NearbyEntry {
+        private MobView mob;
+        private final ItemStack icon;
         private int chipLeft = Integer.MIN_VALUE, chipTop = Integer.MIN_VALUE;
         private final FittedText fittedName = new FittedText();
         private final FittedText fittedInfo = new FittedText();
@@ -232,6 +335,10 @@ final class NearbySection extends AbstractSection {
             this.mob = mob;
             icon = PanelIcons.mob(mob.type(), categoryFromId(mob.category()));
         }
+
+        @Override Object key() { return mob.id(); }
+        @Override void refresh(NearbyRow row) { mob = ((NearbyRow.OfMob) row).mob(); }
+        @Override Point position() { return mob.position(); }
 
         @Override public Component getNarration() {
             return Component.literal(mob.name() + ", " + typeName(mob.type()) + ", " + status() + ", ")
@@ -248,18 +355,10 @@ final class NearbySection extends AbstractSection {
             return mouseX >= chipLeft && mouseX < chipLeft + chipWidth && mouseY >= chipTop && mouseY < chipTop + CHIP_HEIGHT;
         }
 
-        @Override public boolean mouseClicked(double mouseX, double mouseY, int button) {
-            if (button != 0) return false;
-            if (overChip(mouseX, mouseY)) {
-                togglePin();
-                minecraft().getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
-                return true;
-            }
-            long now = Util.getMillis();
-            boolean inspect = nearby.getSelected() == this && lastClick >= 0 && now - lastClick < 325;
-            lastClick = now;
-            nearby.setSelected(this);
-            if (inspect && ClientState.isFresh()) inspectHighlighted();
+        @Override boolean clickedControl(double mouseX, double mouseY) {
+            if (!overChip(mouseX, mouseY)) return false;
+            togglePin();
+            minecraft().getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
             return true;
         }
 
@@ -268,11 +367,7 @@ final class NearbySection extends AbstractSection {
                 int mouseX, int mouseY, boolean hovered, float partialTick) {
             if (hovered && nearby.getSelected() != this) graphics.fill(x, y, x + width - 3, y + height, 0x32FFFFFF);
             graphics.renderItem(icon, x + 1, y + 3);
-            int distance = distance();
-            if (distance != shownDistance) {
-                shownDistance = distance;
-                distanceText = Component.translatable("observatory_debug.nearby.distance", distance).getString();
-            }
+            String distanceText = distanceText();
             // A pin chip on the right: always shown when pinned, otherwise on the hovered or highlighted row.
             chipLeft = x + width - 6 - chipWidth;
             chipTop = y + (height - CHIP_HEIGHT) / 2;
@@ -299,15 +394,6 @@ final class NearbySection extends AbstractSection {
                         : mob.attackTarget() != null ? OverlayRenderer.ATTACK_TARGET_COLOR : PanelStyle.MUTED;
             }
             graphics.drawString(font, fittedInfo.fit(font, info, right - (x + 22)), x + 22, y + 13, infoColor);
-        }
-
-        /** Whole blocks from the viewer to the mob's last observed position. */
-        private int distance() {
-            var player = minecraft().player;
-            if (player == null) return 0;
-            Point position = mob.position();
-            double dx = player.getX() - position.x(), dy = player.getY() - position.y(), dz = player.getZ() - position.z();
-            return (int) Math.round(Math.sqrt(dx * dx + dy * dy + dz * dz));
         }
 
         private String status() {

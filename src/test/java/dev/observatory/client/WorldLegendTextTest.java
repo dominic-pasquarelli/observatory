@@ -82,6 +82,24 @@ class WorldLegendTextTest {
         assertTrue(chosen.contains("Y offset is relative to Clerk's feet."));
     }
 
+    @Test void spawnerDraftSaysWhichSpawnerIsChecked() {
+        var nearest = text(new WorldLegendText.Input(false, "", snapshot(null), WorldLayer.NONE, 0,
+                WorldLayer.SPAWNER, 0, false, true, null, null));
+        assertTrue(nearest.contains("Y offset is relative to the nearest loaded monster spawner."));
+        assertTrue(nearest.contains("Finds the nearest loaded vanilla monster spawner within inspection range."));
+
+        var target = new dev.observatory.model.InspectionData.BlockPoint(-12, 31, 208);
+        var chosen = text(new WorldLegendText.Input(false, "", snapshot(null), WorldLayer.NONE, 0,
+                WorldLayer.SPAWNER, 0, false, true, null, target));
+        assertTrue(chosen.stream().anyMatch(line -> line.startsWith("Checking the spawner you chose at -12, 31, 208.")));
+        assertFalse(chosen.stream().anyMatch(line -> line.contains("nearest loaded")),
+                "A chosen spawner is never described as the nearest: " + chosen);
+
+        var pending = text(new WorldLegendText.Input(false, "", snapshot(null), WorldLayer.SPAWNER, 0,
+                WorldLayer.SPAWNER, 0, true, true, null, target));
+        assertEquals("Scanning Mob spawner at -12, 31, 208…", pending.getFirst());
+    }
+
     @Test void serverErrorMessageReplacesTheSampleSummary() {
         var failed = new Snapshot(0, 0, TestMobs.OVERWORLD, "denied", "Ask a server operator.", List.of(), List.of(), null);
         var lines = text(new WorldLegendText.Input(false, "", failed, WorldLayer.HOSTILE_SPAWN, 0,

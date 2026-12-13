@@ -58,6 +58,29 @@ class ObservationJsonTest {
     }
 
     @Test
+    void spawnerRowsAreAnAdditionWithinSchemaOne() throws IOException {
+        var rows = new dev.observatory.model.InspectionData.SpawnerList(List.of(
+                new dev.observatory.model.InspectionData.SpawnerRow(new BlockPoint(-8, 20, 31), "minecraft:zombie", 137, 16, true)),
+                true);
+        var snapshot = new Snapshot(42, 6000, "minecraft:overworld", "ok", "", List.of(), List.of(), null).withSpawners(rows);
+        JsonObject document = JsonParser.parseString(Files.readString(ObservationJson.write(profile,
+                new Observation(Observation.Source.AUTHORITATIVE, null, 0, snapshot)))).getAsJsonObject();
+        assertEquals(1, document.get("schemaVersion").getAsInt());
+        JsonObject spawners = document.getAsJsonObject("snapshot").getAsJsonObject("spawners");
+        assertTrue(spawners.get("truncated").getAsBoolean());
+        JsonObject row = spawners.getAsJsonArray("rows").get(0).getAsJsonObject();
+        assertEquals(Set.of("block", "entityId", "delay", "activationRange", "active"), row.keySet());
+        assertEquals(-8, row.getAsJsonObject("block").get("x").getAsInt());
+        assertEquals("minecraft:zombie", row.get("entityId").getAsString());
+        assertEquals(137, row.get("delay").getAsInt());
+
+        var clientTracked = new Snapshot(8, 6000, "minecraft:overworld", "ok", "", List.of(), List.of(), null);
+        JsonObject empty = JsonParser.parseString(Files.readString(ObservationJson.write(profile,
+                new Observation(Observation.Source.CLIENT_TRACKED, null, 0, clientTracked)))).getAsJsonObject();
+        assertEquals(0, empty.getAsJsonObject("snapshot").getAsJsonObject("spawners").getAsJsonArray("rows").size());
+    }
+
+    @Test
     void repeatedExportsUseDistinctCompleteFiles() throws IOException {
         var snapshot = new Snapshot(8, 6000, "minecraft:overworld", "ok", "", List.of(), List.of(), null);
         var observation = new Observation(Observation.Source.CLIENT_TRACKED, null, 50, snapshot);

@@ -16,6 +16,7 @@ import dev.observatory.model.InspectionData.MobView;
 import dev.observatory.model.InspectionData.ScanMode;
 import dev.observatory.model.InspectionData.WorldLayer;
 import dev.observatory.model.InspectionData.WorldRequest;
+import dev.observatory.model.InspectionData.WorldTarget;
 import dev.observatory.model.InspectionLimits;
 import dev.observatory.model.RouteHistory;
 import dev.observatory.network.ObservatoryNetwork;
@@ -68,6 +69,8 @@ public final class ClientState {
     private static boolean queryPending;
     private static ScanMode pendingScan = ScanMode.NONE;
     private static WorldRequest pendingWorld;
+    /** The spawner chosen for the Mob spawner layer, or null to check the nearest. */
+    private static WorldTarget spawnerTarget;
     private static int worldRequestId;
     private static long worldRequestedNanos;
     private static boolean serverDenied;
@@ -272,6 +275,8 @@ public final class ClientState {
         if ("ok".equals(snapshot.status())) return isFresh() ? "LIVE" : "STALE";
         return snapshot.status().toUpperCase(java.util.Locale.ROOT);
     }
+    /** The spawner a Nearby row or a click chose for the Mob spawner layer; null means the nearest one. */
+    public static BlockPoint spawnerTarget() { return spawnerTarget == null ? null : spawnerTarget.block(); }
     public static boolean scanPending() { return pendingScan != ScanMode.NONE; }
     public static boolean worldScanPending() {
         return worldRequestedNanos != 0 && System.nanoTime() - worldRequestedNanos < STALE_AFTER_NANOS;
@@ -399,7 +404,9 @@ public final class ClientState {
         if (!enabled) setEnabled(true);
         setEnclosureFocus(false);
         int offset = Math.clamp(worldOffset, -InspectionLimits.MAX_WORLD_OFFSET, InspectionLimits.MAX_WORLD_OFFSET);
-        pendingWorld = new WorldRequest(worldLayer, offset, nextWorldRequestId());
+        // A refresh of the spawner layer keeps the chosen spawner.
+        pendingWorld = new WorldRequest(worldLayer, offset, nextWorldRequestId(),
+                worldLayer == WorldLayer.SPAWNER ? spawnerTarget : null);
         worldRequestedNanos = worldLayer == WorldLayer.NONE ? 0 : System.nanoTime();
         snapshot = snapshot.withWorld(null);
         request();
@@ -410,6 +417,7 @@ public final class ClientState {
             MobView mob = selectedView();
             if (!freshObservation(requireClientThread()) || mob == null || !"villager".equals(mob.category())) return false;
         }
+        if (layer != WorldLayer.SPAWNER) spawnerTarget = null;
         worldLayer = layer;
         worldOffset = switch (layer) {
             case STRUCTURES -> 0;
@@ -418,6 +426,13 @@ public final class ClientState {
         };
         requestWorldScan();
         return true;
+    }
+    /** Checks one exact spawner block in this dimension. Refreshing keeps it; clearing the layer forgets it. */
+    public static boolean scanSpawner(BlockPoint block, int yOffset) {
+        Minecraft game = requireClientThread();
+        if (block == null || game.level == null || !serverToolsAvailable()) return false;
+        spawnerTarget = new WorldTarget(game.level.dimension().location().toString(), block.x(), block.y(), block.z());
+        return scanWorld(WorldLayer.SPAWNER, yOffset);
     }
     public static boolean clearWorldScan() {
         if (worldLayer == WorldLayer.NONE) return false;
@@ -435,6 +450,7 @@ public final class ClientState {
     }
     private static void clearWorld() {
         worldLayer = WorldLayer.NONE;
+        spawnerTarget = null;
         pendingWorld = null;
         worldRequestedNanos = 0;
         snapshot = snapshot.withWorld(null);
@@ -538,7 +554,7 @@ public final class ClientState {
         setInspect(!inspect);
         Minecraft game = Minecraft.getInstance();
         if (game.player != null) game.player.displayClientMessage(Component.literal(inspect
-                ? serverToolsAvailable() ? "Inspect: click a mob, fence, beehive or bell." : "Inspect: click a mob."
+                ? serverToolsAvailable() ? "Inspect: click a mob, fence, beehive, bell or spawner." : "Inspect: click a mob."
                 : "Observatory inspect OFF"), true);
     }
     public static void setInspect(boolean value) {
