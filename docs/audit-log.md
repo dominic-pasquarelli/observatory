@@ -8,6 +8,25 @@ updated: 2026-12-13
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
 
+## 2026-12-13 — Alpha.53 spawner check ported onto main
+
+Scope: the full [spawner check](SPAWNERS.md) from the unmerged branch of PR #14, ported onto alpha.52 instead of merged, at the owner's choice ([ADR 0032](decisions/0032-spawner-check.md)). It keeps alpha.50's Nearby rows and picking ([ADR 0028](decisions/0028-spawner-rows-in-nearby.md)) and replaces the sampled spawner tiles with the check: attempt space at three feet heights, count box, player range, the spot that runs several spawners, and exact attempt odds. Protocol 15 → 16.
+
+It covers host tests, the server GameTests and the graphical client smoke in a clean flat world. It does not cover a real spawner room over time, a client joined to a dedicated server, or the owner's pack.
+
+Environment: Linux cloud container, Java 21, NeoForge 21.1.265 development client and GameTest server, Xvfb with software rendering.
+
+Checks:
+
+- **`./gradlew check build`**: passed, 606 Java tests with none failing (580 before, plus the branch's spawner math, codec and text tests). The branch's own query-target codec test was dropped, since main's `SnapshotCodecTest` covers the `WorldTarget`.
+- **`./gradlew runGameTestServer`**: all 60 required GameTests passed. The spawner parity test replayed 20,000 attempts through the game's own checks: body fits 0.5675 checked against 0.5665 replayed, spawns 0.5597 against 0.5590. The same tests check picking through `WorldTarget` (another dimension, outside the radius, unloaded, not a spawner), nearby sites, an uninitialized spawner and that a check leaves the timer, next mob, time, entities and chunks unchanged.
+- **`scripts/client-smoke.sh`** (Xvfb, software rendering): passed, exit 0. It scanned **World → Mob spawner** for the nearest spawner, aimed at it and got the aimed readout, left-clicked it in Inspect mode and got a complete check (243 cells, fit 0.62, spawns 0 in the lit flat world), and drew the overlay and the live range line. The rest of the smoke, including overlays, SDK controls and both JSON export sources, still passed.
+- **Documentation:** relative links and anchors across `README.md` and `docs/` resolved; the JSON schema parses.
+
+Limitations: the parity room is sealed and built by the test, not a real dungeon. Modded spawn rules, trial spawners and modded spawner blocks stay unmodelled.
+
+Next action: the manual [gate 62](TESTING_AND_UPDATES.md#validation-gates).
+
 ## 2026-12-13 — Alpha.52 Go to points picked on the map and area surveys
 
 Scope: the owner's third sweep, of the browser map ([ADR 0031](decisions/0031-map-go-to-and-area-surveys.md)). In-game protocol unchanged at 15.
