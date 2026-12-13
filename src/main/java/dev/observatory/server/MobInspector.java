@@ -111,7 +111,11 @@ public final class MobInspector {
         for (Mob mob : nearby.subList(0, Math.min(cap, nearby.size()))) {
             boolean detailed = mob.getUUID().equals(selectedId);
             try {
-                views.add(view(mob, detailed, level, player.blockPosition(), radius, pois));
+                MobView view = view(mob, detailed, level, player.blockPosition(), radius, pois);
+                if (detailed && mob instanceof net.minecraft.world.entity.monster.EnderMan enderman) {
+                    view = view.withEnderman(EndermanInspector.view(enderman, player));
+                }
+                views.add(view);
             } catch (RuntimeException failure) {
                 // One mod's mob must not hide every other nearby mob.
                 ScanFailures.report("mob inspection", ScanFailures.describe(mob), failure);

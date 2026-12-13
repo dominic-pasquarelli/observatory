@@ -6,6 +6,7 @@ import dev.observatory.model.InspectionData.EnclosureView;
 import dev.observatory.model.InspectionData.Snapshot;
 import dev.observatory.model.InspectionData.WorldOverlay;
 import dev.observatory.model.VillageData;
+import dev.observatory.model.TeleportData;
 import dev.observatory.model.WanderData;
 
 import java.util.function.ToIntFunction;
@@ -24,6 +25,7 @@ public final class SnapshotAssembler {
     private ApiaryData.View apiary;
     private VillageData.View village;
     private WanderData.View wander;
+    private TeleportData.View teleport;
     private boolean resync;
 
     public Snapshot assemble(SnapshotPayload payload) {
@@ -42,19 +44,23 @@ public final class SnapshotAssembler {
                 : reuse.village() ? held(village, reuse.villageFingerprint(), OverlayDelta::fingerprint) : null;
         WanderData.View nextWander = snapshot.wander() != null ? snapshot.wander()
                 : reuse.wander() ? held(wander, reuse.wanderFingerprint(), OverlayDelta::fingerprint) : null;
+        TeleportData.View nextTeleport = snapshot.teleport() != null ? snapshot.teleport()
+                : reuse.teleport() ? held(teleport, reuse.teleportFingerprint(), OverlayDelta::fingerprint) : null;
         scan = nextScan;
         world = nextWorld;
         enclosure = nextEnclosure;
         apiary = nextApiary;
         village = nextVillage;
         wander = nextWander;
+        teleport = nextTeleport;
         if (nextScan == snapshot.scan() && nextWorld == snapshot.world() && nextEnclosure == snapshot.enclosure()
-                && nextApiary == snapshot.apiary() && nextVillage == snapshot.village() && nextWander == snapshot.wander()) {
+                && nextApiary == snapshot.apiary() && nextVillage == snapshot.village() && nextWander == snapshot.wander()
+                && nextTeleport == snapshot.teleport()) {
             return snapshot;
         }
         // Mobs, POIs and spawner rows are always sent in full and pass through unchanged.
         return snapshot.withScan(nextScan).withWorld(nextWorld).withEnclosure(nextEnclosure).withApiary(nextApiary)
-                .withVillage(nextVillage).withWander(nextWander);
+                .withVillage(nextVillage).withWander(nextWander).withTeleport(nextTeleport);
     }
 
     /** True once after a reference couldn't be restored. */

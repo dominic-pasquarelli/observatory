@@ -8,6 +8,26 @@ updated: 2026-12-13
 
 ## Active focus
 
+Alpha.54 answers the owner's fourth sweep. Protocol 17, so clients and servers must both run alpha.54.
+
+- **Site plans** ([guide](SITES.md), [ADR 0033](decisions/0033-site-plans.md)): a new **Site** tab plans the look of a real part of a build. Mark two corners, then keep blocks by kind or one at a time, such as andesite shafts through a deck. Give style roles their materials from the Palette tab:
+  - **Base:** the main field of each surface.
+  - **Pattern:** the second color of a preset such as checker, brick or herringbone.
+  - **Trim:** a band along each surface's edges.
+  - **Accent:** a ring around kept blocks.
+  - **Detail:** only where painted.
+
+  Add a blend and ramp, and keep the style as a reusable pack. Paint in the world or on a layer editor. Then **Build this site** uses Palette build mode, with see-through ghosts of what is left. Sites are client-only, saved per world, and belong to the world or to an assembled Sable ship.
+- **Enderman teleport check** ([guide](ENDERMEN.md), [ADR 0034](decisions/0034-enderman-teleport-check.md)):
+  - **Teleport odds:** exact landing odds for random and chase teleports, with failed landings and the chance an arrow's 64 tries all fail.
+  - **Inspector:** what would make it teleport now, the stare cone, its chase, and the blocks it could take or set down.
+
+Checked by 657 host tests, `./gradlew check build` and 63 server GameTests, three runs in a row. The teleport tests match 1,500 seeded draws one by one with the engine's own teleport, agree with 20,000 engine draws, and show a check changes nothing. `scripts/site-smoke.sh` drives the Site tab with real clicks in a clean Survival world: it marks, keeps, takes a palette material, drags paint on the layer editor, draws ghosts, places by hand swap and refills by instant replace. `scripts/multiplayer-smoke.sh` finishes a teleport check on a dedicated server over TCP. See the [audit log](audit-log.md).
+
+Not checked: a real airship deck or any Sable ship site, ghosts on a real GPU, the teleport tiles and Inspector text by eye, real endermen over time, and the owner's pack. **Next:** the manual gates [63 (sites)](TESTING_AND_UPDATES.md#validation-gates) and [64 (endermen)](TESTING_AND_UPDATES.md#validation-gates); then split `PaletteSection` per mode.
+
+Not done: the planned split of `PaletteSection` per mode. The Site tab was built beside it instead, so it doesn't depend on the split.
+
 Alpha.53 adds the full [spawner check](SPAWNERS.md) to the spawners alpha.50 lists and picks ([ADR 0032](decisions/0032-spawner-check.md)). It was built on an older branch (PR #14) and ported onto alpha.52. Protocol 16, so clients and servers must both run alpha.53.
 
 - **Space:** every block a spawner's attempts can land in, at all three feet heights, colored by whether a mob spawns there and what stops it. **Feet** shows one height or all.

@@ -41,6 +41,7 @@ public final class SnapshotCodec {
         overlay(b, s.apiary(), reuse.apiary(), reuse.apiaryFingerprint(), ApiaryCodec::write);
         overlay(b, s.village(), reuse.village(), reuse.villageFingerprint(), VillageCodec::write);
         overlay(b, s.wander(), reuse.wander(), reuse.wanderFingerprint(), WanderCodec::write);
+        overlay(b, s.teleport(), reuse.teleport(), reuse.teleportFingerprint(), TeleportCodec::write);
     }
 
     /** Reads a self-contained snapshot; one that references held overlays is rejected. */
@@ -75,11 +76,15 @@ public final class SnapshotCodec {
         int wanderTag = tag(b);
         int wanderPrint = wanderTag == UNCHANGED ? b.readInt() : 0;
         var wander = wanderTag == FULL ? WanderCodec.read(b) : null;
+        int teleportTag = tag(b);
+        int teleportPrint = teleportTag == UNCHANGED ? b.readInt() : 0;
+        var teleport = teleportTag == FULL ? TeleportCodec.read(b) : null;
         var reuse = new OverlayReuse(scanTag == UNCHANGED, scanPrint, worldTag == UNCHANGED, worldPrint,
                 enclosureTag == UNCHANGED, enclosurePrint, apiaryTag == UNCHANGED, apiaryPrint,
-                villageTag == UNCHANGED, villagePrint, wanderTag == UNCHANGED, wanderPrint);
+                villageTag == UNCHANGED, villagePrint, wanderTag == UNCHANGED, wanderPrint,
+                teleportTag == UNCHANGED, teleportPrint);
         return new Decoded(new Snapshot(tick, day, dimension, status, message, mobs, pois, scan, world, enclosure, apiary,
-                village, wander, spawners),
+                village, wander, spawners, teleport),
                 reuse.any() ? reuse : OverlayReuse.NONE);
     }
 
@@ -438,6 +443,7 @@ public final class SnapshotCodec {
             writeOptionalEntityTarget(b, v.warden().suspect());
             writeOptionalBlockPoint(b, v.warden().disturbance());
         }
+        TeleportCodec.writeEnderman(b, v.enderman());
     }
     private static void writeOptionalBlockPoint(FriendlyByteBuf b, BlockPoint block) {
         b.writeBoolean(block != null);
@@ -511,7 +517,7 @@ public final class SnapshotCodec {
         return new MobView(id, entity, name, profession, position, activity, age, food,
                 sleeping, breed, destinations, path, index, schedule, notes,
                 type, category, navigation, intent, target, health, maximumHealth, trades, bell, horse, allay,
-                targetBlock, attackTarget, warden);
+                targetBlock, attackTarget, warden, TeleportCodec.readEnderman(b));
     }
     private static HorseView readHorse(FriendlyByteBuf b) {
         double health = b.readDouble(), speed = b.readDouble(), jump = b.readDouble();

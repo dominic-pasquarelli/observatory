@@ -42,6 +42,7 @@ final class PanelIcons {
             case ROUTES -> Items.COMPASS;
             case ENCLOSURE -> Items.OAK_FENCE;
             case PALETTE -> Items.PAINTING;
+            case SITE -> Items.SCAFFOLDING;
             case BEES -> Items.BEEHIVE;
             case VILLAGE -> Items.BELL;
         };

@@ -11,6 +11,45 @@ public final class InspectionData {
     public record BlockPoint(int x, int y, int z) {}
     public record EntityTarget(String name, String type, Point position) {}
     public record WardenView(int anger, int angryThreshold, String state, EntityTarget suspect, BlockPoint disturbance) {}
+    /**
+     * A block an enderman could pick up or set down now, with the chance one pickup or placing try chooses it.
+     * See docs/ENDERMEN.md.
+     */
+    public record EndermanBlock(int x, int y, int z, String block, float chance) {}
+    /**
+     * An enderman's teleport triggers, stare check and griefing, as observed. See docs/ENDERMEN.md and ADR 0034.
+     *
+     * @param carried the block it carries, or null
+     * @param creepy whether it has a target and screams
+     * @param staredAt whether a player's stare started its current anger
+     * @param day whether the level counts as day for the daylight teleport
+     * @param daylightWaitTicks ticks until the daylight teleport may roll again after its last target change; 0 when it may
+     * @param light the light value the daylight roll reads at its eyes, from 0 to 1
+     * @param sky whether its block sees the sky
+     * @param daylightChance the chance per tick of a daylight teleport now, 0 when it can't
+     * @param wet whether water, rain or a bubble column touches it: it takes damage and almost surely teleports each tick
+     * @param viewerDistance the viewing player's distance, or -1 when not in the same level
+     * @param viewerLooking whether the viewer is looking at it closely enough to anger it now
+     * @param viewerMasked whether the viewer wears a carved pumpkin or another ender mask
+     * @param viewerSight whether it is in the viewer's line of sight
+     * @param stareCone how far off-centre, in degrees, the viewer's look may be at this distance and still count
+     * @param chaseTarget the name of what it is chasing, or null
+     * @param chaseDistance the distance to that target, or -1
+     * @param chasePlayer whether that target is a player: only a chased player draws chase teleports
+     * @param griefing whether the mobGriefing rule lets it take and place blocks
+     * @param pickupChance the chance one pickup try takes a block, from where it stands
+     * @param holdable blocks a pickup try could take now
+     * @param placeSpots spots where a placing try could set its block down now
+     */
+    public record EndermanView(String carried, boolean creepy, boolean staredAt, boolean day, int daylightWaitTicks,
+            float light, boolean sky, float daylightChance, boolean wet, float viewerDistance, boolean viewerLooking,
+            boolean viewerMasked, boolean viewerSight, float stareCone, String chaseTarget, float chaseDistance,
+            boolean chasePlayer, boolean griefing, float pickupChance, List<EndermanBlock> holdable, List<EndermanBlock> placeSpots) {
+        public EndermanView {
+            holdable = List.copyOf(holdable);
+            placeSpots = List.copyOf(placeSpots);
+        }
+    }
     public record BellView(Point center, double hearingRadius) {}
     public record HorseView(double baseHealth, double baseSpeed, double baseJump, boolean tamed,
             boolean fullHealth, int loveTicks, boolean mounted) {}
@@ -201,12 +240,28 @@ public final class InspectionData {
             List<Point> path, int pathIndex, List<ScheduleEntry> schedule, List<String> notes,
             String type, String category, String navigation, String intent, Point target,
             float health, float maxHealth, TradeListing trades, BellView bell, HorseView horse, AllayView allay,
-            BlockPoint targetBlock, EntityTarget attackTarget, WardenView warden) {
+            BlockPoint targetBlock, EntityTarget attackTarget, WardenView warden, EndermanView enderman) {
         public MobView {
             destinations = List.copyOf(destinations);
             path = List.copyOf(path);
             schedule = List.copyOf(schedule);
             notes = List.copyOf(notes);
+        }
+        public MobView(UUID id, int entityId, String name, String profession,
+                Point position, String activity, int age, int inventoryFoodUnits,
+                boolean sleeping, boolean canBreed, List<Destination> destinations,
+                List<Point> path, int pathIndex, List<ScheduleEntry> schedule, List<String> notes,
+                String type, String category, String navigation, String intent, Point target,
+                float health, float maxHealth, TradeListing trades, BellView bell, HorseView horse, AllayView allay,
+                BlockPoint targetBlock, EntityTarget attackTarget, WardenView warden) {
+            this(id, entityId, name, profession, position, activity, age, inventoryFoodUnits, sleeping, canBreed,
+                    destinations, path, pathIndex, schedule, notes, type, category, navigation, intent, target, health,
+                    maxHealth, trades, bell, horse, allay, targetBlock, attackTarget, warden, null);
+        }
+        public MobView withEnderman(EndermanView view) {
+            return new MobView(id, entityId, name, profession, position, activity, age, inventoryFoodUnits, sleeping,
+                    canBreed, destinations, path, pathIndex, schedule, notes, type, category, navigation, intent, target,
+                    health, maxHealth, trades, bell, horse, allay, targetBlock, attackTarget, warden, view);
         }
     }
     public record PoiView(String kind, int x, int y, int z, int freeTickets) {}
@@ -220,11 +275,17 @@ public final class InspectionData {
     public record Snapshot(long gameTick, long dayTime, String dimension,
             String status, String message, List<MobView> mobs,
             List<PoiView> pois, AreaScan scan, WorldOverlay world, EnclosureView enclosure, ApiaryData.View apiary,
-            VillageData.View village, WanderData.View wander, SpawnerList spawners) {
+            VillageData.View village, WanderData.View wander, SpawnerList spawners, TeleportData.View teleport) {
         public Snapshot {
             mobs = List.copyOf(mobs);
             pois = List.copyOf(pois);
             if (spawners == null) spawners = SpawnerList.EMPTY;
+        }
+        public Snapshot(long gameTick, long dayTime, String dimension, String status, String message,
+                List<MobView> mobs, List<PoiView> pois, AreaScan scan, WorldOverlay world, EnclosureView enclosure,
+                ApiaryData.View apiary, VillageData.View village, WanderData.View wander, SpawnerList spawners) {
+            this(gameTick, dayTime, dimension, status, message, mobs, pois, scan, world, enclosure, apiary, village, wander,
+                    spawners, null);
         }
         public Snapshot(long gameTick, long dayTime, String dimension, String status, String message,
                 List<MobView> mobs, List<PoiView> pois, AreaScan scan, WorldOverlay world, EnclosureView enclosure,
@@ -255,28 +316,31 @@ public final class InspectionData {
             this(gameTick, dayTime, dimension, status, message, mobs, pois, scan, world, enclosure, null);
         }
         public Snapshot withScan(AreaScan area) {
-            return new Snapshot(gameTick, dayTime, dimension, status, message, mobs, pois, area, world, enclosure, apiary, village, wander, spawners);
+            return new Snapshot(gameTick, dayTime, dimension, status, message, mobs, pois, area, world, enclosure, apiary, village, wander, spawners, teleport);
         }
         public Snapshot withWorld(WorldOverlay overlay) {
-            return new Snapshot(gameTick, dayTime, dimension, status, message, mobs, pois, scan, overlay, enclosure, apiary, village, wander, spawners);
+            return new Snapshot(gameTick, dayTime, dimension, status, message, mobs, pois, scan, overlay, enclosure, apiary, village, wander, spawners, teleport);
         }
         public Snapshot withEnclosure(EnclosureView view) {
-            return new Snapshot(gameTick, dayTime, dimension, status, message, mobs, pois, scan, world, view, apiary, village, wander, spawners);
+            return new Snapshot(gameTick, dayTime, dimension, status, message, mobs, pois, scan, world, view, apiary, village, wander, spawners, teleport);
         }
         public Snapshot withApiary(ApiaryData.View view) {
-            return new Snapshot(gameTick, dayTime, dimension, status, message, mobs, pois, scan, world, enclosure, view, village, wander, spawners);
+            return new Snapshot(gameTick, dayTime, dimension, status, message, mobs, pois, scan, world, enclosure, view, village, wander, spawners, teleport);
         }
         public Snapshot withVillage(VillageData.View view) {
-            return new Snapshot(gameTick, dayTime, dimension, status, message, mobs, pois, scan, world, enclosure, apiary, view, wander, spawners);
+            return new Snapshot(gameTick, dayTime, dimension, status, message, mobs, pois, scan, world, enclosure, apiary, view, wander, spawners, teleport);
         }
         public Snapshot withWander(WanderData.View view) {
-            return new Snapshot(gameTick, dayTime, dimension, status, message, mobs, pois, scan, world, enclosure, apiary, village, view, spawners);
+            return new Snapshot(gameTick, dayTime, dimension, status, message, mobs, pois, scan, world, enclosure, apiary, village, view, spawners, teleport);
         }
         public Snapshot withSpawners(SpawnerList list) {
-            return new Snapshot(gameTick, dayTime, dimension, status, message, mobs, pois, scan, world, enclosure, apiary, village, wander, list);
+            return new Snapshot(gameTick, dayTime, dimension, status, message, mobs, pois, scan, world, enclosure, apiary, village, wander, list, teleport);
+        }
+        public Snapshot withTeleport(TeleportData.View view) {
+            return new Snapshot(gameTick, dayTime, dimension, status, message, mobs, pois, scan, world, enclosure, apiary, village, wander, spawners, view);
         }
         public Snapshot withMessage(String text) {
-            return new Snapshot(gameTick, dayTime, dimension, status, text, mobs, pois, scan, world, enclosure, apiary, village, wander, spawners);
+            return new Snapshot(gameTick, dayTime, dimension, status, text, mobs, pois, scan, world, enclosure, apiary, village, wander, spawners, teleport);
         }
         public static Snapshot message(String status, String message) {
             return new Snapshot(0, 0, "", status, message, List.of(), List.of(), null);

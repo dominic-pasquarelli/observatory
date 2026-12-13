@@ -3,6 +3,7 @@ package dev.observatory.client;
 import dev.observatory.client.gui.PanelStyle;
 import dev.observatory.model.InspectionData.WorldLayer;
 import dev.observatory.model.InspectionData.WorldOverlay;
+import dev.observatory.model.TeleportData;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -76,6 +77,25 @@ final class HudLegend {
         String title = layer == WanderClient.Layer.OFF ? "Wander odds"
                 : "Wander " + WanderText.layerName(layer).toLowerCase(Locale.ROOT);
         return new Block(mobName.isBlank() ? title : title + " · " + mobName, List.copyOf(entries));
+    }
+
+    /** The enderman teleport check; the title carries the odds one try lands for the layer shown. */
+    static Block teleport(TeleportData.View view, TeleportClient.Layer layer) {
+        var entries = new ArrayList<Entry>();
+        if (layer == TeleportClient.Layer.FAILED) {
+            entries.add(new Entry(TeleportOverlay.FAILED_COLOR, "Comes down, no room"));
+            entries.add(new Entry(TeleportOverlay.LIQUID_COLOR, "Comes down, touches fluid"));
+        } else if (layer != TeleportClient.Layer.OFF) {
+            entries.add(new Entry(WanderOverlay.MORE_COLOR, "Likelier than an even share"));
+            entries.add(new Entry(WanderOverlay.EVEN_COLOR, "About even"));
+            entries.add(new Entry(WanderOverlay.LESS_COLOR, "Less likely"));
+        }
+        if (layer == TeleportClient.Layer.CHASE) entries.add(new Entry(TeleportOverlay.SQUARE_COLOR, "Chase square"));
+        var shown = view.layer(layer == TeleportClient.Layer.CHASE ? TeleportData.Kind.CHASE
+                : TeleportData.Kind.RANDOM);
+        String title = layer == TeleportClient.Layer.OFF ? "Teleport odds" : TeleportText.layerName(layer);
+        if (shown != null) title += " · one try lands " + TeleportText.percent(shown.landed());
+        return new Block(title, List.copyOf(entries));
     }
 
     /** The selected mob's terrain estimate; {@code gates} when it compared open fence gates. */

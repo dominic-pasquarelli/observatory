@@ -11,7 +11,7 @@ import java.util.Objects;
  * a build can be continued later. Mixes use three-dimensional noise, so walls, floors and slopes
  * all show patches of the same size as the preview wall; gradients follow a {@link GradientSpan}.
  */
-public final class WorldPattern {
+public final class WorldPattern implements BlockPattern {
     /** Noise samples taken to find each entry's share of the noise range. */
     private static final int SAMPLE_SIDE = 24, SAMPLE_SPACING = 3;
 
@@ -81,9 +81,9 @@ public final class WorldPattern {
         return new WorldPattern(style, seed, 0, steps, null, span);
     }
 
-    public boolean gradient() { return thresholds == null; }
+    @Override public boolean gradient() { return thresholds == null; }
 
-    public int entries() { return entries; }
+    @Override public int entries() { return entries; }
 
     public Style style() { return style; }
 
@@ -93,10 +93,10 @@ public final class WorldPattern {
     public GradientSpan span() { return span; }
 
     /** True when every block has an entry; false for a gradient without a span. */
-    public boolean ready() { return !gradient() || span != null; }
+    @Override public boolean ready() { return !gradient() || span != null; }
 
     /** The entry for the block at these coordinates, or -1 when the pattern is not {@link #ready()}. */
-    public int at(int x, int y, int z) {
+    @Override public int at(int x, int y, int z) {
         if (gradient()) {
             if (span == null) return -1;
             double position = span.position(x, y, z, entries);

@@ -8,15 +8,15 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * A mix or gradient taken from the palette to build with: its blocks, how much of a surface each
- * covers, and the {@link WorldPattern} that says which belongs at each block. Immutable; a later
- * change in the palette needs a new plan.
+ * A mix, gradient or site plan taken from the palette to build with: its blocks, how much of a
+ * surface each covers, and the {@link BlockPattern} that says which belongs at each block.
+ * Immutable; a later change in the palette needs a new plan.
  *
  * @param name what the player is building with, such as "Mix for Stone"
  * @param entries the blocks in pattern order; a gradient may repeat a block over several steps
  * @param weights each entry's share, in any unit
  */
-public record BuildPlan(String name, List<Entry> entries, List<Integer> weights, WorldPattern pattern) {
+public record BuildPlan(String name, List<Entry> entries, List<Integer> weights, BlockPattern pattern) {
     /** One block of the plan and the color it stands for. */
     public record Entry(String block, int rgb) {
         public Entry { Objects.requireNonNull(block, "block"); }
@@ -64,12 +64,15 @@ public record BuildPlan(String name, List<Entry> entries, List<Integer> weights,
 
     /** The same gradient laid along another span; a mix is returned unchanged. */
     public BuildPlan withSpan(GradientSpan span) {
-        if (!pattern.gradient()) return this;
-        return new BuildPlan(name, entries, weights, WorldPattern.gradient(entries.size(), pattern.style(), pattern.seed(), span));
+        if (!(pattern instanceof WorldPattern world) || !world.gradient()) return this;
+        return new BuildPlan(name, entries, weights, WorldPattern.gradient(entries.size(), world.style(), world.seed(), span));
     }
 
-    /** The entry wanted at these coordinates, or -1 while a gradient has no span. */
+    /** The entry wanted at these coordinates, or -1 while a gradient has no span or a site plan leaves the spot alone. */
     public int wanted(int x, int y, int z) { return pattern.at(x, y, z); }
+
+    /** True when the plan names exactly which blocks to redo, as a site plan does. */
+    public boolean bounded() { return pattern.bounded(); }
 
     /** Each different block's part of the whole, from 0 to 1, in pattern order. */
     public Map<String, Double> shares() {

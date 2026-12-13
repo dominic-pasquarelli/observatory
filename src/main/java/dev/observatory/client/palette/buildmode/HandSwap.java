@@ -70,6 +70,8 @@ public final class HandSwap {
         var player = game.player;
         int wanted = plan.wanted(target.getX(), target.getY(), target.getZ());
         if (wanted < 0) {
+            // A site plan names its blocks; outside them the player places what they hold.
+            if (plan.bounded()) return null;
             player.displayClientMessage(Component.literal("Gradient needs " + BuildMode.missing() + " · Palette → Gradient"), true);
             return null;
         }

@@ -20,6 +20,7 @@ import dev.observatory.model.InspectionData.WorldOverlay;
 import dev.observatory.model.InspectionData.WorldTile;
 import dev.observatory.model.RouteHistory;
 import dev.observatory.model.VillageData;
+import dev.observatory.model.TeleportData;
 import dev.observatory.model.WanderData;
 import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
 import java.util.ArrayList;
@@ -148,6 +149,9 @@ public final class OverlayRenderer {
             WanderData.View wander = live && WanderClient.mob() != null ? snapshot.wander() : null;
             if (!WanderOverlay.drawable(wander)) wander = null;
             if (wander != null) drawWanderTiles(pose, camera, wander, alpha);
+            TeleportData.View teleport = live && TeleportClient.mob() != null ? snapshot.teleport() : null;
+            if (!TeleportOverlay.drawable(teleport)) teleport = null;
+            if (teleport != null) drawTeleportTiles(pose, camera, teleport, alpha);
             boolean showVisits = recorded && ClientState.routeHeatmap;
             if (showVisits) drawRouteHeatmap(pose, camera, route.visitHeatmap(ClientState.routePlaybackIndex), alpha);
 
@@ -159,6 +163,7 @@ public final class OverlayRenderer {
             if (apiary != null) ApiaryOverlay.draw(pose, lines, camera, apiary, alpha);
             if (village != null) VillageOverlay.draw(pose, lines, camera, village, alpha);
             if (wander != null) WanderOverlay.draw(pose, lines, camera, wander, alpha);
+            if (teleport != null) TeleportOverlay.draw(pose, lines, camera, teleport, alpha);
             float partialTick = event.getPartialTick().getGameTimeDeltaPartialTick(false);
             EnclosureView enclosure = snapshot.enclosure();
             if (enclosure != null && !ClientState.enclosurePending()) {
@@ -318,6 +323,7 @@ public final class OverlayRenderer {
         ApiaryOverlay.reset();
         VillageOverlay.reset();
         WanderOverlay.reset();
+        TeleportOverlay.reset();
         WorldLabels.clear();
         SpawnerOverlay.reset();
         SpawnerClient.resetPlan();
@@ -456,6 +462,17 @@ public final class OverlayRenderer {
         VertexConsumer quads = buffers.getBuffer(renderType);
         try {
             WanderOverlay.drawTiles(pose, quads, camera, view, alpha);
+        } finally {
+            buffers.endBatch(renderType);
+        }
+    }
+
+    private static void drawTeleportTiles(PoseStack pose, Vec3 camera, TeleportData.View view, float alpha) {
+        if (!TeleportOverlay.hasTiles(view)) return;
+        RenderType renderType = RenderType.debugQuads();
+        VertexConsumer quads = buffers.getBuffer(renderType);
+        try {
+            TeleportOverlay.drawTiles(pose, quads, camera, view, alpha);
         } finally {
             buffers.endBatch(renderType);
         }

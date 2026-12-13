@@ -6,6 +6,7 @@ import dev.observatory.api.ScanJob;
 import dev.observatory.api.ScanRequest;
 import dev.observatory.model.ApiaryData;
 import dev.observatory.model.VillageData;
+import dev.observatory.model.TeleportData;
 import dev.observatory.model.WanderData;
 import dev.observatory.api.ObservatoryServer.InspectResult;
 import dev.observatory.api.ObservatoryServer.InspectStatus;
@@ -58,6 +59,8 @@ public final class SubscriptionService {
     private static final int VILLAGE_SAMPLE_LIFETIME = 6000;
     /** A wander check reads where the mob stood; after this long it asks for a rescan. */
     private static final int WANDER_SAMPLE_LIFETIME = 6000;
+    /** An enderman teleport check reads where it stood; after this long it asks for a rescan. */
+    private static final int TELEPORT_SAMPLE_LIFETIME = 6000;
     private static final long MAX_CACHED_AGE_NANOS = TimeUnit.SECONDS.toNanos(15);
     private static long clock;
     private static long lastApiSnapshotTick = Long.MIN_VALUE;
@@ -116,6 +119,13 @@ public final class SubscriptionService {
                 || wander.sampledAt() != wanderSample.sampledAt()
                 || clock - wander.started() >= WANDER_SAMPLE_LIFETIME)) {
             snapshot = snapshot.withWander(null);
+        }
+        var teleport = subscription.teleport;
+        var teleportSample = snapshot.teleport();
+        if (teleportSample != null && (teleport == null || teleport.requestId() != teleportSample.requestId()
+                || teleport.sampledAt() != teleportSample.sampledAt()
+                || clock - teleport.started() >= TELEPORT_SAMPLE_LIFETIME)) {
+            snapshot = snapshot.withTeleport(null);
         }
         return Optional.of(new Observation(Observation.Source.AUTHORITATIVE, cached.selected(),
                 TimeUnit.NANOSECONDS.toMillis(Math.max(0, age)), snapshot));
@@ -199,6 +209,12 @@ public final class SubscriptionService {
     public static void handle(ServerPlayer player, boolean enabled, int radius,
             UUID selected, ScanMode scan, WorldRequest world, EnclosureRequest enclosure, ApiaryData.Request apiary,
             VillageData.Request village, WanderData.Request wander, boolean resync) {
+        handle(player, enabled, radius, selected, scan, world, enclosure, apiary, village, wander, null, resync);
+    }
+
+    public static void handle(ServerPlayer player, boolean enabled, int radius,
+            UUID selected, ScanMode scan, WorldRequest world, EnclosureRequest enclosure, ApiaryData.Request apiary,
+            VillageData.Request village, WanderData.Request wander, TeleportData.Request teleport, boolean resync) {
         if (!enabled) {
             removeSubscription(player.getUUID());
             return;
@@ -225,7 +241,7 @@ public final class SubscriptionService {
         if (resync) subscription.sent.reset();
         // Never discard the newest request because a client/server clock differs.
         // Applying state and starting scans happen later under the work budget.
-        subscription.rates.offer(clock, bounded, selected, scan, world, enclosure, apiary, village, wander);
+        subscription.rates.offer(clock, bounded, selected, scan, world, enclosure, apiary, village, wander, teleport);
     }
 
     public static void tick(MinecraftServer server) {
@@ -262,6 +278,7 @@ public final class SubscriptionService {
             setApiary(subscription, null);
             setVillage(subscription, null);
             setWander(subscription, null);
+            setTeleport(subscription, null);
             SUBSCRIPTIONS.remove(id);
             RATES.remove(id);
             LAST_DENIAL.remove(id);
@@ -340,6 +357,19 @@ public final class SubscriptionService {
                 notice(subscription, reason);
             }
         }
+        var teleport = subscription.teleport;
+        if (teleport != null) {
+            String reason = null;
+            if (clock - teleport.started() >= TELEPORT_SAMPLE_LIFETIME) {
+                reason = "Teleport odds expired. Check the enderman again to refresh them.";
+            } else if (!ScanFactory.withinRadius(player, teleport.scan().anchor(), subscription.radius)) {
+                reason = "Teleport odds cleared because the enderman is now outside the inspection radius.";
+            }
+            if (reason != null) {
+                setTeleport(subscription, null);
+                notice(subscription, reason);
+            }
+        }
         if (subscription.world != null) {
             var world = subscription.world;
             if (clock - world.started >= WORLD_SAMPLE_LIFETIME) {
@@ -360,8 +390,10 @@ public final class SubscriptionService {
         boolean apiaryRunning = subscription.apiary != null && subscription.apiary.scan().running();
         boolean villageRunning = subscription.village != null && subscription.village.scan().running();
         boolean wanderRunning = subscription.wander != null && subscription.wander.scan().running();
+        boolean teleportRunning = subscription.teleport != null && subscription.teleport.scan().running();
         if (!subscription.rates.snapshotDue(clock) && !scanRunning && !worldRunning && !enclosureRunning && !apiaryRunning
-                && !villageRunning && !wanderRunning && !subscription.rates.queryReady(clock)) return SubscriptionWorkQueue.Result.IDLE;
+                && !villageRunning && !wanderRunning && !teleportRunning
+                && !subscription.rates.queryReady(clock)) return SubscriptionWorkQueue.Result.IDLE;
         try {
             InspectionRequestBuffer.Query query = subscription.rates.poll(clock);
             if (query != null) {
@@ -380,6 +412,7 @@ public final class SubscriptionService {
                 if (query.apiary() != null) applyApiaryRequest(subscription, player, query.apiary());
                 if (query.village() != null) applyVillageRequest(subscription, player, query.village());
                 if (query.wander() != null) applyWanderRequest(subscription, player, query.wander());
+                if (query.teleport() != null) applyTeleportRequest(subscription, player, query.teleport());
             }
             if (!subscription.initialized) return SubscriptionWorkQueue.Result.IDLE;
             Mob selected = MobInspector.selected(player, subscription.selected, subscription.radius);
@@ -414,7 +447,8 @@ public final class SubscriptionService {
                         .withEnclosure(subscription.enclosure == null ? null : subscription.enclosure.snapshot())
                         .withApiary(subscription.apiary == null ? null : subscription.apiary.snapshot())
                         .withVillage(subscription.village == null ? null : subscription.village.snapshot())
-                        .withWander(subscription.wander == null ? null : subscription.wander.snapshot());
+                        .withWander(subscription.wander == null ? null : subscription.wander.snapshot())
+                        .withTeleport(subscription.teleport == null ? null : subscription.teleport.snapshot());
                 snapshot = InspectionNotices.withNotice(snapshot, subscription.notice);
                 subscription.notice = null;
                 // Finished overlays are referenced, not re-encoded, once the viewer holds them.
@@ -490,6 +524,35 @@ public final class SubscriptionService {
         setWander(subscription, new WanderInspection(scan, clock, request.requestId(), level.getGameTime()));
     }
 
+    private static void applyTeleportRequest(Subscription subscription, ServerPlayer player, TeleportData.Request request) {
+        if (request.clear()) {
+            setTeleport(subscription, null);
+            return;
+        }
+        var level = player.serverLevel();
+        var entity = request.mob() == null ? null : level.getEntity(request.mob());
+        TeleportScan scan;
+        if (!(entity instanceof Mob mob) || !mob.isAlive()) {
+            BlockPos at = entity == null ? player.blockPosition() : entity.blockPosition();
+            scan = TeleportScan.unavailable(request.mob(), "", at, TeleportData.Status.UNKNOWN, "Select a loaded enderman to check it.");
+        } else if (!(mob instanceof net.minecraft.world.entity.monster.EnderMan enderman)) {
+            scan = TeleportScan.unavailable(mob.getUUID(), "", mob.blockPosition(), TeleportData.Status.UNSUPPORTED,
+                    "Only endermen teleport this way.");
+        } else if (!ScanFactory.withinRadius(player, mob.blockPosition(), subscription.radius)) {
+            scan = TeleportScan.unavailable(mob.getUUID(), "", mob.blockPosition(), TeleportData.Status.UNKNOWN,
+                    "Move closer to check this enderman.");
+        } else {
+            scan = TeleportScan.of(level, enderman, player);
+        }
+        setTeleport(subscription, new TeleportInspection(scan, clock, request.requestId(), level.getGameTime()));
+    }
+
+    /** Replaces the viewer's teleport check, stopping the old one. */
+    private static void setTeleport(Subscription subscription, TeleportInspection next) {
+        if (subscription.teleport != null && subscription.teleport != next) subscription.teleport.scan().cancel();
+        subscription.teleport = next;
+    }
+
     /** Replaces the viewer's wander check, releasing the old one's chunk references. */
     private static void setWander(Subscription subscription, WanderInspection next) {
         if (subscription.wander != null && subscription.wander != next) subscription.wander.scan().cancel();
@@ -533,8 +596,8 @@ public final class SubscriptionService {
         // Give each scanner a turn at the front of the shared tick budget. A failure ends
         // only the scanner that raised it; the others and the live mob list continue.
         var level = player.serverLevel();
-        for (int step = 0; step < 6 && System.nanoTime() < deadline; step++) {
-            switch ((int) ((clock + step) % 6)) {
+        for (int step = 0; step < 7 && System.nanoTime() < deadline; step++) {
+            switch ((int) ((clock + step) % 7)) {
                 case 0 -> {
                     var world = subscription.world;
                     if (world == null) break;
@@ -603,6 +666,17 @@ public final class SubscriptionService {
                         notice(subscription, "Wander check stopped: a block or mob couldn't be read safely. See the server log.");
                     }
                 }
+                case 6 -> {
+                    var teleport = subscription.teleport;
+                    if (teleport == null || !teleport.scan().running()) break;
+                    try {
+                        teleport.scan().advance(deadline);
+                    } catch (RuntimeException failure) {
+                        ScanFailures.report("teleport check", teleport.scan().anchor().toShortString(), failure);
+                        setTeleport(subscription, null);
+                        notice(subscription, "Teleport check stopped: a block or entity couldn't be read safely. See the server log.");
+                    }
+                }
                 default -> { }
             }
         }
@@ -650,6 +724,7 @@ public final class SubscriptionService {
             setApiary(subscription, null);
             setVillage(subscription, null);
             setWander(subscription, null);
+            setTeleport(subscription, null);
         });
         ModelWorker.shutdown();
         SUBSCRIPTIONS.clear();
@@ -667,6 +742,7 @@ public final class SubscriptionService {
             setApiary(removed, null);
             setVillage(removed, null);
             setWander(removed, null);
+            setTeleport(removed, null);
         }
         WORK.remove(player);
         InspectionRateState rates = RATES.get(player);
@@ -682,6 +758,7 @@ public final class SubscriptionService {
         setApiary(subscription, null);
         setVillage(subscription, null);
         setWander(subscription, null);
+        setTeleport(subscription, null);
         subscription.latest = null;
         subscription.selected = null;
         subscription.initialized = false;
@@ -729,6 +806,7 @@ public final class SubscriptionService {
         private ApiaryInspection apiary;
         private VillageInspection village;
         private WanderInspection wander;
+        private TeleportInspection teleport;
         private CachedObservation latest;
         /** Explanation carried by the next snapshot, then cleared. */
         private String notice;
@@ -758,6 +836,10 @@ public final class SubscriptionService {
 
     private record WanderInspection(WanderScan scan, long started, int requestId, long sampledAt) {
         WanderData.View snapshot() { return scan.snapshot().withRequest(requestId, sampledAt); }
+    }
+
+    private record TeleportInspection(TeleportScan scan, long started, int requestId, long sampledAt) {
+        TeleportData.View snapshot() { return scan.snapshot().withRequest(requestId, sampledAt); }
     }
 
     private record WorldInspection(WorldRequest request, ScanFactory.WorldPlan plan, long started) {

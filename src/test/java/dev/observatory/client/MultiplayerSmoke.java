@@ -19,6 +19,7 @@ import org.slf4j.LoggerFactory;
 public final class MultiplayerSmoke {
     private static final String SESSION = System.getProperty("observatory.multiplayerSmoke", "");
     private static final String HORSE = "NetworkStable";
+    private static final String ENDERMAN = "NetworkEnder";
     private static final Logger LOGGER = LoggerFactory.getLogger(MultiplayerSmoke.class);
     private static Stage stage = Stage.CONNECTING;
     private static dev.observatory.model.InspectionData.WorldOverlay rendered;
@@ -85,8 +86,28 @@ public final class MultiplayerSmoke {
                 if (!rendered.equals(snapshot.world())) {
                     throw new AssertionError("The finished World layer was not retained across later snapshots");
                 }
-                stage = Stage.COMPLETE;
+                stage = Stage.TELEPORT;
                 LOGGER.info("Observatory smoke REMOTE_SCAN_RETAINED");
+            }
+            case TELEPORT -> {
+                // The script summons a still enderman now; select it and ask for its teleport odds.
+                var enderman = snapshot.mobs().stream().filter(mob -> mob.name().equals(ENDERMAN)).findFirst();
+                if (enderman.isEmpty()) break;
+                if (!enderman.get().id().equals(ClientState.selected())) {
+                    ClientState.select(enderman.get().id());
+                    break;
+                }
+                var selected = ClientState.selectedView();
+                if (selected == null || selected.enderman() == null) break;
+                if (!TeleportClient.forSelected()) {
+                    if (!TeleportClient.checkSelected()) throw new AssertionError("The teleport check could not be asked for");
+                    break;
+                }
+                var view = TeleportClient.view();
+                if (view == null || view.status() != dev.observatory.model.TeleportData.Status.READY || view.random() == null) break;
+                stage = Stage.COMPLETE;
+                LOGGER.info("Observatory smoke REMOTE_TELEPORT_READY lands {} of random tries, chase {}", view.random().landed(),
+                        view.chase() == null ? "none" : view.chase().landed());
             }
             default -> { }
         }
@@ -113,5 +134,5 @@ public final class MultiplayerSmoke {
         if (!expected.contentEquals(text)) throw new AssertionError("Unexpected disabled scan tooltip: " + text);
     }
 
-    private enum Stage { CONNECTING, LOCAL_ROSTER, LOCAL_WORLD, AUTHORIZED, SCAN, RETAIN, COMPLETE }
+    private enum Stage { CONNECTING, LOCAL_ROSTER, LOCAL_WORLD, AUTHORIZED, SCAN, RETAIN, TELEPORT, COMPLETE }
 }
