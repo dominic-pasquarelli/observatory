@@ -10,11 +10,11 @@ import java.util.List;
 public final class WallPattern {
     public static final int MAX_SIZE = 64;
     /** Patch size in cells for {@link Style#PATCHES}. */
-    private static final double PATCH_SCALE = 2.6;
+    static final double PATCH_SCALE = 2.6;
     /** Patch size in cells for {@link Style#FADE}: larger, so patches read as separate spots. */
-    private static final double FADE_SCALE = 3.4;
+    static final double FADE_SCALE = 3.4;
     /** How far the widest fade stirs neighboring shades together, as a part of the noise range. */
-    private static final double FADE_JITTER = 0.34;
+    static final double FADE_JITTER = 0.34;
 
     public enum Style {
         /** Left to right, one column band per entry, as wide as its weight. */
@@ -156,25 +156,7 @@ public final class WallPattern {
         return cells;
     }
 
-    /** A repeatable pseudo-random value from 0 to 1 for one cell. */
-    static double hash(int x, int y, long seed) {
-        long value = seed * 0x9E3779B97F4A7C15L + x * 0xC2B2AE3D27D4EB4FL + y * 0x165667B19E3779F9L;
-        value = (value ^ (value >>> 30)) * 0xBF58476D1CE4E5B9L;
-        value = (value ^ (value >>> 27)) * 0x94D049BB133111EBL;
-        value ^= value >>> 31;
-        return (value >>> 11) * 0x1.0p-53;
-    }
+    static double hash(int x, int y, long seed) { return PatternNoise.hash(x, y, seed); }
 
-    /** Value noise: random values on a grid, smoothly interpolated between grid points. */
-    static double smooth(double x, double y, long seed) {
-        int x0 = (int) Math.floor(x), y0 = (int) Math.floor(y);
-        double tx = fade(x - x0), ty = fade(y - y0);
-        double top = lerp(hash(x0, y0, seed), hash(x0 + 1, y0, seed), tx);
-        double bottom = lerp(hash(x0, y0 + 1, seed), hash(x0 + 1, y0 + 1, seed), tx);
-        return lerp(top, bottom, ty);
-    }
-
-    private static double fade(double t) { return t * t * (3 - 2 * t); }
-
-    private static double lerp(double a, double b, double t) { return a + (b - a) * t; }
+    static double smooth(double x, double y, long seed) { return PatternNoise.smooth(x, y, seed); }
 }

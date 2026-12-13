@@ -197,6 +197,19 @@ public final class Variation {
     }
 
     /**
+     * The order a mix's blocks are laid out in for {@code style}: {@link #fadeOrder} for fading patches,
+     * otherwise lightest first, so each block's patches touch the next shade. Preview walls and
+     * blocks built in the world use the same order, so they look alike.
+     */
+    public static List<Integer> wallOrder(List<Integer> colors, WallPattern.Style style) {
+        if (style == WallPattern.Style.FADE) return fadeOrder(colors);
+        var order = new ArrayList<Integer>(colors.size());
+        for (int i = 0; i < colors.size(); i++) order.add(i);
+        order.sort(java.util.Comparator.comparingDouble(i -> -ColorMath.toOkLab(colors.get(i)).l()));
+        return List.copyOf(order);
+    }
+
+    /**
      * The order that lays a mix out as patches fading into the base, for {@link WallPattern.Style#FADE}:
      * blocks darker than the base first, the most different first; then the base (index 0 of
      * {@code colors}); then the lighter blocks, the most different last. Neighbors in this order

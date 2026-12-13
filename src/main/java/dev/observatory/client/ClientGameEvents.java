@@ -2,6 +2,10 @@ package dev.observatory.client;
 
 import dev.observatory.client.palette.BlockColorCatalog;
 import dev.observatory.client.palette.PalettePanel;
+import dev.observatory.client.palette.buildmode.BuildInput;
+import dev.observatory.client.palette.buildmode.BuildMode;
+import dev.observatory.client.palette.buildmode.HandSwap;
+import dev.observatory.client.palette.buildmode.InstantReplace;
 import net.minecraft.client.Minecraft;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
@@ -47,6 +51,9 @@ public final class ClientGameEvents {
     }
 
     @SubscribeEvent
+    public static void tickStart(ClientTickEvent.Pre event) { InstantReplace.beforeTick(Minecraft.getInstance()); }
+
+    @SubscribeEvent
     public static void tick(ClientTickEvent.Post event) {
         while (ClientModEvents.OPEN.consumeClick()) ClientState.openScreen();
         while (ClientModEvents.NAVIGATION.consumeClick()) NavigationClient.open();
@@ -56,6 +63,12 @@ public final class ClientGameEvents {
                 Minecraft.getInstance().player.displayClientMessage(
                         Component.translatable("observatory_debug.palette.pick.none"), true);
             }
+        }
+        while (ClientModEvents.TOGGLE_BUILD.consumeClick()) {
+            if (Minecraft.getInstance().screen == null) BuildInput.toggle(Minecraft.getInstance());
+        }
+        while (ClientModEvents.TOGGLE_REPLACE.consumeClick()) {
+            if (Minecraft.getInstance().screen == null) BuildInput.toggleReplace(Minecraft.getInstance());
         }
         while (ClientModEvents.NEXT_GATE.consumeClick()) {
             if (Minecraft.getInstance().screen == null) NavigationClient.changeGate(1);
@@ -69,6 +82,8 @@ public final class ClientGameEvents {
         AimedTileReadout.tick(Minecraft.getInstance());
         NavigationClient.tick();
         BlockColorCatalog.tick();
+        BuildInput.tick(Minecraft.getInstance());
+        InstantReplace.afterTick(Minecraft.getInstance());
     }
 
     /** Block traits such as ores and tools come from tags, which each server sends on joining. */
@@ -84,6 +99,7 @@ public final class ClientGameEvents {
         AimedTileReadout.reset();
         NavigationClient.reset();
         PalettePanel.reset();
+        BuildMode.reset();
     }
 
     @SubscribeEvent
@@ -91,6 +107,10 @@ public final class ClientGameEvents {
         Minecraft game = Minecraft.getInstance();
         if (PalettePanel.picking() && game.screen == null && game.player != null) {
             pickColor(event, game);
+            return;
+        }
+        if (BuildMode.marking() != null && game.screen == null && game.player != null) {
+            markBuild(event, game);
             return;
         }
         if (!ClientState.enabled || !ClientState.inspect || game.screen != null
@@ -155,13 +175,40 @@ public final class ClientGameEvents {
         }
     }
 
+    /** Marking a gradient's block takes the next click: left marks the aimed block, right cancels. */
+    private static void markBuild(InputEvent.MouseButton.Pre event, Minecraft game) {
+        int button = event.getButton();
+        if (button != GLFW.GLFW_MOUSE_BUTTON_LEFT && button != GLFW.GLFW_MOUSE_BUTTON_RIGHT) return;
+        // Suppress both edges so a mark never breaks, attacks, places or uses anything.
+        event.setCanceled(true);
+        ClientState.releaseAttack();
+        game.options.keyUse.setDown(false);
+        if (event.getAction() != GLFW.GLFW_PRESS) return;
+        if (button == GLFW.GLFW_MOUSE_BUTTON_RIGHT) BuildInput.cancelMark();
+        else if (!BuildInput.completeMark(game)) {
+            game.player.displayClientMessage(Component.literal("Aim at a block to mark it."), true);
+        }
+    }
+
     @SubscribeEvent
     public static void interaction(InputEvent.InteractionKeyMappingTriggered event) {
-        if (PalettePanel.picking() && (event.isAttack() || event.isUseItem() || event.isPickBlock())) {
+        if ((PalettePanel.picking() || BuildMode.marking() != null) && (event.isAttack() || event.isUseItem() || event.isPickBlock())) {
             event.setCanceled(true);
             event.setSwingHand(false);
             ClientState.releaseAttack();
             return;
+        }
+        if (event.isUseItem()) HandSwap.beforeUse(Minecraft.getInstance(), event.getHand());
+        if (event.isAttack()) {
+            Minecraft game = Minecraft.getInstance();
+            // A held attack leaves a just-refilled block alone, so sweeping across a wall does not break each refill.
+            if (game.hitResult instanceof BlockHitResult aimed && aimed.getType() == HitResult.Type.BLOCK
+                    && InstantReplace.guarded(game, aimed.getBlockPos())) {
+                event.setCanceled(true);
+                event.setSwingHand(false);
+                return;
+            }
+            InstantReplace.attacking();
         }
         if (!ClientState.enabled || !ClientState.inspect || !event.isAttack()) return;
         // Covers remapped attack keys as well as mouse input and prevents held

@@ -30,6 +30,8 @@ public final class ClientModEvents {
     static final KeyMapping NAVIGATION = shortcut("key.observatory_debug.navigation", GLFW.GLFW_KEY_UNKNOWN, false);
     static final KeyMapping NEXT_GATE = shortcut("key.observatory_debug.next_gate", GLFW.GLFW_KEY_UNKNOWN, false);
     static final KeyMapping PICK_COLOR = shortcut("key.observatory_debug.pick_color", GLFW.GLFW_KEY_UNKNOWN, false);
+    static final KeyMapping TOGGLE_BUILD = shortcut("key.observatory_debug.toggle_build", GLFW.GLFW_KEY_UNKNOWN, false);
+    static final KeyMapping TOGGLE_REPLACE = shortcut("key.observatory_debug.toggle_replace", GLFW.GLFW_KEY_UNKNOWN, false);
 
     private ClientModEvents() {}
 
@@ -45,6 +47,8 @@ public final class ClientModEvents {
         event.register(NAVIGATION);
         event.register(NEXT_GATE);
         event.register(PICK_COLOR);
+        event.register(TOGGLE_BUILD);
+        event.register(TOGGLE_REPLACE);
     }
 
     @SubscribeEvent

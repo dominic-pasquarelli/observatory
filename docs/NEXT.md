@@ -8,6 +8,14 @@ updated: 2026-12-13
 
 ## Active focus
 
+Alpha.51 answers the owner's second palette sweep ([ADR 0030](decisions/0030-palette-build-mode-and-color-picker.md), [guide](PALETTE.md#build-with-a-mix-or-gradient)). No protocol change (still 15), so it works with an alpha.50 server.
+
+- **Color picker:** clicking the swatch opens a picker with a saturation and value square, a hue bar, R G B H S V bars, a hex field and the ten closest blocks.
+- **Build mode:** **Build** in **Variation** or **Gradient** arms the current mix or gradient. While you hold any of its blocks and place, the block the pattern wants at that spot is moved into your hand from your own inventory, so the wall or floor matches the preview. Gradients lie between two marked blocks or from a start, direction and thickness. The HUD warns when a block runs low for its share, and the closest color you carry stands in when one runs out. Creative places for free.
+- **Instant replace:** with **Replace** on, a block you break is refilled from the pattern if it is one of the plan's blocks or the same kind as the first one you broke; other kinds leave a gap.
+
+Client only. Checked by unit tests and `scripts/build-smoke.sh` in a clean Survival world with software rendering; see the [audit log](audit-log.md). Not checked: real builds, a dedicated server, anti-cheat plugins, other GUI scales and the owner's pack. **Next:** the manual [gate 60](TESTING_AND_UPDATES.md#validation-gates). `PaletteSection` is still about 2,000 lines and should be split per mode before more palette features.
+
 Alpha.50 answers the owner's first sweep of the panel: spawners in **Nearby**, and a deeper **Palette**. Protocol 15, so clients and servers must both run alpha.50.
 
 - **Nearby → Spawners:** loaded monster spawners are rows beside the mobs, with the mob, distance and whether each is active. Inspecting a row, or clicking a spawner in Inspect mode, checks that exact spawner in **World** ([ADR 0028](decisions/0028-spawner-rows-in-nearby.md), [farm diagnostics](FARM_DIAGNOSTICS.md)).
@@ -139,6 +147,7 @@ Alpha.39 adds airfields, SIDs and STARs built from shared fixes, with altitude a
 
 ## Resume in order
 
+1. Run the manual [gate 60](TESTING_AND_UPDATES.md#validation-gates) for alpha.51 in a cloned world and once in the owner's pack: the color picker in each mode, a mix wall and floor and both gradient spans built for real, the low-stock warnings, **Replace** across a mixed wall, and a dedicated server. Report whether the placed patterns match the preview.
 1. Run the manual gates for alpha.50 in a cloned world and once in the owner's pack. [Gate 13](TESTING_AND_UPDATES.md#validation-gates): two spawners in **Nearby**, inspecting the farther one, and the same from a client joined to a dedicated server. [Gate 59](TESTING_AND_UPDATES.md#validation-gates): refine a gradient and a mix, judge **Fading patches**, and build one **Room** suggestion. Report what the Room tool still needs.
 1. Run the manual [gate 58](TESTING_AND_UPDATES.md#validation-gates) for the alpha.49 panel and overlay pass on a real GPU and in the owner's pack: GUI scales and a small window, the selected mob behind a wall, the HUD legend beside a minimap mod, saved **Labels** and **HUD legend** choices, and a shader pack.
 2. Run the manual part of [gate 57](TESTING_AND_UPDATES.md#validation-gates) in a cloned world: build the floating pillar and ledge beside a penned animal and count where it stops over a day or two, compare a real pen's area pull with where animals gather, check villagers at work, at a meeting, in free time and outside the village, and a cow in water. Repeat once on a dedicated server and in the owner's pack. `scripts/village-smoke.sh` repeats the automated part.

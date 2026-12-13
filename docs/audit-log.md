@@ -8,6 +8,31 @@ updated: 2026-12-13
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
 
+## 2026-12-13 — Alpha.51 palette build mode, instant replace and color picker
+
+Scope: the owner's second palette sweep ([ADR 0030](decisions/0030-palette-build-mode-and-color-picker.md)), client only, protocol unchanged at 15.
+- A color picker behind the swatch.
+- Build mode, which moves the block a mix or gradient wants at each spot into the hand from the player's inventory.
+- Instant replace, which refills broken blocks from the pattern.
+
+It covers compile, unit tests and two graphical runs in a clean integrated world. It does not cover real builds, a dedicated server, anti-cheat plugins, other GUI scales, a real GPU, or the owner's pack. The bee, village, client and multiplayer smokes were not rerun on this tree; their code did not change.
+
+Environment: Linux cloud container, Java 21, NeoForge 21.1.265 development client, Xvfb at 1280×800 with Mesa software rendering, a flat world with vanilla resources.
+
+Checks:
+
+- **`./gradlew check build`** on the final main tree: passed, 559 Java tests with none failing or skipped, and the SDK consumer check. New tests cover:
+  - each block's share over sixteen 64×64 wall and floor slices for scatter, patches and fades, and that patterns depend only on position (`BuildPlanTest`);
+  - gradient spans between two blocks, diagonally, and by thickness; blends that only reach neighboring steps; duplicate blocks merged into one share (`BuildPlanTest`);
+  - the closest carried stand-in, and the low-stock rule weighted by share, so an accent block at 5% with 4 left is not low while a base block at 50% with 20 left is (`BuildPlanTest`);
+  - which broken blocks instant replace refills (`ReplaceRuleTest`) and HSV conversions that keep hue through grey (`HsvTest`).
+- **`scripts/build-smoke.sh`** (new) in a Survival world: passed. With real mouse clicks it dragged the picker's square, checked the live source and closest blocks, and clicked **Done**: the panel came back with the picked color. **Build** in Variation armed the mix and closed the panel. With a known three-block mix it placed six ground blocks by right-click, each the block the pattern wanted with the pickaxe left in its slot. The HUD warned about andesite and not the others; with granite gone, andesite stood in. With **Replace** on it broke four wall blocks: three stone blocks were refilled from the pattern with the pickaxe back in hand, and the coal ore left a gap. It placed three steps of a gradient laid east by thickness, and one block in Creative that the player did not carry. Screenshots of the picker, Variation and Gradient build rows, the HUD and the refilled wall were reviewed by eye.
+- **`scripts/palette-smoke.sh`**: passed on the same tree, after the tab's swatch, labels, sliders and footers were refactored.
+
+Fixed during the runs: the Variation and Gradient footers squeezed ten buttons, so labels were cut off. **Build** and **Replace** moved to a build row of their own. The smoke fixture's own timing and aim were also corrected.
+
+Limits: each spot's block is computed on the client, so a server that rejects a fast slot swap or a placement would show as a failed place; this was not seen in the integrated world. Next: [gate 60](TESTING_AND_UPDATES.md#validation-gates).
+
 ## 2026-12-13 — Alpha.50 spawner rows and palette refinement
 
 Scope: the owner's first sweep of the panel.
