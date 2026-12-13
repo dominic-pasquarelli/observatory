@@ -1,7 +1,7 @@
 ---
 title: Observatory integration API
 status: living
-updated: 2026-12-10
+updated: 2026-12-13
 ---
 
 # Observatory integration API
@@ -137,9 +137,11 @@ The document is UTF-8 JSON. It can include player or animal names, entity IDs an
 | `source` | `AUTHORITATIVE` for server observations or `CLIENT_TRACKED` for synchronized client data. |
 | `selectedMob` | Requested selection as a UUID string, or `null`. The selected mob can be outside the reported roster. |
 | `ageMillis` | Age of the observation at capture. Individual scans can be older. |
-| `snapshot` | The observed dimension, game tick, day time, mobs, points of interest, and available scan results. |
+| `snapshot` | The observed dimension, game tick, day time, mobs, points of interest, monster spawner rows, and available scan results. |
 
 The JSON uses the camel-case names of the [data records](../src/main/java/dev/observatory/model/InspectionData.java). It preserves `null` for unavailable optional records and uses string enum names. Terrain and World results include their completion and sample information where available. Use namespaced identifiers and structured values for integrations. Short status messages and notes are player-facing text. Check the source because client-tracked observations have fewer fields. [JSON Schema](../examples/json/observation-v1.schema.json)
+
+From protocol 15, `snapshot.spawners` lists the loaded ordinary monster spawners within the viewer's radius. It is an addition within schema 1. `rows` holds up to 32 `SpawnerRow` records, nearest first: the `block`, the `entityId` made next (blank when none is stored), the `delay` in ticks (`-1` while the timer resets), the `activationRange` in blocks, and whether a player was in that range (`active`). `truncated` is `true` when more spawners were in range than the rows hold, or a chunk had too many block entities to read them all. Client-tracked observations and files from older builds have no rows. `ObservatoryServer.inspectNearby` returns the same rows. `ScanRequest.World` has no target block, so a Java `SPAWNER` scan job always checks the nearest loaded spawner; [client controls](CLIENT_API.md) can check a chosen one.
 
 ```sh
 python3 examples/json/read_observation.py path/to/observation-20261128-180000.json
