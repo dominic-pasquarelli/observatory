@@ -1,7 +1,7 @@
 ---
 title: Testing and update workflow
 status: living
-updated: 2026-12-11
+updated: 2026-12-13
 ---
 
 # Testing and update workflow
@@ -97,7 +97,7 @@ Develop with a **64-bit JDK 21**. CI should build distributable JARs and record 
     - Check that a check changes nothing: honey levels, bees in hives, bee health and the time of day stay as they were, and no chunk generates beyond the loaded area.
     - In the owner's pack, check that modded hives and bees read as unsupported rather than modelled. [Bee check](BEES.md) · [ADR 0024](decisions/0024-bee-check.md)
 
-56. `scripts/village-smoke.sh` repeats the automated part in a clean flat world: it clicks a bell in Inspect mode with a farmer and a villager whose bed is walled in, checks the Village tab, the findings and the overlay, opens the tab with key 9, checks the selected farmer alone, hides **Day** and clears the check. Then, by hand in a cloned world, and once on a dedicated server and in the owner's pack:
+56. `scripts/village-smoke.sh` repeats the automated part in a clean flat world: it clicks a bell in Inspect mode with a farmer and a villager whose bed is walled in, checks the Village tab, the findings and the overlay, opens the tab with key 7, checks the selected farmer alone, hides **Day** and clears the check. Then, by hand in a cloned world, and once on a dedicated server and in the owner's pack:
     - Click the bell of a real village. Check that each villager's bed, workstation and bell match F3 debug or the Inspector's links, and that its schedule reads as the clock times the villagers keep.
     - Pick a villager whose route the check calls short. Watch it at the time its schedule sends it there: it should stop near the red pin, and after about a minute give up a bed or workstation. Open a path or a door and rescan: the route should arrive, and the villager should get there.
     - Build a long detour around a wall to a bed and compare the check's route and searches with where the villager actually walks.
@@ -112,6 +112,13 @@ Develop with a **64-bit JDK 21**. CI should build distributable JARs and record 
     - Check a cow standing in water. Its next pick should use the wider box, and a pick should land on dry ground.
     - Check that a check changes nothing: the mob's navigation, goals and position, the time of day and the loaded area stay as they were, and no chunk generates.
     - In the owner's pack, check that mobs with modded strolls or scores, and modded villagers, read as not modelled rather than vanilla. [Wander odds](WANDER_ODDS.md) · [ADR 0026](decisions/0026-wander-odds.md)
+
+58. The four graphical smoke scripts (`client`, `village`, `bee`, `palette`) drive the grouped sidebar by its new number keys and by button label, so a pass covers tab switching, the regrouped Overlays switches and a frame of every overlay with labels and the HUD legend on. They don't judge how it looks. By hand, on a real GPU and once in the owner's pack:
+    - Open the panel at GUI scales 2, 3 and 4 and in a small window. The column should fall back to icons before the content is squeezed, and no tab or footer button should overlap.
+    - Select a villager with a home and workplace and walk behind a wall. Its box, target and assignment lines should show faintly through the wall, other mobs' markers should not, and the labels should name each marker without covering each other.
+    - Turn on a World layer, a terrain scan, a village check and wander heat in turn. The HUD legend should list only the colors visible in the world, and should sit clear of a minimap mod and of the F3 screen.
+    - Turn **Labels** and **HUD legend** off, restart the game and check that both stay off.
+    - With a shader pack in the owner's pack, check that the thicker and see-through lines still draw. Record it if they don't. [ADR 0027](decisions/0027-panel-navigation-and-readable-overlays.md)
 
 Only report checks actually run. Where diagnostics estimate reachability or future behavior, validate their labels and limits as well as their rendering.
 

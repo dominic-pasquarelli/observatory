@@ -27,7 +27,7 @@ Asking the engine directly has side effects or is not possible from an observer:
 - Bees and hives from other mods, and non-bee occupants, are shown and marked unsupported rather than modelled. Lit campfires count as fire. Two engine details that depend on where the bee stands take their usual value: a cell above a fence counts as a fence even under the bee, and a rail is never passable. Bodies larger than one block are not supported.
 - Protocol 12 adds the bee request to the query and the bee view to the snapshot. Payload identifiers stay `query_v8` and `snapshot_v8`, as in earlier protocol bumps; the protocol number gates compatibility.
 - Each viewer may start a check at most every 100 ticks; clearing is immediate. A result expires after 6,000 ticks, or when the hive leaves the viewer's inspection radius, with a notice.
-- The client adds a **Bees** tab, appended last so the number keys of existing tabs keep their meaning, and opens it when Inspect mode clicks a hive. A rescan drops the old result, as the enclosure does. The overlay stays drawn after the panel closes until **Clear**.
+- The client adds a **Bees** tab, appended last so the number keys of existing tabs keep their meaning ([ADR 0027](0027-panel-navigation-and-readable-overlays.md) later regrouped the tabs and their keys), and opens it when Inspect mode clicks a hive. A rescan drops the old result, as the enclosure does. The overlay stays drawn after the panel closes until **Clear**.
 
 ## Consequences
 
