@@ -89,3 +89,9 @@ Acceptance: the copied attempt checks match the engine's own over replayed attem
 Plan the look of a real part of a build from the Palette tab's materials: mark its corners, keep the blocks that must stay by kind or one at a time, give style roles (base, pattern, trim, accent, detail) their materials with pattern presets, a blend and a ramp, keep style guides as packs, paint by hand in the world or on a layer editor, then build it with ghosts and Palette build mode. Sites belong to the world or to an assembled Sable ship. [Site plans](SITES.md)
 
 Acceptance: marking, keeping, styling and painting change no block, item or server state; the plan follows its reading of the site, and unloaded blocks are never planned; build mode changes the held block only inside the site where something is planned, and instant replace refills only planned blocks; ghosts line up with the blocks in the world and on a moving ship; site and pack files survive restarts, and a newer or broken file is refused rather than overwritten. Ship sites are checked in the owner's pack separately from world sites.
+
+## 14. Enderman teleport check
+
+Show where a selected enderman's random and chase teleports can land, with exact odds from the engine's draw and landing rules over loaded terrain, what would make it teleport now, the stare that angers it, and the blocks it could take or set down. [Enderman teleport check](ENDERMEN.md)
+
+Acceptance: the copied draws and landing tests match the engine's teleport draw by draw; a check changes no enderman, random source, time, entity or chunk; unloaded columns read as unknown, never as guessed; landings the check calls failed match endermen watched over time in the owner's builds; mods that change teleports are noted rather than modelled.

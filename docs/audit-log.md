@@ -8,6 +8,41 @@ updated: 2026-12-13
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
 
+## 2026-12-13 — Alpha.54 site plans and the enderman teleport check
+
+Scope: the owner's fourth sweep. It adds [site plans](SITES.md) ([ADR 0033](decisions/0033-site-plans.md)): a client-only Site tab with a pure layout model, and build mode reading a `BlockPattern`. It adds the [enderman teleport check](ENDERMEN.md) ([ADR 0034](decisions/0034-enderman-teleport-check.md)): exact landing odds, triggers, stare, chase and blocks. Protocol 16 → 17.
+
+It covers host tests, server GameTests, a graphical client smoke for sites and the TCP multiplayer smoke for endermen. It does not cover a real build, a Sable ship, a real GPU, watching real endermen, or the owner's pack.
+
+Environment: Linux cloud container, Java 21, NeoForge 21.1.265 development client, GameTest server and dedicated server, Xvfb with software rendering, xdotool.
+
+Checks:
+
+- **`./gradlew check build`**: passed, 657 Java tests with none failing (606 before). Site tests cover layout roles, blends, ramps, presets, the JSON codec and box limits. Teleport tests cover the draw, descent, body cuts, the tally and the codec.
+- **`./gradlew runGameTestServer`**: all 63 required GameTests passed in three runs in a row.
+  - **Teleport tests:** 1,500 seeded draws match the engine teleport called by reflection one by one, and landing odds agree with 20,000 engine draws within 5σ + 0.01. A check leaves the enderman, its random, the level's random, time, chunks and entities unchanged.
+  - **Fix:** the first merged run failed the spawner test's "idle with no player" check, because the teleport test's registered mock player lingered in the shared level. The viewer is now a detached `ServerPlayer`.
+- **`scripts/site-smoke.sh`** (new; Xvfb, software rendering): passed, exit 0, with real clicks in a clean Survival world.
+  - **Marking and keeping:** marked a 5×5 oak deck with **New site** and two clicks, and kept its polished andesite by clicking it.
+  - **Styling:** took Base from the Palette tab. The layout gave 1 kept, 8 accent, 11 trim, 5 base and 24 to place.
+  - **Painting:** dragging on the layer editor painted 4 cells.
+  - **Ghosts:** 24 ghosts drew over 35 frames.
+  - **Building:** hand swap placed spruce planks in a broken base spot, and instant replace refilled a trim spot with dark oak planks. A broken block outside the site stayed empty. Progress read 2 of 24, and the site file was saved.
+  - **Fixes found by earlier runs:**
+    - page switching did nothing, because the panel only rebuilds on a tab change;
+    - the first paint rebuilt the tab and ended the drag;
+    - a dirty flag was never cleared.
+- **`scripts/multiplayer-smoke.sh`**: passed, exit 0, with a NeoForge dedicated server and a client over loopback TCP. A summoned still enderman was selected, and a teleport check finished with a random layer: 0.498 of tries land and the chase layer 0.5 in the flat world. The earlier permission, scan, addon-fallback and vanilla-connection steps still passed. The dedicated server started with the new client classes present.
+
+Limitations:
+
+- The teleport screenshot shows the World tab, so the enderman Inspector text and the tiles were not looked at.
+- Sable ship sites run only through the reflection adapter's fallback; no ship was present.
+- Ghost rendering was seen only with software rendering.
+- `PaletteSection` was not split.
+
+Next action: the manual gates 63 and 64.
+
 ## 2026-12-13 — Alpha.53 spawner check ported onto main
 
 Scope: the full [spawner check](SPAWNERS.md) from the unmerged branch of PR #14, ported onto alpha.52 instead of merged, at the owner's choice ([ADR 0032](decisions/0032-spawner-check.md)). It keeps alpha.50's Nearby rows and picking ([ADR 0028](decisions/0028-spawner-rows-in-nearby.md)) and replaces the sampled spawner tiles with the check: attempt space at three feet heights, count box, player range, the spot that runs several spawners, and exact attempt odds. Protocol 15 → 16.
