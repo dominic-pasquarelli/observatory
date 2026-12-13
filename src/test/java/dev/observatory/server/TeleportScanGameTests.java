@@ -124,15 +124,18 @@ public final class TeleportScanGameTests {
     }
 
     /** The check and the Inspector details change nothing about the enderman, the level or its loaded chunks. */
-    @SuppressWarnings("removal") // The only mock player that is a ServerPlayer, as the Inspector expects.
     @GameTest(template = "empty", timeoutTicks = 100)
     public static void checkingChangesNothing(GameTestHelper helper) {
         arena(helper);
         EnderMan enderman = spawn(helper, new BlockPos(7, 1, 12));
         enderman.setCarriedBlock(Blocks.GRASS_BLOCK.defaultBlockState());
         var level = helper.getLevel();
-        var player = helper.makeMockServerPlayerInLevel();
-        player.moveTo(helper.absoluteVec(new Vec3(2.5, 1, 12.5)));
+        // A viewer in this level but never added to it or the player list: a registered mock player would
+        // linger and make other tests, such as the spawner's idle check, see a player in the level.
+        var player = new net.minecraft.server.level.ServerPlayer(level.getServer(), level,
+                new com.mojang.authlib.GameProfile(java.util.UUID.randomUUID(), "teleport-viewer"),
+                net.minecraft.server.level.ClientInformation.createDefault());
+        player.setPos(helper.absoluteVec(new Vec3(2.5, 1, 12.5)));
         enderman.getRandom().setSeed(42);
         level.random.setSeed(43);
         List<String> before = state(helper, enderman);
