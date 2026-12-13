@@ -1,7 +1,7 @@
 ---
 title: Wander odds
 status: living
-updated: 2026-12-11
+updated: 2026-12-13
 ---
 
 # Wander odds
@@ -87,6 +87,6 @@ For a villager outside a village, or one walking to its workstation or bell, the
 - It needs the server half of Observatory and the same permission as other server inspections. The mob must be within your inspection radius. [Server settings](ONBOARDING.md#inspector-controls-and-server-settings)
 - Mapping and sampling run on the server thread in small slices, within the tick budget shared with other inspections.
 - The result draws up to 6,144 spots, those with the highest odds, and up to 8 notes. A note says when spots were left out.
-- The check uses protocol 14, so clients and servers must both run alpha.48 or later.
+- The check arrived with protocol 14 in alpha.48. Client and server must run builds with the same protocol. [Compatibility](COMPATIBILITY.md)
 
 There is no Java SDK call or browser map layer for wander odds yet. They are listed in [NEXT](NEXT.md#deferred-work-and-recall).

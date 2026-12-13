@@ -8,6 +8,17 @@ updated: 2026-12-13
 
 ## Active focus
 
+Alpha.50 answers the owner's first sweep of the panel: spawners in **Nearby**, and a deeper **Palette**. Protocol 15, so clients and servers must both run alpha.50.
+
+- **Nearby → Spawners:** loaded monster spawners are rows beside the mobs, with the mob, distance and whether each is active. Inspecting a row, or clicking a spawner in Inspect mode, checks that exact spawner in **World** ([ADR 0028](decisions/0028-spawner-rows-in-nearby.md), [farm diagnostics](FARM_DIAGNOSTICS.md)).
+- **Palette** ([ADR 0029](decisions/0029-palette-refinement-and-room-designer.md), [guide](PALETTE.md)):
+  - **Gradient** always shows its sample wall, and each step can be swapped, chosen by hand or released.
+  - **Variation** holds 2 to 12 blocks. Blocks can be locked, **Shuffle** replaces the rest, and shares are whole percents down to 1%, set by dragging a bar.
+  - **Fading patches** fade from a core block back to the base.
+  - **Room** is new: list the blocks a room must contain and its size, and it suggests wall, floor and ceiling mixes.
+
+Checked by unit tests, server GameTests and the graphical palette smoke in a clean world with software rendering; see the [audit log](audit-log.md). Not checked: spawner rows between a separate client and dedicated server or in a real farm, the panel at other GUI scales, and anything in the owner's pack. **Next:** the manual [gate 13](TESTING_AND_UPDATES.md#validation-gates) for spawners and [gate 59](TESTING_AND_UPDATES.md#validation-gates) for the palette. Room is a first version: average colors only, default mix rules, no doors, windows or lighting. `PaletteSection` should be split per mode before more palette features.
+
 Alpha.49 is a look-and-layout pass over the in-game panel and overlays ([ADR 0027](decisions/0027-panel-navigation-and-readable-overlays.md)). No protocol change (still 14), so it works with an alpha.48 server.
 
 - **Panel:** tabs sit in a grouped column on the left (Mobs, Checks, Display) with **Navigation** and **Export JSON** at the bottom. Keys 1–9 now follow that order, so most tab keys changed.
@@ -128,6 +139,7 @@ Alpha.39 adds airfields, SIDs and STARs built from shared fixes, with altitude a
 
 ## Resume in order
 
+1. Run the manual gates for alpha.50 in a cloned world and once in the owner's pack. [Gate 13](TESTING_AND_UPDATES.md#validation-gates): two spawners in **Nearby**, inspecting the farther one, and the same from a client joined to a dedicated server. [Gate 59](TESTING_AND_UPDATES.md#validation-gates): refine a gradient and a mix, judge **Fading patches**, and build one **Room** suggestion. Report what the Room tool still needs.
 1. Run the manual [gate 58](TESTING_AND_UPDATES.md#validation-gates) for the alpha.49 panel and overlay pass on a real GPU and in the owner's pack: GUI scales and a small window, the selected mob behind a wall, the HUD legend beside a minimap mod, saved **Labels** and **HUD legend** choices, and a shader pack.
 2. Run the manual part of [gate 57](TESTING_AND_UPDATES.md#validation-gates) in a cloned world: build the floating pillar and ledge beside a penned animal and count where it stops over a day or two, compare a real pen's area pull with where animals gather, check villagers at work, at a meeting, in free time and outside the village, and a cow in water. Repeat once on a dedicated server and in the owner's pack. `scripts/village-smoke.sh` repeats the automated part.
 3. Run the manual part of [gate 56](TESTING_AND_UPDATES.md#validation-gates) in a cloned world with a real village: compare the check's beds, workstations, bells and schedules with the game, watch a villager the check calls short at the time its schedule sends it there, open a path and rescan, and swap a wooden door for an iron one. Repeat once on a dedicated server and in the owner's pack. `scripts/village-smoke.sh` repeats the automated part.

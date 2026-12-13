@@ -119,6 +119,13 @@ Develop with a **64-bit JDK 21**. CI should build distributable JARs and record 
     - Turn on a World layer, a terrain scan, a village check and wander heat in turn. The HUD legend should list only the colors visible in the world, and should sit clear of a minimap mod and of the F3 screen.
     - Turn **Labels** and **HUD legend** off, restart the game and check that both stay off.
     - With a shader pack in the owner's pack, check that the thicker and see-through lines still draw. Record it if they don't. [ADR 0027](decisions/0027-panel-navigation-and-readable-overlays.md)
+59. `scripts/palette-smoke.sh` repeats the automated part in a clean flat world: it swaps, chooses and releases a gradient step, sets a 1% share, locks a mix block and shuffles around it, grows the mix to seven blocks with **Fading patches**, and plans a room around a bookshelf and a carpet. Then, by hand, and once in the owner's pack:
+    - In **Gradient**, select a step in the tiles and in the wall, **Swap** it, **Choose** a block for another, and change a stop: both should keep their padlocks and no block should repeat with **Each block once**. **Auto** should give a step back. Try **Upward**.
+    - In **Variation**, drag each line of the share bar to its ends and check no share goes below 1% and the total stays 100. Use **−**/**+** with and without Shift. Grow the mix to 12 and shrink it to 2.
+    - Lock two blocks, **Shuffle** several times, then change **Spread**, **Look** and a filter: the locked blocks and the shares should stay. **Choose** a block and check it arrives locked.
+    - Compare **Fading patches** at **Crisp**, **Soft** and **Wide** with the same blocks placed in the world, and say whether the fade reads as intended or should be a wider gradient per patch.
+    - In **Room**, add three required blocks by search and by **Pick block**, set counts and a size, and try each scheme and 1 to 4 blocks per surface. Check the block counts against the room's real surface areas, use **Next** and **Refine** on each surface, and build one suggestion to judge it. Note what a room needs that this version lacks.
+    - At GUI scales 2, 3 and 4, check that the six mode buttons, the rule row and the footers fit without overlap. [ADR 0029](decisions/0029-palette-refinement-and-room-designer.md)
 
 Only report checks actually run. Where diagnostics estimate reachability or future behavior, validate their labels and limits as well as their rendering.
 

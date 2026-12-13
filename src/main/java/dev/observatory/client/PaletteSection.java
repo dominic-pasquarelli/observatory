@@ -634,7 +634,10 @@ final class PaletteSection extends AbstractSection {
                 .bounds(x, footer(), width, BUTTON_HEIGHT).build());
     }
 
-    private int labelWidth(String key) { return font.width(Component.translatable("observatory_debug.palette." + key)) + 12; }
+    /** Room for the widest of the labels a button can show. */
+    private int labelWidth(String... keys) {
+        return widest(Stream.of(keys).map(key -> Component.translatable("observatory_debug.palette." + key)));
+    }
 
     private void addFooter(Mode mode) {
         int right = innerRight() - 72 - GAP;
@@ -673,7 +676,7 @@ final class PaletteSection extends AbstractSection {
                 x += BUTTON_HEIGHT + 2;
                 moreButton = host.place(button("+", x, footer(), BUTTON_HEIGHT, () -> changeShare(1)));
                 x += BUTTON_HEIGHT + GAP;
-                int[] widths = fitWidths(right - x, GAP, labelWidth("lock.off"), labelWidth("swap"), labelWidth("choose.off"),
+                int[] widths = fitWidths(right - x, GAP, labelWidth("lock.on", "lock.off"), labelWidth("swap"), labelWidth("choose.on", "choose.off"),
                         labelWidth("add_mix"), effortWidth());
                 lockButton = footerButton("lock.on", x, widths[0], this::toggleLock);
                 x += widths[0] + GAP;
@@ -686,7 +689,7 @@ final class PaletteSection extends AbstractSection {
                 addEffortButton(x, widths[4]);
             }
             case GRADIENT -> {
-                int[] widths = fitWidths(right - x, GAP, labelWidth("swap"), labelWidth("choose.off"), labelWidth("release"),
+                int[] widths = fitWidths(right - x, GAP, labelWidth("swap"), labelWidth("choose.on", "choose.off"), labelWidth("release"),
                         labelWidth("add_all"), effortWidth());
                 swapButton = footerButton("swap", x, widths[0], this::swapHighlighted);
                 x += widths[0] + GAP;
@@ -1112,8 +1115,8 @@ final class PaletteSection extends AbstractSection {
                             + " steps would land on each";
                 } else {
                     int pins = PalettePanel.gradient().pinCount();
-                    header = PalettePanel.steps() + " steps through " + PalettePanel.stops().size() + " stops"
-                            + (pins == 0 ? " · each tile's bar is its ideal color" : " · " + pins + " chosen by you");
+                    header = PalettePanel.steps() + " steps · " + PalettePanel.stops().size() + " stops"
+                            + (pins == 0 ? "" : " · " + pins + " chosen");
                 }
             }
             case PALETTES -> {

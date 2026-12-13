@@ -31,5 +31,7 @@ Decisions record why the implementation should take a particular shape. Their ac
 | [0025](0025-village-check.md) | Accepted | Check villages with the villagers' own path search, from where they stand and through a day |
 | [0026](0026-wander-odds.md) | Accepted | Work out exact wander odds from the engine's own random-position rules |
 | [0027](0027-panel-navigation-and-readable-overlays.md) | Accepted | Group the panel's tabs in a sidebar and make overlays say what they are |
+| [0028](0028-spawner-rows-in-nearby.md) | Accepted | List loaded spawners in Nearby and check the one chosen |
+| [0029](0029-palette-refinement-and-room-designer.md) | Accepted | Let the player refine palette suggestions, and plan a room from required blocks |
 
 Number new decisions sequentially. Preserve their history when superseded and link to the replacement. Proposed decisions name a revisit trigger in [NEXT](../NEXT.md).

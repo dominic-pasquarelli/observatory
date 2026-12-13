@@ -14,7 +14,7 @@ The palette is client-only. It reads your own block models and textures, includi
 
 Open the panel and choose **Palette**, or press **9** while no text box in the panel has focus. The first time you open it in a session, Observatory reads every block's colors. The header counts progress. It reads for at most 4 ms each tick, so the game keeps running. It reads again after you change resource packs.
 
-The tab has five modes along the top:
+The tab has six modes along the top:
 
 | Mode | What it does |
 | --- | --- |
@@ -22,6 +22,7 @@ The tab has five modes along the top:
 | **Gradient** | Blends 2 to 6 colors and chooses a block for each step |
 | **Variation** | Mixes a few blocks of nearly the same color, so a surface looks weathered instead of flat |
 | **Harmony** | Suggests blocks for colors that go with the current color |
+| **Room** | Plans wall, floor and ceiling mixes around the blocks a room must contain |
 | **Palettes** | Reviews, reorders, renames and copies your saved palettes |
 
 ### Tiles, list and preview wall
@@ -31,18 +32,19 @@ The two buttons at the right of the modes switch how results look:
 - **Tiles** (the default) shows each block as its texture. Hover a tile for its name, color and notes. The line under the tiles describes the selected one. Arrow keys move the selection.
 - **List** shows one row per block, with its name, color, distance and notes.
 
-Tiles show the face the **Faces** filter compares: the block seen from above, or from the south side. With **All faces**, a tile shows the side, unless the block is mostly seen from above, like a carpet or a rail. A small mark in a tile's corner means the block is already in the active palette. In Gradient and Harmony, a bar along a tile's bottom edge shows the ideal color it stands for.
+Tiles show the face the **Faces** filter compares: the block seen from above, or from the south side. With **All faces**, a tile shows the side, unless the block is mostly seen from above, like a carpet or a rail. A small mark in a tile's corner means the block is already in the active palette. In Gradient and Harmony, a bar along a tile's bottom edge shows the ideal color it stands for. A padlock marks a block you locked or chose yourself.
 
-In **Gradient**, **Harmony** and **Palettes**, **Preview** replaces the results with a wall of the blocks, edge to edge. **Results** goes back. Choose the wall's **Pattern** at the right of the header:
+**Gradient** and **Variation** always show a sample wall of their blocks under the tiles. In **Harmony** and **Palettes**, **Preview** replaces the results with the wall and **Results** goes back. Choose the wall's **Pattern** at the right of the header:
 
 | Pattern | Layout |
 | --- | --- |
-| **Bands** | Each block in its own band, left to right |
+| **Bands** | Each block in its own band |
 | **Noisy blend** | Bands whose edges mix into their neighbors |
 | **Scatter** | Each block placed at random |
 | **Patches** | Clumps of each block, shading from lighter blocks to darker ones |
+| **Fading patches** | Patches that fade into the base block through the in-between shades |
 
-Gradient offers Noisy blend and Bands. **Shuffle** lays a scattered, patchy or blended wall out again. Click a block in a wall to select it. View, preview and pattern choices last until you quit.
+Gradient offers Noisy blend and Bands. Variation and Room offer Patches, Fading patches and Scatter. **New layout** lays a scattered, patchy or blended wall out again with the same blocks. Click a block in a wall to select it. View, preview and pattern choices last until you quit.
 
 ## Find blocks like a color or a block
 
@@ -102,10 +104,18 @@ Flags are saved after each change in `observatory/block-flags.json` in your game
 
 In **Gradient**, the stops sit in a row above the input. Click a stop to edit it below: type a color or a block, or use **Pick block**. **+** adds a stop after the selected one (up to 6); **−** removes it (a gradient keeps at least 2). **Steps** sets how many blocks the gradient uses, including both ends, up to 32.
 
-The gradient blends in OKLab, so the middle of a blend keeps its brightness. Above the results, a thin bar shows the ideal colors and a strip shows the chosen blocks' textures edge to edge. Each step shows its target color and the block chosen for it.
+The gradient blends in OKLab, so the middle of a blend keeps its brightness. Each step is a tile showing the block chosen for it, with its target color along the bottom edge. Under the tiles, a sample wall shows the gradient built from those blocks. **Direction** runs the wall **Across**, or **Upward** from the first step at the bottom, the way a tower or a cliff face would use it.
 
 - **Each block once** finds the set of different blocks that fits the whole gradient best. If too few blocks pass the filters, it allows repeats.
 - **Repeats allowed** takes the closest block for every step.
+
+To change one step, select its tile or click it in the wall, then:
+
+- **Swap** replaces it with the next closest block. Press again for more.
+- **Choose** replaces the wall with every block near that step's color, closest first. Click the one you want. **Wall** goes back without choosing.
+- **Auto** gives the step back to the suggestion.
+
+A step you swapped or chose shows a padlock and keeps its block while you change stops, filters or other steps. With **Each block once**, the other steps are matched again around it, so no block repeats. Changing the number of stops or steps clears these choices, because the steps no longer mean the same colors.
 
 **Add all steps** adds every step's block to the active palette in order, skipping blocks already there.
 
@@ -113,21 +123,74 @@ The gradient blends in OKLab, so the middle of a blend keeps its brightness. Abo
 
 **Variation** builds a mix for one surface instead of a blend from one color to another. Type a color or block, or use **Pick block**, like in Match. The first block, the **base**, is that block, or the block closest to that color. The others look nearly the same:
 
-- **Blocks** sets how many blocks the mix uses, 2 to 6, including the base.
+- **−** and **+** beside the block count set how many blocks the mix uses, 2 to 12, including the base. Adding a block keeps the ones already there. **−** removes the selected block, or the last unlocked one when none is selected.
 - **Spread** sets how far the others may stray from the base: **Subtle** up to ΔE 5, **Medium** up to 9, **Bold** up to 15. A change of hue or saturation counts three times as much as a change of lightness, because weathered surfaces mostly get lighter and darker: a grey stone mix gets other greys, not dirt. Within the spread, each block is chosen to be as different as possible from the blocks already in the mix. Blocks with exactly the same texture average, such as a mod's copy of a vanilla texture, are never chosen together.
 - **Material** keeps a mix to one material. **Same material**, the default, uses only blocks mined with the same tool as the base: pickaxe, axe, shovel, hoe, or none for blocks such as wool and glass. Stone then mixes with stone and wood with wood, not with grey wool. **Any material** allows every block whose color fits, such as gravel in a stone path. Either way, some blocks join only a mix whose base is the same kind: ores; blocks with a front, such as pistons, observers and glazed terracotta; blocks with a block entity, such as chests, furnaces, crafters and machines; and infested blocks, which hide a silverfish. Mods mark their ores and tools with the same tags and reuse the same direction property, so their blocks follow the same rules.
 - **Look** keeps a mix to one kind of texture. **Similar look**, the default, uses only blocks whose texture pattern resembles the base's: about as busy, and striped, tiled or plain the same way. Stone then mixes with andesite, not stone bricks, cobblestone or polished tuff's tiles, and not Chipped's gridded concrete. **Any look** allows every pattern. Minecraft alone has few look-alikes: a vanilla stone mix stays subtle, and no planks-like block is close enough in color to oak planks, so a vanilla wood mix needs **Any look**. Decorative mods such as Chipped add many look-alikes.
-- **Pattern** lays out the wall as **Patches** or **Scatter**. **Shuffle** lays it out again.
+- **Pattern** lays out the wall as **Patches**, **Fading patches** or **Scatter**. **New layout** lays it out again.
 
-The mix shows as a row of tiles over a wall that previews it. Each tile shows its share of the wall. Select a tile, then:
+The mix shows as a row of tiles, a share bar and a wall that previews it.
 
-- **−** and **+** use less or more of it. The base starts twice as common as each other block.
-- **Swap** replaces it with another block that fits the spread, never one that looks exactly like a block already swapped out. Press again for more choices. If no other block fits, the header says so and names what to loosen. The base can't be swapped; choose another color or block instead.
-- **Add mix to palette** adds every block in the mix to the active palette.
+### Shares
+
+Each block has a share of the wall in whole percent. Shares add up to 100, and a block keeps at least 1%. The base starts twice as common as each other block.
+
+- Drag a line in the share bar to move share between the two blocks beside it. Click a segment to select its block.
+- With a tile selected, **−** and **+** in the footer change its share by 1%, or by 5% with Shift held. The other blocks keep their proportions to each other.
+
+### Lock, shuffle, swap and choose
+
+Select a tile, then:
+
+- **Lock** keeps the block. A locked block shows a padlock and survives **Shuffle** and changes to the spread, material, look and filters, even when it no longer fits them. **Unlock** lets it go again.
+- **Shuffle**, beside the rules, replaces every unlocked block except the base with other blocks that fit, and keeps every share. Lock what you like, shuffle the rest, and repeat.
+- **Swap** replaces the selected block with another that fits the spread, never one that looks exactly like a block already passed over. Press again for more choices. A locked block must be unlocked first. The base can't be swapped; choose another color or block instead.
+- **Choose** replaces the wall with every block that may join the mix, closest to the base first. Click one to put it in the selected block's place; it is locked there. **Wall** goes back without choosing.
+- **Add mix** adds every block in the mix to the active palette.
+
+If no other block fits, the header says so and names what to loosen.
+
+### Fading patches
+
+**Fading patches** treats the mix as a small gradient around the base. The base fills the wall. Each patch has the block most different from the base at its core, and steps back through the in-between blocks to the base. Darker blocks form one kind of patch and lighter blocks another. **Fade** sets how the shades meet:
+
+| Fade | Edge between shades |
+| --- | --- |
+| **Crisp** | Clean rings, like contour lines |
+| **Soft** | Neighboring shades mix over about a block |
+| **Wide** | A broad band of mixed blocks |
+
+Shares still set how much of the wall each block covers, so a larger base share gives fewer, clearer patches. The preview shows a look to aim for; it is not a block-by-block plan.
 
 With **Any look**, Chipped or Rechiseled can add patterned variants such as striped or gridded stone. **Even texture** keeps any mix to plain textures.
 
 The header says which color the mix reads as from a distance. If fewer blocks than asked for fit, it says so and names what to loosen: a wider spread, **Any look**, **Any material** or the filters.
+
+## Design a room
+
+**Room** brings the other tools together for one room. You list the blocks the room must contain, such as bookshelves, a carpet or a workstation, and set its size. Observatory suggests a mix for the walls, the floor and the ceiling that goes with them.
+
+1. Type a block's name in the box and click a result, or use **Pick block** on one in the world. Each becomes a **required block**, up to 8. Select its tile and use **−** and **+** to say how many the room holds (Shift changes it by 10), or **Remove** to take it off the list.
+2. Set **Width**, **Length** and **Height**, the room's inside size in blocks.
+3. Choose a **Scheme**: **Matching** keeps the surfaces in the required blocks' hue, less saturated. **Contrast** puts the walls and ceiling in the opposite hue so the required blocks stand out. **Neutral** uses near-greys.
+4. Choose how many blocks each surface mixes, 1 to 4.
+
+The tiles then show the required blocks, followed by each surface's target color and its blocks. The line under them gives the selected block's share and how many of it the surface needs at this room size. The preview draws the ceiling, one wall with the required blocks along its foot, and the floor.
+
+How the surfaces are chosen:
+
+- The target color starts from the average of the required blocks, weighted by their counts. With none listed it starts from a neutral grey-brown.
+- The floor is darker than the walls and the ceiling lighter. Walls keep away from the required blocks' lightness, so dark shelves get paler walls and pale furniture gets darker ones.
+- Walls are matched on their side faces, the floor and ceiling on their top faces. Each surface is a [Variation](#mix-blocks-for-texture) mix with the default rules: Medium spread, Same material, Similar look.
+- No block is used on two surfaces, and required blocks are not used as a surface.
+
+Select a surface's color or one of its blocks, then:
+
+- **Next** suggests a different mix for that surface, built around the next closest block.
+- **Refine** opens that surface's mix in **Variation** with its blocks locked and **Faces** set to the surface's side, where you can swap, choose, add blocks and change shares. The room does not read the refined mix back; add it to the palette from Variation.
+- **Add room** adds the required blocks and every surface's blocks to the active palette.
+
+This is a first version. It works from average colors, knows nothing about doors, windows, lighting or furniture placement, and counts every wall as solid.
 
 ## Find colors that go together
 

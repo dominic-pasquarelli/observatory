@@ -48,6 +48,12 @@ public final class GradientPlan {
         return result;
     }
 
+    /** Matches again after a pin changed, so {@link #result()} is current as soon as the call returns. */
+    private void pinsChanged() {
+        refresh(built.index(), built.stops(), built.steps(), built.filter(), built.eachOnce());
+        changed.run();
+    }
+
     public Gradients.Result result() { return result; }
 
     /** True when the player chose this step's block, by swapping or by hand. */
@@ -83,7 +89,7 @@ public final class GradientPlan {
         }
         if (next.isEmpty()) return false;
         pins.put(step, next.getFirst().swatch().block());
-        changed.run();
+        pinsChanged();
         return true;
     }
 
@@ -91,7 +97,7 @@ public final class GradientPlan {
     public boolean choose(int step, String block) {
         if (!valid(step) || built.index().find(block).isEmpty()) return false;
         pins.put(step, block);
-        changed.run();
+        pinsChanged();
         return true;
     }
 
@@ -99,7 +105,7 @@ public final class GradientPlan {
     public boolean release(int step) {
         tried.remove(step);
         if (pins.remove(step) == null) return false;
-        changed.run();
+        pinsChanged();
         return true;
     }
 
