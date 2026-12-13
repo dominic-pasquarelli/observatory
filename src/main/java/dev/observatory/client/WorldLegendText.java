@@ -158,6 +158,24 @@ final class WorldLegendText {
         return lines;
     }
 
+    /**
+     * The tile values a layer's legend lists, most useful first. Light layers list sample levels
+     * instead; structures draw boxes rather than tiles and have none.
+     */
+    static int[] legendValues(WorldLayer layer) {
+        return switch (layer) {
+            case HOSTILE_SPAWN -> new int[] {3, 2, 1, 4, 0};
+            case GUARDIAN_SPAWN -> new int[] {3, 6, 1, 2, 5, 4, 0};
+            case PILLAGER_SPAWN -> new int[] {3, 1, 2, 5, 4, 0};
+            case PASSIVE_SPAWN -> new int[] {3, 1, 2, 4, 0};
+            case SPAWNER -> new int[] {3, 1, 5, 6, 2, 4, 0};
+            case GOLEM_SPAWN -> new int[] {4, 3, 2, 1, 0};
+            case CHUNKS -> new int[] {3, 2, 1, 0};
+            case SLIME_CHUNKS -> new int[] {2, 1, 0};
+            case BLOCK_LIGHT, SKY_LIGHT, STRUCTURES, NONE -> new int[0];
+        };
+    }
+
     static int[] tileCounts(WorldOverlay world) {
         int[] counts = new int[VALUE_COUNT];
         for (WorldTile tile : world.tiles()) {

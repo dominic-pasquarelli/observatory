@@ -34,6 +34,14 @@ final class NavigationHud {
 
     private NavigationHud() {}
 
+    /** The y below which the left edge of the screen is free: under the radar when a minimap mod pushes it there. */
+    static int leftColumnTop(Minecraft game) {
+        if (game.player == null || NavigationClient.display() != NavigationClient.Display.OBSERVATORY
+                || !NavigationClient.hasMinimap()) return 0;
+        var chart = NavigationClient.current();
+        return chart != null && chart.status() == Status.READY ? 32 + MAP_SIZE : 0;
+    }
+
     static void render(GuiGraphics graphics, Minecraft game) {
         if (game.screen != null || game.options.hideGui || game.player == null
                 || NavigationClient.display() == NavigationClient.Display.OFF) return;
