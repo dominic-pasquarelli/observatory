@@ -167,19 +167,22 @@ public final class RoomPlan {
     }
 
     /**
-     * A mix around the base under the rules. When too few blocks fit, the look rule is dropped,
-     * then the spread widened, so a surface gets its blocks where the catalog has them at all.
+     * A mix around the base under the rules. When too few blocks fit, the rules are relaxed a step
+     * at a time (any look, then a bold spread, then any material) so a surface gets its blocks
+     * where the catalog has them at all. The fullest mix wins, the stricter one on a tie.
      */
     private static Variation.Result mix(SwatchIndex index, Match base, int count, Variation.Rules rules, SwatchFilter faced,
             Set<String> used) {
         var source = ColorChoice.block(base.swatch(), base.swatch().block());
-        var result = Variation.suggest(index, source, count, rules, faced, used);
-        if (result.complete()) return result;
-        var anyLook = Variation.suggest(index, source, count, rules.withLook(Variation.Look.ANY), faced, used);
-        if (anyLook.complete() || rules.spread() == Variation.Spread.BOLD) return anyLook;
-        var wide = Variation.suggest(index, source, count,
-                rules.withLook(Variation.Look.ANY).withSpread(Variation.Spread.BOLD), faced, used);
-        return wide.members().size() > anyLook.members().size() ? wide : anyLook;
+        Variation.Rules anyLook = rules.withLook(Variation.Look.ANY);
+        Variation.Rules bold = anyLook.withSpread(Variation.Spread.BOLD);
+        Variation.Result best = null;
+        for (Variation.Rules attempt : List.of(rules, anyLook, bold, bold.withMaterial(Variation.Material.ANY))) {
+            var result = Variation.suggest(index, source, count, attempt, faced, used);
+            if (best == null || result.members().size() > best.members().size()) best = result;
+            if (best.complete()) break;
+        }
+        return best;
     }
 
     /** The color the required blocks read as together: their side faces averaged by count in linear light. */
