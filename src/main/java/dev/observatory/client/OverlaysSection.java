@@ -13,14 +13,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
-import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractSliderButton;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.CycleButton;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.network.chat.Component;
 
-/** Overlays: inspection switches, overlay scope, radius, annotations and opacity. */
+/** Overlays: every switch for what the world shows, grouped by what it describes. */
 final class OverlaysSection extends AbstractSection {
     private final List<ToggleBinding> toggles = new ArrayList<>();
     private final Map<AbstractWidget, Tooltip> serverOverlays = new LinkedHashMap<>();
@@ -36,64 +35,90 @@ final class OverlaysSection extends AbstractSection {
 
     @Override public void init() {
         overlays = host.place(new WidgetRowList(minecraft(), innerLeft(), contentTop(), innerWidth(), footer() - contentTop() - 4));
-        int half = (overlays.getRowWidth() - GAP) / 2;
-        overlays.add(toggle("Inspection", () -> ClientState.enabled, ClientState::setEnabled, half),
-                toggle("Inspect click", () -> ClientState.inspect, ClientState::setInspect, half));
+        // Three switches to a row when their labels fit, so every group shows without scrolling.
+        int columns = overlays.columnWidth(3) >= font.width("Attack targets: OFF") + 26 ? 3 : 2;
+        int cell = overlays.columnWidth(columns);
+
+        var inspection = toggle("Inspection", () -> ClientState.enabled, ClientState::setEnabled, cell);
+        inspection.setTooltip(Tooltip.create(Component.translatable("observatory_debug.overlays.inspection.tooltip")));
+        var click = toggle("Inspect click", () -> ClientState.inspect, ClientState::setInspect, cell);
+        click.setTooltip(Tooltip.create(Component.translatable("observatory_debug.overlays.inspect_click.tooltip",
+                ClientModEvents.INSPECT.getTranslatedKeyMessage())));
         scopeButton = CycleButton.booleanBuilder(Component.literal("All nearby"),
                 Component.literal("Selected + pinned")).displayOnlyValue().withInitialValue(ClientState.showAll)
-                .create(0, 0, half, BUTTON_HEIGHT, Component.literal("Overlay scope"),
+                .withTooltip(value -> Tooltip.create(Component.translatable("observatory_debug.overlays.scope.tooltip")))
+                .create(0, 0, cell, BUTTON_HEIGHT, Component.literal("Overlay scope"),
                         (widget, value) -> ClientState.setOverlayScope(value ? Scope.ALL_NEARBY : Scope.SELECTED_AND_PINNED));
         radiusButton = CycleButton.builder(OverlaysSection::radiusLabel)
                 .withValues(16, 32, 48, 64).withInitialValue(ClientState.radius)
-                .create(0, 0, half, BUTTON_HEIGHT, Component.literal("Radius"), (widget, value) -> ClientState.setRadius(value));
-        overlays.add(scopeButton, radiusButton);
-        var movement = toggle("Move targets", () -> ClientState.intents, value -> ClientState.setOverlay(Overlay.MOVE_TARGETS, value), half);
+                .create(0, 0, cell, BUTTON_HEIGHT, Component.literal("Radius"), (widget, value) -> ClientState.setRadius(value));
+        overlays.group(group("inspection"), null, columns, List.of(inspection, click, radiusButton, scopeButton));
+
+        var paths = toggle("Live paths", () -> ClientState.paths, value -> ClientState.setOverlay(Overlay.PATHS, value), cell);
+        paths.setTooltip(Tooltip.create(Component.translatable("observatory_debug.overlays.paths.tooltip")));
+        overlays.swatch(paths, OverlayRenderer.SELECTED_PATH_COLOR);
+        var movement = toggle("Move targets", () -> ClientState.intents, value -> ClientState.setOverlay(Overlay.MOVE_TARGETS, value), cell);
         movement.setTooltip(Tooltip.create(Component.literal("Magenta dashes lead to the intended movement block.")));
-        var attacks = toggle("Attack targets", () -> ClientState.attackTargets, value -> ClientState.setOverlay(Overlay.ATTACK_TARGETS, value), half);
+        overlays.swatch(movement, OverlayRenderer.MOVE_TARGET_COLOR);
+        var attacks = toggle("Attack targets", () -> ClientState.attackTargets, value -> ClientState.setOverlay(Overlay.ATTACK_TARGETS, value), cell);
         attacks.setTooltip(Tooltip.create(Component.literal("Orange-red lines lead to the mob's active attack target.")));
-        addServerOverlays(movement, attacks);
-        var paths = toggle("Live paths", () -> ClientState.paths, value -> ClientState.setOverlay(Overlay.PATHS, value), half);
-        paths.setTooltip(Tooltip.create(Component.empty()
-                .append(swatch(OverlayRenderer.SELECTED_PATH_COLOR))
-                .append(Component.translatable("observatory_debug.overlays.paths.tooltip"))));
+        overlays.swatch(attacks, OverlayRenderer.ATTACK_TARGET_COLOR);
+        serverOverlay(movement, attacks, paths);
+        overlays.group(group("mobs"), null, columns, List.of(paths, movement, attacks));
+
         var assignments = toggle("Assignments", () -> ClientState.destinations,
-                value -> ClientState.setOverlay(Overlay.ASSIGNMENTS, value), half);
-        assignments.setTooltip(Tooltip.create(Component.translatable("observatory_debug.overlays.assignments.tooltip")
-                .append("\n").append(swatch(OverlayRenderer.HOME_COLOR_RGB))
-                .append(Component.translatable("observatory_debug.overlays.home"))
-                .append("  ").append(swatch(OverlayRenderer.WORK_COLOR_RGB))
-                .append(Component.translatable("observatory_debug.overlays.work"))
-                .append("  ").append(swatch(OverlayRenderer.MEETING_COLOR_RGB))
-                .append(Component.translatable("observatory_debug.overlays.meeting"))));
-        addServerOverlays(paths, assignments);
-        var terrain = toggle("Terrain", () -> ClientState.terrain, value -> ClientState.setOverlay(Overlay.TERRAIN, value), half);
-        terrain.setTooltip(Tooltip.create(Component.literal("Green shows connected surfaces. Cyan shows added surfaces with gates open. Red marks blocked terrain. Amber marks unknown terrain.")));
-        var extent = toggle("Scan extent", () -> ClientState.curtains, value -> ClientState.setOverlay(Overlay.SCAN_EXTENT, value), half);
-        extent.setTooltip(Tooltip.create(Component.literal("Blue vertical lines mark the scan limit.")));
-        addServerOverlays(terrain, extent);
-        var bell = toggle("Bell range", () -> ClientState.bellRange, value -> ClientState.setOverlay(Overlay.BELL_RANGE, value), half);
-        bell.setTooltip(Tooltip.create(Component.empty().append(swatch(OverlayRenderer.BELL_COLOR))
-                .append(Component.literal("Outline the nominal hearing range of the selected villager's confirmed meeting bell."))));
-        var pois = toggle("POI markers", () -> ClientState.pois, value -> ClientState.setOverlay(Overlay.POIS, value), half);
+                value -> ClientState.setOverlay(Overlay.ASSIGNMENTS, value), cell);
+        assignments.setTooltip(Tooltip.create(Component.translatable("observatory_debug.overlays.assignments.tooltip")));
+        var pois = toggle("POI markers", () -> ClientState.pois, value -> ClientState.setOverlay(Overlay.POIS, value), cell);
         pois.setTooltip(Tooltip.create(Component.translatable("observatory_debug.overlays.pois.tooltip")
                 .append("\n").append(swatch(OverlayRenderer.FREE_POI_COLOR_RGB))
                 .append(Component.translatable("observatory_debug.overlays.poi_free"))
                 .append("  ").append(swatch(OverlayRenderer.CLAIMED_POI_COLOR_RGB))
                 .append(Component.translatable("observatory_debug.overlays.poi_claimed"))));
-        addServerOverlays(pois, bell);
+        overlays.swatch(pois, OverlayRenderer.FREE_POI_COLOR_RGB);
+        var bell = toggle("Bell range", () -> ClientState.bellRange, value -> ClientState.setOverlay(Overlay.BELL_RANGE, value), cell);
+        bell.setTooltip(Tooltip.create(Component.literal("Outline the nominal hearing range of the selected villager's confirmed meeting bell.")));
+        overlays.swatch(bell, OverlayRenderer.BELL_COLOR);
+        serverOverlay(assignments, pois, bell);
+        overlays.group(group("villagers"), Component.empty()
+                .append(swatch(OverlayRenderer.HOME_COLOR_RGB)).append(Component.translatable("observatory_debug.overlays.home"))
+                .append("  ").append(swatch(OverlayRenderer.WORK_COLOR_RGB)).append(Component.translatable("observatory_debug.overlays.work"))
+                .append("  ").append(swatch(OverlayRenderer.MEETING_COLOR_RGB)).append(Component.translatable("observatory_debug.overlays.meeting")),
+                columns, List.of(assignments, pois, bell));
+
+        var terrain = toggle("Terrain", () -> ClientState.terrain, value -> ClientState.setOverlay(Overlay.TERRAIN, value), cell);
+        terrain.setTooltip(Tooltip.create(Component.literal("Green shows connected surfaces. Cyan shows added surfaces with gates open. Red marks blocked terrain. Amber marks unknown terrain.")));
+        var extent = toggle("Scan extent", () -> ClientState.curtains, value -> ClientState.setOverlay(Overlay.SCAN_EXTENT, value), cell);
+        extent.setTooltip(Tooltip.create(Component.literal("Blue vertical lines mark the scan limit.")));
+        overlays.swatch(extent, OverlayRenderer.CURTAIN_COLOR_RGB);
+        serverOverlay(terrain, extent);
+        overlays.group(group("terrain"), Component.empty()
+                .append(swatch(0x5BDE91)).append("Connected  ").append(swatch(0x68E5F8)).append("Gates open  ")
+                .append(swatch(0xF48173)).append("Blocked  ").append(swatch(PanelStyle.WARNING)).append("Unknown"),
+                columns, List.of(terrain, extent));
+
         wanderButton = CycleButton.builder((WanderClient.Layer layer) -> Component.literal(WanderText.layerName(layer)))
                 .withValues(WanderClient.Layer.values()).withInitialValue(WanderClient.layer())
                 .withTooltip(layer -> Tooltip.create(Component.literal(WanderText.layerHelp(layer))))
-                .create(0, 0, half, BUTTON_HEIGHT, Component.literal("Wander heat"), (widget, value) -> WanderClient.setLayer(value));
-        var reach = toggle("Reach marks", WanderClient::marks, WanderClient::setMarks, half);
+                .create(0, 0, cell, BUTTON_HEIGHT, Component.literal("Wander heat"), (widget, value) -> WanderClient.setLayer(value));
+        var reach = toggle("Reach marks", WanderClient::marks, WanderClient::setMarks, cell);
         reach.setTooltip(Tooltip.create(Component.empty().append(swatch(WanderOverlay.UNREACHABLE_COLOR))
                 .append(Component.literal("Wander picks it can't walk to.  "))
                 .append(swatch(WanderOverlay.UNKNOWN_COLOR))
                 .append(Component.literal("Picks whose reach is unknown."))));
-        addServerOverlays(wanderButton, reach);
-        opacitySlider = new OpacitySlider(overlays.getRowWidth());
-        overlays.add(opacitySlider);
+        overlays.swatch(reach, WanderOverlay.UNREACHABLE_COLOR);
+        serverOverlay(wanderButton, reach);
+        overlays.group(group("wander"), null, columns, List.of(wanderButton, reach));
+
+        opacitySlider = new OpacitySlider(cell);
+        var labels = toggle("Labels", () -> ClientState.labels, value -> ClientState.labels = value, cell);
+        labels.setTooltip(Tooltip.create(Component.translatable("observatory_debug.overlays.labels.tooltip")));
+        var legend = toggle("HUD legend", () -> ClientState.hudLegend, value -> ClientState.hudLegend = value, cell);
+        legend.setTooltip(Tooltip.create(Component.translatable("observatory_debug.overlays.hud_legend.tooltip")));
+        overlays.group(group("display"), null, columns, List.of(opacitySlider, labels, legend));
     }
+
+    private static Component group(String key) { return Component.translatable("observatory_debug.overlays.group." + key); }
 
     /** The radius the server applied when it is smaller than the request, otherwise 0. */
     private static int serverLimit(int requested) {
@@ -106,9 +131,9 @@ final class OverlaysSection extends AbstractSection {
         return Component.literal(limit == 0 ? requested + " blocks" : requested + " \u2192 " + limit);
     }
 
-    private void addServerOverlays(AbstractWidget... widgets) {
+    /** Marks switches that need the server's data; they say why when it is unavailable. */
+    private void serverOverlay(AbstractWidget... widgets) {
         for (AbstractWidget widget : widgets) serverOverlays.put(widget, widget.getTooltip());
-        overlays.add(widgets);
     }
 
     /** A coloured square that ties tooltip text to the colour drawn in the world. */
@@ -142,24 +167,6 @@ final class OverlaysSection extends AbstractSection {
         }
     }
 
-    @Override public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY) {
-        int room = innerWidth() - 80;
-        int y = footer() + 6;
-        int x = legend(graphics, innerLeft(), y, "Connected", 0x5BDE91, room);
-        x = legend(graphics, x, y, "Gates open", 0x68E5F8, innerLeft() + room - x);
-        x = legend(graphics, x, y, "Blocked", 0xF48173, innerLeft() + room - x);
-        legend(graphics, x, y, "Unknown", PanelStyle.WARNING, innerLeft() + room - x);
-    }
-
-    private int legend(GuiGraphics graphics, int x, int y, String name, int color, int room) {
-        int width = font.width(name) + 14;
-        if (width <= room) {
-            graphics.fill(x, y + 1, x + 6, y + 7, color | 0xFF000000);
-            graphics.drawString(font, name, x + 9, y, PanelStyle.MUTED);
-        }
-        return x + width;
-    }
-
     private record ToggleBinding(CycleButton<Boolean> button, BooleanSupplier getter) {}
 
     private static final class OpacitySlider extends AbstractSliderButton {
@@ -169,7 +176,7 @@ final class OverlaysSection extends AbstractSection {
         }
 
         @Override protected void updateMessage() {
-            setMessage(Component.literal("Overlay opacity  " + Math.round(ClientState.opacity * 100) + "%"));
+            setMessage(Component.literal("Opacity: " + Math.round(ClientState.opacity * 100) + "%"));
         }
 
         void syncValue() {

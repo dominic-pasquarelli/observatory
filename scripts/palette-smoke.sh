@@ -168,7 +168,7 @@ wait_for_marker PALETTE_KEY_PICK_READY 45
 xdotool key --clearmodifiers p
 wait_for_marker PALETTE_KEY_PICKED 45
 wait_for_marker PALETTE_TAB_KEY_READY 45
-xdotool key --clearmodifiers 7
+xdotool key --clearmodifiers 9
 wait_for_marker PALETTE_TAB_KEY_OPEN 45
 wait_for_marker PALETTE_COMPLETE 45
 grep -E "Observatory smoke PALETTE_(ADDED|FLAGGED|FLAG_HIDDEN|FLAG_CLEARED|PICKED|WALL|SIMILAR_SWAP|SWAPPED|RELOADED)|Palette smoke (gradient|mix|clipboard|file)" "$log" \

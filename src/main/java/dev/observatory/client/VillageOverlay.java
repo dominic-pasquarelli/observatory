@@ -48,6 +48,7 @@ final class VillageOverlay {
 
     private record Segment(Point from, Point to, float[] color, float strength) {}
     private record Mark(AABB box, float[] color, float strength) {}
+    private record Name(double x, double y, double z, String text, int rgb) {}
 
     private static View built;
     private static int builtLayers = -1;
@@ -55,6 +56,7 @@ final class VillageOverlay {
     private static List<TileStrips.Strip> strips = List.of();
     private static List<Segment> segments = List.of();
     private static List<Mark> marks = List.of();
+    private static List<Name> names = List.of();
 
     private VillageOverlay() {}
 
@@ -86,6 +88,7 @@ final class VillageOverlay {
             OverlayRenderer.line(pose, lines, camera, segment.from(), segment.to(), segment.color(), alpha * segment.strength());
         }
         for (Mark mark : marks) OverlayRenderer.box(pose, lines, camera, mark.box(), mark.color(), alpha * mark.strength());
+        if (ClientState.labels) for (Name name : names) WorldLabels.add(name.x(), name.y(), name.z(), name.text(), name.rgb(), false);
     }
 
     /** Forget the built geometry on disconnect or when the check is cleared. */
@@ -96,6 +99,7 @@ final class VillageOverlay {
         strips = List.of();
         segments = List.of();
         marks = List.of();
+        names = List.of();
     }
 
     /** The color routes to a place, and the place's box, are drawn in. */
@@ -122,7 +126,13 @@ final class VillageOverlay {
         strips = VillageClient.shown(Layer.AREA) ? List.copyOf(TileStrips.of(view.cells())) : List.of();
         var lines = new ArrayList<Segment>();
         var boxes = new ArrayList<Mark>();
-        if (VillageClient.shown(Layer.PLACES)) for (Poi poi : view.pois()) place(poi, boxes);
+        var labels = new ArrayList<Name>();
+        if (VillageClient.shown(Layer.PLACES)) {
+            for (Poi poi : view.pois()) {
+                place(poi, boxes);
+                labels.add(name(poi));
+            }
+        }
         int focused = -1;
         for (int index = 0; index < view.residents().size(); index++) {
             if (view.residents().get(index).id().equals(focus)) focused = index;
@@ -132,9 +142,17 @@ final class VillageOverlay {
             float strength = focused < 0 || route.resident() == focused ? 1F : OTHERS;
             route(route, strength, lines);
         }
-        if (VillageClient.shown(Layer.MARKS)) for (Marker marker : view.markers()) marker(marker, lines, boxes);
+        if (VillageClient.shown(Layer.MARKS)) {
+            for (Marker marker : view.markers()) {
+                marker(marker, lines, boxes);
+                if (marker.kind() == MarkerKind.SHORT_END) {
+                    labels.add(new Name(marker.x() + 0.5, marker.y() + PIN_HEIGHT + 0.55, marker.z() + 0.5, "Route stops here", SHORT_COLOR));
+                }
+            }
+        }
         segments = List.copyOf(lines);
         marks = List.copyOf(boxes);
+        names = List.copyOf(labels);
     }
 
     private static void route(Route route, float strength, List<Segment> out) {
@@ -160,6 +178,19 @@ final class VillageOverlay {
         if (poi.has(VillageData.POI_UNREACHED)) {
             out.add(new Mark(new AABB(x - 0.12, y - 0.04, z - 0.12, x + 1.12, y + top + 0.12, z + 1.12), SHORT, 1F));
         }
+    }
+
+    /** The name floated over a place: what it is, and that nothing can walk to it when that is so. */
+    private static Name name(Poi poi) {
+        boolean unreached = poi.has(VillageData.POI_UNREACHED);
+        String what = switch (poi.kind()) {
+            case BED -> "Bed";
+            case JOB -> "Workstation";
+            case BELL -> "Bell";
+        };
+        int rgb = unreached ? SHORT_COLOR : poi.has(VillageData.POI_UNKNOWN) ? UNKNOWN_COLOR : color(purpose(poi.kind()));
+        double top = poi.kind() == PoiKind.BED ? 0.5625 : 1.0;
+        return new Name(poi.x() + 0.5, poi.y() + top + 0.4, poi.z() + 0.5, unreached ? what + " · not reached" : what, rgb);
     }
 
     private static void marker(Marker marker, List<Segment> lines, List<Mark> boxes) {

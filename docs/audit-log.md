@@ -1,12 +1,42 @@
 ---
 title: Validation and audit evidence
 status: living
-updated: 2026-12-11
+updated: 2026-12-13
 ---
 
 # Validation and audit evidence
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
+
+## 2026-12-13 — Alpha.49 panel and overlay polish
+
+Scope: the client-only look-and-layout pass in [ADR 0027](decisions/0027-panel-navigation-and-readable-overlays.md):
+- the grouped tab column and its number keys (`PanelTabs`, `NavButton`, `PanelLayout`, `ObservatoryScreen`);
+- the regrouped **Overlays** switches;
+- thicker and see-through lines for the selected mob (`OverlayRenderTypes`), in-world labels (`WorldLabels`), and the HUD plates and legend (`HudCards`, `HudLegend`);
+- the **Labels** and **HUD legend** preferences.
+
+It covers compile, unit tests and graphical runs in clean integrated worlds. Protocol and server code are unchanged, so GameTests and the dedicated-server smoke were not rerun. It does not cover other GUI scales or window sizes, a real GPU, shader packs, a minimap mod beside the legend, or the owner's pack.
+
+Environment: Linux cloud container, Java 21, NeoForge 21.1.265 development client, Xvfb at 1280×900 with Mesa software rendering, flat Survival worlds.
+
+Checks on the final tree:
+
+- **`./gradlew check build`:** passed, 495 Java tests with none failing or skipped. The 16 new tests cover:
+  - every tab shown once, number keys matching the visible order and opening nothing out of range, stepping that wraps, and a translation for every group title and tab purpose, which the key scan can't see (`PanelTabsTest`);
+  - labels dropped out of range or behind the camera, the nearest kept at the cap, labels stacked a line apart on one spot, a far label raised clear of a nearer one in front of it, raising that follows the screen when looking down, repeats merged, and a steady on-screen size (`WorldLabelsTest`);
+  - a legend that lists only the values in the scan, light and structure layers, wander heat against reach marks, and gate surfaces only for a gate comparison (`HudLegendTest`).
+- **`scripts/client-smoke.sh`, `village-smoke.sh`, `bee-smoke.sh`, `palette-smoke.sh`:** all four passed before the change and again after it, using the new keys (3 Routes, 7 Village, 8 Overlays, 9 Palette). The village and bee runs were repeated on the final tree; the client and palette runs predate only the last fix below, to the switch labels. The scripts find buttons by label, so a pass shows that every tab, the regrouped Overlays switches and the moved **Export JSON** still work, and that each overlay draws a frame with labels and the legend on. Screenshots from these runs were read by eye for layout.
+
+Found and fixed:
+
+- **Render-thread hang.** The first label stacking raised a label by a fixed step until nothing overlapped. Rounding left a raised label a hair inside the step, so the loop never ended once two labels shared a spot, and the village smoke timed out. Placement now works on screen, each move clears one plate, and the loop is bounded by the number of placed labels.
+- **Hidden label text.** The plate the font draws sits slightly in front of its own text, so depth-tested labels showed only fragments. The plate and the text are now separate passes with the text lifted clear.
+- **Oversized and overlapping labels.** Labels kept the name-tag size up close and were stacked by world distance, so a close bell label was huge and labels in line with the camera covered each other. They now keep one on-screen size out to mid range and are stacked by where they land on screen.
+- **Switch labels under their box.** On the Bees tab's seven narrow switches the label ran under the on/off box. The label is now centred beside the box and scrolls when it can't fit, as **Hazards** still does at this window size.
+- The color swatch on Overlays switches overlapped **Attack targets**; it is now a bar inside the button's left edge.
+
+Limitations: this is one window size on software rendering. Looks were judged from screenshots, not by playing. The Navigation screen, the Palette tab's internals and the bee overlay's markers were not restyled or labelled. [Gate 58](TESTING_AND_UPDATES.md#validation-gates) holds the manual checks.
 
 ## 2026-12-11 — Alpha.48 wander odds
 

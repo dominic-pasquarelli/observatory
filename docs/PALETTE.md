@@ -1,7 +1,7 @@
 ---
 title: Block color palette
 status: living
-updated: 2026-12-09
+updated: 2026-12-13
 ---
 
 # Block color palette
@@ -12,7 +12,7 @@ The palette is client-only. It reads your own block models and textures, includi
 
 ## Open the palette
 
-Open the panel and choose **Palette**, or press **7** while no text box in the panel has focus. The first time you open it in a session, Observatory reads every block's colors. The header counts progress. It reads for at most 4 ms each tick, so the game keeps running. It reads again after you change resource packs.
+Open the panel and choose **Palette**, or press **9** while no text box in the panel has focus. The first time you open it in a session, Observatory reads every block's colors. The header counts progress. It reads for at most 4 ms each tick, so the game keeps running. It reads again after you change resource packs.
 
 The tab has five modes along the top:
 

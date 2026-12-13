@@ -22,6 +22,8 @@ import dev.observatory.model.InspectionData.WorldTile;
 import dev.observatory.model.RouteHistory;
 import dev.observatory.model.VillageData;
 import dev.observatory.model.WanderData;
+import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import net.minecraft.client.Minecraft;
@@ -85,13 +87,18 @@ public final class OverlayRenderer {
     private static final float[] MEETING_COLOR = rgb(MEETING_COLOR_RGB);
     private static final float[] FREE_POI_COLOR = rgb(FREE_POI_COLOR_RGB);
     private static final float[] RESERVED_POI_COLOR = rgb(CLAIMED_POI_COLOR_RGB);
-    private static final float[] CURTAIN_COLOR = {0.35F, 0.65F, 1F};
+    static final int CURTAIN_COLOR_RGB = 0x59A6FF;
+    private static final float[] CURTAIN_COLOR = rgb(CURTAIN_COLOR_RGB);
     private static final int UNKNOWN_WORLD = 0xF4B14C;
     private static final int BLOCK_LIGHT_DARK = 0x6244AF;
     private static final int BLOCK_LIGHT_BRIGHT = 0xFFE47B;
     private static final int SKY_LIGHT_DARK = 0x335386;
     private static final int SKY_LIGHT_BRIGHT = 0xADEAFB;
+    /** The selected mob's markers are drawn again this faint, without a depth test, so they show through blocks. */
+    private static final float SEE_THROUGH_ALPHA = 0.3F;
+    private static final double LABEL_GAP = 0.3;
     private static ByteBufferBuilder allocation;
+    private static final List<ByteBufferBuilder> lineAllocations = new ArrayList<>();
     private static MultiBufferSource.BufferSource buffers;
 
     private OverlayRenderer() {}
@@ -111,7 +118,14 @@ public final class OverlayRenderer {
         // Keep a private buffer: ending our batch must not flush another mod's geometry.
         if (allocation == null) {
             allocation = new ByteBufferBuilder(262_144);
-            buffers = MultiBufferSource.immediate(allocation);
+            // The three line styles fill side by side, so each keeps its own buffer; quads and text share one.
+            var fixed = new Object2ObjectLinkedOpenHashMap<RenderType, ByteBufferBuilder>();
+            for (RenderType type : List.of(OverlayRenderTypes.seeThrough(), RenderType.lines(), OverlayRenderTypes.emphasis())) {
+                var lineAllocation = new ByteBufferBuilder(type.bufferSize());
+                lineAllocations.add(lineAllocation);
+                fixed.put(type, lineAllocation);
+            }
+            buffers = MultiBufferSource.immediateWithBuffers(fixed, allocation);
         }
         PoseStack pose = event.getPoseStack();
         Vec3 camera = event.getCamera().getPosition();
@@ -153,50 +167,26 @@ public final class OverlayRenderer {
                 }
             }
             boolean serverTools = ClientState.serverToolsAvailable();
+            VertexConsumer emphasis = buffers.getBuffer(OverlayRenderTypes.emphasis());
+            VertexConsumer seeThrough = buffers.getBuffer(OverlayRenderTypes.seeThrough());
             for (MobView mob : snapshot.mobs()) {
                 if (!ClientState.visible(mob.id())) continue;
                 boolean selected = mob.id().equals(ClientState.selected());
-                float[] color = selected ? SELECTED_COLOR : entityColor(mob.id());
                 // Snapshots arrive about once a second. Start lines where the client draws the mob now,
                 // so they follow it instead of trailing behind and snapping on the next snapshot.
                 Entity entity = trackedEntity(minecraft.level, mob);
                 Vec3 rendered = entity == null ? null : entity.getPosition(partialTick);
-                Point anchor = rendered == null ? mob.position() : new Point(rendered.x, rendered.y, rendered.z);
-                if (ClientState.paths) {
-                    boolean dim = !selected && ClientState.selected() != null;
-                    drawPath(pose, lines, camera, mob, anchor, color, dim ? alpha * UNSELECTED_PATH_ALPHA : alpha);
-                }
-
-                float targetAlpha = selected ? alpha : alpha * 0.65F;
-                if (serverTools && ClientState.intents && mob.target() != null) {
-                    drawMoveTarget(pose, lines, camera, anchor, mob.target(), mob.targetBlock(), targetAlpha);
-                }
-                if (serverTools && ClientState.attackTargets && mob.attackTarget() != null) {
-                    drawAttackTarget(pose, lines, camera, anchor, mob.attackTarget().position(), targetAlpha);
-                }
-                if (ClientState.destinations) {
-                    for (Destination destination : mob.destinations()) {
-                        if (!snapshot.dimension().equals(destination.dimension())) continue;
-                        float[] destinationColor = destinationColor(destination.kind());
-                        Point end = new Point(destination.x() + 0.5, destination.y() + 0.6,
-                                destination.z() + 0.5);
-                        line(pose, lines, camera, above(anchor, 1), end,
-                                destinationColor, alpha * (selected ? 1F : 0.55F));
-                        box(pose, lines, camera,
-                                new AABB(destination.x() + 0.08, destination.y() + 0.08,
-                                        destination.z() + 0.08, destination.x() + 0.92,
-                                        destination.y() + 0.92, destination.z() + 0.92),
-                                destinationColor, alpha);
-                    }
-                }
+                var marks = new MobMarks(mob, rendered == null ? mob.position() : new Point(rendered.x, rendered.y, rendered.z),
+                        rendered == null ? null : entity.getBoundingBox().move(rendered.subtract(entity.position())),
+                        selected, selected ? SELECTED_COLOR : entityColor(mob.id()), snapshot.dimension(), serverTools);
                 if (selected) {
-                    if (ClientState.bellRange && mob.bell() != null) {
-                        drawBellRange(pose, lines, camera, mob.bell(), alpha);
-                    }
-                    if (rendered != null) {
-                        var bounds = entity.getBoundingBox().move(rendered.subtract(entity.position()));
-                        box(pose, lines, camera, bounds.inflate(0.06), color, alpha);
-                    }
+                    // The mob in focus: wider lines, a faint copy that shows through blocks, and names.
+                    drawMob(pose, seeThrough, camera, marks, alpha * SEE_THROUGH_ALPHA);
+                    drawMob(pose, emphasis, camera, marks, alpha);
+                    if (ClientState.labels) labelMob(marks, entity);
+                    if (ClientState.bellRange && mob.bell() != null) drawBellRange(pose, lines, camera, mob.bell(), alpha);
+                } else {
+                    drawMob(pose, lines, camera, marks, alpha);
                 }
             }
 
@@ -216,11 +206,83 @@ public final class OverlayRenderer {
                 if (ClientState.curtains) drawCurtains(pose, lines, camera, scan, alpha,
                         minecraft.level.getMaxBuildHeight());
             }
+            if (ClientState.labels) {
+                WorldLabels.flush(pose, camera, event.getCamera().rotation(), buffers, minecraft.font, alpha);
+            }
         } finally {
+            WorldLabels.clear();
             pose.popPose();
             // RenderType owns its shader/depth/blend state and restores it after
-            // drawing. No raw GL state is changed by this renderer.
+            // drawing. No raw GL state is changed by this renderer. The see-through
+            // copy goes first so the depth-tested lines draw over it.
+            buffers.endBatch(OverlayRenderTypes.seeThrough());
             buffers.endBatch(RenderType.lines());
+            buffers.endBatch(OverlayRenderTypes.emphasis());
+            buffers.endBatch();
+        }
+    }
+
+    /** What one observed mob's markers are drawn from; {@code bounds} is null when the client does not render the mob. */
+    private record MobMarks(MobView mob, Point anchor, AABB bounds, boolean selected, float[] color, String dimension,
+            boolean serverTools) {}
+
+    /** One mob's path, targets, assignments and selection box, into whichever line style {@code lines} is. */
+    private static void drawMob(PoseStack pose, VertexConsumer lines, Vec3 camera, MobMarks marks, float alpha) {
+        MobView mob = marks.mob();
+        boolean selected = marks.selected();
+        if (ClientState.paths) {
+            boolean dim = !selected && ClientState.selected() != null;
+            drawPath(pose, lines, camera, mob, marks.anchor(), marks.color(), dim ? alpha * UNSELECTED_PATH_ALPHA : alpha);
+        }
+        float targetAlpha = selected ? alpha : alpha * 0.65F;
+        if (marks.serverTools() && ClientState.intents && mob.target() != null) {
+            drawMoveTarget(pose, lines, camera, marks.anchor(), mob.target(), mob.targetBlock(), targetAlpha);
+        }
+        if (marks.serverTools() && ClientState.attackTargets && mob.attackTarget() != null) {
+            drawAttackTarget(pose, lines, camera, marks.anchor(), mob.attackTarget().position(), targetAlpha);
+        }
+        if (ClientState.destinations) {
+            for (Destination destination : mob.destinations()) {
+                if (!marks.dimension().equals(destination.dimension())) continue;
+                float[] destinationColor = destinationColor(destination.kind());
+                Point end = new Point(destination.x() + 0.5, destination.y() + 0.6, destination.z() + 0.5);
+                line(pose, lines, camera, above(marks.anchor(), 1), end, destinationColor, alpha * (selected ? 1F : 0.55F));
+                box(pose, lines, camera, new AABB(destination.x() + 0.08, destination.y() + 0.08, destination.z() + 0.08,
+                        destination.x() + 0.92, destination.y() + 0.92, destination.z() + 0.92), destinationColor, alpha);
+            }
+        }
+        if (selected && marks.bounds() != null) box(pose, lines, camera, marks.bounds().inflate(0.06), marks.color(), alpha);
+    }
+
+    /** Names the selected mob and each of its markers that is switched on. */
+    private static void labelMob(MobMarks marks, Entity entity) {
+        MobView mob = marks.mob();
+        if (marks.bounds() != null) {
+            // Clear of the vanilla name tag when the mob shows one.
+            double lift = entity != null && entity.hasCustomName() ? 0.85 : 0.45;
+            var center = marks.bounds().getCenter();
+            WorldLabels.add(center.x, marks.bounds().maxY + lift, center.z, mob.name(), SELECTED_PATH_COLOR, true);
+        }
+        if (marks.serverTools() && ClientState.intents && mob.target() != null) {
+            BlockPoint block = mob.targetBlock();
+            if (block != null) WorldLabels.add(block.x() + 0.5, block.y() + 1 + LABEL_GAP, block.z() + 0.5, "Move target", MOVE_TARGET_COLOR, true);
+            else WorldLabels.add(mob.target().x(), mob.target().y() + 0.6 + LABEL_GAP, mob.target().z(), "Move target", MOVE_TARGET_COLOR, true);
+        }
+        if (marks.serverTools() && ClientState.attackTargets && mob.attackTarget() != null) {
+            Point target = mob.attackTarget().position();
+            WorldLabels.add(target.x(), target.y() + 1.65 + LABEL_GAP, target.z(),
+                    "Attack target: " + PanelText.targetName(mob.attackTarget()), ATTACK_TARGET_COLOR, true);
+        }
+        if (ClientState.destinations) {
+            for (Destination destination : mob.destinations()) {
+                if (!marks.dimension().equals(destination.dimension())) continue;
+                WorldLabels.add(destination.x() + 0.5, destination.y() + 0.92 + LABEL_GAP, destination.z() + 0.5,
+                        destinationName(destination.kind()), destinationRgb(destination.kind()), true);
+            }
+        }
+        if (ClientState.paths && !mob.path().isEmpty()) {
+            Point end = mob.path().getLast();
+            WorldLabels.add(end.x(), end.y() + 0.34 + LABEL_GAP, end.z(), "Path end", SELECTED_PATH_COLOR, true);
         }
     }
 
@@ -255,10 +317,13 @@ public final class OverlayRenderer {
         ApiaryOverlay.reset();
         VillageOverlay.reset();
         WanderOverlay.reset();
+        WorldLabels.clear();
         if (allocation != null) {
             allocation.close();
             allocation = null;
         }
+        for (ByteBufferBuilder lineAllocation : lineAllocations) lineAllocation.close();
+        lineAllocations.clear();
     }
 
     private static void drawEnclosureHighlights(PoseStack pose, VertexConsumer lines, Vec3 camera, ClientLevel level,
@@ -272,6 +337,10 @@ public final class OverlayRenderer {
             if (entity == null || !entity.isAlive() || !entity.getUUID().equals(animal.id())) continue;
             var bounds = entity.getBoundingBox().move(entity.getPosition(partialTick).subtract(entity.position()));
             box(pose, lines, camera, bounds.inflate(0.10), located ? ENCLOSURE_LOCATE : PAIR_HIGHLIGHT, alpha);
+            if (ClientState.labels) {
+                WorldLabels.add(bounds.getCenter().x, bounds.maxY + (pair && located ? 1.45 : 0.95), bounds.getCenter().z,
+                        animal.name(), located ? ENCLOSURE_LOCATE_COLOR : PAIR_HIGHLIGHT_COLOR, false);
+            }
 
             // Camera-facing diamonds mark a pair. A downward triangle points out one located animal.
             Vec3 center = bounds.getCenter();
@@ -638,10 +707,26 @@ public final class OverlayRenderer {
     }
 
     private static float[] destinationColor(String kind) {
+        return switch (destinationRgb(kind)) {
+            case HOME_COLOR_RGB -> HOME_COLOR;
+            case WORK_COLOR_RGB -> WORK_COLOR;
+            default -> MEETING_COLOR;
+        };
+    }
+
+    private static int destinationRgb(String kind) {
         String lower = kind.toLowerCase(java.util.Locale.ROOT);
-        if (lower.contains("home") || lower.contains("bed")) return HOME_COLOR;
-        if (lower.contains("job") || lower.contains("work")) return WORK_COLOR;
-        return MEETING_COLOR;
+        if (lower.contains("home") || lower.contains("bed")) return HOME_COLOR_RGB;
+        if (lower.contains("job") || lower.contains("work")) return WORK_COLOR_RGB;
+        return MEETING_COLOR_RGB;
+    }
+
+    private static String destinationName(String kind) {
+        return switch (destinationRgb(kind)) {
+            case HOME_COLOR_RGB -> "Home";
+            case WORK_COLOR_RGB -> "Work";
+            default -> "Meeting point";
+        };
     }
 
     private static float[] entityColor(UUID id) {

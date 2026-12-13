@@ -174,26 +174,7 @@ public final class ClientGameEvents {
     public static void hud(RenderGuiEvent.Post event) {
         Minecraft game = Minecraft.getInstance();
         NavigationHud.render(event.getGuiGraphics(), game);
-        if (PalettePanel.picking() && game.screen == null && !game.options.hideGui) {
-            event.getGuiGraphics().drawString(game.font, Component.translatable("observatory_debug.palette.pick.hint"),
-                    8, 8, 0xFFFFFF, true);
-            return;
-        }
-        if (!ClientState.enabled || game.screen != null || game.options.hideGui) return;
-        if (ClientState.inspect) {
-            Component key = ClientModEvents.INSPECT.getTranslatedKeyMessage();
-            Component hint = ClientState.serverToolsAvailable()
-                    ? Component.translatable("observatory_debug.inspect_enclosure_hint", key)
-
-                    : Component.translatable("observatory_debug.inspect_hint", key);
-            event.getGuiGraphics().drawString(game.font, hint, 8, 8, 0xFFFFFF, true);
-        }
-        String readout = AimedTileReadout.text();
-        if (readout != null) {
-            int available = event.getGuiGraphics().guiWidth() - 16;
-            String shown = game.font.width(readout) <= available ? readout : game.font.plainSubstrByWidth(readout, available);
-            event.getGuiGraphics().drawString(game.font, shown, 8, ClientState.inspect ? 20 : 8, 0xFFFFFF, true);
-        }
+        HudCards.render(event.getGuiGraphics(), game);
     }
 
 }

@@ -102,7 +102,7 @@ wait_for_marker VILLAGE_OVERLAY_RENDERED 45
 shot village-overlay
 xdotool key --clearmodifiers o
 wait_for_marker VILLAGE_INSPECTOR_SHOWN 45
-xdotool key --clearmodifiers 9
+xdotool key --clearmodifiers 7
 wait_for_marker VILLAGE_VILLAGER_BUTTON 45
 click_marker VILLAGE_VILLAGER_BUTTON
 wait_for_marker VILLAGE_VILLAGER_READY 120
@@ -115,8 +115,9 @@ click_marker VILLAGE_WANDER_BUTTON
 wait_for_marker VILLAGE_WANDER_READY 120
 grep -E "Observatory smoke VILLAGE_WANDER_READY|Wander smoke line" "$log" | sed -E 's/.*(Observatory smoke |Wander smoke line: )//'
 shot wander-panel
-xdotool key --clearmodifiers 3
+xdotool key --clearmodifiers 8
 wait_for_marker VILLAGE_WANDER_HEAT 45
+shot overlays-panel
 click_marker VILLAGE_WANDER_HEAT
 wait_for_marker VILLAGE_WANDER_AREA 45
 xdotool key --clearmodifiers Escape
@@ -124,9 +125,9 @@ wait_for_marker VILLAGE_WANDER_OVERLAY 45
 shot wander-overlay
 xdotool key --clearmodifiers o
 wait_for_marker VILLAGE_WANDER_REOPENED 45
-xdotool key --clearmodifiers 9
+xdotool key --clearmodifiers 7
 wait_for_marker VILLAGE_CLEAR_BUTTON 45
 click_marker VILLAGE_CLEAR_BUTTON
 wait_for_marker VILLAGE_SMOKE_COMPLETE 60
 shot village-cleared
-echo "Village tab, bell click, overlay, selected villager, tab key 9, layer toggle, wander odds, heat layer switch and clear verified. Evidence: $output"
+echo "Village tab, bell click, overlay, selected villager, tab key 7, layer toggle, wander odds, heat layer switch and clear verified. Evidence: $output"

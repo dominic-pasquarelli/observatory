@@ -55,6 +55,10 @@ public final class ClientState {
     public static boolean routeTrace = true;
     public static boolean routeHeatmap;
     public static boolean bellRange;
+    /** Names beside the selected mob's markers in the world. A local display choice, not part of the SDK's display record. */
+    public static boolean labels = true;
+    /** The on-screen card that names the heat layer in view and its colours. */
+    public static boolean hudLegend = true;
     public static int routePlaybackIndex = -1;
     private static final RouteHistory ROUTE_HISTORY = new RouteHistory();
     private static Snapshot snapshot = Snapshot.message("waiting", "Open Observatory to begin inspection.");

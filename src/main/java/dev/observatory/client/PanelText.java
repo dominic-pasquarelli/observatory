@@ -9,7 +9,6 @@ import dev.observatory.model.InspectionData.Point;
 import dev.observatory.model.InspectionData.WardenView;
 import java.util.List;
 import java.util.Locale;
-import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
 
 /** Formatting shared by the panel's text builders. Pure functions of their arguments. */
@@ -84,7 +83,7 @@ final class PanelText {
     }
 
     static void heading(List<Component> lines, String title) {
-        lines.add(Component.literal(title).withStyle(ChatFormatting.BOLD));
+        lines.add(Component.literal(title).withColor(PanelStyle.ACCENT));
     }
 
     static Component muted(String text) { return Component.literal(text).withColor(PanelStyle.MUTED); }
