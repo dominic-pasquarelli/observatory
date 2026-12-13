@@ -8,6 +8,15 @@ updated: 2026-12-13
 
 ## Active focus
 
+Alpha.53 adds the full [spawner check](SPAWNERS.md) to the spawners alpha.50 lists and picks ([ADR 0032](decisions/0032-spawner-check.md)). It was built on an older branch (PR #14) and ported onto alpha.52. Protocol 16, so clients and servers must both run alpha.53.
+
+- **Space:** every block a spawner's attempts can land in, at all three feet heights, colored by whether a mob spawns there and what stops it. **Feet** shows one height or all.
+- **Count box:** where mobs of its kind count against its limit, with the mobs counted, so you can see what to clear.
+- **Player range:** where you keep it running, a live line with your distance, and with several spawners nearby the spot that runs the most of them.
+- **Attempt odds:** the exact share of attempts that spawn under the vanilla rules as the blocks stand, and the mobs per minute that gives, labelled as an estimate. Mobs whose rules aren't modelled show where their body fits.
+
+Checked by unit tests, server GameTests (a 20,000-attempt replay through the game's own checks agrees within 0.001, and a check changes no timer, mob, time or chunk) and the client smoke in a clean flat world; see the [audit log](audit-log.md). Not checked: a real spawner room over time, a dedicated server, or the owner's pack. **Next:** the manual [gate 62](TESTING_AND_UPDATES.md#validation-gates).
+
 Alpha.52 answers the owner's third sweep, of the browser map ([ADR 0031](decisions/0031-map-go-to-and-area-surveys.md)). No in-game protocol change (still 15), so it works with an alpha.50 client.
 
 - **Pick on map:** the ship panel's **Go to** takes a point. **Pick on map** fills X and Z from a click, Y starts at the ship's altitude, and **Go** sends `flight.goto` ([guide](WORLD_MAP.md#control-an-airship)).
@@ -155,6 +164,7 @@ Alpha.39 adds airfields, SIDs and STARs built from shared fixes, with altitude a
 
 ## Resume in order
 
+1. Run the manual [gate 62](TESTING_AND_UPDATES.md#validation-gates) for alpha.53 in a cloned world with a dark spawner room, once on a dedicated server and once in the owner's pack: where mobs actually appear against the tiles, the count box limit, a torch, the player range edge, two or three spawners from the cyan spot, a farther spawner picked from **Nearby**, and that nothing changes. Report any block the check calls blocked where mobs appear.
 1. Run the manual [gate 61](TESTING_AND_UPDATES.md#validation-gates) for alpha.52 once a controller supports `flight.goto` with a point (the owner's autopilot mod, following [area surveys](SHIP_CONTROL.md#area-surveys)): a picked Go to point, a survey of about 512 × 384 blocks flown while aboard, stepping off and back on, a takeover, a closed browser, and once on a dedicated server. Report whether the map filled in and how many chunks were missed.
 1. Run the manual [gate 60](TESTING_AND_UPDATES.md#validation-gates) for alpha.51 in a cloned world and once in the owner's pack: the color picker in each mode, a mix wall and floor and both gradient spans built for real, the low-stock warnings, **Replace** across a mixed wall, and a dedicated server. Report whether the placed patterns match the preview.
 1. Run the manual gates for alpha.50 in a cloned world and once in the owner's pack. [Gate 13](TESTING_AND_UPDATES.md#validation-gates): two spawners in **Nearby**, inspecting the farther one, and the same from a client joined to a dedicated server. [Gate 59](TESTING_AND_UPDATES.md#validation-gates): refine a gradient and a mix, judge **Fading patches**, and build one **Room** suggestion. Report what the Room tool still needs.

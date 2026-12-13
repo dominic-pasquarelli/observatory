@@ -42,7 +42,7 @@ Acceptance: playback reproduces recorded observations without moving live entiti
 
 ## 6. Expand and port
 
-Expand on the [farm diagnostics](FARM_DIAGNOSTICS.md) with more species, trial spawner state and measured throughput where playtests demonstrate a need. Continue building independent modules for entity AI, world ticks and other useful diagnostics. Port the shared capabilities to Fabric and evaluate Forge and server-platform adapters separately. A fully unmodified vanilla client/server lacks the custom GUI and private server state used by Observatory.
+Expand on the [farm diagnostics](FARM_DIAGNOSTICS.md) and [spawner check](SPAWNERS.md) with more species, trial spawner state and measured throughput where playtests demonstrate a need. Continue building independent modules for entity AI, world ticks and other useful diagnostics. Port the shared capabilities to Fabric and evaluate Forge and server-platform adapters separately. A fully unmodified vanilla client/server lacks the custom GUI and private server state used by Observatory.
 
 Acceptance: a new module uses the shared selection, evidence and permission interfaces; disabling it removes its runtime collection; each supported loader/version passes its own client and dedicated-server checks. Test stock and modded worlds separately. Treat Create/Aeronautics moving structures as an explicit compatibility case.
 
@@ -77,3 +77,9 @@ Acceptance: the copied route search matches the engine node by node; a check cha
 Show where a selected mob's random strolls are likely to go, as exact odds from the vanilla random-position rules on the blocks as they stand: each spot's chance of being its next pick, the pull of each spot over the area it can walk, and the route cost per block. Spots with deep ground under them draw more wanders, as the engine moves draws inside the ground up to the surface. Mobs whose wandering a mod changes, and brain-driven mobs other than villagers, show as not modelled. [Wander odds](WANDER_ODDS.md)
 
 Acceptance: the copied draw rules match the engine draw by draw; a check changes no mob, path, AI, time, chunk or shared path cache; next pick, area pull and path cost stay separate in data and UI, are labelled as chances, and the checked box never reads as a wander distance; where real mobs end up over many strolls in the owner's pens and villages agrees with the odds; modded strolls are not modelled.
+
+## 12. Spawner check
+
+Check a placed spawner from a click or the nearest one: every block its attempts can land in at each feet height and what stops a mob there, the box where mobs of its kind count against its limit, the player range, the standing spot that runs the most nearby spawners, and the share of attempts that spawn, as exact odds from the vanilla rules on the blocks as they stand. Mobs whose spawn rules aren't modelled show where their body fits. [Spawner check](SPAWNERS.md)
+
+Acceptance: the copied attempt checks match the engine's own over replayed attempts; a check changes no spawner timer or entry, mob, time or chunk and draws nothing from the level's random source; the count matches the engine's; spawn odds and rates are labelled as estimates; real spawner rooms in the owner's worlds spawn where the check says they can and stop when it says they will; trial spawners and modded rules are not modelled.

@@ -133,6 +133,13 @@ xdotool key --clearmodifiers Escape
 wait_for_marker SPAWNER_OVERLAY_RENDERED 45
 import -window "$window" "$output/spawner-overlay.png"
 xdotool key --clearmodifiers i
+wait_for_marker SPAWNER_AIMED 45
+xdotool click 1
+wait_for_marker SPAWNER_PICK_RENDERED 45
+import -window "$window" "$output/spawner-pick-panel.png"
+xdotool key --clearmodifiers Escape
+wait_for_marker SPAWNER_PICK_OVERLAY_RENDERED 45
+import -window "$window" "$output/spawner-pick-overlay.png"
 wait_for_marker ENCLOSURE_FENCE_AIMED 45
 xdotool click 1
 wait_for_marker ENCLOSURE_PAIR_READY 45

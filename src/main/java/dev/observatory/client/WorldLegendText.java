@@ -4,7 +4,6 @@ import static dev.observatory.client.PanelText.coords;
 import static dev.observatory.client.PanelText.duration;
 import static dev.observatory.client.PanelText.heading;
 import static dev.observatory.client.PanelText.muted;
-import static dev.observatory.client.PanelText.titleCase;
 import static dev.observatory.client.PanelText.warning;
 
 import dev.observatory.client.gui.PanelStyle;
@@ -16,6 +15,7 @@ import dev.observatory.model.InspectionData.StructureBox;
 import dev.observatory.model.InspectionData.WorldLayer;
 import dev.observatory.model.InspectionData.WorldOverlay;
 import dev.observatory.model.InspectionData.WorldTile;
+import dev.observatory.spawner.ActivationCoverage;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -34,14 +34,17 @@ final class WorldLegendText {
      *
      * @param golemVillager the selected villager's name when a fresh villager selection allows a golem scan, else null
      * @param spawnerTarget the spawner block chosen for the Mob spawner layer, or null when it takes the nearest
+     * @param spawnerHeights the spawner feet heights shown
+     * @param spawnerPlan where one spot runs the most nearby spawners, or null
      */
     record Input(boolean clientOnly, String restriction, Snapshot snapshot, WorldLayer activeLayer, int activeOffset,
             WorldLayer draftLayer, int draftOffset, boolean pending, boolean fresh, String golemVillager,
-            BlockPoint spawnerTarget) {
+            BlockPoint spawnerTarget, SpawnerClient.Heights spawnerHeights, ActivationCoverage.Plan spawnerPlan) {
+        /** Input for layers other than the spawner check: no chosen spawner, every feet height, no standing plan. */
         Input(boolean clientOnly, String restriction, Snapshot snapshot, WorldLayer activeLayer, int activeOffset,
                 WorldLayer draftLayer, int draftOffset, boolean pending, boolean fresh, String golemVillager) {
             this(clientOnly, restriction, snapshot, activeLayer, activeOffset, draftLayer, draftOffset, pending, fresh,
-                    golemVillager, null);
+                    golemVillager, null, SpawnerClient.Heights.ALL, null);
         }
     }
 
@@ -67,6 +70,8 @@ final class WorldLegendText {
                                 : " at " + coords(input.spawnerTarget()) + "…";
                         default -> " around your position…";
                     }));
+        } else if (world != null && fresh && world.layer() == WorldLayer.SPAWNER) {
+            spawnerStatus(world, displayed, lines);
         } else if (world != null && fresh) {
             Point origin = world.origin();
             boolean structures = world.layer() == WorldLayer.STRUCTURES;
@@ -100,11 +105,8 @@ final class WorldLegendText {
             lines.add(input.golemVillager() != null
                     ? muted("Y offset is relative to " + input.golemVillager() + "'s feet.")
                     : warning("Select a nearby villager to enable this scan."));
-        } else if (input.draftLayer() == WorldLayer.SPAWNER) {
-            lines.add(muted(input.spawnerTarget() == null
-                    ? "Y offset is relative to the nearest loaded monster spawner."
-                    : "Checking " + SpawnerText.chosen(input.spawnerTarget()) + ". Y offset is relative to it. "
-                            + "Clear to go back to the nearest one."));
+        } else if (input.draftLayer() == WorldLayer.SPAWNER && input.spawnerTarget() != null) {
+            lines.add(muted("Checking " + SpawnerText.chosen(input.spawnerTarget()) + ". Clear to go back to the nearest one."));
         }
         lines.add(Component.empty());
 
@@ -119,7 +121,19 @@ final class WorldLegendText {
                 if (world == null) lines.add(muted("Checks placement and light for a standard ground hostile."));
             }
             case GUARDIAN_SPAWN, PILLAGER_SPAWN, PASSIVE_SPAWN -> describeFarmLayer(legend, counts, lines);
-            case SPAWNER -> describeSpawner(shown != null ? shown.spawner() : null, input.spawnerTarget(), counts, lines);
+            case SPAWNER -> {
+                SpawnerView view = shown != null ? shown.spawner() : null;
+                if (view != null) {
+                    SpawnerText.describe(view, input.spawnerPlan(), lines);
+                    lines.add(Component.empty());
+                } else {
+                    lines.add(muted(input.spawnerTarget() == null
+                            ? "Checks the nearest loaded monster spawner, or the one you click in Inspect mode."
+                            : "Checks " + SpawnerText.chosen(input.spawnerTarget()) + ", if it is a loaded vanilla "
+                                    + "monster spawner within inspection range."));
+                }
+                SpawnerText.legend(view == null ? null : view.check(), input.spawnerHeights(), lines);
+            }
             case GOLEM_SPAWN -> {
                 for (int value : new int[] {4, 3, 2, 1, 0}) legend(lines, legend, value, tileLabel(legend, value), counts);
                 colorLegend(lines, OverlayRenderer.GOLEM_BOUNDS_COLOR, "Vanilla attempt bounds");
@@ -224,38 +238,18 @@ final class WorldLegendText {
         }));
     }
 
-    private static void describeSpawner(SpawnerView spawner, BlockPoint target, int[] counts, List<Component> lines) {
-        if (spawner != null) {
-            Component type = spawner.entityId().isBlank() ? Component.literal("Mob type unavailable")
-                    : Component.translatableWithFallback("entity." + spawner.entityId().replace(':', '.'),
-                            titleCase(spawner.entityId()));
-            lines.add(Component.empty().append(type).append(" · " + coords(spawner.center())).withColor(PanelStyle.WHITE));
-            lines.add(Component.literal(spawner.active() ? "Player within activation range"
-                    : "Waiting for a player within " + spawner.activationRange() + " blocks")
-                    .withColor(spawner.active() ? PanelStyle.MUTED : PanelStyle.WARNING));
-            String delay = spawner.delay() < 0 ? "Delay resetting" : "Delay " + spawner.delay() + " ticks";
-            lines.add(Component.literal(delay + " · reset " + spawner.minDelay() + "–" + spawner.maxDelay() + " ticks"));
-            lines.add(Component.literal("Up to " + spawner.spawnCount() + " attempts · " + spawner.spawnRange() + "-block range"));
-            if (spawner.nearbyCount() >= 0) {
-                boolean full = spawner.nearbyCount() >= spawner.nearbyLimit();
-                lines.add(Component.literal("Nearby mobs of this kind " + spawner.nearbyCount() + " / " + spawner.nearbyLimit()
-                        + (full ? " · at cap" : "")).withColor(full ? PanelStyle.WARNING : PanelStyle.MUTED));
-            } else {
-                lines.add(muted("Nearby mob count unavailable · limit " + spawner.nearbyLimit()));
-            }
-            if (spawner.customPosition()) lines.add(warning("Stored spawn positions affect this spawner."));
-            if (spawner.customRules()) lines.add(muted("Stored light rules affect this spawner."));
-            lines.add(Component.empty());
-        } else {
-            lines.add(muted(target == null ? "Finds the nearest loaded vanilla monster spawner within inspection range."
-                    : "Checks " + SpawnerText.chosen(target) + ", if it is a loaded vanilla monster spawner within "
-                            + "inspection range."));
+    private static void spawnerStatus(WorldOverlay world, Snapshot displayed, List<Component> lines) {
+        SpawnerView view = world.spawner();
+        var check = view == null ? null : view.check();
+        if (view == null) {
+            lines.add(world.complete() ? warning(world.note()) : warning("Looking for spawners…"));
+            return;
         }
-        for (int value : new int[] {3, 1, 5, 6, 2, 4, 0}) {
-            legend(lines, WorldLayer.SPAWNER, value, farmTileLabel(WorldLayer.SPAWNER, value), counts);
-        }
-        colorLegend(lines, OverlayRenderer.SPAWNER_ATTEMPT_COLOR, "Spawn attempt bounds");
-        colorLegend(lines, OverlayRenderer.SPAWNER_ACTIVATION_COLOR, "Player activation range");
+        long elapsed = Math.max(0, displayed.gameTick() - world.sampledAt());
+        String age = elapsed < 20 ? "just now" : duration(elapsed) + " ago";
+        String done = check == null ? "" : check.cells().size() + " attempt blocks checked";
+        lines.add(world.complete() ? muted((done.isEmpty() ? "Checked" : done) + " · " + age)
+                : warning("Checking… " + done + (check == null ? "" : " of " + check.plannedCells())));
     }
 
     /** What one sampled cell or chunk of a layer means, as the legend and the aimed-cell readout name it. */

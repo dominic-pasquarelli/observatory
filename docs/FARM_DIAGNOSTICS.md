@@ -42,11 +42,7 @@ A row reads **Spawner · mob type unavailable** when the next entry stores no mo
 
 If the chosen block can't be checked, the tab shows why instead of checking a different spawner. The reasons are: the block is in another dimension, it is outside the inspection radius, its chunk isn't loaded, or it is no longer an ordinary monster spawner.
 
-In the spawner check, **Y 0** is the spawner's block height. Normal randomized attempts span **Y −1**, **Y 0**, and **Y +1**. The scan samples up to 24 blocks horizontally from the spawner, subject to the inspection radius and its configured range. If fixed spawn positions are stored, the scan leaves the geometry unknown.
-
-The panel shows the stored next mob type, player activation range, delay and reset range, attempts per cycle, and nearby limit. The nearby count is available for ordinary zombies, skeletons, spiders, cave spiders, and blazes when the count volume is loaded and within inspection range. Use these readings to distinguish an inactive spawner or a saturated local population from a blocked cell.
-
-The tile legend and aimed HUD readout report block, fluid, entity, and supported light or spawn-rule checks. Candidates refer to representative positions within each cell. Vanilla attempts can use fractional positions, and custom mobs or rules can add requirements. The standard blaze check can pass at light levels that block an ordinary zombie. Placed spawners use their player activation check independently of `doMobSpawning`. Refresh to capture changed terrain, players, or mobs. Trial spawners, minecart spawners and modded spawner types are outside this layer and are not listed in Nearby.
+What the check shows once a spawner is chosen (every block its attempts can land in, the count box, the player range and the attempt odds) is in the [spawner check](SPAWNERS.md). Trial spawners, minecart spawners and modded spawner types are outside it and are not listed in Nearby.
 
 ## Horse breeding
 

@@ -130,10 +130,20 @@ public final class InspectionData {
         }
     }
     public record WorldTile(int x, int y, int z, int value) {}
-    /** nearbyCount is -1 when exact loaded population is unavailable. */
+    /**
+     * nearbyCount is -1 when the loaded population is unavailable. {@code check} holds the attempt blocks at
+     * every feet height, the nearby count's box, the attempt odds and nearby spawners; null when not inspected.
+     */
     public record SpawnerView(Point center, String entityId, int delay, int minDelay, int maxDelay, int spawnCount,
             int spawnRange, int activationRange, int nearbyCount, int nearbyLimit, boolean active,
-            boolean customPosition, boolean customRules) {}
+            boolean customPosition, boolean customRules, SpawnerData.Check check) {
+        public SpawnerView(Point center, String entityId, int delay, int minDelay, int maxDelay, int spawnCount,
+                int spawnRange, int activationRange, int nearbyCount, int nearbyLimit, boolean active,
+                boolean customPosition, boolean customRules) {
+            this(center, entityId, delay, minDelay, maxDelay, spawnCount, spawnRange, activationRange, nearbyCount,
+                    nearbyLimit, active, customPosition, customRules, null);
+        }
+    }
     /**
      * A loaded ordinary monster spawner as a Nearby row. {@code entityId} is blank when the next
      * entry has no stored type; {@code delay} is -1 while the timer is being reset. {@code active}

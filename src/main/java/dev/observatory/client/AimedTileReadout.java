@@ -43,6 +43,12 @@ final class AimedTileReadout {
     }
 
     static void tick(Minecraft game) {
+        if (SpawnerClient.overlay() != null) {
+            // Spawner checks hold three feet heights per column; the readout names all three.
+            shownTile = null;
+            text = game.screen == null ? aimedSpawnerColumn(game) : null;
+            return;
+        }
         WorldTile tile = aimedTile(game);
         if (tile == null) {
             shownTile = null;
@@ -51,6 +57,33 @@ final class AimedTileReadout {
             shownTile = tile;
             text = WorldLegendText.readout(index.world().layer(), tile).getString();
         }
+    }
+
+    /** The spawner column under the crosshair, by the spawner's own level first, then the block hit. */
+    private static String aimedSpawnerColumn(Minecraft game) {
+        WorldOverlay world = SpawnerClient.overlay();
+        var view = world == null ? null : world.spawner();
+        var check = view == null ? null : view.check();
+        Entity camera = game.getCameraEntity();
+        if (check == null || check.cells().isEmpty() || camera == null) return null;
+        Vec3 eye = camera.getEyePosition(1.0F);
+        Vec3 look = camera.getViewVector(1.0F);
+        double reach = Math.min(MAX_REACH, eye.distanceTo(new Vec3(check.block().x() + 0.5, check.block().y(),
+                check.block().z() + 0.5)) + check.cellRadius() * Mth.SQRT_OF_TWO + 8);
+        HitResult hit = camera.pick(reach, 1.0F, false);
+        double blocked = hit.getType() == HitResult.Type.MISS ? reach : eye.distanceTo(hit.getLocation());
+        for (int dy : new int[] {0, -1, 1}) {
+            if (Math.abs(look.y) <= 1.0E-6) break;
+            double distance = (check.block().y() + dy + QUAD_HEIGHT - eye.y) / look.y;
+            if (distance <= 0 || distance > blocked) continue;
+            String text = SpawnerText.aimed(check, view.spawnRange(), Mth.floor(eye.x + look.x * distance),
+                    Mth.floor(eye.z + look.z * distance));
+            if (text != null) return text;
+        }
+        if (hit instanceof BlockHitResult block && block.getType() == HitResult.Type.BLOCK) {
+            return SpawnerText.aimed(check, view.spawnRange(), block.getBlockPos().getX(), block.getBlockPos().getZ());
+        }
+        return null;
     }
 
     private static WorldTile aimedTile(Minecraft game) {

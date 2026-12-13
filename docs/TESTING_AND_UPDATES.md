@@ -140,6 +140,15 @@ Develop with a **64-bit JDK 21**. CI should build distributable JARs and record 
     - Send another flight command while it runs: it should pause as taken over and wait for **Resume**.
     - Close the browser for a few legs, reopen it, and check the survey kept going. Repeat once on a dedicated server. [ADR 0031](decisions/0031-map-go-to-and-area-surveys.md)
 
+62. `scripts/client-smoke.sh` covers the automated part of the [spawner check](SPAWNERS.md) in its clean flat world: it scans **World → Mob spawner** for the nearest spawner, then in Inspect mode aims at the spawner, waits for the aimed readout, left-clicks it, checks that the picked spawner's check is complete with odds and a count box, and that the overlay and the live range line draw. Then, by hand in a cloned world, and once on a dedicated server and in the owner's pack:
+    - In a dark dungeon or a built spawner room, compare where mobs actually appear over a few cycles with the green and yellow-green tiles, and the mobs per minute with the estimate. Note any block the check calls blocked where mobs appear, or the reverse.
+    - Fill the pink count box with mobs of the spawner's kind until the tab reports the limit, and check that the spawner stops until they leave the box.
+    - Place a torch in the room, refresh, and check that the tiles turn blue and the spawner stops. Repeat with a blaze spawner, which should still spawn in some light.
+    - Stand just inside and just outside the violet sphere and check that the live line and the spawner's spinning agree. With two or three spawners close together, stand on the cyan spot and check that all of them run.
+    - Check that a check changes nothing: the spawner's timer and next mob, the mobs around, the time of day and the loaded area stay as they were, and no chunk generates.
+    - Choose a spawner from a **Nearby** row, a farther one than the nearest, and check that the full check is for that spawner. Repeat from a client joined to a dedicated server.
+    - Click a trial spawner and check that it says it isn't covered. In the owner's pack, check that modded spawn rules read as not modelled. [Spawner check](SPAWNERS.md) · [ADR 0032](decisions/0032-spawner-check.md)
+
 Only report checks actually run. Where diagnostics estimate reachability or future behavior, validate their labels and limits as well as their rendering.
 
 ## Change-based validation and evidence
