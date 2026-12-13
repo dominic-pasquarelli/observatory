@@ -84,19 +84,20 @@ class WorldLegendTextTest {
 
     @Test void spawnerDraftSaysWhichSpawnerIsChecked() {
         var nearest = text(new WorldLegendText.Input(false, "", snapshot(null), WorldLayer.NONE, 0,
-                WorldLayer.SPAWNER, 0, false, true, null, null));
-        assertTrue(nearest.contains("Y offset is relative to the nearest loaded monster spawner."));
-        assertTrue(nearest.contains("Finds the nearest loaded vanilla monster spawner within inspection range."));
+                WorldLayer.SPAWNER, 0, false, true, null, null, SpawnerClient.Heights.ALL, null));
+        assertTrue(nearest.contains("Checks the nearest loaded monster spawner, or the one you click in Inspect mode."));
+        assertFalse(nearest.stream().anyMatch(line -> line.contains("Y offset")),
+                "The spawner check covers every feet height, so it has no Y offset: " + nearest);
 
         var target = new dev.observatory.model.InspectionData.BlockPoint(-12, 31, 208);
         var chosen = text(new WorldLegendText.Input(false, "", snapshot(null), WorldLayer.NONE, 0,
-                WorldLayer.SPAWNER, 0, false, true, null, target));
-        assertTrue(chosen.stream().anyMatch(line -> line.startsWith("Checking the spawner you chose at -12, 31, 208.")));
+                WorldLayer.SPAWNER, 0, false, true, null, target, SpawnerClient.Heights.ALL, null));
+        assertTrue(chosen.stream().anyMatch(line -> line.startsWith("Checking the spawner you chose at -12, 31, 208.")), "" + chosen);
         assertFalse(chosen.stream().anyMatch(line -> line.contains("nearest loaded")),
                 "A chosen spawner is never described as the nearest: " + chosen);
 
         var pending = text(new WorldLegendText.Input(false, "", snapshot(null), WorldLayer.SPAWNER, 0,
-                WorldLayer.SPAWNER, 0, true, true, null, target));
+                WorldLayer.SPAWNER, 0, true, true, null, target, SpawnerClient.Heights.ALL, null));
         assertEquals("Scanning Mob spawner at -12, 31, 208…", pending.getFirst());
     }
 

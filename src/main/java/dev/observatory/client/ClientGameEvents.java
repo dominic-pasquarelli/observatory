@@ -154,6 +154,11 @@ public final class ClientGameEvents {
                     SpawnerClient.inspect(position);
                     return;
                 }
+                if (SpawnerClient.isTrialSpawner(state)) {
+                    game.player.displayClientMessage(Component.literal(
+                            "Trial spawners follow different rules; the spawner check covers monster spawners."), true);
+                    return;
+                }
             }
         }
         game.player.displayClientMessage(Component.literal(ClientState.serverToolsAvailable()

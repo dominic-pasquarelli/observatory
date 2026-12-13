@@ -56,6 +56,8 @@ final class HudCards {
         }
         String readout = AimedTileReadout.text();
         if (readout != null) y = plate(graphics, font, readout, y, room, -1) + 2;
+        String live = SpawnerClient.liveText();
+        if (live != null) y = plate(graphics, font, live, y, room, -1) + 2;
         if (ClientState.hudLegend) legend(graphics, font, legendBlocks(game), y, room);
     }
 

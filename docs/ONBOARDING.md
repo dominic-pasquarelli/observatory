@@ -97,7 +97,7 @@ Open **World**, click the current layer name to open the layer picker, then sele
 | **Guardian spawn** | Checks guardian spawn conditions within a monument, including water, clearance, and the reduced sky-exposed chance. See [natural spawn layers](FARM_DIAGNOSTICS.md#natural-spawn-layers). |
 | **Pillager outpost** | Checks natural outpost spawn conditions for pillagers. See [natural spawn layers](FARM_DIAGNOSTICS.md#natural-spawn-layers). |
 | **Cow spawn** | Checks pasture, light, and spawn-list conditions for cows. See [natural spawn layers](FARM_DIAGNOSTICS.md#natural-spawn-layers). |
-| **Mob spawner** | Inspect a vanilla monster spawner and scan a height relative to it: the one you chose from a **Nearby** row or clicked in Inspect mode, otherwise the nearest loaded one. See [placed monster spawners](FARM_DIAGNOSTICS.md#placed-monster-spawners). |
+| **Mob spawner** | Check a vanilla monster spawner at all three feet heights: the one you chose from a **Nearby** row or clicked in Inspect mode, otherwise the nearest loaded one. **Feet**, **Space**, **Count box** and **Player range** choose what is drawn. See the [spawner check](SPAWNERS.md). |
 | **Structure borders** | Outlines nearby generated structures and their available pieces in 3D across **All heights**. See [structure borders](#structure-borders). |
 
 The panel reports the sample's age, center, coverage, and height when applicable. Age starts when the server begins the scan. Scans read available terrain without loading or generating chunks.

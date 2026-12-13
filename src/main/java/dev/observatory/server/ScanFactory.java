@@ -90,8 +90,8 @@ final class ScanFactory {
             return new WorldPlan(layer, feet, radius, sampledAt, new StructureAreaScan(level, feet, radius), null, "");
         }
         if (layer == WorldLayer.SPAWNER) {
-            return new WorldPlan(layer, feet, radius, sampledAt,
-                    new SpawnerAreaScan(level, feet, radius, yOffset, target), null, "");
+            // Every feet height is checked at once, so the spawner layer has no height offset.
+            return new WorldPlan(layer, feet, radius, sampledAt, new SpawnerAreaScan(level, feet, radius, target), null, "");
         }
         int worldRadius = Math.min(radius, InspectionLimits.MAX_WORLD_RADIUS);
         var origin = feet.atY(Math.clamp(feet.getY() + yOffset, level.getMinBuildHeight(), level.getMaxBuildHeight() - 1));

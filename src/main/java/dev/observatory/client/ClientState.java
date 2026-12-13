@@ -424,7 +424,7 @@ public final class ClientState {
         if (layer != WorldLayer.SPAWNER) spawnerTarget = null;
         worldLayer = layer;
         worldOffset = switch (layer) {
-            case STRUCTURES -> 0;
+            case STRUCTURES, SPAWNER -> 0;
             case GOLEM_SPAWN -> Math.clamp(yOffset, -InspectionLimits.GOLEM_VERTICAL_RANGE, InspectionLimits.GOLEM_VERTICAL_RANGE);
             default -> Math.clamp(yOffset, -InspectionLimits.MAX_WORLD_OFFSET, InspectionLimits.MAX_WORLD_OFFSET);
         };
