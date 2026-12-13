@@ -296,6 +296,8 @@ public final class SiteSmoke {
             kit.act("shot site-built");
             return true;
         });
+        // The script stops at SITE_COMPLETE, so give it time to take the last screenshot first.
+        kit.pause(40);
         kit.add(game -> {
             kit.log("SITE_COMPLETE");
             return true;
