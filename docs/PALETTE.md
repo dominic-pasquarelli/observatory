@@ -175,7 +175,7 @@ The header says which color the mix reads as from a distance. If fewer blocks th
 3. Choose a **Scheme**: **Matching** keeps the surfaces in the required blocks' hue, less saturated. **Contrast** puts the walls and ceiling in the opposite hue so the required blocks stand out. **Neutral** uses near-greys.
 4. Choose how many blocks each surface mixes, 1 to 4.
 
-The tiles then show the required blocks, followed by each surface's target color and its blocks. The line under them gives the selected block's share and how many of it the surface needs at this room size. The preview draws the ceiling, one wall with the required blocks along its foot, and the floor.
+The first row of tiles shows the required blocks. The second shows the walls, floor and ceiling in turn: each surface's target color as a plain swatch, then its blocks. The line under them gives the selected block's share and how many of it the surface needs at this room size. The preview draws the ceiling, one wall with the required blocks along its foot, and the floor.
 
 How the surfaces are chosen:
 

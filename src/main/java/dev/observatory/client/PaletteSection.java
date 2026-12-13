@@ -764,7 +764,7 @@ final class PaletteSection extends AbstractSection {
             int lines = switch (mode) {
                 case GRADIENT -> PalettePanel.steps() > tilesPerLine ? 2 : 1;
                 case VARIATION -> PalettePanel.mix().count() > tilesPerLine ? 2 : 1;
-                case ROOM -> 1 + Surface.values().length;
+                case ROOM -> 2;
                 default -> 0;
             };
             return new Layout(mode, mode == Mode.HARMONY ? PalettePanel.harmony() : null,
@@ -876,7 +876,7 @@ final class PaletteSection extends AbstractSection {
         }
     }
 
-    /** The required blocks on the first line, then one line per surface: its ideal color and its mix. */
+    /** The required blocks on the first line; on the second, each surface's ideal color followed by its mix. */
     private void roomRows(List<PaletteResult> rows, SwatchIndex index) {
         RoomDesign room = PalettePanel.room();
         roomPlan = room.refresh(index, PalettePanel.filter());
@@ -1151,7 +1151,7 @@ final class PaletteSection extends AbstractSection {
             headerColor = PanelStyle.WARNING;
             return;
         }
-        header = shape + " · walls " + size.area(Surface.WALLS) + ", floor and ceiling " + size.area(Surface.FLOOR) + " blocks each";
+        header = shape + " · walls " + size.area(Surface.WALLS) + " · floor " + size.area(Surface.FLOOR) + " blocks";
     }
 
     private void mixHeader(String named) {
@@ -1608,7 +1608,7 @@ final class PaletteSection extends AbstractSection {
                 case VARIATION -> "Click a block to lock, swap or choose it · drag the bar's lines to change shares";
                 case GRADIENT -> "Click a step to swap its block or choose one yourself";
                 case ROOM -> PalettePanel.room().required().isEmpty() ? "Type a block's name above, or use Pick block, for each block the room must contain"
-                        : "Click a required block to change how many, or a surface to see its next suggestion";
+                        : "Select a required block or a surface · top row required, then walls, floor, ceiling";
                 default -> results instanceof ResultTiles grid && !grid.items().isEmpty() ? "Hover a tile for its name · click to select" : "";
             };
         }
@@ -1786,7 +1786,7 @@ final class PaletteSection extends AbstractSection {
 
         ResultTiles(int y, int height, int tile) {
             super(font, innerLeft(), y, innerWidth(), height, tile, PaletteResult::key, null, PaletteSection.this::describe);
-            startsLine(row -> !row.isBlock());
+            startsLine(row -> row.key().equals("head:need") || row.key().equals("head:" + Surface.WALLS.name()));
             onSelect(row -> {
                 PalettePanel.highlight(row == null || !row.isBlock() || row.chooses() ? null : row.block());
                 if (row != null && row.chooses()) choose(row);
