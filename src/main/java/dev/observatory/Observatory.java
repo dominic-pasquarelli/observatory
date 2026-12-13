@@ -1,6 +1,7 @@
 package dev.observatory;
 
 import dev.observatory.control.ShipControlService;
+import dev.observatory.control.survey.SurveyService;
 import dev.observatory.integration.ComputerCraftWinch;
 import dev.observatory.map.WorldMapService;
 import dev.observatory.network.ObservatoryNetwork;
@@ -29,6 +30,7 @@ public final class Observatory {
         NeoForge.EVENT_BUS.addListener(Observatory::onStop);
         NeoForge.EVENT_BUS.addListener(WorldMapService::register);
         NeoForge.EVENT_BUS.addListener(ShipControlService::onStarting);
+        NeoForge.EVENT_BUS.addListener(SurveyService::onStarting);
         NeoForge.EVENT_BUS.addListener(WorldMapService::onStarted);
         NeoForge.EVENT_BUS.addListener(WorldMapService::onStopping);
     }
@@ -36,6 +38,7 @@ public final class Observatory {
         SubscriptionService.tick(event.getServer());
         AirshipTelemetryService.tick(event.getServer());
         WorldMapService.tick(event.getServer());
+        SurveyService.tick(event.getServer());
     }
     private static void onLogout(PlayerEvent.PlayerLoggedOutEvent event) { SubscriptionService.remove(event.getEntity().getUUID()); }
     private static void onDimensionChange(PlayerEvent.PlayerChangedDimensionEvent event) {
@@ -43,6 +46,7 @@ public final class Observatory {
     }
     private static void onStop(ServerStoppedEvent event) {
         AirshipTelemetryService.stop(event.getServer());
+        SurveyService.stop(event.getServer());
         ShipControlService.stop(event.getServer());
         SubscriptionService.clear();
     }

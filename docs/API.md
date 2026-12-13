@@ -29,6 +29,7 @@ dependencies {
 | `ObservatoryIntegrations` | Discover capabilities and register optional read-only block diagnostics. See [optional integrations](COMPATIBILITY.md#optional-integrations). |
 | `ObservatoryNavigation.forServer(server)` | Saved waypoints, approaches, landing zones, obstructions, airfields, SIDs and STARs, with guidance, obstruction hazards and reference geometry. See [navigation](#read-navigation-charts). |
 | `ObservatoryShipControl.forServer(server)` | The ship control relay: publish a controller manifest, fetch and acknowledge commands, or send them. See [ship control](#relay-ship-control-commands). |
+| `ObservatorySurveys.forServer(server)` | Area surveys: fly a craft over a rectangle, through its controller, until the map has its terrain. See [area surveys](SHIP_CONTROL.md#area-surveys). |
 
 Use `latest` to read a panel-driven inspection. It returns an empty `Optional` when fresh authorized data is unavailable, such as after a disconnect, permission revocation, or dimension change. The scan job API below has its own result handles and works with the panel closed.
 

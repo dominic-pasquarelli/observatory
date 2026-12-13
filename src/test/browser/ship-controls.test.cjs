@@ -1,5 +1,6 @@
 // The ship control panel against a mocked relay: rendering a manifest, view-only access, sending commands and
-// showing the controller's acknowledgements, confirmation, retries, keyboard steps, polling and disconnection.
+// showing the controller's acknowledgements, confirmation, retries, keyboard steps, polling and disconnection,
+// Go to points picked on the map and area surveys.
 const assert = require("node:assert/strict");
 const { createServer } = require("node:http");
 const { readFile } = require("node:fs/promises");
@@ -44,7 +45,7 @@ function manifest() {
 function resetFixture() {
   const now = Date.now();
   state = { run: "run-1", controllerState: "connected", manifest: manifest(), publishedAt: now - 3000, commands: [],
-    sequence: 0, posts: [], reads: [], failNextPost: 0 };
+    sequence: 0, posts: [], reads: [], failNextPost: 0, survey: null, surveyRequests: [] };
 }
 
 function send(res, status, value, req) {
@@ -123,6 +124,8 @@ async function serve(req, res) {
     state.reads.push({ at: Date.now(), management });
     return send(res, 200, controls(management), req);
   }
+  const surveyRoute = pathname.match(new RegExp(`^/api/v1/airships/${shipId}/survey(?:/(pause|resume))?$`));
+  if (surveyRoute) return serveSurvey(req, res, management, surveyRoute[1]);
   if (pathname === `/api/v1/airships/${shipId}/commands` && req.method === "POST") {
     if (!management) return sendText(res, 401, "Management access key required");
     const chunks = [];
@@ -151,6 +154,33 @@ async function serve(req, res) {
     return send(res, 200, { schemaVersion: 1, ...command });
   }
   return send(res, 404);
+}
+
+/** The server's area survey for the craft, as `/survey` serves it (docs/SHIP_CONTROL.md). */
+async function serveSurvey(req, res, management, action) {
+  const suggestion = { laneSpacing: 96, basis: "Terrain detail is captured 4 chunks around the nearest player.", altitude: ship.y };
+  if (req.method === "GET") return send(res, 200, { schemaVersion: 1, ...(state.survey ? { survey: state.survey } : {}), suggestion });
+  if (!management) return sendText(res, 401, "Management access key required");
+  const chunks = [];
+  for await (const chunk of req) chunks.push(chunk);
+  const body = chunks.length ? JSON.parse(Buffer.concat(chunks)) : null;
+  state.surveyRequests.push({ method: req.method, action: action ?? null, body });
+  const now = Date.now();
+  if (req.method === "PUT") {
+    const { area, altitude } = body;
+    state.survey = { airshipId: shipId, dimension, area, altitude, laneSpacing: body.laneSpacing ?? 96, state: "running",
+      pass: 0, legIndex: 0, legs: [{ x: area.minX + .5, z: area.minZ + 8, kind: "lane" }, { x: area.maxX + .5, z: area.minZ + 8, kind: "lane" }],
+      mappedChunks: 0, totalChunks: 12, startedAt: now, updatedAt: now };
+  } else if (!state.survey) {
+    return sendText(res, 404, "No survey for this airship.");
+  } else if (action === "pause") {
+    Object.assign(state.survey, { state: "paused", reason: "requested", message: "Paused.", updatedAt: now });
+  } else if (action === "resume") {
+    Object.assign(state.survey, { state: "running", reason: null, message: null, updatedAt: now });
+  } else {
+    Object.assign(state.survey, { state: "cancelled", reason: null, message: "Cancelled.", updatedAt: now, finishedAt: now });
+  }
+  return send(res, 200, { schemaVersion: 1, survey: state.survey });
 }
 
 before(async () => {
@@ -363,6 +393,106 @@ test("the panel polls only while it is visible", async () => {
     assert.equal(state.reads.length, closed, "no controls reads while the drawer is closed");
     await page.locator("#map-drawer summary").click();
     await expect.poll(() => state.reads.length).toBeGreaterThan(closed);
+  } finally {
+    await page.close();
+  }
+});
+
+test("a Go to point picked on the map is sent at the cruise height", async () => {
+  const { page, panel, errors } = await openShip(true);
+  try {
+    const row = panel.locator('[data-intent="flight.goto"]');
+    await expect(row.getByLabel("Go to point, cruise height Y")).toHaveValue("68");
+    await row.getByRole("button", { name: "Pick on map" }).click();
+    await expect(page.locator("#map-pick")).toContainText("Click the map to set the Go to point");
+    await expect(row.getByRole("button", { name: "Pick on map" })).toHaveAttribute("aria-pressed", "true");
+    // Escape cancels without filling anything.
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#map-pick")).toBeHidden();
+    await expect(row.getByLabel("Go to point, X")).toHaveValue("");
+
+    await row.getByRole("button", { name: "Pick on map" }).click();
+    await page.locator("#map").click({ position: { x: 300, y: 250 } });
+    await expect(page.locator("#map-pick")).toBeHidden();
+    const x = Number(await row.getByLabel("Go to point, X").inputValue());
+    const z = Number(await row.getByLabel("Go to point, Z").inputValue());
+    assert.ok(Number.isInteger(x) && Number.isInteger(z));
+    await expect(row.getByRole("button", { name: "Go" }).last()).toBeFocused();
+    await row.getByLabel("Go to point, cruise height Y").fill("120");
+    await row.getByRole("button", { name: "Go" }).last().click();
+    await expect.poll(() => state.posts.at(-1)).toMatchObject({ control: "flight.goto", action: "set", value: { x, y: 120, z } });
+    await expect(panel.locator(".ship-history li").first()).toContainText(`Go to ${x}, 120, ${z}`);
+    // The pick selected nothing on the map.
+    await expect(panel).toBeVisible();
+    assert.deepEqual(errors, []);
+  } finally {
+    await page.close();
+  }
+});
+
+test("an area drawn on the map starts a survey that can be paused, resumed and cancelled", async () => {
+  const { page, panel, errors } = await openShip(true);
+  try {
+    const section = panel.getByRole("region", { name: "Explore area" });
+    await expect(section).toBeVisible();
+    await expect(section.getByRole("button", { name: "Start" })).toBeDisabled();
+    await expect(section.getByLabel("Cruise height, Y")).toHaveValue("68");
+    await expect(section.getByLabel("Lane spacing, blocks")).toHaveAttribute("placeholder", "96");
+
+    await section.getByRole("button", { name: "Draw on map" }).click();
+    await expect(page.locator("#map-pick")).toContainText("first corner");
+    await page.locator("#map").click({ position: { x: 450, y: 250 } });
+    await expect(page.locator("#map-pick")).toContainText("opposite corner");
+    await page.mouse.move(650, 450);
+    await page.locator("#map").click({ position: { x: 850, y: 700 } });
+    await expect(page.locator("#map-pick")).toBeHidden();
+    const areaText = await section.locator(".survey-area").textContent();
+    const match = areaText.match(/^X (-?\d+) to (-?\d+), Z (-?\d+) to (-?\d+)/);
+    assert.ok(match, areaText);
+    const [minX, maxX, minZ, maxZ] = match.slice(1).map(Number);
+    await expect(section.getByRole("button", { name: "Start" })).toBeEnabled();
+    await section.getByLabel("Cruise height, Y").fill("140");
+    await section.getByRole("button", { name: "Start" }).click();
+    await expect(section.getByRole("status")).toContainText("Running");
+    await expect(section.getByRole("status")).toContainText("0 of 12 chunks mapped · leg 1 of 2, lanes");
+    assert.deepEqual(state.surveyRequests.at(-1), { method: "PUT", action: null,
+      body: { area: { minX, minZ, maxX, maxZ }, altitude: 140 } });
+    await expect(section.getByRole("button", { name: "Replace survey" })).toBeDisabled();
+
+    await section.getByRole("button", { name: "Pause" }).click();
+    await expect(section.getByRole("status")).toContainText("Paused");
+    await section.getByRole("button", { name: "Resume" }).click();
+    await expect(section.getByRole("status")).toContainText("Running");
+    // The server moves on; the panel follows by polling.
+    Object.assign(state.survey, { legIndex: 1, mappedChunks: 6 });
+    await expect(section.getByRole("status")).toContainText("6 of 12 chunks mapped · leg 2 of 2", { timeout: 6000 });
+    await section.getByRole("button", { name: "Cancel" }).click();
+    await expect(section.getByRole("status")).toContainText("Cancelled");
+    assert.deepEqual(state.surveyRequests.map(request => request.action ?? request.method),
+      ["PUT", "pause", "resume", "DELETE"]);
+    assert.deepEqual(errors, []);
+  } finally {
+    await page.close();
+  }
+});
+
+test("a view-only link shows the survey but cannot change it", async () => {
+  const now = Date.now();
+  state.survey = { airshipId: shipId, dimension, area: { minX: 0, minZ: 0, maxX: 191, maxZ: 63 }, altitude: 120, laneSpacing: 96,
+    state: "paused", reason: "no_player", message: "No player is near the airship, so no terrain loads around it.", pass: 0,
+    legIndex: 0, legs: [{ x: .5, z: 32, kind: "lane" }, { x: 191.5, z: 32, kind: "lane" }], mappedChunks: 3, totalChunks: 48,
+    startedAt: now, updatedAt: now };
+  const { page, panel, errors } = await openShip(false);
+  try {
+    const section = panel.getByRole("region", { name: "Explore area" });
+    await expect(section.getByRole("status")).toContainText("No player is near the airship");
+    await expect(section.getByRole("status")).toContainText("It resumes by itself. · 3 of 48 chunks mapped");
+    await expect(section.getByRole("button", { name: "Resume" })).toBeDisabled();
+    await expect(section.getByRole("button", { name: "Cancel" })).toBeDisabled();
+    await expect(section.getByRole("button", { name: "Replace survey" })).toBeDisabled();
+    await expect(section.locator(".ship-reason")).toHaveText("Open the management link to explore an area.");
+    assert.equal(state.surveyRequests.length, 0);
+    assert.deepEqual(errors, []);
   } finally {
     await page.close();
   }
