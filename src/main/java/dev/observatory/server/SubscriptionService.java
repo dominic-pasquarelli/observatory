@@ -629,7 +629,8 @@ public final class SubscriptionService {
             subscription.world = null;
             return;
         }
-        var plan = ScanFactory.world(player, subscription.radius, subscription.selected, request.layer(), request.yOffset());
+        var plan = ScanFactory.world(player, subscription.radius, subscription.selected, request.layer(), request.yOffset(),
+                request.target());
         subscription.world = new WorldInspection(request, plan, clock);
     }
 

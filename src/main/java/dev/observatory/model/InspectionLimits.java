@@ -2,11 +2,13 @@ package dev.observatory.model;
 
 /** Protocol limits are fixed; configurable server limits may only narrow them. */
 public final class InspectionLimits {
-    public static final int PROTOCOL = 14;
+    public static final int PROTOCOL = 15;
     public static final int MAX_RADIUS = 64;
     public static final int MAX_MOBS = 48;
     public static final int MAX_PATH_NODES = 256;
     public static final int MAX_POIS = 256;
+    /** Spawner rows in one snapshot: the nearest this many; a longer list is marked truncated. */
+    public static final int MAX_SPAWNER_ROWS = 32;
     public static final int MAX_SCAN_RADIUS = 24;
     public static final int MAX_TILES = 4096;
     public static final int MAX_WORLD_RADIUS = 24;

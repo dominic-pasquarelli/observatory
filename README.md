@@ -1,7 +1,7 @@
 ---
 title: Observatory
 status: living
-updated: 2026-12-11
+updated: 2026-12-13
 ---
 
 # Observatory
@@ -42,6 +42,7 @@ Use the **Open Observatory** shortcut or enter `/observatory` to open the non-pa
 | Check an outdoor apiary | In inspect mode, left-click a beehive or bee nest. **Bees** shows where bees can fly, the flowers and hazards they reach, and a model of where they get lost or die. [Bee check](docs/BEES.md) |
 | Predict where villagers walk | In inspect mode, left-click a bell, or select a villager and open **Village**. It shows the ground villagers can walk, the routes they would take to their beds, workstations and bell, now and through the day, and where a route stops short. [Village check](docs/VILLAGE_CHECK.md) |
 | See where a mob is likely to wander | Select a mob and choose **Wander odds** in the **Inspector**, or **Wander** in **Village** or **Enclosure**. Heat tiles show each spot's chance of being its next random stroll target, the pull of each spot over the area it can walk, or the route cost per block. [Wander odds](docs/WANDER_ODDS.md) |
+| Check a monster spawner | Double-click its row in **Nearby** (choose **Spawners** to list only spawners), or left-click the spawner in inspect mode. **World** shows its mob, timer, activation range and where an attempt can place a mob. [Placed monster spawners](docs/FARM_DIAGNOSTICS.md#placed-monster-spawners) |
 | Map a farm, structure, or terrain layer | Open **World**, click the layer name to pick a layer, and use **Scan area**. [World layers](docs/ONBOARDING.md#world-overlay-controls) |
 | Review movement | Select a mob and use **Routes** to record its trail or visit heatmap. [Route controls](docs/ONBOARDING.md#route-recording-controls) |
 | Find blocks by color | Open **Palette** and type a hex color or a block name, use **Pick block**, blend a gradient or mix similar-looking blocks for texture. Flag costly blocks to rank them lower or hide them. Results show as block textures; **Preview** shows them as a wall. Save the blocks you choose in a palette. [Block color palette](docs/PALETTE.md) |

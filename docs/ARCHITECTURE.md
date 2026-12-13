@@ -1,7 +1,7 @@
 ---
 title: Architecture and extension model
 status: living
-updated: 2026-12-11
+updated: 2026-12-13
 ---
 
 # Architecture and extension model
@@ -66,7 +66,7 @@ Seed-derived slime chunk classifications require separate authorization for non-
 
 The structure scan reads bounds and references from resident chunks. It follows a reference only when its start chunk is resident, deduplicates references to the same start, and prioritizes whole structure bounds over pieces under the response cap. Missing chunks or start data limit coverage. Structure boxes mark saved generation spans in world coordinates.
 
-The farm layers estimate natural spawn conditions from resident chunks, stored structure spawn overrides, and biome spawn lists. The monster spawner layer samples the nearest loaded block spawner's configuration and explicit spawn slice. Both leave the world's random state untouched and avoid invoking spawn hooks. Horse estimates run in the shared model against two reported base-attribute sets. Allay readiness comes from the selected entity's observed state. See [farm diagnostics](FARM_DIAGNOSTICS.md) for the bounds and meaning of each result.
+The farm layers estimate natural spawn conditions from resident chunks, stored structure spawn overrides, and biome spawn lists. The monster spawner layer samples one loaded block spawner's configuration and explicit spawn slice: the block the viewer chose, validated on the server, or otherwise the nearest. Each snapshot also lists the loaded ordinary spawners within the viewer's radius as light rows read from stored fields, under the same permission as the rest of the snapshot. Both leave the world's random state untouched and avoid invoking spawn hooks. Horse estimates run in the shared model against two reported base-attribute sets. Allay readiness comes from the selected entity's observed state. See [farm diagnostics](FARM_DIAGNOSTICS.md) for the bounds and meaning of each result.
 
 ## Observation and navigation analysis
 

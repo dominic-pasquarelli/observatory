@@ -3,8 +3,10 @@ package dev.observatory.api;
 import dev.observatory.client.ClientPanel;
 import dev.observatory.model.HorseBreeding;
 import dev.observatory.model.HorsePairing;
+import dev.observatory.model.InspectionData.BlockPoint;
 import dev.observatory.model.InspectionData.Destination;
 import dev.observatory.model.InspectionData.MobView;
+import dev.observatory.model.InspectionData.SpawnerRow;
 import dev.observatory.model.InspectionData.WorldLayer;
 import java.nio.file.Path;
 import java.util.List;
@@ -20,7 +22,8 @@ public final class ObservatoryPanel {
     private ObservatoryPanel() {}
 
     public enum Tab { NEARBY, INSPECTOR, OVERLAYS, WORLD, ROUTES, ENCLOSURE, PALETTE, BEES, VILLAGE }
-    public enum NearbyCategory { ALL, VILLAGER, LIVESTOCK, HOSTILE, OTHER }
+    /** {@code ALL} lists mobs and monster spawners; {@code SPAWNERS} lists only the spawners. */
+    public enum NearbyCategory { ALL, VILLAGER, LIVESTOCK, HOSTILE, OTHER, SPAWNERS }
     public enum ExportStatus { SAVED, BUSY, NO_OBSERVATION, FAILED }
 
     /** Panel choices. Empty row and mate selections have null IDs. */
@@ -39,6 +42,10 @@ public final class ObservatoryPanel {
 
     public static void setNearbyFilter(NearbyCategory category, String search) { ClientPanel.setFilter(category, search); }
     public static List<MobView> nearbyMobs() { return ClientPanel.nearbyMobs(); }
+    /** Loaded monster spawners the Nearby filter leaves. Empty in the client-view fallback. */
+    public static List<SpawnerRow> nearbySpawners() { return ClientPanel.nearbySpawners(); }
+    /** Checks one exact spawner block in the World tab's Mob spawner layer; false without server data. */
+    public static boolean checkSpawner(BlockPoint block) { return ClientPanel.checkSpawner(block); }
     public static boolean highlightNearby(UUID mob) { return ClientPanel.highlightNearby(mob); }
     public static boolean inspectHighlightedMob() { return ClientPanel.inspectHighlightedMob(); }
     public static boolean highlightEnclosureAnimal(UUID mob) { return ClientPanel.highlightEnclosureAnimal(mob); }

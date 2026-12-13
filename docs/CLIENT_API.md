@@ -1,7 +1,7 @@
 ---
 title: Client inspection and panel API
 status: living
-updated: 2026-12-11
+updated: 2026-12-13
 ---
 
 # Client inspection and panel API
@@ -21,6 +21,7 @@ Methods that return an action boolean report whether the action was accepted. Fo
 | Read panel choices, row highlights and current tab | `ObservatoryPanel.state()` |
 | Filter Nearby by category and search | `ObservatoryPanel.setNearbyFilter(category, search)` and `nearbyMobs()` |
 | Highlight a Nearby row, then inspect it | `ObservatoryPanel.highlightNearby(mob)` and `inspectHighlightedMob()` |
+| List the monster spawners in Nearby and check one | `ObservatoryPanel.nearbySpawners()` and `checkSpawner(block)` |
 | Arm world picking and leave the panel | `ObservatoryPanel.pickInWorld()` |
 | Enable inspection or inspect-click | `ObservatoryClient.setInspectionEnabled(enabled)` and `setInspectClick(enabled)` |
 | Select a known mob directly or clear the selection | `ObservatoryClient.selectMob(mob)`, passing `null` to clear |
@@ -30,7 +31,7 @@ Methods that return an action boolean report whether the action was accepted. Fo
 | Choose a horse's mate and read the comparison | `ObservatoryPanel.horseMateCandidates()`, `setHorseMate(mob)`, and `horseComparison()` |
 | Export the current observation | `ObservatoryPanel.exportJson()` |
 
-`highlightNearby` changes the row highlight. `inspectHighlightedMob` commits the actual inspected entity. Pass `null` to clear a row override and return to the selection or located animal. For known UUIDs, use direct selection to skip row navigation. `nearbyMobs()` returns mobs in the order the observation reports them; the panel keeps its own row order for display. Schedule preview ticks are clamped to 0–23,999. Until a tick is set, `state().schedulePreviewTick()` follows the observed time of day; a set tick stays for the session or until the panel's **Now** button returns the preview to the current time. The forecast samples the observed schedule and relevant assignment without advancing game time.
+`highlightNearby` changes the row highlight. `inspectHighlightedMob` commits the actual inspected entity. Pass `null` to clear a row override and return to the selection or located animal. For known UUIDs, use direct selection to skip row navigation. `nearbyMobs()` returns mobs in the order the observation reports them; the panel keeps its own row order for display. `NearbyCategory.SPAWNERS` is appended after `OTHER`, so earlier ordinals keep their meaning. It lists only [monster spawners](FARM_DIAGNOSTICS.md#placed-monster-spawners), and `ALL` lists mobs and spawners. `nearbySpawners()` returns the `SpawnerRow` records the filter leaves, nearest first, and is empty in a client view. `nearbyMobs()` still returns mobs only. `checkSpawner(block)` takes a `BlockPoint`, starts the **Mob spawner** check for that exact block at Y offset 0 and selects the World tab. It returns `false` without server data. The server decides whether the block is a spawner it can read; if not, the World result carries a note and no spawner. `state()` reports mob highlights only, so a highlighted spawner row reads as `null` there. Schedule preview ticks are clamped to 0–23,999. Until a tick is set, `state().schedulePreviewTick()` follows the observed time of day; a set tick stays for the session or until the panel's **Now** button returns the preview to the current time. The forecast samples the observed schedule and relevant assignment without advancing game time.
 
 To open the Inspector for a known entity, call the following on the client thread. `open` starts inspection if needed. Read `latest()` on a later tick for fresh detail.
 
@@ -65,7 +66,7 @@ Pins are session-local, kept separately for each dimension, and capped at 16 per
 | --- | --- |
 | Estimate terrain reachability or compare open gates | `ObservatoryClient.scanTerrain(openGates)` |
 | Choose a World layer and Y offset before scanning | `ObservatoryPanel.setWorldDraft(layer, offset)`, then `scanWorldDraft()` |
-| Scan or refresh a known World layer directly, then clear it | `ObservatoryClient.scanWorld(layer, offset)` and `clearWorldScan()` |
+| Scan or refresh a known World layer directly, then clear it | `ObservatoryClient.scanWorld(layer, offset)` and `clearWorldScan()`. A spawner chosen with `checkSpawner` stays chosen while `SPAWNER` is refreshed; clearing, or scanning another layer, returns to the nearest spawner. |
 | Scan a known fence, wall or gate directly | `ObservatoryClient.scanEnclosure(anchor, face)` with a `BlockPoint` and `ScanRequest.Face`, or `Face.AUTO` for automatic side selection |
 | Rescan or clear the enclosure | `ObservatoryClient.rescanEnclosure()` and `clearEnclosure()` |
 | Switch the active overlay between World and Enclosure | `ObservatoryClient.setEnclosureFocus(focused)`. Switching the respective panel tabs also changes focus. |

@@ -8,6 +8,7 @@ import static dev.observatory.client.PanelText.titleCase;
 import static dev.observatory.client.PanelText.warning;
 
 import dev.observatory.client.gui.PanelStyle;
+import dev.observatory.model.InspectionData.BlockPoint;
 import dev.observatory.model.InspectionData.Point;
 import dev.observatory.model.InspectionData.Snapshot;
 import dev.observatory.model.InspectionData.SpawnerView;
@@ -32,9 +33,17 @@ final class WorldLegendText {
      * What the World tab knows when it describes the current layer.
      *
      * @param golemVillager the selected villager's name when a fresh villager selection allows a golem scan, else null
+     * @param spawnerTarget the spawner block chosen for the Mob spawner layer, or null when it takes the nearest
      */
     record Input(boolean clientOnly, String restriction, Snapshot snapshot, WorldLayer activeLayer, int activeOffset,
-            WorldLayer draftLayer, int draftOffset, boolean pending, boolean fresh, String golemVillager) {}
+            WorldLayer draftLayer, int draftOffset, boolean pending, boolean fresh, String golemVillager,
+            BlockPoint spawnerTarget) {
+        Input(boolean clientOnly, String restriction, Snapshot snapshot, WorldLayer activeLayer, int activeOffset,
+                WorldLayer draftLayer, int draftOffset, boolean pending, boolean fresh, String golemVillager) {
+            this(clientOnly, restriction, snapshot, activeLayer, activeOffset, draftLayer, draftOffset, pending, fresh,
+                    golemVillager, null);
+        }
+    }
 
     static List<Component> details(Input input) {
         Snapshot displayed = input.snapshot();
@@ -54,7 +63,8 @@ final class WorldLegendText {
             lines.add(warning("Scanning " + layerName(input.activeLayer()).getString()
                     + switch (input.activeLayer()) {
                         case GOLEM_SPAWN -> " around the selected villager…";
-                        case SPAWNER -> " near you…";
+                        case SPAWNER -> input.spawnerTarget() == null ? " near you…"
+                                : " at " + coords(input.spawnerTarget()) + "…";
                         default -> " around your position…";
                     }));
         } else if (world != null && fresh) {
@@ -91,7 +101,10 @@ final class WorldLegendText {
                     ? muted("Y offset is relative to " + input.golemVillager() + "'s feet.")
                     : warning("Select a nearby villager to enable this scan."));
         } else if (input.draftLayer() == WorldLayer.SPAWNER) {
-            lines.add(muted("Y offset is relative to the nearest loaded monster spawner."));
+            lines.add(muted(input.spawnerTarget() == null
+                    ? "Y offset is relative to the nearest loaded monster spawner."
+                    : "Checking " + SpawnerText.chosen(input.spawnerTarget()) + ". Y offset is relative to it. "
+                            + "Clear to go back to the nearest one."));
         }
         lines.add(Component.empty());
 
@@ -106,7 +119,7 @@ final class WorldLegendText {
                 if (world == null) lines.add(muted("Checks placement and light for a standard ground hostile."));
             }
             case GUARDIAN_SPAWN, PILLAGER_SPAWN, PASSIVE_SPAWN -> describeFarmLayer(legend, counts, lines);
-            case SPAWNER -> describeSpawner(shown != null ? shown.spawner() : null, counts, lines);
+            case SPAWNER -> describeSpawner(shown != null ? shown.spawner() : null, input.spawnerTarget(), counts, lines);
             case GOLEM_SPAWN -> {
                 for (int value : new int[] {4, 3, 2, 1, 0}) legend(lines, legend, value, tileLabel(legend, value), counts);
                 colorLegend(lines, OverlayRenderer.GOLEM_BOUNDS_COLOR, "Vanilla attempt bounds");
@@ -211,7 +224,7 @@ final class WorldLegendText {
         }));
     }
 
-    private static void describeSpawner(SpawnerView spawner, int[] counts, List<Component> lines) {
+    private static void describeSpawner(SpawnerView spawner, BlockPoint target, int[] counts, List<Component> lines) {
         if (spawner != null) {
             Component type = spawner.entityId().isBlank() ? Component.literal("Mob type unavailable")
                     : Component.translatableWithFallback("entity." + spawner.entityId().replace(':', '.'),
@@ -234,7 +247,9 @@ final class WorldLegendText {
             if (spawner.customRules()) lines.add(muted("Stored light rules affect this spawner."));
             lines.add(Component.empty());
         } else {
-            lines.add(muted("Finds the nearest loaded vanilla monster spawner within inspection range."));
+            lines.add(muted(target == null ? "Finds the nearest loaded vanilla monster spawner within inspection range."
+                    : "Checks " + SpawnerText.chosen(target) + ", if it is a loaded vanilla monster spawner within "
+                            + "inspection range."));
         }
         for (int value : new int[] {3, 1, 5, 6, 2, 4, 0}) {
             legend(lines, WorldLayer.SPAWNER, value, farmTileLabel(WorldLayer.SPAWNER, value), counts);

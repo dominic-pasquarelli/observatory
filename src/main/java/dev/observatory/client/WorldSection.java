@@ -5,10 +5,12 @@ import dev.observatory.client.gui.Availability;
 import dev.observatory.client.gui.DetailPane;
 import dev.observatory.client.gui.IconButton;
 import dev.observatory.client.gui.PanelStyle;
+import dev.observatory.model.InspectionData.BlockPoint;
 import dev.observatory.model.InspectionData.MobView;
 import dev.observatory.model.InspectionData.Snapshot;
 import dev.observatory.model.InspectionData.WorldLayer;
 import dev.observatory.model.InspectionLimits;
+import java.util.Objects;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractSliderButton;
 import net.minecraft.client.gui.components.Button;
@@ -18,6 +20,8 @@ import net.minecraft.network.chat.Component;
 /** World: choose a layer and Y offset, scan around the player and read the legend. */
 final class WorldSection extends AbstractSection {
     private WorldLayer worldDraft;
+    /** The chosen spawner the controls were built for, or null. */
+    private BlockPoint spawnerTarget;
     private int shownWorldOffset;
     private WorldHeightSlider worldHeight;
     private DetailPane worldDetails;
@@ -33,6 +37,7 @@ final class WorldSection extends AbstractSection {
 
     @Override public void init() {
         worldDraft = ClientPanel.worldLayer();
+        spawnerTarget = ClientState.spawnerTarget();
         shownWorldOffset = ClientPanel.worldOffset();
         int stepWidth = 20;
         int controlWidth = innerWidth() - 3 * GAP - 2 * stepWidth;
@@ -63,7 +68,8 @@ final class WorldSection extends AbstractSection {
         int actionWidth = (innerWidth() - 2 * GAP - 72) / 2;
         scanHelp = Tooltip.create(Component.literal(switch (worldDraft) {
             case GOLEM_SPAWN -> "Sample around the selected villager.";
-            case SPAWNER -> "Find the nearest loaded monster spawner and sample around it.";
+            case SPAWNER -> spawnerTarget == null ? "Find the nearest loaded monster spawner and sample around it."
+                    : "Sample around the spawner you chose at " + PanelText.coords(spawnerTarget) + ".";
             default -> "Sample around your position.";
         }));
         worldScanButton = host.place(button("Scan area", innerLeft(), footer(), actionWidth, this::scanWorld));
@@ -72,7 +78,9 @@ final class WorldSection extends AbstractSection {
         updateWorldActions();
     }
 
-    @Override public boolean needsRebuild() { return worldDraft != ClientPanel.worldLayer(); }
+    @Override public boolean needsRebuild() {
+        return worldDraft != ClientPanel.worldLayer() || !Objects.equals(spawnerTarget, ClientState.spawnerTarget());
+    }
 
     @Override public void tick(Snapshot snapshot, boolean changed) {
         if (shownWorldOffset != ClientPanel.worldOffset()) worldHeight.syncLayer();
@@ -112,7 +120,8 @@ final class WorldSection extends AbstractSection {
         String golemVillager = hasGolemTarget() && selected != null ? selected.name() : null;
         worldDetails.setLines(WorldLegendText.details(new WorldLegendText.Input(ClientState.clientOnly(),
                 ClientState.serverToolsRestriction(), displayed, ClientState.worldLayer, ClientState.worldOffset,
-                worldDraft, ClientPanel.worldOffset(), displayedWorldPending, displayedWorldFresh, golemVillager)));
+                worldDraft, ClientPanel.worldOffset(), displayedWorldPending, displayedWorldFresh, golemVillager,
+                spawnerTarget)));
     }
 
     private void updateWorldActions() {
@@ -139,7 +148,8 @@ final class WorldSection extends AbstractSection {
             updateMessage();
             setTooltip(Tooltip.create(Component.literal(switch (worldDraft) {
                 case GOLEM_SPAWN -> "Vertical offset from the selected villager's feet.";
-                case SPAWNER -> "Vertical offset from the nearest monster spawner.";
+                case SPAWNER -> spawnerTarget == null ? "Vertical offset from the nearest monster spawner."
+                        : "Vertical offset from the spawner you chose.";
                 case STRUCTURES -> "Structure borders are collected at all heights.";
                 default -> "Vertical offset from your feet when you scan.";
             })));
