@@ -209,6 +209,10 @@ click_marker REMOTE_SCAN_BUTTON
 wait_for_marker REMOTE_SCAN_RENDERED 45
 import -window "$window" "$session_dir/world-scan.png"
 wait_for_marker REMOTE_SCAN_RETAINED 45
+printf '%s\n' "execute at $player run summon minecraft:enderman ~3 ~ ~ {CustomName:'\"NetworkEnder\"',NoAI:1b,Silent:1b}" >&"$console_fd"
+wait_for_log "$server_log" 'Summoned new NetworkEnder' 30 "$server_pid"
+wait_for_marker REMOTE_TELEPORT_READY 60
+import -window "$window" "$session_dir/teleport-odds.png"
 wait_for_log "$server_log" 'Observatory smoke SERVER_API_CACHED_SCAN' 30 "$server_pid"
 printf '%s\n' "execute as $player run observatory_sdk_count" >&"$console_fd"
 wait_for_log "$server_log" 'Observatory observed [1-9][0-9]* nearby mobs?\.' 30 "$server_pid"
@@ -244,4 +248,4 @@ PY
 server_pid=$!
 start_client
 stop_session
-echo "Dedicated permissions, scan lifecycle, optional-addon fallback, and vanilla connection verified over TCP. Evidence: $output"
+echo "Dedicated permissions, scan lifecycle, enderman teleport check, optional-addon fallback, and vanilla connection verified over TCP. Evidence: $output"

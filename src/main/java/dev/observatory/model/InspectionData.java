@@ -35,6 +35,7 @@ public final class InspectionData {
      * @param stareCone how far off-centre, in degrees, the viewer's look may be at this distance and still count
      * @param chaseTarget the name of what it is chasing, or null
      * @param chaseDistance the distance to that target, or -1
+     * @param chasePlayer whether that target is a player: only a chased player draws chase teleports
      * @param griefing whether the mobGriefing rule lets it take and place blocks
      * @param pickupChance the chance one pickup try takes a block, from where it stands
      * @param holdable blocks a pickup try could take now
@@ -43,7 +44,7 @@ public final class InspectionData {
     public record EndermanView(String carried, boolean creepy, boolean staredAt, boolean day, int daylightWaitTicks,
             float light, boolean sky, float daylightChance, boolean wet, float viewerDistance, boolean viewerLooking,
             boolean viewerMasked, boolean viewerSight, float stareCone, String chaseTarget, float chaseDistance,
-            boolean griefing, float pickupChance, List<EndermanBlock> holdable, List<EndermanBlock> placeSpots) {
+            boolean chasePlayer, boolean griefing, float pickupChance, List<EndermanBlock> holdable, List<EndermanBlock> placeSpots) {
         public EndermanView {
             holdable = List.copyOf(holdable);
             placeSpots = List.copyOf(placeSpots);

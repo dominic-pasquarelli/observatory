@@ -15,6 +15,7 @@ import net.minecraft.tags.BlockTags;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.monster.EnderMan;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.GameRules;
@@ -81,7 +82,8 @@ final class EndermanInspector {
         for (EndermanBlock block : holdable) pickup += block.chance();
         var spots = carried == null ? List.<EndermanBlock>of() : placeSpots(level, enderman, carried, carriedId);
         return new EndermanView(carriedId, enderman.isCreepy(), enderman.hasBeenStaredAt(), day, wait, light, sky, daylight,
-                enderman.isInWaterRainOrBubble(), distance, looking, masked, sight, cone, chase, chaseDistance, griefing,
+                enderman.isInWaterRainOrBubble(), distance, looking, masked, sight, cone, chase, chaseDistance,
+                target instanceof Player, griefing,
                 Math.min(1, pickup), cap(holdable), cap(spots));
     }
 

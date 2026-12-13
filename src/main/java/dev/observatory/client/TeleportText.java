@@ -30,8 +30,8 @@ final class TeleportText {
     static void describe(EndermanView view, List<Component> lines) {
         heading(lines, "Teleport triggers");
         for (String line : triggers(view)) lines.add(line.startsWith("!") ? warn(line.substring(1)) : Component.literal(line));
-        lines.add(muted("Damage from a mob doesn't make it teleport; other damage does 9 times in 10."));
-        lines.add(muted("A projectile or splash potion never hits: it tries up to 64 teleports instead."));
+        lines.add(muted("Damage dealt by a mob or player doesn't make it teleport; other damage does 9 times in 10."));
+        lines.add(muted("A projectile or splash potion never hurts it: it tries up to 64 teleports instead."));
         lines.add(Component.empty());
         heading(lines, "Stare and chase");
         for (String line : stare(view)) lines.add(line.startsWith("!") ? warn(line.substring(1)) : Component.literal(line));
@@ -78,7 +78,8 @@ final class TeleportText {
         }
         if (view.chaseTarget() != null) {
             String chase = String.format(Locale.ROOT, "Chasing %s, %.1f blocks away", view.chaseTarget(), view.chaseDistance());
-            if (view.chaseDistance() > 16) chase += ": unless looked at, it teleports toward it about every 1.5 s";
+            if (!view.chasePlayer()) chase += "; it only teleports toward players it chases";
+            else if (view.chaseDistance() > 16) chase += ": unless looked at, it tries to teleport toward it after about 1.5 s, then every 0.1 s until one lands";
             lines.add("!" + chase);
         } else if (view.creepy()) {
             lines.add("!Angry and screaming");
@@ -162,8 +163,8 @@ final class TeleportText {
         if (!fails.isEmpty()) lines.add("  Fails: " + String.join(", ", fails));
         if (layer.kind() == TeleportData.Kind.RANDOM) {
             double upper = layer.projectileMisses(), lower = layer.projectileMissesAtLeast();
-            lines.add("  An arrow hit fails all 64 tries " + (Math.abs(upper - lower) < 1e-4 ? percent(upper)
-                    : percent(lower) + " to " + percent(upper)) + " of the time; then the arrow can hurt it");
+            lines.add("  An arrow fails all 64 tries " + (Math.abs(upper - lower) < 1e-4 ? percent(upper)
+                    : percent(lower) + " to " + percent(upper)) + " of the time; it then stays put, still unhurt");
         }
         lines.add("  Lands in " + layer.allCells() + " blocks" + (layer.cells().size() < layer.allCells()
                 ? "; the " + layer.cells().size() + " likeliest are drawn" : ""));
@@ -210,7 +211,9 @@ final class TeleportText {
     static double even(Layer layer) {
         int spots = 0;
         for (Cell cell : layer.cells()) if (cell.landed() > 0) spots++;
-        return spots == 0 ? 0 : layer.landed() / Math.max(spots, layer.allCells());
+        // Cut short, the unsent blocks may hold landings too; every block with a share bounds them.
+        if (layer.cells().size() < layer.allCells()) spots = layer.allCells();
+        return spots == 0 ? 0 : layer.landed() / spots;
     }
 
     static String percent(double share) {

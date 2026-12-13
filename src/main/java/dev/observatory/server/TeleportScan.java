@@ -2,16 +2,16 @@ package dev.observatory.server;
 
 import dev.observatory.model.InspectionData.Point;
 import dev.observatory.model.InspectionLimits;
-import dev.observatory.model.TeleportData;
 import dev.observatory.model.TeleportData.Cell;
 import dev.observatory.model.TeleportData.Kind;
 import dev.observatory.model.TeleportData.Layer;
 import dev.observatory.model.TeleportData.Status;
 import dev.observatory.model.TeleportData.View;
+import dev.observatory.model.TeleportData;
 import dev.observatory.teleport.BodyCuts;
 import dev.observatory.teleport.Descent;
-import dev.observatory.teleport.LandingTally;
 import dev.observatory.teleport.LandingTally.Outcome;
+import dev.observatory.teleport.LandingTally;
 import dev.observatory.teleport.TeleportDraw;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -28,6 +28,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySelector;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.monster.EnderMan;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -97,9 +98,10 @@ final class TeleportScan {
         this.minY = level.getMinBuildHeight();
         var random = TeleportDraw.random(enderman.getX(), enderman.getY(), enderman.getZ());
         layers.add(new Work(Kind.RANDOM, random, null, false));
+        // Only EndermanLookForPlayerGoal teleports toward a target, and only toward a player it chases.
         LivingEntity target = enderman.getTarget();
-        boolean hypothetical = target == null;
-        LivingEntity toward = target != null ? target : viewer;
+        boolean hypothetical = !(target instanceof Player);
+        LivingEntity toward = hypothetical ? viewer : target;
         if (toward != null && toward.level() == level) {
             var chase = TeleportDraw.chase(enderman.getX(), enderman.getY(), enderman.getY(0.5), enderman.getZ(),
                     toward.getX(), toward.getEyeY(), toward.getZ());
@@ -208,7 +210,9 @@ final class TeleportScan {
                     + InspectionLimits.MAX_TELEPORT_DESCENT + " blocks. The game loads such a chunk to look, so their result is unknown here.");
         }
         if (truncated) all.add("Only the landing blocks with the highest odds are drawn.");
-        if (chase != null && chase.hypothetical()) all.add("It has no target: the chase is worked out toward you, as if it were chasing you.");
+        if (chase != null && chase.hypothetical()) {
+            all.add("It isn't chasing a player: the chase is worked out toward you, as if it were chasing you.");
+        }
         if (partialShapes) all.add("Slabs, fences and other partial shapes are tested at quarter-block steps, so odds beside them are close, not exact.");
         if (!entitiesComplete) all.add("More than " + MAX_ENTITY_SAMPLE + " entities nearby; some boats or other solid entities may be missed.");
         all.add("Follows the vanilla rules. A mod can cancel or move a teleport through its teleport event.");

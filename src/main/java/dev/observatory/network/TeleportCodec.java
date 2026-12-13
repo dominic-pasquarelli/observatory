@@ -170,6 +170,7 @@ final class TeleportCodec {
         b.writeBoolean(view.chaseTarget() != null);
         if (view.chaseTarget() != null) SnapshotCodec.text(b, view.chaseTarget());
         b.writeFloat(view.chaseDistance());
+        b.writeBoolean(view.chasePlayer());
         b.writeBoolean(view.griefing());
         writeBlocks(b, view.holdable());
         writeBlocks(b, view.placeSpots());
@@ -193,9 +194,9 @@ final class TeleportCodec {
         if (!Float.isFinite(distance) || !Float.isFinite(cone) || cone < 0 || cone > 180 || !Float.isFinite(chaseDistance)) {
             throw new DecoderException("Invalid enderman distances");
         }
-        boolean griefing = b.readBoolean();
+        boolean chasePlayer = b.readBoolean(), griefing = b.readBoolean();
         return new EndermanView(carried, creepy, staredAt, day, wait, light, sky, daylight, wet, distance, looking, masked,
-                sight, cone, chase, chaseDistance, griefing, pickup, readBlocks(b), readBlocks(b));
+                sight, cone, chase, chaseDistance, chasePlayer, griefing, pickup, readBlocks(b), readBlocks(b));
     }
 
     private static void writeBlocks(FriendlyByteBuf b, List<EndermanBlock> blocks) {

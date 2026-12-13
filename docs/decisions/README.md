@@ -36,5 +36,6 @@ Decisions record why the implementation should take a particular shape. Their ac
 | [0030](0030-palette-build-mode-and-color-picker.md) | Accepted | Help place palette patterns from the inventory, and pick colors with a full picker |
 | [0031](0031-map-go-to-and-area-surveys.md) | Accepted | Pick Go to points on the map, and survey an area through the ship's controller |
 | [0032](0032-spawner-check.md) | Accepted | Check placed spawners with exact attempt odds, the count box and player range |
+| [0034](0034-enderman-teleport-check.md) | Accepted | Work out enderman teleport odds exactly from the engine's own draw and landing rules |
 
 Number new decisions sequentially. Preserve their history when superseded and link to the replacement. Proposed decisions name a revisit trigger in [NEXT](../NEXT.md).

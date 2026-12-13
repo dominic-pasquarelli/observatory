@@ -56,7 +56,7 @@ class TeleportCodecTest {
 
     private static EndermanView enderman() {
         return new EndermanView("minecraft:grass_block", true, true, true, 120, 0.8F, true, 0.0267F, false, 12.5F, true, false,
-                true, 3.2F, "Steve", 18.25F, true, 0.08F,
+                true, 3.2F, "Steve", 18.25F, true, true, 0.08F,
                 List.of(new EndermanBlock(-301, 63, 1199, "minecraft:dirt", 0.03F)),
                 List.of(new EndermanBlock(-300, 64, 1201, "minecraft:air", 0.2F)));
     }
@@ -161,6 +161,7 @@ class TeleportCodecTest {
             buf.writeFloat(3);
             buf.writeBoolean(false);
             buf.writeFloat(0);
+            buf.writeBoolean(false);
             buf.writeBoolean(true);
             buf.writeVarInt(InspectionLimits.MAX_ENDERMAN_BLOCKS + 1);
             assertThrows(DecoderException.class, () -> TeleportCodec.readEnderman(buf));
