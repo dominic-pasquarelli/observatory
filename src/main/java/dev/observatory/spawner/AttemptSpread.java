@@ -1,5 +1,7 @@
 package dev.observatory.spawner;
 
+import java.util.function.DoubleBinaryOperator;
+
 /**
  * Where a placed spawner's random attempts land, as exact shares of all attempts.
  *
@@ -60,13 +62,22 @@ public final class AttemptSpread {
      * increasing order. A caller that cuts wherever a test's answer can change samples each piece exactly.
      */
     public static Strips strips(int offset, int range, double[] cuts) {
+        return strips(offset, cuts, (from, to) -> axisShare(from, to, range));
+    }
+
+    /**
+     * Splits one block column at {@code cuts}, as {@link #strips(int, int, double[])} does, with each strip's
+     * share given by {@code share} over its absolute range {@code [offset + from, offset + to)}. Lets another
+     * random draw, such as an enderman's even spread, reuse the same exact cutting.
+     */
+    public static Strips strips(int offset, double[] cuts, DoubleBinaryOperator share) {
         var shares = new double[cuts.length + 1];
         var points = new double[cuts.length + 1];
         double previous = 0;
         for (int i = 0; i <= cuts.length; i++) {
             double next = i < cuts.length ? cuts[i] : 1;
             if (!(next > previous) || next > 1) throw new IllegalArgumentException("Cuts must increase within the block");
-            shares[i] = axisShare(offset + previous, offset + next, range);
+            shares[i] = share.applyAsDouble(offset + previous, offset + next);
             points[i] = offset + (previous + next) / 2;
             previous = next;
         }

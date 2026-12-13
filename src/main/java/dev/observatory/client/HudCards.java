@@ -10,6 +10,7 @@ import dev.observatory.model.InspectionData.AreaScan;
 import dev.observatory.model.InspectionData.Snapshot;
 import dev.observatory.model.InspectionData.WorldOverlay;
 import dev.observatory.model.VillageData;
+import dev.observatory.model.TeleportData;
 import dev.observatory.model.WanderData;
 import java.util.ArrayList;
 import java.util.List;
@@ -125,6 +126,9 @@ final class HudCards {
             var mob = snapshot.mobs().stream().filter(candidate -> candidate.id().equals(WanderClient.mob())).findFirst();
             add(blocks, HudLegend.wander(mob.map(value -> value.name()).orElse(""), WanderClient.layer(), WanderClient.marks()));
         }
+
+        TeleportData.View teleport = TeleportClient.mob() != null ? snapshot.teleport() : null;
+        if (TeleportOverlay.drawable(teleport)) add(blocks, HudLegend.teleport(teleport, TeleportClient.layer()));
 
         AreaScan scan = snapshot.scan();
         if (scan != null && ClientState.terrain && scan.mob().equals(ClientState.selected()) && !scan.tiles().isEmpty()) {

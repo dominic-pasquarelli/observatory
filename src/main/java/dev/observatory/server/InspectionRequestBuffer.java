@@ -6,6 +6,7 @@ import dev.observatory.model.InspectionData.EnclosureRequest;
 import dev.observatory.model.InspectionData.WorldLayer;
 import dev.observatory.model.InspectionData.WorldRequest;
 import dev.observatory.model.VillageData;
+import dev.observatory.model.TeleportData;
 import dev.observatory.model.WanderData;
 import java.util.Objects;
 import java.util.UUID;
@@ -13,9 +14,9 @@ import java.util.UUID;
 /** One latest desired query, with a sticky scan intent for that same selection. */
 final class InspectionRequestBuffer {
     record Query(int radius, UUID selected, ScanMode scan, WorldRequest world, EnclosureRequest enclosure,
-            ApiaryData.Request apiary, VillageData.Request village, WanderData.Request wander) {
+            ApiaryData.Request apiary, VillageData.Request village, WanderData.Request wander, TeleportData.Request teleport) {
         Query(int radius, UUID selected, ScanMode scan, WorldRequest world, EnclosureRequest enclosure) {
-            this(radius, selected, scan, world, enclosure, null, null, null);
+            this(radius, selected, scan, world, enclosure, null, null, null, null);
         }
     }
     /** A bee check costs seconds of background work, so a viewer may start one at most this often. */
@@ -24,6 +25,8 @@ final class InspectionRequestBuffer {
     static final int VILLAGE_INTERVAL_TICKS = 100;
     /** A wander check costs a fraction of a second of slices and background work. */
     static final int WANDER_INTERVAL_TICKS = 60;
+    /** A teleport check follows about 4,200 columns in slices; the same limit as the wander check. */
+    static final int TELEPORT_INTERVAL_TICKS = 60;
     private record Desired(int radius, UUID selected) {}
 
     private Desired desired;
@@ -37,6 +40,8 @@ final class InspectionRequestBuffer {
             new ThrottledRequest<>(VILLAGE_INTERVAL_TICKS, VillageData.Request::clear);
     private final ThrottledRequest<WanderData.Request> wander =
             new ThrottledRequest<>(WANDER_INTERVAL_TICKS, WanderData.Request::clear);
+    private final ThrottledRequest<TeleportData.Request> teleport =
+            new ThrottledRequest<>(TELEPORT_INTERVAL_TICKS, TeleportData.Request::clear);
     private long lastApplied = Long.MIN_VALUE;
     private long lastScan = Long.MIN_VALUE;
 
@@ -64,6 +69,11 @@ final class InspectionRequestBuffer {
 
     void offer(int radius, UUID selected, ScanMode scan, WorldRequest world, EnclosureRequest enclosure,
             ApiaryData.Request apiary, VillageData.Request village, WanderData.Request wander) {
+        offer(radius, selected, scan, world, enclosure, apiary, village, wander, null);
+    }
+
+    void offer(int radius, UUID selected, ScanMode scan, WorldRequest world, EnclosureRequest enclosure,
+            ApiaryData.Request apiary, VillageData.Request village, WanderData.Request wander, TeleportData.Request teleport) {
         if (desired == null || !Objects.equals(desired.selected(), selected) || scan != ScanMode.NONE) {
             pendingScan = scan;
         }
@@ -73,12 +83,14 @@ final class InspectionRequestBuffer {
         this.apiary.offer(apiary);
         this.village.offer(village);
         this.wander.offer(wander);
+        this.teleport.offer(teleport);
     }
 
     boolean ready(long tick) {
         return desired != null && SubscriptionPolicy.mayRenew(tick, lastApplied)
                 && (!desired.equals(applied) || pendingScan != ScanMode.NONE && scanReady(tick)
-                        || worldReady(tick) || enclosureReady(tick) || apiary.ready(tick) || village.ready(tick) || wander.ready(tick));
+                        || worldReady(tick) || enclosureReady(tick) || apiary.ready(tick) || village.ready(tick) || wander.ready(tick)
+                        || teleport.ready(tick));
     }
 
     Query poll(long tick) {
@@ -89,6 +101,7 @@ final class InspectionRequestBuffer {
         ApiaryData.Request apiary = this.apiary.take(tick);
         VillageData.Request village = this.village.take(tick);
         WanderData.Request wander = this.wander.take(tick);
+        TeleportData.Request teleport = this.teleport.take(tick);
         if (scan != ScanMode.NONE) {
             pendingScan = ScanMode.NONE;
         }
@@ -100,7 +113,7 @@ final class InspectionRequestBuffer {
         }
         applied = desired;
         lastApplied = tick;
-        return new Query(desired.radius(), desired.selected(), scan, world, enclosure, apiary, village, wander);
+        return new Query(desired.radius(), desired.selected(), scan, world, enclosure, apiary, village, wander, teleport);
     }
 
     void cancelPending() {
@@ -112,6 +125,7 @@ final class InspectionRequestBuffer {
         apiary.cancel();
         village.cancel();
         wander.cancel();
+        teleport.cancel();
     }
 
     private boolean scanReady(long tick) {

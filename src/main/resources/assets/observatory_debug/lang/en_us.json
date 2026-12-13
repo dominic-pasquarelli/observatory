@@ -352,6 +352,7 @@
   "observatory_debug.overlays.group.villagers": "Villagers",
   "observatory_debug.overlays.group.terrain": "Terrain scan",
   "observatory_debug.overlays.group.wander": "Wander odds",
+  "observatory_debug.overlays.group.teleport": "Enderman teleport odds",
   "observatory_debug.overlays.group.display": "Display",
   "observatory_debug.overlays.inspection.tooltip": "Observe nearby mobs and draw their overlays. Off hides every overlay and stops asking the server.",
   "observatory_debug.overlays.inspect_click.tooltip": "While on, left-click selects a mob or checks a fence, beehive or bell instead of attacking. %s toggles it in the world.",

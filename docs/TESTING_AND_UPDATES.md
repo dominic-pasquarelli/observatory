@@ -157,6 +157,15 @@ Develop with a **64-bit JDK 21**. CI should build distributable JARs and record 
     - Mark a site on an assembled Sable ship, fly the ship, and check the ghosts stay on the deck. Unload and reload the ship and check the Build page says when it can't be found.
     - Quit and rejoin, and check sites and packs come back. Repeat once on a dedicated server. [Site plans](SITES.md) · [ADR 0033](decisions/0033-site-plans.md)
 
+64. `scripts/multiplayer-smoke.sh` covers the automated part of the [enderman teleport check](ENDERMEN.md) on a dedicated server: it summons a still enderman, selects it, asks for **Teleport odds** and waits for a finished check with a random layer, and takes a screenshot. `TeleportScanGameTests` compares draws with the engine teleport. Then, by hand in a cloned world, and once in singleplayer and in the owner's pack:
+    - Trap an enderman in a 1 × 3 room with one open landing spot nearby and hit it with arrows. The share of arrows that leave it standing should be near the **fails all 64 tries** figure. Open more spots and check that the figure drops.
+    - In daylight on open ground, watch a few endermen. Compare where they land over a few minutes with **Random landings**, and note any landing on a tile the check calls failed.
+    - Check an enderman under a low cave ceiling and beside water: tiles should leave out spots with less than three blocks of room or water at the body, and **Failed landings** should show them.
+    - Let one chase you from more than 16 blocks without looking at it. Its landings should fall inside the violet square of **Chase landings**. Put on a carved pumpkin and check that the Inspector says your stare can't anger it.
+    - With mobGriefing on, check that blocks an empty-handed enderman takes are among those listed, and that one carrying a block sets it down on a listed spot. With mobGriefing off, the Inspector should say it can't.
+    - Check that a check changes nothing: the enderman's position, target and carried block, the time of day and the loaded area stay as they were, and no chunk generates.
+    - In the owner's pack, note any mod that changes enderman teleports or AI, since the check still reads such endermen as vanilla. [Enderman teleport check](ENDERMEN.md) · [ADR 0034](decisions/0034-enderman-teleport-check.md)
+
 Only report checks actually run. Where diagnostics estimate reachability or future behavior, validate their labels and limits as well as their rendering.
 
 ## Change-based validation and evidence

@@ -1,7 +1,7 @@
 ---
 title: Mob inspection and enclosure playtest
 status: living
-updated: 2026-12-10
+updated: 2026-12-13
 ---
 
 # Mob inspection and enclosure playtest
@@ -52,6 +52,8 @@ Open **Overlays** and choose **All nearby** to show targets for mobs within the 
 **Inspector → Movement** shows the exact block of the mob's remembered walk goal or current navigation request when available. The live path can stop short of that block. The combat target can be present at the same time and appears in a separate row.
 
 Wardens report their anger score and stage in **Nearby** and **Inspector**. With server data, the Inspector also shows the active attack target, leading tracked suspect, and remembered disturbance coordinates when available. A Warden can have a suspect before it chooses an attack target. **Client view** can show the anger already synchronized by Minecraft for tracked Wardens.
+
+Endermen show their teleport triggers, your stare, their chase and the blocks they could take in the **Inspector**. **Teleport odds** shows where their teleports land. See [Enderman teleport check](ENDERMEN.md).
 
 ## Compare gate access and path design
 
