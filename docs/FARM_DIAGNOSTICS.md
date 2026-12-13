@@ -1,7 +1,7 @@
 ---
 title: Farm diagnostics
 status: living
-updated: 2026-11-28
+updated: 2026-12-13
 ---
 
 # Farm diagnostics
@@ -22,11 +22,31 @@ Check the legend for placement, light or spawn-list blockers, source boundaries,
 
 ## Placed monster spawners
 
-Choose **World → Mob spawner** near a vanilla spawner block. Observatory selects the nearest loaded spawner within inspection range. **Y 0** is its block height. Normal randomized attempts span **Y −1**, **Y 0**, and **Y +1**. The scan samples up to 24 blocks horizontally from the spawner, subject to the inspection radius and its configured range. If fixed spawn positions are stored, the scan leaves the geometry unknown.
+There are three ways to check a vanilla spawner block:
+
+- **Nearby:** loaded spawners within the overlay radius are listed with the mobs. Choose **Spawners** in the category filter to list only them. Select a row and use **Inspect**, press Enter, or double-click it.
+- **Pick in world:** in Inspect mode, left-click the spawner block.
+- **World → Mob spawner → Scan area:** checks the nearest loaded spawner within inspection range.
+
+The first two check the exact spawner you chose, even when another is nearer, and open **World** on the **Mob spawner** layer. The tab names the chosen spawner's coordinates. **Refresh** checks the same spawner again. **Clear** forgets the choice, so the next **Scan area** takes the nearest one. Scanning another World layer also forgets it.
+
+Each Nearby row shows the mob the spawner makes next, your distance, the spawner's coordinates and one of these states:
+
+| Row state | Meaning |
+| --- | --- |
+| **Active · next attempt in N ticks** | A player is within the activation range. The timer only counts down while one is. An attempt can still fail, so this isn't a promised spawn. |
+| **Active · timer resetting** | A player is in range and the spawner is about to pick a new delay. |
+| **Waiting for a player within R blocks** | No player is within the spawner's activation range of R blocks. |
+
+A row reads **Spawner · mob type unavailable** when the next entry stores no mob type, as in a spawner that has never been configured. Rows update with each snapshot, about once a second. A snapshot carries the nearest 32 spawners; past that, or when a chunk holds more than 256 block entities, the count line adds **more spawners nearby than listed**. Rows need server data: the [client view](COMPATIBILITY.md#session-capabilities) has none. Spawners can't be pinned.
+
+If the chosen block can't be checked, the tab shows why instead of checking a different spawner. The reasons are: the block is in another dimension, it is outside the inspection radius, its chunk isn't loaded, or it is no longer an ordinary monster spawner.
+
+In the spawner check, **Y 0** is the spawner's block height. Normal randomized attempts span **Y −1**, **Y 0**, and **Y +1**. The scan samples up to 24 blocks horizontally from the spawner, subject to the inspection radius and its configured range. If fixed spawn positions are stored, the scan leaves the geometry unknown.
 
 The panel shows the stored next mob type, player activation range, delay and reset range, attempts per cycle, and nearby limit. The nearby count is available for ordinary zombies, skeletons, spiders, cave spiders, and blazes when the count volume is loaded and within inspection range. Use these readings to distinguish an inactive spawner or a saturated local population from a blocked cell.
 
-The tile legend and aimed HUD readout report block, fluid, entity, and supported light or spawn-rule checks. Candidates refer to representative positions within each cell. Vanilla attempts can use fractional positions, and custom mobs or rules can add requirements. The standard blaze check can pass at light levels that block an ordinary zombie. Placed spawners use their player activation check independently of `doMobSpawning`. Refresh to capture changed terrain, players, or mobs. Trial and minecart spawners are outside this layer.
+The tile legend and aimed HUD readout report block, fluid, entity, and supported light or spawn-rule checks. Candidates refer to representative positions within each cell. Vanilla attempts can use fractional positions, and custom mobs or rules can add requirements. The standard blaze check can pass at light levels that block an ordinary zombie. Placed spawners use their player activation check independently of `doMobSpawning`. Refresh to capture changed terrain, players, or mobs. Trial spawners, minecart spawners and modded spawner types are outside this layer and are not listed in Nearby.
 
 ## Horse breeding
 

@@ -328,7 +328,7 @@ public final class ClientSmoke {
             case CLIENT_VIEW_PIN -> {
                 // Pin the first Nearby row from its chip; the row must not be inspected.
                 if (pinTarget == null) {
-                    pinTarget = ClientPanel.nearbyOrder().getFirst();
+                    pinTarget = (UUID) ClientPanel.nearbyOrder().getFirst();
                     require(!ClientState.isPinned(pinTarget), "The first Nearby row should start unpinned");
                     markPinChip(event.getScreen());
                 } else if (ClientState.isPinned(pinTarget)) {

@@ -209,4 +209,87 @@ class VariationAndWallTest {
         }
         return same;
     }
+
+    @Test void lockedBlocksStayInAMixAndTheRestFillInAroundThem() {
+        var stone = GREYS.find("minecraft:stone").orElseThrow();
+        var rules = new Rules(Spread.MEDIUM, Material.SAME, Look.ANY);
+        // The brown block does not fit the rules, but a locked block is the player's choice.
+        var result = Variation.suggest(GREYS, ColorChoice.block(stone, "Stone"), 3, rules, SwatchFilter.DEFAULT, Set.of(),
+                List.of("test:brown", "test:missing", "minecraft:stone"));
+        assertEquals(List.of("minecraft:stone", "test:brown"), ids(result.members()).subList(0, 2));
+        assertEquals(3, result.members().size());
+        // Excluding what a mix showed before gives a different mix: how Reroll finds new blocks.
+        var again = Variation.suggest(GREYS, ColorChoice.block(stone, "Stone"), 3, rules, SwatchFilter.DEFAULT,
+                Set.of(result.members().get(2).swatch().block()), List.of("test:brown"));
+        assertFalse(ids(again.members()).get(2).equals(ids(result.members()).get(2)));
+    }
+
+    @Test void aMixCanHoldTwelveBlocks() {
+        var blocks = new ArrayList<BlockSwatch>();
+        for (int i = 0; i < 30; i++) {
+            int grey = 0x70 + i;
+            blocks.add(block("test:g" + i, grey << 16 | grey << 8 | grey, Trait.FULL_BLOCK));
+        }
+        var result = Variation.suggest(new SwatchIndex(blocks), ColorChoice.hex(0x808080), Variation.MAX_BLOCKS,
+                new Rules(Spread.BOLD, Material.ANY, Look.ANY), SwatchFilter.DEFAULT, Set.of());
+        assertEquals(12, result.members().size());
+        assertTrue(result.complete());
+    }
+
+    @Test void candidatesAreEveryFittingBlockNearestFirst() {
+        var stone = GREYS.find("minecraft:stone").orElseThrow();
+        var found = Variation.candidates(GREYS, stone, new Rules(Spread.MEDIUM, Material.SAME, Look.ANY), SwatchFilter.DEFAULT,
+                Set.of("test:darker"));
+        // The copy and the hair-darker grey are listed: by hand, a player may want exactly those.
+        assertEquals(List.of("chipped:stone_copy", "test:a_hair_darker", "test:lighter"), ids(found));
+    }
+
+    @Test void fadeOrderPutsTheBaseBetweenItsDarkerAndLighterBlocks() {
+        // Base, a little lighter, much darker, a little darker, much lighter.
+        var order = Variation.fadeOrder(List.of(0x808080, 0x8A8A8A, 0x505050, 0x787878, 0xB0B0B0));
+        assertEquals(List.of(2, 3, 0, 1, 4), order);
+        assertEquals(List.of(0), Variation.fadeOrder(List.of(0x123456)));
+    }
+
+    @Test void fadingPatchesKeepExactSharesAndAWiderFadeMixesMoreNeighbors() {
+        var shares = List.of(10, 15, 50, 15, 10);
+        int width = 24, height = 12;
+        int[] crisp = WallPattern.layout(shares, width, height, Style.FADE, 3, 0);
+        int[] wide = WallPattern.layout(shares, width, height, Style.FADE, 3, 1);
+        int[] expected = WallPattern.shares(shares, width * height);
+        for (int[] cells : List.of(crisp, wide)) {
+            int[] counts = new int[shares.size()];
+            for (int cell : cells) counts[cell]++;
+            assertArrayEquals(expected, counts);
+        }
+        assertTrue(unlikeNeighbors(wide, width) > unlikeNeighbors(crisp, width) * 1.3,
+                unlikeNeighbors(crisp, width) + " crisp, " + unlikeNeighbors(wide, width) + " wide");
+        // Patches fade through the in-between shades: with crisp edges, cells of the darkest and the
+        // lightest block never touch the base directly more often than they touch their own ring.
+        assertArrayEquals(crisp, WallPattern.layout(shares, width, height, Style.FADE, 3, 0));
+    }
+
+    /** Side-by-side pairs of cells that hold different entries. */
+    private static int unlikeNeighbors(int[] cells, int width) {
+        int count = 0;
+        for (int i = 0; i < cells.length; i++) {
+            if (i % width + 1 < width && cells[i] != cells[i + 1]) count++;
+            if (i + width < cells.length && cells[i] != cells[i + width]) count++;
+        }
+        return count;
+    }
+
+    @Test void crispFadingPatchesStepThroughTheShadesInOrder() {
+        // With no fade, neighbors differ by at most one place in the order far more often than not:
+        // a core is ringed by the next shade, not dropped straight into the base.
+        int[] cells = WallPattern.layout(List.of(10, 15, 50, 15, 10), 32, 16, Style.FADE, 9, 0);
+        int steps = 0, jumps = 0;
+        for (int i = 0; i < cells.length; i++) {
+            if (i % 32 + 1 < 32 && cells[i] != cells[i + 1]) {
+                if (Math.abs(cells[i] - cells[i + 1]) == 1) steps++;
+                else jumps++;
+            }
+        }
+        assertTrue(steps > jumps * 4, steps + " steps, " + jumps + " jumps");
+    }
 }

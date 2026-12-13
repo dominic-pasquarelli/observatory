@@ -8,6 +8,39 @@ updated: 2026-12-13
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
 
+## 2026-12-13 — Alpha.50 spawner rows and palette refinement
+
+Scope: the owner's first sweep of the panel.
+- Spawner rows in **Nearby** and checking a chosen spawner, protocol 15 ([ADR 0028](decisions/0028-spawner-rows-in-nearby.md)).
+- Palette refinement, percent shares, fading patches and the **Room** mode ([ADR 0029](decisions/0029-palette-refinement-and-room-designer.md)).
+
+It covers compile, unit tests, server GameTests and the graphical palette run in a clean integrated world. It does not cover the spawner rows on screen or over a real connection, the other three graphical smokes on this tree, a dedicated-server smoke, other GUI scales, a real GPU, or the owner's pack.
+
+Environment: Linux cloud container, Java 21, NeoForge 21.1.265 development client and GameTest server, Xvfb at 1280×800 with Mesa software rendering, a flat Survival world with vanilla resources.
+
+Checks:
+
+- **`./gradlew check build`** on the final tree: passed, 540 Java tests with none failing or skipped, and the SDK consumer check. New tests cover:
+  - shares that always add up to 100 with a 1% floor when set, moved, added and removed (`SharesTest`);
+  - gradient pins that hold while other steps are matched around them, and alternatives for one step (`GradientsTest`);
+  - locked blocks kept by a suggestion, mixes of 12, the fade order and the fading layout's exact shares (`VariationAndWallTest`);
+  - room targets (floor darker, ceiling lighter, walls away from the required blocks), no block reused, counts that cover each surface (`RoomPlanTest`);
+  - shuffle, lock, choose, resize, gradient swaps and the room's required list in the tab's state (`RefineStateTest`);
+  - spawner rows, the 32-row cap, the targeted World request and its codec bounds (added with the spawner work).
+- **`./gradlew runGameTestServer`** on the merged tree before the last palette-only fixes: all 58 required tests passed, 4 of them new for spawner rows and the targeted check. Server code did not change afterwards.
+- **`scripts/palette-smoke.sh`** on the final tree: passed. Beyond its earlier steps it swapped, chose and released a gradient step, set a 1% share, locked a block and shuffled around it, grew the mix to seven with **Fading patches**, and planned a 9×11×5 room around a bookshelf and a red carpet. Screenshots of Gradient, Variation, Fading patches and Room were read by eye.
+
+Found and fixed during the runs:
+
+- A swapped gradient step was not readable through the SDK until the next frame. Pins now rematch at once.
+- Footer buttons were sized for the shorter of their two labels, clipping **Choose**.
+- In vanilla the room's walls came back as one glazed-terracotta block. Surfaces now pass over ores, machines and blocks with a front, and relax look, spread and then material when too few blocks fit.
+- Four rows of room tiles left the preview about two blocks tall. Surfaces now share one row.
+
+Limits seen and left: with vanilla blocks and **Any texture**, the room's ceiling for that test was target blocks and iron blocks, which matches the color but not anyone's taste; **Even texture** or a flag is the current remedy. The gradient's **Direction** button keeps its old label when the direction is set through code instead of by clicking it.
+
+Next: the manual gates [13](TESTING_AND_UPDATES.md#validation-gates) and [59](TESTING_AND_UPDATES.md#validation-gates).
+
 ## 2026-12-13 — Alpha.49 panel and overlay polish
 
 Scope: the client-only look-and-layout pass in [ADR 0027](decisions/0027-panel-navigation-and-readable-overlays.md):

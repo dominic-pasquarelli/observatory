@@ -1,7 +1,7 @@
 ---
 title: Client inspection and panel API
 status: living
-updated: 2026-12-11
+updated: 2026-12-13
 ---
 
 # Client inspection and panel API
@@ -21,6 +21,7 @@ Methods that return an action boolean report whether the action was accepted. Fo
 | Read panel choices, row highlights and current tab | `ObservatoryPanel.state()` |
 | Filter Nearby by category and search | `ObservatoryPanel.setNearbyFilter(category, search)` and `nearbyMobs()` |
 | Highlight a Nearby row, then inspect it | `ObservatoryPanel.highlightNearby(mob)` and `inspectHighlightedMob()` |
+| List the monster spawners in Nearby and check one | `ObservatoryPanel.nearbySpawners()` and `checkSpawner(block)` |
 | Arm world picking and leave the panel | `ObservatoryPanel.pickInWorld()` |
 | Enable inspection or inspect-click | `ObservatoryClient.setInspectionEnabled(enabled)` and `setInspectClick(enabled)` |
 | Select a known mob directly or clear the selection | `ObservatoryClient.selectMob(mob)`, passing `null` to clear |
@@ -30,7 +31,7 @@ Methods that return an action boolean report whether the action was accepted. Fo
 | Choose a horse's mate and read the comparison | `ObservatoryPanel.horseMateCandidates()`, `setHorseMate(mob)`, and `horseComparison()` |
 | Export the current observation | `ObservatoryPanel.exportJson()` |
 
-`highlightNearby` changes the row highlight. `inspectHighlightedMob` commits the actual inspected entity. Pass `null` to clear a row override and return to the selection or located animal. For known UUIDs, use direct selection to skip row navigation. `nearbyMobs()` returns mobs in the order the observation reports them; the panel keeps its own row order for display. Schedule preview ticks are clamped to 0–23,999. Until a tick is set, `state().schedulePreviewTick()` follows the observed time of day; a set tick stays for the session or until the panel's **Now** button returns the preview to the current time. The forecast samples the observed schedule and relevant assignment without advancing game time.
+`highlightNearby` changes the row highlight. `inspectHighlightedMob` commits the actual inspected entity. Pass `null` to clear a row override and return to the selection or located animal. For known UUIDs, use direct selection to skip row navigation. `nearbyMobs()` returns mobs in the order the observation reports them; the panel keeps its own row order for display. `NearbyCategory.SPAWNERS` is appended after `OTHER`, so earlier ordinals keep their meaning. It lists only [monster spawners](FARM_DIAGNOSTICS.md#placed-monster-spawners), and `ALL` lists mobs and spawners. `nearbySpawners()` returns the `SpawnerRow` records the filter leaves, nearest first, and is empty in a client view. `nearbyMobs()` still returns mobs only. `checkSpawner(block)` takes a `BlockPoint`, starts the **Mob spawner** check for that exact block at Y offset 0 and selects the World tab. It returns `false` without server data. The server decides whether the block is a spawner it can read; if not, the World result carries a note and no spawner. `state()` reports mob highlights only, so a highlighted spawner row reads as `null` there. Schedule preview ticks are clamped to 0–23,999. Until a tick is set, `state().schedulePreviewTick()` follows the observed time of day; a set tick stays for the session or until the panel's **Now** button returns the preview to the current time. The forecast samples the observed schedule and relevant assignment without advancing game time.
 
 To open the Inspector for a known entity, call the following on the client thread. `open` starts inspection if needed. Read `latest()` on a later tick for fresh detail.
 
@@ -65,7 +66,7 @@ Pins are session-local, kept separately for each dimension, and capped at 16 per
 | --- | --- |
 | Estimate terrain reachability or compare open gates | `ObservatoryClient.scanTerrain(openGates)` |
 | Choose a World layer and Y offset before scanning | `ObservatoryPanel.setWorldDraft(layer, offset)`, then `scanWorldDraft()` |
-| Scan or refresh a known World layer directly, then clear it | `ObservatoryClient.scanWorld(layer, offset)` and `clearWorldScan()` |
+| Scan or refresh a known World layer directly, then clear it | `ObservatoryClient.scanWorld(layer, offset)` and `clearWorldScan()`. A spawner chosen with `checkSpawner` stays chosen while `SPAWNER` is refreshed; clearing, or scanning another layer, returns to the nearest spawner. |
 | Scan a known fence, wall or gate directly | `ObservatoryClient.scanEnclosure(anchor, face)` with a `BlockPoint` and `ScanRequest.Face`, or `Face.AUTO` for automatic side selection |
 | Rescan or clear the enclosure | `ObservatoryClient.rescanEnclosure()` and `clearEnclosure()` |
 | Switch the active overlay between World and Enclosure | `ObservatoryClient.setEnclosureFocus(focused)`. Switching the respective panel tabs also changes focus. |
@@ -105,18 +106,20 @@ The catalog is built only when asked for. Call `buildCatalog()`, then wait until
 | Match a gradient | `gradient(stops, steps, filter, eachOnce)`. `Result.eachOnce()` is false when it had to repeat blocks. |
 | Read the colors of a harmony | `Harmony.TRIADIC.colors(rgb)`, with the base color first |
 | Suggest a texture mix | `variation(source, blocks, rules, filter)`, where `Variation.Rules` holds the spread, material and look (`Rules.DEFAULT` is Medium, Same material, Similar look). `Result.members()` lists the base first; `complete()` is false when fewer blocks fit. `Variation.fits(base, candidate, rules, face)` tells whether a block may join regardless of color. |
-| Lay out a preview wall | `WallPattern.layout(weights, width, height, style, seed)` returns each cell's entry, row by row |
+| Lay out a preview wall | `WallPattern.layout(weights, width, height, style, seed)` returns each cell's entry, row by row. A sixth `fade` argument from 0 to 1 sets how far shades mix in `Style.FADE`; order the entries with `Variation.fadeOrder(colors)` first. |
 | Read the aimed block's color, biome tint included | `aimedBlock()` |
 | Set the mode, filters, search text, source, stops, steps and harmony | `setMode`, `setFilter`, `setQuery`, `chooseSource(blockId)` or `setSourceColor(rgb)`, `setStops`, `setSteps`, `setEachOnce` and `setHarmony` |
 | Show tiles or a list, and preview a wall | `setView(View.TILES)` or `setView(View.LIST)`, `setPreview(true)`, `setWallStyle(mode, style)` and `shuffleWall()` |
-| Change the Variation mix | `setMixBlocks(count)`, `setSpread(spread)`, `setMixMaterial(material)`, `setMixLook(look)`, `changeMixWeight(position, delta)` and `swapMixBlock(position)`; read it with `mix()` and `state().mixRules()` |
+| Change the Variation mix | `setMixBlocks(count)` (2 to `Variation.MAX_BLOCKS`), `setSpread(spread)`, `setMixMaterial(material)`, `setMixLook(look)`. `setMixShare(position, percent)` and `changeMixWeight(position, points)` set or shift a share in whole percent. `lockMixBlock(position, locked)`, `rerollMix()`, `swapMixBlock(position)`, `chooseMixBlock(position, blockId)` and `removeMixBlock(position)` refine it. Read it with `mix()` and `state().mixRules()`: `Mix.weights()` are percents that add up to 100, and `Mix.locked()` names the locked blocks. |
+| Refine the gradient shown | `gradientShown()` reads it with the player's choices applied; `swapGradientStep(step)`, `chooseGradientStep(step, blockId)` and `releaseGradientStep(step)` change one step. `Gradients.match` with a map of pinned steps and `Gradients.alternatives` are the pure versions. |
+| Plan a room | `roomPlan(required, size, scheme, blocksPerSurface, filter)` returns a `RoomPlan.Result` with a `SurfacePlan` for walls, floor and ceiling: target color, blocks, percent shares and block counts for the room's size. `room()` reads the tab's plan; `requireInRoom(blockId)`, `setRoomSize(size)` and `setRoomScheme(scheme)` change it. |
 | Flag high-effort blocks | `flags()` returns the saved `EffortFlags`; `setEffort(blockId, Effort.AVOID)`, `Effort.HIDE` or `null` changes one and saves; `setFlagsOn(false)` suggests every block for the session |
 | Read the tab's current choices | `state()` |
 | Pick a block in the world, or take the aimed block now | `pickInWorld()` and `useAimedBlock()` |
 | Read and change saved palettes | `palettes()`, `addToPalette(blockId)`, `removeFromPalette(index)`, `movePaletteEntry(index, offset)`, `newPalette()`, `renamePalette(name)`, `deletePalette()` and `selectPalette(index)` |
 | Copy the active palette | `copyPalette(CopyFormat.HEX)` or `copyPalette(CopyFormat.IDS)` |
 
-`Mode.VARIATION` sits between `GRADIENT` and `HARMONY`. `wallStyles(mode)` lists the patterns each mode's wall accepts. View, preview, wall and mix settings last for the session.
+`Mode.VARIATION` sits between `GRADIENT` and `HARMONY`, and `Mode.ROOM` is last. Alpha.50 changed `Mix.weights()` from 1–9 parts to percents, so `changeMixWeight` now moves percentage points, and added `Mix.locked()`; code that built a `Mix` or compared weights needs updating. `wallStyles(mode)` lists the patterns each mode's wall accepts. View, preview, wall and mix settings last for the session.
 
 `SwatchFilter.DEFAULT` compares all faces of opaque full blocks from every mod, with no effort flags. Change it with `withFace`, `withPool`, `withTexture`, `withNamespace`, `withFlags` and `withFlagsOn`. To honor the player's flags, start from `state().filter()`, which carries them; `setFilter` keeps the saved flags whatever filter it is given. Flag changes save to `observatory/block-flags.json`. Palette changes save to `observatory/palettes.json` immediately and return false when nothing changed, such as adding a block that is already there. Changes made through the API appear in the open panel.
 

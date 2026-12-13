@@ -32,6 +32,8 @@ public final class SnapshotCodec {
         list(b, s.pois(), InspectionLimits.MAX_POIS, (buf, p) -> {
             text(buf, p.kind()); pos(buf, p.x(), p.y(), p.z()); buf.writeVarInt(p.freeTickets());
         });
+        list(b, s.spawners().rows(), InspectionLimits.MAX_SPAWNER_ROWS, SnapshotCodec::writeSpawnerRow);
+        b.writeBoolean(s.spawners().truncated());
         overlay(b, s.scan(), reuse.scan(), reuse.scanFingerprint(), SnapshotCodec::writeScan);
         overlay(b, s.world(), reuse.world(), reuse.worldFingerprint(), SnapshotCodec::writeWorld);
         overlay(b, s.enclosure(), reuse.enclosure(), reuse.enclosureFingerprint(), SnapshotCodec::writeEnclosure);
@@ -52,6 +54,8 @@ public final class SnapshotCodec {
         String dimension = text(b), status = text(b), message = text(b);
         var mobs = list(b, InspectionLimits.MAX_MOBS, SnapshotCodec::mob);
         var pois = list(b, InspectionLimits.MAX_POIS, buf -> new PoiView(text(buf), buf.readInt(), buf.readInt(), buf.readInt(), buf.readVarInt()));
+        var spawnerRows = list(b, InspectionLimits.MAX_SPAWNER_ROWS, SnapshotCodec::readSpawnerRow);
+        var spawners = new SpawnerList(spawnerRows, b.readBoolean());
         int scanTag = tag(b);
         int scanPrint = scanTag == UNCHANGED ? b.readInt() : 0;
         AreaScan scan = scanTag == FULL ? readScan(b) : null;
@@ -74,7 +78,7 @@ public final class SnapshotCodec {
                 enclosureTag == UNCHANGED, enclosurePrint, apiaryTag == UNCHANGED, apiaryPrint,
                 villageTag == UNCHANGED, villagePrint, wanderTag == UNCHANGED, wanderPrint);
         return new Decoded(new Snapshot(tick, day, dimension, status, message, mobs, pois, scan, world, enclosure, apiary,
-                village, wander),
+                village, wander, spawners),
                 reuse.any() ? reuse : OverlayReuse.NONE);
     }
 
@@ -313,6 +317,20 @@ public final class SnapshotCodec {
                 || nearby < -1 || limit < 0) throw new DecoderException("Invalid spawner settings");
         return new SpawnerView(center, type, delay, minimum, maximum, count, range, activation, nearby, limit,
                 b.readBoolean(), b.readBoolean(), b.readBoolean());
+    }
+    private static void writeSpawnerRow(FriendlyByteBuf b, SpawnerRow row) {
+        pos(b, row.block().x(), row.block().y(), row.block().z());
+        text(b, row.entityId());
+        b.writeVarInt(row.delay());
+        b.writeVarInt(row.activationRange());
+        b.writeBoolean(row.active());
+    }
+    private static SpawnerRow readSpawnerRow(FriendlyByteBuf b) {
+        var block = new BlockPoint(b.readInt(), b.readInt(), b.readInt());
+        String type = text(b);
+        int delay = b.readVarInt(), activation = b.readVarInt();
+        if (delay < -1 || activation < 0) throw new DecoderException("Invalid spawner row");
+        return new SpawnerRow(block, type, delay, activation, b.readBoolean());
     }
     private static void writeBounds(FriendlyByteBuf b, BlockBounds bounds) {
         pos(b, bounds.minX(), bounds.minY(), bounds.minZ());

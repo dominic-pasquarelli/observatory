@@ -57,16 +57,20 @@ final class PanelText {
 
     static Component categoryLabel(NearbyCategory category) {
         return Component.literal(switch (category) {
-            case ALL -> "All mobs";
+            case ALL -> "All";
             case VILLAGER -> "Villagers";
             case LIVESTOCK -> "Livestock";
             case HOSTILE -> "Hostiles";
             case OTHER -> "Other mobs";
+            case SPAWNERS -> "Spawners";
         });
     }
 
+    /** The category of a mob's reported category id; never the spawner category, which holds no mobs. */
     static NearbyCategory categoryFromId(String id) {
-        for (NearbyCategory value : NearbyCategory.values()) if (value.name().equalsIgnoreCase(id)) return value;
+        for (NearbyCategory value : NearbyCategory.values()) {
+            if (value != NearbyCategory.SPAWNERS && value.name().equalsIgnoreCase(id)) return value;
+        }
         return NearbyCategory.OTHER;
     }
 

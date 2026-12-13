@@ -23,9 +23,7 @@ final class InspectionNotices {
     /** Appends a notice to the snapshot's message within the text limit. */
     static Snapshot withNotice(Snapshot snapshot, String notice) {
         if (notice == null || notice.isBlank()) return snapshot;
-        return new Snapshot(snapshot.gameTick(), snapshot.dayTime(), snapshot.dimension(), snapshot.status(),
-                join(snapshot.message(), notice), snapshot.mobs(), snapshot.pois(), snapshot.scan(),
-                snapshot.world(), snapshot.enclosure(), snapshot.apiary(), snapshot.village(), snapshot.wander());
+        return snapshot.withMessage(join(snapshot.message(), notice));
     }
 
     /** Places an explanation ahead of the scan's existing note within the text limit. */

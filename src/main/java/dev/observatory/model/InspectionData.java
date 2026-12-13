@@ -34,8 +34,25 @@ public final class InspectionData {
             return this == GUARDIAN_SPAWN || this == PILLAGER_SPAWN || this == PASSIVE_SPAWN || this == SPAWNER;
         }
     }
-    /** An explicit refresh or removal of the viewer's world overlay. */
-    public record WorldRequest(WorldLayer layer, int yOffset, int requestId) {}
+    /** One exact block the viewer chose, named with the dimension the viewer saw it in. */
+    public record WorldTarget(String dimension, int x, int y, int z) {
+        public WorldTarget {
+            if (dimension == null) throw new IllegalArgumentException("A world target needs its dimension");
+        }
+        public BlockPoint block() { return new BlockPoint(x, y, z); }
+    }
+    /**
+     * An explicit refresh or removal of the viewer's world overlay. {@code target} is only used by
+     * {@link WorldLayer#SPAWNER}: the spawner to check, or null for the nearest loaded one.
+     */
+    public record WorldRequest(WorldLayer layer, int yOffset, int requestId, WorldTarget target) {
+        public WorldRequest {
+            if (target != null && layer != WorldLayer.SPAWNER) {
+                throw new IllegalArgumentException("Only the spawner layer takes a target block");
+            }
+        }
+        public WorldRequest(WorldLayer layer, int yOffset, int requestId) { this(layer, yOffset, requestId, null); }
+    }
     /** A fence anchor and clicked face, or an explicit removal of the current enclosure. */
     public record EnclosureRequest(int x, int y, int z, int face, int requestId, boolean clear) {}
     /**
@@ -117,6 +134,22 @@ public final class InspectionData {
     public record SpawnerView(Point center, String entityId, int delay, int minDelay, int maxDelay, int spawnCount,
             int spawnRange, int activationRange, int nearbyCount, int nearbyLimit, boolean active,
             boolean customPosition, boolean customRules) {}
+    /**
+     * A loaded ordinary monster spawner as a Nearby row. {@code entityId} is blank when the next
+     * entry has no stored type; {@code delay} is -1 while the timer is being reset. {@code active}
+     * means a player stood within {@code activationRange} when the row was read.
+     */
+    public record SpawnerRow(BlockPoint block, String entityId, int delay, int activationRange, boolean active) {
+        public Point center() { return new Point(block.x() + 0.5, block.y() + 0.5, block.z() + 0.5); }
+    }
+    /**
+     * Spawner rows nearest the viewer first. {@code truncated} means more loaded spawners were in
+     * range than the rows hold, or a chunk had too many block entities to read them all.
+     */
+    public record SpawnerList(List<SpawnerRow> rows, boolean truncated) {
+        public static final SpawnerList EMPTY = new SpawnerList(List.of(), false);
+        public SpawnerList { rows = List.copyOf(rows); }
+    }
     public record WorldOverlay(WorldLayer layer, Point origin, int radius, List<WorldTile> tiles,
             boolean complete, String note, int requestId, long sampledAt, BlockBounds attemptBounds,
             List<StructureBox> structures, SpawnerView spawner) {
@@ -177,10 +210,17 @@ public final class InspectionData {
     public record Snapshot(long gameTick, long dayTime, String dimension,
             String status, String message, List<MobView> mobs,
             List<PoiView> pois, AreaScan scan, WorldOverlay world, EnclosureView enclosure, ApiaryData.View apiary,
-            VillageData.View village, WanderData.View wander) {
+            VillageData.View village, WanderData.View wander, SpawnerList spawners) {
         public Snapshot {
             mobs = List.copyOf(mobs);
             pois = List.copyOf(pois);
+            if (spawners == null) spawners = SpawnerList.EMPTY;
+        }
+        public Snapshot(long gameTick, long dayTime, String dimension, String status, String message,
+                List<MobView> mobs, List<PoiView> pois, AreaScan scan, WorldOverlay world, EnclosureView enclosure,
+                ApiaryData.View apiary, VillageData.View village, WanderData.View wander) {
+            this(gameTick, dayTime, dimension, status, message, mobs, pois, scan, world, enclosure, apiary, village, wander,
+                    SpawnerList.EMPTY);
         }
         public Snapshot(long gameTick, long dayTime, String dimension, String status, String message,
                 List<MobView> mobs, List<PoiView> pois, AreaScan scan, WorldOverlay world, EnclosureView enclosure,
@@ -204,20 +244,29 @@ public final class InspectionData {
                 List<MobView> mobs, List<PoiView> pois, AreaScan scan, WorldOverlay world, EnclosureView enclosure) {
             this(gameTick, dayTime, dimension, status, message, mobs, pois, scan, world, enclosure, null);
         }
+        public Snapshot withScan(AreaScan area) {
+            return new Snapshot(gameTick, dayTime, dimension, status, message, mobs, pois, area, world, enclosure, apiary, village, wander, spawners);
+        }
         public Snapshot withWorld(WorldOverlay overlay) {
-            return new Snapshot(gameTick, dayTime, dimension, status, message, mobs, pois, scan, overlay, enclosure, apiary, village, wander);
+            return new Snapshot(gameTick, dayTime, dimension, status, message, mobs, pois, scan, overlay, enclosure, apiary, village, wander, spawners);
         }
         public Snapshot withEnclosure(EnclosureView view) {
-            return new Snapshot(gameTick, dayTime, dimension, status, message, mobs, pois, scan, world, view, apiary, village, wander);
+            return new Snapshot(gameTick, dayTime, dimension, status, message, mobs, pois, scan, world, view, apiary, village, wander, spawners);
         }
         public Snapshot withApiary(ApiaryData.View view) {
-            return new Snapshot(gameTick, dayTime, dimension, status, message, mobs, pois, scan, world, enclosure, view, village, wander);
+            return new Snapshot(gameTick, dayTime, dimension, status, message, mobs, pois, scan, world, enclosure, view, village, wander, spawners);
         }
         public Snapshot withVillage(VillageData.View view) {
-            return new Snapshot(gameTick, dayTime, dimension, status, message, mobs, pois, scan, world, enclosure, apiary, view, wander);
+            return new Snapshot(gameTick, dayTime, dimension, status, message, mobs, pois, scan, world, enclosure, apiary, view, wander, spawners);
         }
         public Snapshot withWander(WanderData.View view) {
-            return new Snapshot(gameTick, dayTime, dimension, status, message, mobs, pois, scan, world, enclosure, apiary, village, view);
+            return new Snapshot(gameTick, dayTime, dimension, status, message, mobs, pois, scan, world, enclosure, apiary, village, view, spawners);
+        }
+        public Snapshot withSpawners(SpawnerList list) {
+            return new Snapshot(gameTick, dayTime, dimension, status, message, mobs, pois, scan, world, enclosure, apiary, village, wander, list);
+        }
+        public Snapshot withMessage(String text) {
+            return new Snapshot(gameTick, dayTime, dimension, status, text, mobs, pois, scan, world, enclosure, apiary, village, wander, spawners);
         }
         public static Snapshot message(String status, String message) {
             return new Snapshot(0, 0, "", status, message, List.of(), List.of(), null);

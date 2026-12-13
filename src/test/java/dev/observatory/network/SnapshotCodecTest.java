@@ -9,7 +9,10 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
+import net.minecraft.core.RegistryAccess;
 import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.neoforged.neoforge.network.connection.ConnectionType;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -147,6 +150,71 @@ class SnapshotCodecTest {
             assertEquals(0, buf.readableBytes());
         } finally {buf.release();}
     }
+    @Test void preservesSpawnerRowsTheirOrderAndTheTruncationMark() {
+        var rows = List.of(new SpawnerRow(new BlockPoint(-12, -40, 300), "minecraft:zombie", 137, 16, true),
+                new SpawnerRow(new BlockPoint(4, 12, -9), "", -1, 0, false));
+        for (boolean truncated : new boolean[] {false, true}) {
+            var expected = snapshot().withSpawners(new SpawnerList(rows, truncated));
+            var buf = new FriendlyByteBuf(Unpooled.buffer());
+            try {
+                SnapshotCodec.write(buf, expected);
+                var decoded = SnapshotCodec.read(buf);
+                assertEquals(expected, decoded);
+                assertEquals(rows, decoded.spawners().rows());
+                assertEquals(truncated, decoded.spawners().truncated());
+                assertEquals(0, buf.readableBytes());
+            } finally {buf.release();}
+        }
+        assertEquals(SpawnerList.EMPTY, snapshot().spawners(), "A snapshot without rows has an empty list, never null");
+    }
+    @Test void boundsSpawnerRowsInBothDirections() {
+        var row = new SpawnerRow(new BlockPoint(0, 64, 0), "minecraft:zombie", 20, 16, true);
+        var buf = new FriendlyByteBuf(Unpooled.buffer());
+        try {
+            var tooMany = snapshot().withSpawners(new SpawnerList(
+                    Collections.nCopies(InspectionLimits.MAX_SPAWNER_ROWS + 1, row), true));
+            assertThrows(EncoderException.class, () -> SnapshotCodec.write(buf, tooMany));
+            buf.clear();
+            // A hostile sender announces more rows than the protocol allows, after empty mob and POI lists.
+            buf.writeLong(0).writeLong(0);
+            buf.writeUtf("").writeUtf("ok").writeUtf("");
+            buf.writeVarInt(0).writeVarInt(0);
+            buf.writeVarInt(InspectionLimits.MAX_SPAWNER_ROWS + 1);
+            assertThrows(DecoderException.class, () -> SnapshotCodec.read(buf));
+            for (var invalid : List.of(new SpawnerRow(row.block(), "minecraft:zombie", -2, 16, true),
+                    new SpawnerRow(row.block(), "minecraft:zombie", 20, -1, true))) {
+                buf.clear();
+                SnapshotCodec.write(buf, snapshot().withSpawners(new SpawnerList(List.of(invalid), false)));
+                assertThrows(DecoderException.class, () -> SnapshotCodec.read(buf));
+            }
+        } finally {buf.release();}
+    }
+    @Test void spawnerTargetRoundTripsAndOnlyTheSpawnerLayerTakesOne() {
+        var target = new WorldTarget("minecraft:the_nether", -31, 70, 2_000_000);
+        var chosen = new QueryPayload(true, 32, null, ScanMode.NONE, new WorldRequest(WorldLayer.SPAWNER, -2, 9, target), null);
+        var nearest = new QueryPayload(true, 32, null, ScanMode.NONE, new WorldRequest(WorldLayer.SPAWNER, 0, 10), null);
+        assertEquals(chosen, roundTrip(chosen));
+        assertEquals(nearest, roundTrip(nearest));
+        assertNull(roundTrip(nearest).world().target());
+        assertThrows(IllegalArgumentException.class, () -> new WorldRequest(WorldLayer.BLOCK_LIGHT, 0, 11, target));
+        var buf = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY, ConnectionType.NEOFORGE);
+        try {
+            QueryPayload.CODEC.encode(buf, chosen);
+            // enabled, radius, no selection, no terrain scan, a world request: the layer is the sixth byte.
+            assertEquals(11, buf.getByte(5));
+            buf.setByte(5, 2);
+            assertThrows(DecoderException.class, () -> QueryPayload.CODEC.decode(buf));
+        } finally {buf.release();}
+    }
+    private static QueryPayload roundTrip(QueryPayload query) {
+        var buf = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY, ConnectionType.NEOFORGE);
+        try {
+            QueryPayload.CODEC.encode(buf, query);
+            var result = QueryPayload.CODEC.decode(buf);
+            assertEquals(0, buf.readableBytes());
+            return result;
+        } finally {buf.release();}
+    }
     @Test void keepsWalkBlockCombatTargetAndWardenSuspectSeparate() {
         var origin = new Point(-5.5, 52, 4.5);
         var walkBlock = new BlockPoint(-9, 51, 8);
@@ -203,7 +271,9 @@ class SnapshotCodecTest {
                 new WorldOverlay(WorldLayer.BLOCK_LIGHT, new Point(0, 64, 0), 24,
                         Collections.nCopies(InspectionLimits.MAX_WORLD_TILES, new WorldTile(0, 64, 0, 15)),
                         true, "", 1, 0), enclosure, ApiaryCodecTest.worstCase(), VillageCodecTest.worstCase(),
-                WanderCodecTest.worstCase());
+                WanderCodecTest.worstCase(), new SpawnerList(Collections.nCopies(InspectionLimits.MAX_SPAWNER_ROWS,
+                        new SpawnerRow(new BlockPoint(-30_000_000, -64, 30_000_000), "m:" + "s".repeat(254),
+                                Integer.MAX_VALUE, Integer.MAX_VALUE, true)), true));
         var buf = new FriendlyByteBuf(Unpooled.buffer());
         try {
             SnapshotCodec.write(buf,large);

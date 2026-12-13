@@ -4,6 +4,7 @@ import dev.observatory.model.InspectionData.BlockBounds;
 import dev.observatory.model.InspectionData.Point;
 import dev.observatory.model.InspectionData.SpawnerView;
 import dev.observatory.model.InspectionData.WorldLayer;
+import dev.observatory.model.InspectionData.WorldTarget;
 import dev.observatory.model.InspectionData.WorldOverlay;
 import dev.observatory.model.InspectionData.WorldTile;
 import dev.observatory.model.InspectionLimits;
@@ -35,7 +36,10 @@ import java.util.List;
 import java.util.Map;
 import javax.annotation.Nullable;
 
-/** Read-only view of an ordinary block spawner and representative positions at one height. */
+/**
+ * Read-only view of an ordinary block spawner and representative positions at one height: the
+ * spawner the viewer chose, or without a choice the nearest loaded one.
+ */
 final class SpawnerAreaScan implements WorldScan {
     static final int UNKNOWN = 0;
     static final int BLOCK_COLLISION = 1;
@@ -45,7 +49,7 @@ final class SpawnerAreaScan implements WorldScan {
     static final int ENTITY_COLLISION = 5;
     static final int LIQUID_OBSTRUCTION = 6;
 
-    private static final int MAX_BLOCK_ENTITIES_PER_CHUNK = 256;
+    private static final int MAX_BLOCK_ENTITIES_PER_CHUNK = SpawnerRows.MAX_BLOCK_ENTITIES_PER_CHUNK;
     private static final int MAX_ENTITY_SAMPLE = 256;
     private static final Map<EntityType<?>, Class<? extends Entity>> STANDARD_MOBS = Map.of(
             EntityType.ZOMBIE, Zombie.class, EntityType.SKELETON, Skeleton.class, EntityType.SPIDER, Spider.class,
@@ -59,6 +63,8 @@ final class SpawnerAreaScan implements WorldScan {
     private final int chunkColumns;
     private final int chunkCount;
     private final int yOffset;
+    /** The spawner the viewer chose, or null to take the nearest. */
+    @Nullable private final WorldTarget target;
     private final List<WorldTile> tiles = new ArrayList<>();
     private int nextChunk;
     private boolean partial;
@@ -79,6 +85,11 @@ final class SpawnerAreaScan implements WorldScan {
     private List<AABB> colliderBounds = List.of();
 
     SpawnerAreaScan(ServerLevel level, BlockPos playerFeet, int radius, int yOffset) {
+        this(level, playerFeet, radius, yOffset, null);
+    }
+
+    SpawnerAreaScan(ServerLevel level, BlockPos playerFeet, int radius, int yOffset, @Nullable WorldTarget target) {
+        this.target = target;
         viewer = playerFeet.immutable();
         origin = viewer;
         viewerRadius = Math.clamp(radius, 0, InspectionLimits.MAX_RADIUS);
@@ -89,6 +100,8 @@ final class SpawnerAreaScan implements WorldScan {
         int chunkRows = ((viewer.getZ() + viewerRadius) >> 4) - firstChunkZ + 1;
         chunkCount = chunkColumns * chunkRows;
         this.yOffset = Math.clamp(yOffset, -InspectionLimits.MAX_WORLD_OFFSET, InspectionLimits.MAX_WORLD_OFFSET);
+        // A chosen spawner is checked where it is; nothing else is searched for.
+        if (target != null) nextChunk = chunkCount;
     }
 
     @Override public boolean complete() { return initialized && tiles.size() == tileCount; }
@@ -130,6 +143,14 @@ final class SpawnerAreaScan implements WorldScan {
 
     private void inspectSpawner(ServerLevel level, WorldAreaScan.LoadedTerrain terrain) {
         initialized = true;
+        if (target != null) {
+            String problem = targetProblem(level, terrain);
+            if (problem != null) {
+                note = problem;
+                return;
+            }
+            nearest = new BlockPos(target.x(), target.y(), target.z());
+        }
         var blockEntity = nearest == null ? null : terrain.getBlockEntity(nearest);
         if (!(blockEntity instanceof SpawnerBlockEntity block) || block.isRemoved() || !terrain.getBlockState(nearest).is(Blocks.SPAWNER)) {
             note = "No loaded ordinary monster spawner found within " + viewerRadius + " blocks.";
@@ -174,6 +195,27 @@ final class SpawnerAreaScan implements WorldScan {
         else if (!standardMob && rules == null) note += "Center samples show known collisions. This entity or its custom data needs additional spawn checks.";
         else note += "Center samples estimate local placement. Random positions, actual spawn checks and mod rules can change the result.";
         if (entityType != null && Math.abs(origin.getY() - nearest.getY()) <= 1) captureColliders(level);
+    }
+
+    /** Null when the chosen block may be checked; otherwise why not. Never falls back to another spawner. */
+    @Nullable
+    private String targetProblem(ServerLevel level, WorldAreaScan.LoadedTerrain terrain) {
+        if (!level.dimension().location().toString().equals(target.dimension())) {
+            return "The chosen spawner is in another dimension. Pick a spawner here.";
+        }
+        var pos = new BlockPos(target.x(), target.y(), target.z());
+        String at = pos.getX() + ", " + pos.getY() + ", " + pos.getZ();
+        if (viewer.distSqr(pos) > viewerRadiusSquared) {
+            return "The chosen spawner at " + at + " is outside the " + viewerRadius
+                    + "-block inspection radius. Move closer or raise the radius.";
+        }
+        var chunk = level.isOutsideBuildHeight(pos) ? null : terrain.chunk(pos.getX() >> 4, pos.getZ() >> 4);
+        if (chunk == null) return "The chosen spawner at " + at + " is not in a loaded chunk.";
+        if (!SpawnerRows.ordinary(chunk, pos, chunk.getBlockEntities().get(pos))) {
+            return "No ordinary monster spawner at " + at + ". It was removed or replaced, or is a kind this check "
+                    + "doesn't cover.";
+        }
+        return null;
     }
 
     private int nearbyCount(ServerLevel level, WorldAreaScan.LoadedTerrain terrain, int range) {

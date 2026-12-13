@@ -110,4 +110,47 @@ class GradientsTest {
         }
         return best;
     }
+
+    @Test void aPinnedStepKeepsItsBlockAndTheOthersAvoidIt() {
+        var index = new SwatchIndex(List.of(
+                block("test:dark", 0x202020, Trait.FULL_BLOCK),
+                block("test:mid", 0x808080, Trait.FULL_BLOCK),
+                block("test:mid_twin", 0x828282, Trait.FULL_BLOCK),
+                block("test:light", 0xE0E0E0, Trait.FULL_BLOCK),
+                block("test:slab", 0xFF00FF)));
+        var stops = List.of(0x202020, 0xE0E0E0);
+        var free = Gradients.match(index, stops, 3, SwatchFilter.DEFAULT, true);
+        assertEquals("test:mid", free.steps().get(1).swatch().block());
+        // Pinning the middle block to the first step moves the middle step to its twin.
+        var pinned = Gradients.match(index, stops, 3, SwatchFilter.DEFAULT, true, java.util.Map.of(0, "test:mid"));
+        assertEquals(List.of("test:mid", "test:mid_twin", "test:light"),
+                pinned.steps().stream().map(match -> match.swatch().block()).toList());
+        assertTrue(pinned.eachOnce());
+        assertTrue(pinned.steps().getFirst().deltaE() > 20);
+        // A pin holds even for a block the filter would never suggest, and out-of-range or unknown pins are ignored.
+        var odd = Gradients.match(index, stops, 3, SwatchFilter.DEFAULT, true,
+                java.util.Map.of(2, "test:slab", 7, "test:dark", 1, "test:missing"));
+        assertEquals(List.of("test:dark", "test:mid", "test:slab"),
+                odd.steps().stream().map(match -> match.swatch().block()).toList());
+    }
+
+    @Test void pinningTheSameBlockTwiceReportsTheRepeat() {
+        var index = new SwatchIndex(List.of(
+                block("test:dark", 0x202020, Trait.FULL_BLOCK),
+                block("test:light", 0xE0E0E0, Trait.FULL_BLOCK),
+                block("test:mid", 0x808080, Trait.FULL_BLOCK)));
+        var result = Gradients.match(index, List.of(0x202020, 0xE0E0E0), 3, SwatchFilter.DEFAULT, true,
+                java.util.Map.of(0, "test:mid", 2, "test:mid"));
+        assertFalse(result.eachOnce());
+        assertEquals(3, result.steps().size());
+    }
+
+    @Test void alternativesAreTheNextClosestBlocksNotAlreadyInUse() {
+        var index = new SwatchIndex(List.of(
+                block("test:a", 0x808080, Trait.FULL_BLOCK),
+                block("test:b", 0x858585, Trait.FULL_BLOCK),
+                block("test:c", 0x909090, Trait.FULL_BLOCK)));
+        var found = Gradients.alternatives(index, 0x808080, SwatchFilter.DEFAULT, 5, java.util.Set.of("test:a"));
+        assertEquals(List.of("test:b", "test:c"), found.stream().map(match -> match.swatch().block()).toList());
+    }
 }

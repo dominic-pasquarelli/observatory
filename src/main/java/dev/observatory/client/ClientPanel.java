@@ -7,20 +7,20 @@ import dev.observatory.api.ObservatoryPanel.State;
 import dev.observatory.api.ObservatoryPanel.Tab;
 import dev.observatory.model.HorseBreeding;
 import dev.observatory.model.HorsePairing;
+import dev.observatory.model.InspectionData.BlockPoint;
 import dev.observatory.model.InspectionData.EnclosureStatus;
 import dev.observatory.model.InspectionData.EnclosureView;
 import dev.observatory.model.InspectionData.MobView;
+import dev.observatory.model.InspectionData.SpawnerRow;
 import dev.observatory.model.InspectionData.WorldLayer;
 import dev.observatory.model.InspectionLimits;
 import java.util.Comparator;
 import java.util.List;
-import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import net.minecraft.client.Minecraft;
-import net.minecraft.network.chat.Component;
 
 /** Session-local workflow shared by the native panel and the SDK adapter. */
 public final class ClientPanel {
@@ -31,8 +31,9 @@ public final class ClientPanel {
     private static NearbyCategory category = NearbyCategory.ALL;
     private static String search = "";
     private static NearbyOrder.Sort nearbySort = NearbyOrder.Sort.KEPT;
-    private static List<UUID> nearbyOrder = List.of();
-    private static UUID nearbySelection;
+    private static List<Object> nearbyOrder = List.of();
+    /** The highlighted Nearby row's key: a mob's UUID or a spawner's block. */
+    private static Object nearbySelection;
     private static UUID animalSelection;
     private static boolean nearbySelectionSet;
     private static boolean animalSelectionSet;
@@ -142,8 +143,8 @@ public final class ClientPanel {
     static NearbyOrder.Sort nearbySort() { return nearbySort; }
     static void setNearbySort(NearbyOrder.Sort sort) { nearbySort = Objects.requireNonNull(sort, "sort"); }
     /** The Nearby row order last shown, kept for the session so reopening the panel does not reshuffle it. */
-    static List<UUID> nearbyOrder() { return nearbyOrder; }
-    static void setNearbyOrder(List<UUID> order) { nearbyOrder = List.copyOf(order); }
+    static List<Object> nearbyOrder() { return nearbyOrder; }
+    static void setNearbyOrder(List<Object> order) { nearbyOrder = List.copyOf(order); }
 
     public static boolean pickInWorld() {
         var minecraft = game();
@@ -166,32 +167,30 @@ public final class ClientPanel {
                 .orElseGet(List::of);
     }
 
-    static List<MobView> matchingMobs(List<MobView> mobs) {
-        String query = search.strip().toLowerCase(Locale.ROOT);
-        return mobs.stream().filter(mob -> category == NearbyCategory.ALL || category.name().equalsIgnoreCase(mob.category()))
-                .filter(mob -> query.isEmpty() || mob.name().toLowerCase(Locale.ROOT).contains(query)
-                        || mob.type().toLowerCase(Locale.ROOT).contains(query)
-                        || translatedType(mob).toLowerCase(Locale.ROOT).contains(query)
-                        || shortId(mob.profession()).toLowerCase(Locale.ROOT).replace('_', ' ').contains(query))
-                .toList();
-    }
+    static List<MobView> matchingMobs(List<MobView> mobs) { return NearbyRows.matchingMobs(mobs, category, search); }
 
-    private static String translatedType(MobView mob) {
-        String id = mob.type();
-        return Component.translatableWithFallback("entity." + id.replace(':', '.'),
-                shortId(id).replace('_', ' ')).getString();
+    /** The loaded monster spawners the Nearby filter leaves; empty without server data. */
+    public static List<SpawnerRow> nearbySpawners() {
+        game();
+        return ClientState.latestObservation()
+                .map(observation -> NearbyRows.matchingSpawners(observation.snapshot().spawners().rows(), category, search))
+                .orElseGet(List::of);
     }
 
     private static String shortId(String value) { return value.substring(value.indexOf(':') + 1); }
 
-    static UUID highlightedNearby() {
+    /** The highlighted mob row, or null when no row or a spawner row is highlighted. */
+    static UUID highlightedNearby() { return highlightedNearbyKey() instanceof UUID mob ? mob : null; }
+    /** The highlighted spawner row's block, or null. */
+    static BlockPoint highlightedSpawner() { return highlightedNearbyKey() instanceof BlockPoint block ? block : null; }
+    static Object highlightedNearbyKey() {
         return nearbySelectionSet ? nearbySelection : ClientState.selected();
     }
     static UUID highlightedAnimal() {
         return animalSelectionSet ? animalSelection : ClientState.locatedEnclosureAnimal();
     }
-    static void setNearbyRow(UUID mob) {
-        nearbySelection = mob;
+    static void setNearbyRow(Object key) {
+        nearbySelection = key;
         nearbySelectionSet = true;
     }
     static void setAnimalRow(UUID mob) {
@@ -224,6 +223,26 @@ public final class ClientPanel {
         if (mob == null || nearbyMobs().stream().noneMatch(candidate -> mob.equals(candidate.id()))) return false;
         ClientState.select(mob);
         selectTab(Tab.INSPECTOR);
+        return true;
+    }
+
+    /** Inspects the highlighted Nearby row: a mob opens the Inspector, a spawner starts its check. */
+    static boolean inspectHighlightedRow() {
+        BlockPoint spawner = highlightedSpawner();
+        return spawner != null ? checkSpawner(spawner) : inspectHighlightedMob();
+    }
+
+    /**
+     * Checks one exact monster spawner in the World tab's Mob spawner layer, at the spawner's own
+     * height. The server answers with a note if the block is not a spawner it can read.
+     */
+    public static boolean checkSpawner(BlockPoint block) {
+        game();
+        Objects.requireNonNull(block, "block");
+        if (!ClientState.serverToolsAvailable()) return false;
+        setWorldDraft(WorldLayer.SPAWNER, 0);
+        if (!ClientState.scanSpawner(block, 0)) return false;
+        selectTab(Tab.WORLD);
         return true;
     }
 

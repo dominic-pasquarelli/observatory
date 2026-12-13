@@ -212,7 +212,27 @@
         "pois": {"type": "array", "items": {"$ref": "#/$defs/PoiView"}},
         "scan": {"anyOf": [{"$ref": "#/$defs/AreaScan"}, {"type": "null"}]},
         "world": {"anyOf": [{"$ref": "#/$defs/WorldOverlay"}, {"type": "null"}]},
-        "enclosure": {"anyOf": [{"$ref": "#/$defs/EnclosureView"}, {"type": "null"}]}
+        "enclosure": {"anyOf": [{"$ref": "#/$defs/EnclosureView"}, {"type": "null"}]},
+        "spawners": {"$ref": "#/$defs/SpawnerList"}
+      }
+    },
+    "SpawnerList": {
+      "type": "object",
+      "required": ["rows", "truncated"],
+      "properties": {
+        "rows": {"type": "array", "maxItems": 32, "items": {"$ref": "#/$defs/SpawnerRow"}},
+        "truncated": {"type": "boolean"}
+      }
+    },
+    "SpawnerRow": {
+      "type": "object",
+      "required": ["block", "entityId", "delay", "activationRange", "active"],
+      "properties": {
+        "block": {"$ref": "#/$defs/BlockPoint"},
+        "entityId": {"type": "string"},
+        "delay": {"type": "integer", "minimum": -1},
+        "activationRange": {"type": "integer", "minimum": 0},
+        "active": {"type": "boolean"}
       }
     },
     "SpawnerView": {
