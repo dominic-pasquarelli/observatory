@@ -284,7 +284,7 @@ public final class ClientSmoke {
                 }
             }
             case KEYBOARD_TAB -> {
-                // The script pressed 5: a digit opens that tab when no text box has focus.
+                // The script pressed 3, the third tab in the navigation column: a digit opens a tab when no text box has focus.
                 if (ObservatoryPanel.state().tab() == ObservatoryPanel.Tab.ROUTES && hasWidget(event.getScreen(), "Record")) {
                     stage = Stage.KEYBOARD_CLOSE;
                     LOGGER.info("Observatory smoke KEYBOARD_TAB_SWITCHED");

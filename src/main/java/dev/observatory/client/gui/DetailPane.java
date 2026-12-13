@@ -46,6 +46,13 @@ public final class DetailPane extends AbstractScrollWidget {
         setScrollAmount(scrollAmount());
     }
 
+    /** A recessed area that also covers the scroll bar's gutter, so the pane lines up with the widgets around it. */
+    @Override protected void renderBorder(GuiGraphics graphics, int x, int y, int width, int height) {
+        int right = x + width + scrollbarWidth();
+        graphics.fill(x, y, right, y + height, PanelStyle.INSET_FILL);
+        graphics.renderOutline(x, y, right - x, height, isFocused() ? 0xFF8C96A4 : PanelStyle.INSET_EDGE);
+    }
+
     @Override protected int getInnerHeight() { return lines.size() * LINE_HEIGHT; }
     @Override protected double scrollRate() { return 2 * LINE_HEIGHT; }
     @Override protected boolean scrollbarVisible() { return getHeight() > 32 && super.scrollbarVisible(); }

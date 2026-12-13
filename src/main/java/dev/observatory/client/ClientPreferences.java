@@ -60,6 +60,8 @@ final class ClientPreferences {
                 readBoolean(properties, "routeTrace", defaults.routeTrace()),
                 readBoolean(properties, "routeHeatmap", defaults.routeHeatmap()),
                 readBoolean(properties, "bellRange", defaults.bellRange()),
+                readBoolean(properties, "labels", defaults.labels()),
+                readBoolean(properties, "hudLegend", defaults.hudLegend()),
                 parseOpacity(properties.getProperty("opacity"), defaults.opacity()),
                 parseRadius(properties.getProperty("radius"), defaults.radius()));
     }
@@ -77,6 +79,8 @@ final class ClientPreferences {
         properties.setProperty("routeTrace", Boolean.toString(values.routeTrace()));
         properties.setProperty("routeHeatmap", Boolean.toString(values.routeHeatmap()));
         properties.setProperty("bellRange", Boolean.toString(values.bellRange()));
+        properties.setProperty("labels", Boolean.toString(values.labels()));
+        properties.setProperty("hudLegend", Boolean.toString(values.hudLegend()));
         properties.setProperty("opacity", Float.toString(values.opacity()));
         properties.setProperty("radius", Integer.toString(values.radius()));
         Path folder = file.getParent();
@@ -126,13 +130,13 @@ final class ClientPreferences {
 
     record Values(boolean paths, boolean intents, boolean attackTargets, boolean destinations, boolean pois,
             boolean terrain, boolean curtains, boolean showAll, boolean routeTrace, boolean routeHeatmap,
-            boolean bellRange, float opacity, int radius) {
+            boolean bellRange, boolean labels, boolean hudLegend, float opacity, int radius) {
 
         private static Values capture() {
             return new Values(ClientState.paths, ClientState.intents, ClientState.attackTargets,
                     ClientState.destinations, ClientState.pois,
                     ClientState.terrain, ClientState.curtains, ClientState.showAll, ClientState.routeTrace,
-                    ClientState.routeHeatmap, ClientState.bellRange,
+                    ClientState.routeHeatmap, ClientState.bellRange, ClientState.labels, ClientState.hudLegend,
                     ClientState.opacity, ClientState.radius);
         }
 
@@ -148,6 +152,8 @@ final class ClientPreferences {
             ClientState.routeTrace = routeTrace;
             ClientState.routeHeatmap = routeHeatmap;
             ClientState.bellRange = bellRange;
+            ClientState.labels = labels;
+            ClientState.hudLegend = hudLegend;
             ClientState.opacity = opacity;
             ClientState.radius = radius;
         }

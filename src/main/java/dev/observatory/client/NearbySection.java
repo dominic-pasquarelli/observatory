@@ -184,7 +184,8 @@ final class NearbySection extends AbstractSection {
         protected void renderDecorations(GuiGraphics graphics, int mouseX, int mouseY) {
             if (!children().isEmpty()) return;
             boolean ready = "ok".equals(displayed.status());
-            String message = ready ? "No reported mobs match this filter." : displayed.message();
+            String message = !ready ? displayed.message()
+                    : displayed.mobs().isEmpty() ? "No mobs are reported nearby." : "No reported mobs match this filter.";
             if (message.isBlank()) message = "Waiting for nearby mobs…";
             int y = getY() + 8;
             int center = getX() + getWidth() / 2;

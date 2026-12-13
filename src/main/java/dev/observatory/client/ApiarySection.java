@@ -71,7 +71,7 @@ final class ApiarySection extends AbstractSection {
             int x = innerLeft() + layer.ordinal() * (each + gap);
             int width = layer.ordinal() == layers.length - 1 ? innerRight() - x : each;
             var toggle = new IconButton(layerName(layer), Items.AIR, x, contentTop() + LAYERS_TOP, width,
-                    () -> toggle(layer), ApiaryClient.shown(layer), false);
+                    () -> toggle(layer), ApiaryClient.shown(layer), false).asToggle();
             layerHelp.add(Tooltip.create(Component.literal(layerHelp(layer))));
             toggle.setTooltip(layerHelp.get(layer.ordinal()));
             layerButtons.add(host.place(toggle));

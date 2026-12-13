@@ -18,6 +18,8 @@ public class IconButton extends Button {
     private final boolean showIcon;
     private boolean marked;
     private boolean iconOnly;
+    private static final int TOGGLE_SPACE = 14;
+    private boolean toggle;
 
     public IconButton(String name, Item item, int x, int y, int width, Runnable action, boolean marked) {
         this(name, item, x, y, width, action, marked, true);
@@ -40,11 +42,22 @@ public class IconButton extends Button {
         return this;
     }
 
-    /** Draws an accent underline, for example on the chosen option of a group. */
+    /**
+     * Makes this a switch: the mark is drawn as a filled or empty box at the left edge instead of
+     * an underline, so "on" and "off" differ at a glance even when every switch in a row is on.
+     */
+    public IconButton asToggle() {
+        toggle = true;
+        return this;
+    }
+
+    /** Marks the chosen option of a group with an accent underline, or a switch as on. */
     public void setMarked(boolean marked) { this.marked = marked; }
     public boolean isMarked() { return marked; }
 
     @Override public void renderString(GuiGraphics graphics, Font font, int color) {
+        // A switch that is off reads quieter than one that is on.
+        if (toggle && !marked && active) color = (color & 0xFF000000) | PanelStyle.MUTED;
         int labelWidth = font.width(getMessage());
         if (iconOnly) {
             graphics.pose().pushPose();
@@ -61,9 +74,19 @@ public class IconButton extends Button {
             graphics.renderItem(icon, 0, 0);
             graphics.pose().popPose();
             graphics.drawString(font, getMessage(), x + ICON_SPACE, getY() + (getHeight() - 8) / 2, color);
+        } else if (toggle) {
+            // Centred in the room beside the box, so a narrow switch's label never runs under it.
+            renderScrollingString(graphics, font, getMessage(), getX() + TOGGLE_SPACE, getY(), getRight() - 3, getBottom(), color);
         } else {
             super.renderString(graphics, font, color);
         }
-        if (marked) graphics.fill(getX() + 2, getBottom() - 3, getRight() - 2, getBottom() - 2, MARK_COLOR);
+        if (toggle) {
+            int x = getX() + 5, y = getY() + (getHeight() - 7) / 2;
+            graphics.fill(x, y, x + 7, y + 7, 0xFF000000);
+            if (marked) graphics.fill(x + 1, y + 1, x + 6, y + 6, MARK_COLOR);
+            else graphics.fill(x + 1, y + 1, x + 6, y + 6, 0xFF4A4F58);
+        } else if (marked) {
+            graphics.fill(getX() + 2, getBottom() - 4, getRight() - 2, getBottom() - 2, MARK_COLOR);
+        }
     }
 }
