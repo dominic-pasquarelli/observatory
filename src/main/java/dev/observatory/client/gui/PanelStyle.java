@@ -9,6 +9,8 @@ public final class PanelStyle {
     /** Group headings and controls that cannot be used. */
     public static final int FAINT = 0x8A9099;
     public static final int WARNING = 0xFFCE74;
+    /** Something has run out or failed. */
+    public static final int DANGER = 0xFF6B6B;
     public static final int ACCENT = 0x69DDC8;
     public static final int GOOD = 0xA7F3BA;
     public static final int GAP = 5;

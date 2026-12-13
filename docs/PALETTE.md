@@ -8,7 +8,9 @@ updated: 2026-12-13
 
 The **Palette** tab finds blocks by color. Type a hex color or a block name, take a color from a block in the world, blend a gradient, mix similar blocks for texture, or ask for colors that go with one you have. Results show as block textures, and a preview wall shows how blocks look side by side. Keep the blocks you like in saved palettes and copy them as hex colors or block IDs.
 
-The palette is client-only. It reads your own block models and textures, including resource packs and installed mods, and needs no server permission. It doesn't change the world, your inventory or the server. [Decision](decisions/0018-client-block-color-palette.md) · [Java calls](CLIENT_API.md#find-blocks-by-color)
+With **Build**, the palette also helps you place a mix or gradient: as you place blocks from your inventory, the block the pattern wants at each spot is moved into your hand. **Replace** refills blocks you break with the pattern's block. See [Build with a mix or gradient](#build-with-a-mix-or-gradient).
+
+The palette is client-only. It reads your own block models and textures, including resource packs and installed mods, and needs no server permission. Finding blocks never changes the world, your inventory or the server. Only build mode does, and only when you turn it on: it uses your own items and the game's normal placement. [Decision](decisions/0018-client-block-color-palette.md) · [Build mode decision](decisions/0030-palette-build-mode-and-color-picker.md) · [Java calls](CLIENT_API.md#find-blocks-by-color)
 
 ## Open the palette
 
@@ -52,6 +54,18 @@ In **Match**, type into **Color or block**:
 
 - a color: `#A2834F`, `#A84`, `0xA2834F` or `A2834F`;
 - or part of a block's name or ID, such as `oak pl` or `minecraft:terracotta`. Click a block in the list to use its color.
+
+### Pick a color
+
+Click the color square at the left of the box to open the color picker. It works in Match, Gradient (for the selected stop), Variation and Harmony.
+
+- Drag in the large square to set saturation (left to right) and brightness (bottom to top). Drag the bar beside it to set the hue.
+- Each slider sets one of red, green, blue, hue, saturation or value. Drag it, click it, or scroll over it to change it one step at a time.
+- Type a color into the hex box.
+- The two halves of the small square show the color before and now, with the ΔE between them.
+- The row at the bottom shows the 10 blocks closest to the color as it changes, under the current filters. Click one to use that block instead and go back.
+
+The tab behind the picker updates while you pick. **Done** or Enter keeps the color; **Cancel** or Escape puts back the color or block you had.
 
 The results show the 40 closest blocks, each with its color, its distance and notes. **ΔE** is the distance between two colors in the OKLab color space, scaled by 100. Below about 2, two colors are hard to tell apart side by side; above about 10 they are clearly different.
 
@@ -192,6 +206,53 @@ Select a surface's color or one of its blocks, then:
 
 This is a first version. It works from average colors, knows nothing about doors, windows, lighting or furniture placement, and counts every wall as solid.
 
+## Build with a mix or gradient
+
+Build mode helps you place a [Variation](#mix-blocks-for-texture) mix or a [Gradient](#blend-a-gradient) in the world from blocks in your inventory. You still place every block yourself.
+
+1. Make the mix or gradient in the Palette tab. For a gradient, also set where it lies (see below).
+2. Click **Build**, on its own row under the mix's controls in Variation and beside where the gradient lies in Gradient. The panel closes, and the HUD shows what you are building.
+3. Hold any block of the mix or gradient and place as usual. Just before each block goes down, the block the pattern wants at that spot is moved into your hand from your inventory.
+
+**Stop building** in the same place, or the **Toggle Palette build mode** key, turns it off. The key is unbound by default; set it in Minecraft's controls. Pressed again, it resumes the last mix or gradient, or starts with what the Palette tab shows. Build mode remembers what you were building when you change it in the tab. To build the new version, click **Stop building**, then **Build**.
+
+How the pattern is laid out:
+
+- The pattern belongs to the world, not to the order you place in. Each block's spot decides which block goes there, so you can place in any order, leave, and carry on later. A mix looks like its preview wall, with the same **Pattern**, **Fade** and layout. **New layout** gives a different arrangement, from the next time you click **Build**.
+- A mix lays the same pattern on walls, floors, ceilings and slopes. Over a large build each block covers its share. One small surface can be off by up to about ten points, because patches are clumps.
+- When you hold something that is not part of the mix, nothing changes. A door, a chest or a tool works normally.
+
+Blocks move only between your own inventory slots, the way the inventory screen moves them. A block from the main inventory goes into the hotbar slot you are holding a pattern block in, so tools and food are never pushed off the hotbar.
+
+### Running low
+
+When the block a spot wants has run out, the closest-colored block of the mix that you still carry is placed instead, and the action bar says so.
+
+The HUD warns when a block is running low. It judges this by how many more blocks of the whole build it lasts, from its share: fewer than 64 placements is low. A base block that covers half the wall is low at 31 blocks. An accent that covers 5% is low only at 3 blocks, so carrying a few accents doesn't warn all the time. The HUD names the three blocks that will run out first. Each gradient step counts as an equal share.
+
+In Creative, blocks are free: build mode hands you the block each spot wants, carried or not, and nothing runs low.
+
+### Where a gradient lies
+
+Gradient's build row, under the color box, sets this. **Gradient lies** chooses how:
+
+- **Start to end**: click **Mark start**, then left-click the block where the first step goes; then **Mark end** for the last step. The steps stretch to fit the distance. For example, 8 steps over 24 blocks makes each step 3 blocks thick. The line between the two blocks can run any way, even diagonally.
+- **Step thickness**: **Mark start**, then choose the direction the steps run (**Up**, **Down**, **North**, **South**, **East** or **West**) and how many blocks thick each step is with **Depth**, 1 to 16.
+
+Marking closes the panel; right-click cancels. Blocks before the start take the first step, and blocks past the end take the last. **Noisy blend** mixes the edges of neighboring steps; **Bands** keeps them clean. Until a gradient knows where it lies, the HUD says what it still needs, and placing works as normal. The marks last until you quit.
+
+### Replace blocks you break
+
+**Replace**, beside **Build**, or the **Toggle Palette instant replace** key, turns instant replace on while you build. When you break a block, its place is refilled at once with the block the pattern wants there, from your inventory. Breaking a plain wall one block at a time redoes it in the pattern, and the old blocks drop as usual.
+
+- The first block you break after turning it on sets what gets replaced, such as stone. After that, only stone and the pattern's own blocks are refilled, so breaking a pattern block picks a new one for that spot. An ore, a torch or anything else broken on the way leaves a normal gap. The HUD shows what is being replaced. Turn **Replace** off and on again to choose another kind.
+- You can hold the attack button and sweep across a wall: a refilled block is left alone for a moment.
+- After each refill, your hand goes back to the tool you were breaking with.
+- Refilling needs a hotbar slot that is empty or holds a pattern block, and a solid block beside the spot to place against.
+- Plants, snow layers and other blocks you could place over don't count as breaks.
+
+Each refill is an ordinary placement, so the server checks it as if you had clicked. If the server refuses one, for example out of reach or in a protected area, that spot stays empty.
+
 ## Find colors that go together
 
 **Harmony** starts from the same source as Match and suggests three blocks for each related color:
@@ -255,5 +316,7 @@ Every installed mod's blocks are read the same way as Minecraft's. The palette w
 Chipped and Rechiseled add thousands of variants of vanilla textures. Use **Minecraft only** when you want vanilla blocks alone.
 
 ## Limits
+
+Build mode and instant replace were checked in a clean Survival world by `scripts/build-smoke.sh`. They were not checked in real builds, on a dedicated server, with anti-cheat plugins, or in the owner's pack. Some servers' anti-cheat may object to fast inventory swaps or to the refill clicks. A block that vanishes in the same tick as your attack for another reason, such as a piston, may be refilled too. [Gate 60](TESTING_AND_UPDATES.md#validation-gates)
 
 The palette was checked in integrated singleplayer worlds on Minecraft 1.21.1 and NeoForge 21.1.265, with vanilla resources and with the mods above. Resource packs and the owner's full pack still need checks. [Gate 51](TESTING_AND_UPDATES.md#validation-gates)

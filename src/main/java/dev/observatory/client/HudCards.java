@@ -2,6 +2,8 @@ package dev.observatory.client;
 
 import dev.observatory.client.gui.PanelStyle;
 import dev.observatory.client.palette.PalettePanel;
+import dev.observatory.client.palette.buildmode.BuildInput;
+import dev.observatory.client.palette.buildmode.BuildMode;
 import dev.observatory.model.ApiaryData;
 import dev.observatory.model.InspectionData.AreaScan;
 import dev.observatory.model.InspectionData.Snapshot;
@@ -40,6 +42,10 @@ final class HudCards {
                     y, room, PanelStyle.ACCENT);
             return;
         }
+        for (BuildInput.Line line : BuildInput.hud(PanelStyle.ACCENT, PanelStyle.WARNING, PanelStyle.DANGER)) {
+            y = plate(graphics, font, line.text(), y, room, line.bar()) + 2;
+        }
+        if (BuildMode.marking() != null) return;
         if (!ClientState.enabled) return;
         if (ClientState.inspect) {
             Component key = ClientModEvents.INSPECT.getTranslatedKeyMessage();
