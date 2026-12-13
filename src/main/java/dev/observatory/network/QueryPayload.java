@@ -4,7 +4,9 @@ import dev.observatory.Observatory;
 import dev.observatory.model.ApiaryData;
 import dev.observatory.model.InspectionData.EnclosureRequest;
 import dev.observatory.model.InspectionData.ScanMode;
+import dev.observatory.model.InspectionData.WorldLayer;
 import dev.observatory.model.InspectionData.WorldRequest;
+import dev.observatory.model.InspectionData.WorldTarget;
 import dev.observatory.model.InspectionLimits;
 import dev.observatory.model.VillageData;
 import dev.observatory.model.WanderData;
@@ -17,6 +19,7 @@ import java.util.UUID;
 
 /**
  * A viewer's current request. {@code resync} asks the server to resend every overlay in full.
+ * {@code world} may name one spawner block for the spawner layer; the server checks that block.
  * {@code apiary} picks a hive for the bee check, clears it, or is null to leave it as it is;
  * {@code village} does the same for the village check, and {@code wander} for the wander check.
  */
@@ -65,6 +68,14 @@ public record QueryPayload(boolean enabled, int radius, UUID selected, ScanMode 
             SnapshotCodec.writeLayer(buf, query.world.layer());
             buf.writeVarInt(query.world.yOffset());
             buf.writeVarInt(query.world.requestId());
+            var target = query.world.target();
+            buf.writeBoolean(target != null);
+            if (target != null) {
+                SnapshotCodec.text(buf, target.dimension());
+                buf.writeInt(target.x());
+                buf.writeInt(target.y());
+                buf.writeInt(target.z());
+            }
         }
         buf.writeBoolean(query.enclosure != null);
         if (query.enclosure != null) {
@@ -103,7 +114,14 @@ public record QueryPayload(boolean enabled, int radius, UUID selected, ScanMode 
             if (offset < -InspectionLimits.MAX_WORLD_OFFSET || offset > InspectionLimits.MAX_WORLD_OFFSET) {
                 throw new DecoderException("Invalid world scan height offset");
             }
-            world = new WorldRequest(layer, offset, SnapshotCodec.readRequestId(buf));
+            int requestId = SnapshotCodec.readRequestId(buf);
+            WorldTarget target = null;
+            if (buf.readBoolean()) {
+                // Only the spawner check takes a block; the server decides whether it may be read.
+                if (layer != WorldLayer.SPAWNER) throw new DecoderException("Unexpected world scan target");
+                target = new WorldTarget(SnapshotCodec.text(buf), buf.readInt(), buf.readInt(), buf.readInt());
+            }
+            world = new WorldRequest(layer, offset, requestId, target);
         }
         EnclosureRequest enclosure = null;
         if (buf.readBoolean()) {

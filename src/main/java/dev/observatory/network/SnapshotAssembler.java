@@ -52,9 +52,9 @@ public final class SnapshotAssembler {
                 && nextApiary == snapshot.apiary() && nextVillage == snapshot.village() && nextWander == snapshot.wander()) {
             return snapshot;
         }
-        return new Snapshot(snapshot.gameTick(), snapshot.dayTime(), snapshot.dimension(), snapshot.status(),
-                snapshot.message(), snapshot.mobs(), snapshot.pois(), nextScan, nextWorld, nextEnclosure, nextApiary,
-                nextVillage, nextWander);
+        // Mobs, POIs and spawner rows are always sent in full and pass through unchanged.
+        return snapshot.withScan(nextScan).withWorld(nextWorld).withEnclosure(nextEnclosure).withApiary(nextApiary)
+                .withVillage(nextVillage).withWander(nextWander);
     }
 
     /** True once after a reference couldn't be restored. */

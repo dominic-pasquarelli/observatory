@@ -8,6 +8,7 @@ import dev.observatory.model.InspectionData.EnclosureView;
 import dev.observatory.model.InspectionData.Point;
 import dev.observatory.model.InspectionData.WorldLayer;
 import dev.observatory.model.InspectionData.WorldOverlay;
+import dev.observatory.model.InspectionData.WorldTarget;
 import dev.observatory.model.InspectionLimits;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -73,6 +74,12 @@ final class ScanFactory {
     }
 
     static WorldPlan world(ServerPlayer player, int radius, UUID selected, WorldLayer layer, int yOffset) {
+        return world(player, radius, selected, layer, yOffset, null);
+    }
+
+    /** {@code target} names one spawner for {@link WorldLayer#SPAWNER}; null takes the nearest loaded one. */
+    static WorldPlan world(ServerPlayer player, int radius, UUID selected, WorldLayer layer, int yOffset,
+            WorldTarget target) {
         var level = player.serverLevel();
         var feet = player.blockPosition();
         long sampledAt = level.getGameTime();
@@ -84,7 +91,7 @@ final class ScanFactory {
         }
         if (layer == WorldLayer.SPAWNER) {
             return new WorldPlan(layer, feet, radius, sampledAt,
-                    new SpawnerAreaScan(level, feet, radius, yOffset), null, "");
+                    new SpawnerAreaScan(level, feet, radius, yOffset, target), null, "");
         }
         int worldRadius = Math.min(radius, InspectionLimits.MAX_WORLD_RADIUS);
         var origin = feet.atY(Math.clamp(feet.getY() + yOffset, level.getMinBuildHeight(), level.getMaxBuildHeight() - 1));

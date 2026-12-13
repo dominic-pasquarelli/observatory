@@ -127,7 +127,8 @@ public final class MobInspector {
         }
         return new Snapshot(level.getGameTime(), level.getDayTime(),
                 level.dimension().location().toString(), "ok", InspectionLimits.text(message),
-                views, List.copyOf(pois.values()), scan);
+                views, List.copyOf(pois.values()), scan)
+                .withSpawners(SpawnerRows.forSnapshot(level, player.blockPosition(), radius));
     }
 
     /** Identity and position only, for a mob whose AI state couldn't be read safely. */
