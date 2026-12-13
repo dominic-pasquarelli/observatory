@@ -8,6 +8,39 @@ updated: 2026-12-13
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
 
+## 2026-12-13 — Alpha.52 Go to points picked on the map and area surveys
+
+Scope: the owner's third sweep, of the browser map ([ADR 0031](decisions/0031-map-go-to-and-area-surveys.md)). In-game protocol unchanged at 15.
+- **Pick on map** for the ship panel's Go to point.
+- Server-side area surveys that fly a craft's controller over a rectangle until the map has saved terrain detail, with a Java API (`ObservatorySurveys`) and HTTP routes under `/api/v1/airships/{id}/survey`.
+- The **Explore area** panel.
+
+It covers host tests, browser tests against a mocked relay, and the routes on a real dedicated server without an airship mod. It does not cover any real flight, a real controller, a craft in telemetry, or the owner's pack.
+
+Environment: Linux cloud container, Java 21, NeoForge 21.1.265 development server, Node 22, the preinstalled Chromium through Playwright.
+
+Checks:
+
+- **`./gradlew check build`**: passed, 580 Java tests with none failing or skipped. New tests cover:
+  - lane planning, fill legs and coverage (`SurveyPlannerTest`);
+  - the survey state machine over simulated flights: completing on lanes alone; fill passes when terrain loads less widely than the lanes assumed; each pause and resume; takeovers, refusals, unanswered legs and stalls (`SurveyRunTest`);
+  - the manager against a real `ShipControlRelay` with a fake clock and telemetry: the order of refusals, the commands it sends and holds (`SurveyManagerTest`);
+  - the HTTP routes' keys and statuses (`ControlHttpTest`).
+- **`node --test "src/test/js/*.test.mjs"`**: passed, 169 tests, including the new `area-survey.test.mjs`.
+- **`node --test --test-concurrency=1 src/test/browser/*.test.cjs`**: passed, 54 tests. New ship panel tests in Chromium:
+  - a picked Go to point is sent at the cruise height;
+  - an area drawn with two clicks starts a survey that is paused, resumed and cancelled;
+  - a view-only link shows a paused survey but can't change it.
+  A screenshot showed the area, the legs and the panel as intended.
+- **Survey routes on the dedicated development server** (a one-off script using `scripts/seed_smoke.py`'s server harness, not committed): passed.
+  - `GET` with the map key answered with the default suggestion.
+  - A wrong key and a `PUT` with the map key answered `401`.
+  - A `PUT` for a craft telemetry doesn't report answered `409`, a missing altitude `400`, and a pause without a survey `404`.
+  - Capabilities listed the routes, and the log had no survey errors.
+  The first run read capabilities with the management key and got `401`: the route takes the map or telemetry key, so the script was wrong, not the server.
+
+Limits: "aboard" is a distance from the craft, because telemetry has no passenger list. Nothing has flown a survey. Next: [gate 61](TESTING_AND_UPDATES.md#validation-gates) once a controller supports Go to a point.
+
 ## 2026-12-13 — Alpha.51 palette build mode, instant replace and color picker
 
 Scope: the owner's second palette sweep ([ADR 0030](decisions/0030-palette-build-mode-and-color-picker.md)), client only, protocol unchanged at 15.

@@ -13,6 +13,8 @@
  * the contract, reducing the command history and choosing the climb and descend steps.
  */
 import { createFeed } from "./feed.js";
+import { AreaSurvey } from "./area-survey.js";
+import { h, setHidden, setText, uniqueId } from "./panel-dom.js";
 
 export const flightIntents = Object.freeze(["flight.vertical", "flight.altitude", "flight.heading", "flight.speed",
   "flight.hold", "flight.stop", "flight.goto", "flight.approach", "flight.land"]);
@@ -497,33 +499,7 @@ function editingTarget(target) {
     && target.closest("input, select, textarea, [contenteditable]:not([contenteditable='false'])") !== null;
 }
 
-let nextElementId = 0;
-function elementId(name) {
-  return "ship-" + name + "-" + ++nextElementId;
-}
-
-/** Creates an element: `text`, `className`, `dataset`, `on<event>` and plain attributes. */
-function h(tag, properties = {}, ...children) {
-  const element = document.createElement(tag);
-  for (const [name, value] of Object.entries(properties)) {
-    if (value == null || value === false) continue;
-    if (name === "text") element.textContent = value;
-    else if (name === "className") element.className = value;
-    else if (name === "dataset") Object.assign(element.dataset, value);
-    else if (name.startsWith("on")) element.addEventListener(name.slice(2), value);
-    else element.setAttribute(name, value === true ? "" : String(value));
-  }
-  element.append(...children.flat().filter(child => child != null && child !== false));
-  return element;
-}
-
-function setText(element, value) {
-  if (element.textContent !== value) element.textContent = value;
-}
-
-function setHidden(element, hidden) {
-  if (element.hidden !== hidden) element.hidden = hidden;
-}
+const elementId = name => uniqueId("ship-" + name);
 
 function setOptions(select, entries, placeholder, selected) {
   const signature = JSON.stringify([placeholder, entries]);
@@ -552,11 +528,13 @@ export class ShipControls {
    * @param {() => string} options.managementKey the management key, or ""
    * @param {() => void} options.onKeyLost the server rejected the management key
    * @param [options.navigation] the map's MapNavigation, whose waypoint, approach and zone lists the intents name
+   * @param {import("./map-pick.js").MapPick} [options.picker] picks Go to targets and survey areas on the map
+   * @param {() => void} [options.invalidated] redraws the map, for what `draw` shows
    * @param {typeof fetch} [options.fetch]
    */
-  constructor(container, { session, managementKey, onKeyLost = () => {}, navigation = null,
-    fetch = (...args) => globalThis.fetch(...args) }) {
-    Object.assign(this, { container, session, managementKey, onKeyLost, navigation, fetch });
+  constructor(container, { session, managementKey, onKeyLost = () => {}, navigation = null, picker = null,
+    invalidated = () => {}, fetch = (...args) => globalThis.fetch(...args) }) {
+    Object.assign(this, { container, session, managementKey, onKeyLost, navigation, picker, invalidated, fetch });
     this.ship = null;
     this.marker = null;
     this.ready = false;
@@ -586,6 +564,7 @@ export class ShipControls {
         this.render();
       }
     });
+    this.areaSurvey = new AreaSurvey(this, picker, invalidated);
     this.build();
     this.drawer?.addEventListener("toggle", () => {
       this.render();
@@ -615,6 +594,10 @@ export class ShipControls {
       Object.assign(this, { status: null, etag: null, delayed: false, unavailable: false, confirming: null, problem: null });
       this.drafts.clear();
       this.known.clear();
+      if (this.picker?.active(this)) this.picker.stop();
+      for (const axis of ["X", "Y", "Z"]) this.ui["point" + axis + "Input"].value = "";
+      this.areaSurvey.select(this.ship);
+      this.invalidated();
     }
     if (key !== this.key) {
       // The read uses the management key when there is one, so its access changes with it.
@@ -636,6 +619,7 @@ export class ShipControls {
 
   sync(delay) {
     this.feed.sync(delay);
+    this.areaSurvey.sync(delay);
   }
 
   interval() {
@@ -936,9 +920,10 @@ export class ShipControls {
     ui.keys = h("p", { className: "ship-caption ship-keys" }, h("kbd", { text: "PgUp" }), " ", h("kbd", { text: "PgDn" }),
       " ", ui.keysText);
     ui.body = h("div", { className: "ship-body" }, ui.flight, ui.systemsSection);
+    // A survey outlives the controller's connection, so its section stays when the flight controls hide.
     this.container.replaceChildren(
       h("div", { className: "ship-header" }, h("h2", { id: titleId, text: "Ship controls" }), ui.state),
-      ui.meta, ui.notice, ui.delayed, ui.body, ui.historySection, ui.keys, ui.live);
+      ui.meta, ui.notice, ui.delayed, ui.body, this.areaSurvey.element, ui.historySection, ui.keys, ui.live);
     this.container.addEventListener("keydown", event => {
       if (event.key === "Escape" && this.confirming) {
         event.preventDefault();
@@ -1056,8 +1041,22 @@ export class ShipControls {
       } });
     ui.waypoint = owns("flight.goto", select("waypoint", "Waypoint"));
     ui.goto = owns("flight.goto", h("button", { type: "submit", className: "button", text: "Go", dataset: { focus: "goto" } }));
-    const gotoRow = this.intentRow("flight.goto", "Go to waypoint",
-      this.form(() => this.send("flight.goto", "set", ui.waypoint.value), ui.waypoint, ui.goto), { labelFor: ui.waypoint.id });
+    // Or a point: picked on the map, at a cruise height that starts at the craft's altitude.
+    ui.pointPick = owns("flight.goto", h("button", { type: "button", className: "button", text: "Pick on map",
+      "aria-pressed": "false", dataset: { focus: "point-pick" }, onclick: () => this.pickPoint() }));
+    ui.pointXInput = owns("flight.goto", this.numberInput("pointX", { min: -limits.coordinate, max: limits.coordinate,
+      label: "Go to point, X", placeholder: "X" }));
+    ui.pointYInput = owns("flight.goto", this.numberInput("pointY", { min: -limits.coordinate, max: limits.coordinate,
+      label: "Go to point, cruise height Y", placeholder: "Y" }));
+    ui.pointZInput = owns("flight.goto", this.numberInput("pointZ", { min: -limits.coordinate, max: limits.coordinate,
+      label: "Go to point, Z", placeholder: "Z" }));
+    for (const input of [ui.pointXInput, ui.pointYInput, ui.pointZInput]) input.addEventListener("input", () => this.invalidated());
+    ui.pointGo = owns("flight.goto", h("button", { type: "submit", className: "button", text: "Go", dataset: { focus: "point-go" } }));
+    const gotoRow = this.intentRow("flight.goto", "Go to", [
+      this.form(() => this.send("flight.goto", "set", ui.waypoint.value), ui.waypoint, ui.goto),
+      this.form(() => this.goToPoint(), ui.pointXInput, ui.pointYInput, ui.pointZInput, ui.pointGo),
+      h("div", { className: "ship-inline" }, ui.pointPick)
+    ], { labelFor: ui.waypoint.id });
 
     ui.approach = owns("flight.approach", select("approach", "Approach"));
     ui.gate = owns("flight.approach", select("gate", "Starting gate"));
@@ -1074,6 +1073,68 @@ export class ShipControls {
     return h("section", { className: "ship-section ship-flight", "aria-label": "Flight" },
       h("div", { className: "ship-section-heading" }, h("h3", { text: "Flight" })),
       stopRow, altitudeRow, verticalRow, headingRow, speedRow, gotoRow, approachRow, landRow);
+  }
+
+  /** Picks a Go to point on the map: it fills X and Z, and Y when it is empty. Go sends it. */
+  pickPoint() {
+    const { picker, ui } = this;
+    if (!picker) return;
+    if (picker.active(this)) {
+      picker.stop(true);
+      return;
+    }
+    picker.start({ owner: this, button: ui.pointPick, label: "Click the map to set the Go to point", place: position => {
+      for (const [axis, value] of [["X", Math.round(position.x)], ["Z", Math.round(position.z)]]) {
+        ui["point" + axis + "Input"].value = String(value);
+        this.drafts.set("point" + axis, String(value));
+      }
+      this.render();
+      this.invalidated();
+      ui.pointGo.focus();
+    } });
+  }
+
+  /** The Go to point typed or picked, or null while a coordinate is missing. */
+  point() {
+    const values = ["X", "Y", "Z"].map(axis => {
+      const input = this.ui["point" + axis + "Input"];
+      return input.value !== "" && Number.isFinite(input.valueAsNumber) ? input.valueAsNumber : null;
+    });
+    return values.every(value => value !== null) ? { x: values[0], y: values[1], z: values[2] } : null;
+  }
+
+  goToPoint() {
+    const point = this.point();
+    if (!point) {
+      this.reportProblem("flight.goto", "Enter X, Y and Z, or pick a point on the map.");
+      return;
+    }
+    if (this.send("flight.goto", "set", point)) for (const axis of ["X", "Y", "Z"]) this.drafts.delete("point" + axis);
+  }
+
+  /**
+   * Draws the Go to point being chosen and the survey area on the map.
+   * @param {CanvasRenderingContext2D} context
+   * @param project world position to viewport point, or null off screen
+   * @param {string} dimension the dimension on screen
+   */
+  draw(context, project, dimension) {
+    if (!this.ship || this.container.hidden) return;
+    this.areaSurvey.draw(context, project, dimension);
+    const point = this.status?.state === "connected" ? this.point() : null;
+    const at = point && this.status.dimension === dimension ? project(point) : null;
+    if (!at) return;
+    context.save();
+    context.strokeStyle = "#f2c46d";
+    context.lineWidth = 2;
+    context.beginPath();
+    context.arc(at.x, at.y, 7, 0, Math.PI * 2);
+    context.moveTo(at.x - 11, at.y);
+    context.lineTo(at.x + 11, at.y);
+    context.moveTo(at.x, at.y - 11);
+    context.lineTo(at.x, at.y + 11);
+    context.stroke();
+    context.restore();
   }
 
   submitNumber(key, intent) {
@@ -1153,6 +1214,7 @@ export class ShipControls {
       this.renderFlight(log, now);
       this.renderSystems(log, now);
     }
+    this.areaSurvey.render();
     this.renderHistory(log);
   }
 
@@ -1218,6 +1280,14 @@ export class ShipControls {
       const value = this.draft(key, finite(current) ? String(current) : "");
       if (input.value !== value) input.value = value;
     }
+    // The Go to point keeps what was typed or picked; its height starts at the craft's altitude.
+    for (const axis of ["X", "Y", "Z"]) {
+      const input = ui["point" + axis + "Input"];
+      if (document.activeElement === input) continue;
+      const fallback = axis === "Y" && this.marker?.live && finite(this.marker.y) ? String(Math.round(this.marker.y)) : "";
+      const value = this.draft("point" + axis, input.value || fallback);
+      if (input.value !== value) input.value = value;
+    }
     if (document.activeElement !== ui.speedSlider) {
       const speed = Number(ui.speedInput.value || 0);
       ui.speedSlider.value = String(Math.min(speedSliderMax, Number.isFinite(speed) ? speed : 0));
@@ -1238,6 +1308,7 @@ export class ShipControls {
     const waypoint = choose(ui.waypoint, targets.waypoints.map(item => [item.id, item.label]), "Select waypoint",
       this.chartsLoaded("markers"), "No shared waypoints");
     ui.goto.disabled ||= !waypoint;
+    ui.pointPick.disabled ||= !this.picker;
     const approachId = choose(ui.approach, targets.approaches.map(item => [item.id, item.option]), "Select approach",
       this.chartsLoaded("approaches"), "No approaches");
     const gates = targets.approaches.find(item => item.id === approachId)?.gates ?? [];

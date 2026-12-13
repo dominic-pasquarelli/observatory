@@ -8,6 +8,14 @@ updated: 2026-12-13
 
 ## Active focus
 
+Alpha.52 answers the owner's third sweep, of the browser map ([ADR 0031](decisions/0031-map-go-to-and-area-surveys.md)). No in-game protocol change (still 15), so it works with an alpha.50 client.
+
+- **Pick on map:** the ship panel's **Go to** takes a point. **Pick on map** fills X and Z from a click, Y starts at the ship's altitude, and **Go** sends `flight.goto` ([guide](WORLD_MAP.md#control-an-airship)).
+- **Explore area:** draw a rectangle and a cruise height, and the server flies the ship's controller over it in lanes, then revisits missed chunks, until the map has saved terrain for the area. It runs with the browser closed, pauses while nobody is aboard or the controller or telemetry is missing, and stops for a person's command ([guide](WORLD_MAP.md#explore-an-area)).
+- **Open API:** `ObservatorySurveys` for Java mods and `/api/v1/airships/{id}/survey` over HTTP, for the owner's own autopilot mod or any controller ([integration guide](SHIP_CONTROL.md#area-surveys)). Observatory still never steers.
+
+Checked by host tests over simulated flights, the Chromium ship panel tests against a mocked relay, and the survey routes on a real dedicated server without an airship; see the [audit log](audit-log.md). Not checked: any real flight, a real controller, or the owner's pack. **Next:** the manual [gate 61](TESTING_AND_UPDATES.md#validation-gates) once a controller supports Go to a point.
+
 Alpha.51 answers the owner's second palette sweep ([ADR 0030](decisions/0030-palette-build-mode-and-color-picker.md), [guide](PALETTE.md#build-with-a-mix-or-gradient)). No protocol change (still 15), so it works with an alpha.50 server.
 
 - **Color picker:** clicking the swatch opens a picker with a saturation and value square, a hue bar, R G B H S V bars, a hex field and the ten closest blocks.
@@ -147,6 +155,7 @@ Alpha.39 adds airfields, SIDs and STARs built from shared fixes, with altitude a
 
 ## Resume in order
 
+1. Run the manual [gate 61](TESTING_AND_UPDATES.md#validation-gates) for alpha.52 once a controller supports `flight.goto` with a point (the owner's autopilot mod, following [area surveys](SHIP_CONTROL.md#area-surveys)): a picked Go to point, a survey of about 512 × 384 blocks flown while aboard, stepping off and back on, a takeover, a closed browser, and once on a dedicated server. Report whether the map filled in and how many chunks were missed.
 1. Run the manual [gate 60](TESTING_AND_UPDATES.md#validation-gates) for alpha.51 in a cloned world and once in the owner's pack: the color picker in each mode, a mix wall and floor and both gradient spans built for real, the low-stock warnings, **Replace** across a mixed wall, and a dedicated server. Report whether the placed patterns match the preview.
 1. Run the manual gates for alpha.50 in a cloned world and once in the owner's pack. [Gate 13](TESTING_AND_UPDATES.md#validation-gates): two spawners in **Nearby**, inspecting the farther one, and the same from a client joined to a dedicated server. [Gate 59](TESTING_AND_UPDATES.md#validation-gates): refine a gradient and a mix, judge **Fading patches**, and build one **Room** suggestion. Report what the Room tool still needs.
 1. Run the manual [gate 58](TESTING_AND_UPDATES.md#validation-gates) for the alpha.49 panel and overlay pass on a real GPU and in the owner's pack: GUI scales and a small window, the selected mob behind a wall, the HUD legend beside a minimap mod, saved **Labels** and **HUD legend** choices, and a shader pack.

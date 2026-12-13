@@ -2,7 +2,10 @@ package dev.observatory.map;
 
 import com.google.gson.JsonObject;
 import com.sun.net.httpserver.HttpExchange;
+import dev.observatory.api.AreaSurveys;
+import dev.observatory.api.ObservatorySurveys;
 import dev.observatory.api.ShipControls;
+import dev.observatory.control.survey.SurveyJson;
 import dev.observatory.control.ShipControlJson;
 import dev.observatory.control.ShipControlRelay;
 import dev.observatory.map.JsonRequests.Failure;
@@ -24,20 +27,28 @@ final class ControlHttp {
     // Only the controls and commands suffixes belong here. Other airship paths stay with their own routes.
     private static final Pattern PATH = Pattern.compile(
             "/api/v1/airships/(" + UUID_TEXT + ")/(controls|commands)(?:/(" + UUID_TEXT + "))?");
+    private static final Pattern SURVEY_PATH = Pattern.compile(
+            "/api/v1/airships/(" + UUID_TEXT + ")/survey(?:/(pause|resume))?");
     private static final Pattern SEQUENCE = Pattern.compile("0|[1-9][0-9]{0,17}");
     private static final int MAX_MANIFEST = 65_536;
     private static final int MAX_COMMAND = 4_096;
     private static final int MAX_ACKNOWLEDGEMENT = 2_048;
+    private static final int MAX_SURVEY = 1_024;
     private static final String INVALID_QUERY = "Invalid control query";
     private static final String READ_KEY = "Map, telemetry or management access key required";
     private static final String MANAGEMENT_KEY = "Management access key required";
     private static final String CONTROLLER_TOKEN = "Controller token required";
 
     private final ShipControlRelay relay;
+    private final ObservatorySurveys surveys;
     private final NamedTokens controllers;
 
-    ControlHttp(ShipControlRelay relay, String controllerSettings) throws IOException {
+    ControlHttp(ShipControlRelay relay, String controllerSettings) throws IOException { this(relay, null, controllerSettings); }
+
+    /** {@code surveys} may be null, and then survey routes answer 503. */
+    ControlHttp(ShipControlRelay relay, ObservatorySurveys surveys, String controllerSettings) throws IOException {
         this.relay = relay;
+        this.surveys = surveys;
         controllers = NamedTokens.parse(controllerSettings, Set.of(),
                 "OBSERVATORY_CONTROLLERS must be a JSON object mapping distinct controller IDs to distinct tokens.");
     }
@@ -99,6 +110,7 @@ final class ControlHttp {
                     var command = ShipControlJson.decodeCommand(JsonRequests.body(exchange, MAX_COMMAND, "Command"));
                     json.send(encode(relay.send(route.airship(), command)), false);
                 }
+                case SURVEY, SURVEY_ACTION -> serveSurvey(exchange, route, method, presented, map, telemetry, manage, json);
                 case COMMAND -> {
                     String controller = controller(exchange, presented);
                     if (controller == null) return;
@@ -111,6 +123,10 @@ final class ControlHttp {
             }
         } catch (Failure failure) {
             MapHttp.sendText(exchange, failure.status, failure.getMessage());
+        } catch (AreaSurveys.Refused refused) {
+            int status = status(refused.reason());
+            if (status == 503) exchange.getResponseHeaders().set("Retry-After", "1");
+            MapHttp.sendText(exchange, status, refused.getMessage());
         } catch (ShipControls.Conflict conflict) {
             int status = status(conflict.reason());
             if (status == 429 || status == 503) exchange.getResponseHeaders().set("Retry-After", "1");
@@ -118,6 +134,48 @@ final class ControlHttp {
         } catch (IllegalArgumentException invalid) {
             MapHttp.sendText(exchange, 400, "Invalid " + noun(route.kind(), method) + ": " + invalid.getMessage());
         }
+    }
+
+    /**
+     * Reads a craft's survey with the map, telemetry or management key; starts, pauses, resumes and cancels it with the
+     * management key.
+     */
+    private void serveSurvey(HttpExchange exchange, Route route, String method, byte[] presented, byte[] map,
+            byte[] telemetry, byte[] manage, JsonRequests.Response json) throws IOException {
+        boolean management = JsonRequests.matches(manage, presented);
+        if ("GET".equals(method)) {
+            if (!management && !JsonRequests.matches(map, presented) && !JsonRequests.matches(telemetry, presented)) {
+                JsonRequests.unauthorized(exchange, READ_KEY);
+                return;
+            }
+        } else if (!management) {
+            JsonRequests.unauthorized(exchange, MANAGEMENT_KEY);
+            return;
+        }
+        JsonRequests.query(exchange, Set.of(), INVALID_QUERY);
+        if (surveys == null) throw new Failure(503, "Area surveys are unavailable.");
+        UUID airship = route.airship();
+        if (route.kind() == Kind.SURVEY_ACTION) {
+            var survey = route.action().equals("pause") ? surveys.pause(airship) : surveys.resume(airship);
+            json.send(SurveyJson.encode(survey, null), false);
+            return;
+        }
+        switch (method) {
+            case "GET" -> json.send(SurveyJson.encode(surveys.survey(airship).orElse(null), surveys.suggest(airship)), true);
+            case "DELETE" -> json.send(SurveyJson.encode(surveys.cancel(airship), null), false);
+            default -> {
+                var request = SurveyJson.decodeRequest(JsonRequests.body(exchange, MAX_SURVEY, "Survey"));
+                json.send(SurveyJson.encode(surveys.start(airship, request), null), false);
+            }
+        }
+    }
+
+    private static int status(AreaSurveys.Reason reason) {
+        return switch (reason) {
+            case NO_SURVEY -> 404;
+            case MAP_UNAVAILABLE, TOO_MANY_SURVEYS -> 503;
+            default -> 409;
+        };
     }
 
     /** The presenting controller, or null after answering 401. */
@@ -147,6 +205,7 @@ final class ControlHttp {
             case CONTROLS -> "manifest";
             case COMMANDS -> "GET".equals(method) ? "fetch" : "command";
             case COMMAND -> "acknowledgement";
+            case SURVEY, SURVEY_ACTION -> "survey";
         };
     }
 
@@ -162,7 +221,9 @@ final class ControlHttp {
     enum Kind {
         CONTROLS("GET, PUT, DELETE"),
         COMMANDS("GET, POST"),
-        COMMAND("POST");
+        COMMAND("POST"),
+        SURVEY("GET, PUT, DELETE"),
+        SURVEY_ACTION("POST");
 
         final String allow;
         private final Set<String> methods;
@@ -175,9 +236,17 @@ final class ControlHttp {
         boolean allows(String method) { return methods.contains(method); }
     }
 
-    record Route(Kind kind, UUID airship, UUID command) {
+    record Route(Kind kind, UUID airship, UUID command, String action) {
+        Route(Kind kind, UUID airship, UUID command) { this(kind, airship, command, null); }
+
         static Route match(String path) {
             if (path == null) return null;
+            var survey = SURVEY_PATH.matcher(path);
+            if (survey.matches()) {
+                var airship = UUID.fromString(survey.group(1));
+                return survey.group(2) == null ? new Route(Kind.SURVEY, airship, null)
+                        : new Route(Kind.SURVEY_ACTION, airship, null, survey.group(2));
+            }
             var matcher = PATH.matcher(path);
             if (!matcher.matches()) return null;
             var airship = UUID.fromString(matcher.group(1));
@@ -190,6 +259,8 @@ final class ControlHttp {
             return switch (kind) {
                 case CONTROLS -> "PUT".equals(method);
                 case COMMANDS, COMMAND -> "POST".equals(method);
+                case SURVEY -> "PUT".equals(method);
+                case SURVEY_ACTION -> false;
             };
         }
     }

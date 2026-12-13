@@ -76,7 +76,12 @@ final class AirshipHttpApi implements MapHttp.Telemetry {
             new Endpoint("DELETE", "/api/v1/airships/{id}/controls", "controller"),
             new Endpoint("POST", "/api/v1/airships/{id}/commands", "manage"),
             new Endpoint("GET", "/api/v1/airships/{id}/commands?after={sequence}", "controller"),
-            new Endpoint("POST", "/api/v1/airships/{id}/commands/{commandId}", "controller"));
+            new Endpoint("POST", "/api/v1/airships/{id}/commands/{commandId}", "controller"),
+            new Endpoint("GET", "/api/v1/airships/{id}/survey", "telemetry"),
+            new Endpoint("PUT", "/api/v1/airships/{id}/survey", "manage"),
+            new Endpoint("DELETE", "/api/v1/airships/{id}/survey", "manage"),
+            new Endpoint("POST", "/api/v1/airships/{id}/survey/pause", "manage"),
+            new Endpoint("POST", "/api/v1/airships/{id}/survey/resume", "manage"));
 
     private final MinecraftServer server;
     private final List<Endpoint> endpoints;

@@ -133,6 +133,12 @@ Develop with a **64-bit JDK 21**. CI should build distributable JARs and record 
     - With **Replace** on, mine across a wall of one block with a few others mixed in. The first kind and the plan's blocks should refill, other kinds should leave gaps, and your pickaxe should stay in its slot.
     - Repeat on a dedicated server, and on one with an anti-cheat plugin if the owner plays on one. Note any kick, rubber-banding or rejected place.
     - At GUI scales 2, 3 and 4, check the picker window and the build rows in Variation and Gradient fit without overlap, and that the thickness slider shows its value. [ADR 0030](decisions/0030-palette-build-mode-and-color-picker.md)
+61. The Chromium test `src/test/browser/ship-controls.test.cjs` repeats the browser part against a mocked relay: it picks a Go to point and sends it at the cruise height, draws an area, starts a survey and pauses, resumes and cancels it, and shows a view-only survey. Host tests step surveys over simulated flights. Then, by hand, in a cloned world with a craft whose controller supports Go to a point, and once in the owner's pack:
+    - **Pick on map** a point a few hundred blocks away and choose **Go**. The craft should fly there at the cruise height.
+    - Draw an area of about 512 × 384 blocks over unexplored terrain, mostly outside saved detail, and start a survey while aboard. Watch the legs fly, and check the map fills in and the survey completes, or names the chunks it missed.
+    - Step off the craft, or fly away from it: the survey should pause and the craft hold. Board again: it should go on by itself.
+    - Send another flight command while it runs: it should pause as taken over and wait for **Resume**.
+    - Close the browser for a few legs, reopen it, and check the survey kept going. Repeat once on a dedicated server. [ADR 0031](decisions/0031-map-go-to-and-area-surveys.md)
 
 Only report checks actually run. Where diagnostics estimate reachability or future behavior, validate their labels and limits as well as their rendering.
 

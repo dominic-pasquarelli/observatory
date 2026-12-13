@@ -538,7 +538,7 @@ button:disabled, select:disabled { opacity: .55; }
    compass or 3D camera controls (control + 4 px), then 8 px. Every layout keeps that column free below,
    while the top row and the open Navigation panel on the right vary with the width. */
 .navigation-placement { position: absolute; z-index: 4; top: calc(var(--top) + 2 * var(--control) + 32px); left: var(--left); display: flex; align-items: center; gap: 8px; padding: 5px 5px 5px 11px; border: 1px solid #4a8a7d; border-radius: 9px; background: var(--floating); box-shadow: var(--shadow); max-width: calc(100% - var(--left) - var(--right)); font-size: .8rem; }
-#map.placing-navigation:not(.dragging) { cursor: crosshair; }
+#map:is(.placing-navigation, .picking):not(.dragging) { cursor: crosshair; }
 /* Handles of the item selected for editing (map-editor.js). */
 #map[data-handle="move"]:not(.dragging) { cursor: move; }
 #map[data-handle="vertical"]:not(.dragging), #map[data-handle="ceiling"]:not(.dragging) { cursor: ns-resize; }
@@ -613,7 +613,7 @@ button:disabled, select:disabled { opacity: .55; }
 .flight-instruments { position: absolute; z-index: 2; top: calc(var(--top) + 2 * var(--control) + 32px); left: var(--left);
   width: 184px; max-height: calc(100% - var(--top) - var(--bottom) - 2 * var(--control) - 150px); overflow: auto;
   padding: 6px 8px 7px; border: 1px solid var(--edge); border-radius: 10px; background: var(--floating); box-shadow: var(--shadow); }
-.navigation-placement:not([hidden]) + .flight-instruments { top: calc(var(--top) + 3 * var(--control) + 52px); }
+.navigation-placement:not([hidden]) ~ .flight-instruments { top: calc(var(--top) + 3 * var(--control) + 52px); }
 .flight-instruments-header { display: flex; align-items: center; gap: 6px; }
 .flight-instruments h2 { margin: 0; color: var(--muted); font-size: .7rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
 .flight-instruments-status { flex: 1; color: var(--gold); font-size: .66rem; text-align: right; }
@@ -754,6 +754,15 @@ button:disabled, select:disabled { opacity: .55; }
 .ship-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px; border: 1px solid #715842; border-radius: 6px; background: #2d231c; }
 .ship-confirm span { flex: 1 1 100%; color: #f6d7ae; font-weight: 650; }
 .ship-controls .ship-confirm-send { border-color: #4a8a7d; background: #1d3933; color: #a1efdd; }
+/* Explore area (area-survey.js). */
+.survey-form, .survey-status { display: grid; gap: 6px; }
+.survey-form label { flex: none; color: var(--muted); font-size: .7rem; }
+.survey-status { padding: 7px; border: 1px solid var(--divider); border-radius: 6px; background: #18232a; }
+.survey-status[data-state="running"] { border-color: #326459; }
+.survey-status[data-state="paused"] { border-color: #715842; }
+.survey-status strong { color: #dbe6ea; font-size: .76rem; }
+.survey-status progress { width: 100%; height: 6px; accent-color: var(--teal); }
+.ship-controls .button[aria-pressed="true"] { border-color: #4a8a7d; background: #1d3933; color: #a1efdd; }
 .ship-history { display: grid; gap: 4px; max-height: 220px; margin: 0; padding: 0; overflow: auto; list-style: none; scrollbar-width: thin; }
 .ship-history li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 3px 6px; padding: 5px 6px; border-radius: 5px; background: #18232a; }
 .ship-command { min-width: 0; overflow-wrap: anywhere; }

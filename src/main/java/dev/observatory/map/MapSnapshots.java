@@ -164,12 +164,8 @@ final class MapSnapshots implements AutoCloseable {
                 if (surface) {
                     var chunk = new ChunkPos(player.blockPosition());
                     anchors.add(new Anchor(level, chunk, player, null));
-                    int distance = Math.clamp(player.requestedViewDistance(), 2, serverDistance);
-                    var tracking = player.getChunkTrackingView();
-                    if (tracking instanceof ChunkTrackingView.Positioned tracked) {
-                        chunk = tracked.center();
-                        distance = Math.clamp(tracked.viewDistance(), 2, MapCoverage.MAX_DISTANCE);
-                    }
+                    int distance = viewDistance(player, serverDistance);
+                    if (player.getChunkTrackingView() instanceof ChunkTrackingView.Positioned tracked) chunk = tracked.center();
                     coverageAnchors.add(new MapCoverage.Anchor(level, player.getUUID(), chunk,
                             overviewDistance == 0 ? distance : overviewDistance));
                     detailAnchors.add(new MapCoverage.Anchor(level, player.getUUID(), chunk,
@@ -317,6 +313,21 @@ final class MapSnapshots implements AutoCloseable {
                     List.copyOf(worldTiles), world.markers(), List.copyOf(airshipModels)));
         }
         return new Frame(1, System.currentTimeMillis(), List.copyOf(dimensions), List.of(aeronautics));
+    }
+
+    /** The chunks around a player that Minecraft keeps loaded for them, as the map's surveys use it. */
+    static int viewDistance(ServerPlayer player, int serverDistance) {
+        if (player.getChunkTrackingView() instanceof ChunkTrackingView.Positioned tracked) {
+            return Math.clamp(tracked.viewDistance(), 2, MapCoverage.MAX_DISTANCE);
+        }
+        return Math.clamp(player.requestedViewDistance(), 2, serverDistance);
+    }
+
+    /** How many chunks around a player the saved-detail survey captures. */
+    static int detailDistance(ServerPlayer player, MinecraftServer server) {
+        int configured = ObservatoryConfig.mapDetailDistance.get();
+        if (configured != 0) return configured;
+        return viewDistance(player, Math.clamp(server.getPlayerList().getViewDistance(), 2, MapCoverage.MAX_DISTANCE));
     }
 
     private static boolean worldPosition(double x, double y, double z) {

@@ -41,6 +41,7 @@ import { MapNavigation } from "./navigation.js";
 import { MapEditor } from "./map-editor.js";
 import { ChartViewer } from "./chart-viewer.js";
 import { ShipControls } from "./ship-controls.js";
+import { MapPick } from "./map-pick.js";
 import { WebUpdate } from "./web-update.js";
 import { PageLanes, TerrainMotion, leadMillis, leadingProjection, nextPage } from "./terrain-schedule.js";
 import { DetailHold, TextureColors, atlasPageBudget, fadeMillis, terrainTier } from "./terrain-detail.js";
@@ -247,8 +248,12 @@ const mapEditor = new MapEditor({
 });
 // Printable SID, STAR and approach charts, opened by an `observatory:open-chart` event. Reads use the map key.
 new ChartViewer({ session, onDenied: () => session.deny() });
+// Go to points and survey areas picked on the map for the ship panel. A pick only reads coordinates.
+const mapPick = new MapPick({ banner: document.getElementById("map-pick"), map: elements.map,
+  worldAt: navigationPlacementPoint, invalidated: () => invalidateMap(false), onStart: () => navigation.stopPlacement() });
 const shipControls = new ShipControls(document.getElementById("ship-controls"), {
-  session, navigation, managementKey: () => rename.key, onKeyLost: clearManageKey
+  session, navigation, picker: mapPick, managementKey: () => rename.key, onKeyLost: clearManageKey,
+  invalidated: () => invalidateMap(false)
 });
 const webUpdate = new WebUpdate({
   session, managementKey: () => rename.key, saveView: saveViewForUpdate,
@@ -2786,6 +2791,7 @@ function drawMap(now) {
     navigation.draw(context, project, state.view, { threeD: tilted, craft: aided?.marker,
       tunnel: !!aided && navigation.state.ship === aided.ship });
     drawFlightAids(context, project, aided);
+    shipControls.draw(context, project, state.dimension);
     overlay.markers(dimension.models, overheadHulls, marker => markerAge(marker) !== null);
     mapEditor.draw(context, state.view, { threeD: tilted });
     updateCoordinates();
@@ -2978,6 +2984,8 @@ function nearestStructure(point) {
 function selectAt(point) {
   // While a waypoint or gate is being placed, a click places it instead of selecting.
   if (navigation.placeAt(point)) return;
+  // A Go to point or survey corner being picked for the ship panel.
+  if (mapPick.placeAt(point)) return;
   // An open airfield, SID, STAR or approach form takes zones and waypoints from the map.
   if (mapEditor.pick(point)) return;
   const marker = nearestMarker(point);
@@ -3041,6 +3049,7 @@ const cameraInput = bindCameraInput(canvas, {
   // drag or deselects the item selected for editing, then stops following, then closes an open drawer.
   escape: () => {
     if (navigation.stopPlacement(true)) return true;
+    if (mapPick.stop(true)) return true;
     if (closeDrawer(elements, false)) return true;
     if (mapEditor.escape()) return true;
     if (state.following) {
@@ -3053,6 +3062,7 @@ const cameraInput = bindCameraInput(canvas, {
     state.pointer = point;
     updateCoordinates();
     mapEditor.pointer(point);
+    mapPick.pointer(point);
     seedPanel.showPointer(point && state.mode === "2d" ? worldPoint(state, point.x, point.y) : null);
   },
   hover: hoverAt,

@@ -257,7 +257,7 @@ public final class ShipControlJson {
     }
 
     /** A JSON number with no fractional part, within int range. */
-    private static int integer(JsonObject document, String field) {
+    public static int integer(JsonObject document, String field) {
         JsonElement value = document.get(field);
         if (value == null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isNumber()) {
             throw new IllegalArgumentException(field + " must be a whole number");
@@ -269,7 +269,7 @@ public final class ShipControlJson {
         }
     }
 
-    private static Integer optionalInteger(JsonObject document, String field) {
+    public static Integer optionalInteger(JsonObject document, String field) {
         JsonElement value = document.get(field);
         return value == null || value.isJsonNull() ? null : integer(document, field);
     }

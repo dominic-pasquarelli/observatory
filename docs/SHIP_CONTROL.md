@@ -1,7 +1,7 @@
 ---
 title: Ship control relay
 status: living
-updated: 2026-12-03
+updated: 2026-12-13
 ---
 
 # Ship control relay
@@ -19,6 +19,7 @@ The browser map shows a **Ship controls** panel for the selected airship. [Contr
 - Climb and descend steps send `flight.altitude` targets when the controller supports them, and change the `flight.vertical` rate otherwise.
 - It checks values against this contract before sending, and asks first for a control with `confirm: true`.
 - Statuses come from `history`. A `queued` command with a `fetchedAt` time shows as delivered.
+- **Pick on map** fills a `flight.goto` point's X and Z from a click; **Go** sends it. **Explore area** starts an [area survey](#area-surveys).
 
 ## Roles and credentials
 
@@ -212,6 +213,7 @@ Repeating the same final report succeeds. A different report on a finished, expi
 | `POST /api/v1/airships/{id}/commands` | Management key | `200` with the command |
 | `GET /api/v1/airships/{id}/commands?after={sequence}` | The holding controller | `200` with the queued commands, or `304` |
 | `POST /api/v1/airships/{id}/commands/{commandId}` | The holding controller | `200` with the command |
+| `/api/v1/airships/{id}/survey` and its `pause` and `resume` | See [survey HTTP](#survey-http) | |
 
 The routes appear in `GET /api/v1/capabilities` with the scopes `telemetry`, `controller` and `manage`. JSON responses start with `schemaVersion: 1` and carry `X-Observatory-Run`. Errors are plain text:
 
@@ -226,6 +228,105 @@ The routes appear in `GET /api/v1/capabilities` with the scopes `telemetry`, `co
 | `415` | `Expected JSON` |
 | `429` | `The command queue is full.`, with `Retry-After: 1` |
 | `503` | `The control relay is tracking too many airships.` or `Navigation data is unavailable.`, with `Retry-After: 1` |
+
+## Area surveys
+
+An area survey flies a craft over a rectangle until the [browser map](WORLD_MAP.md#explore-an-area) has saved terrain detail for every chunk in it. Observatory plans the legs and sends each one to the craft's controller as an ordinary `flight.goto` point, through this relay. The controller flies; Observatory never steers. A player must stay aboard, because the map saves the terrain that loads around players. [Design record](decisions/0031-map-go-to-and-area-surveys.md)
+
+### What a controller needs
+
+Nothing survey-specific. A controller that runs surveys:
+
+- declares `flight.goto` in its manifest and accepts a point `{"x", "y", "z"}`;
+- flies to the point at its `y` and stays near it until the next command;
+- acknowledges within 10 seconds. `accepted` is enough: arrival is judged from telemetry, not from `completed`;
+- declares `flight.hold` if it can, so a pause or the end of a survey stops the craft;
+- appears in [telemetry](AIRSHIP_TELEMETRY.md), which is how the survey sees the craft.
+
+Survey commands appear in `history` like anyone's. A `rejected` or `failed` Go to pauses the survey with the controller's message.
+
+### How a survey runs
+
+The server checks each survey twice a second while the map runs, and it keeps going with every browser closed:
+
+1. **Lanes:** back and forth along the longer side, from the corner nearest the craft. The lane spacing comes from the terrain-detail capture radius around the nearest player: `2 × (capture − 1) × 16` blocks, clamped to 32–512. A request can set its own.
+2. **Legs:** a leg is reached when the craft is within an eighth of the lane spacing of it, clamped to 8–32 blocks. Legs over chunks that are already mapped are skipped.
+3. **Fill passes:** up to 4 passes then fly to chunks still unmapped, nearest first.
+4. **End:** `complete` when every chunk is mapped, or after the fourth pass with the number still missing. It sends `flight.hold` at the end when the controller declares it.
+
+A survey **pauses** and sends `flight.hold` when it can:
+
+| `reason` | Why | Resumes |
+| --- | --- | --- |
+| `no_player` | No player within 48 blocks across and 96 up or down of the craft | By itself |
+| `no_telemetry`, `wrong_dimension` | Telemetry is older than 5 seconds, or puts the craft in another dimension | By itself |
+| `no_controller`, `no_goto` | No controller holds the craft, or it doesn't declare `flight.goto` | By itself |
+| `map_unavailable` | The map listener isn't running | By itself |
+| `requested` | Someone paused it | With **Resume** |
+| `taken_over` | Another flight command was sent to the craft | With **Resume** |
+| `refused`, `no_answer` | The controller rejected Go to, or let it expire three times | With **Resume** |
+| `stalled` | A minute without getting closer to the leg | With **Resume** |
+
+Only `no_player`, `requested` and `stalled` send a hold; the others can't reach a controller or don't need to. Resuming sends the current leg again.
+
+### Survey HTTP
+
+| Request | Credential | Success |
+| --- | --- | --- |
+| `GET /api/v1/airships/{id}/survey` | Map, telemetry or management key | `200` with `survey` when the craft has one, and `suggestion` |
+| `PUT /api/v1/airships/{id}/survey` | Management key | `200` with the new `survey`. It replaces a running one. |
+| `DELETE /api/v1/airships/{id}/survey` | Management key | `200` with the cancelled `survey` |
+| `POST /api/v1/airships/{id}/survey/pause` | Management key | `200` with the paused `survey` |
+| `POST /api/v1/airships/{id}/survey/resume` | Management key | `200` with the running `survey` |
+
+A `PUT` body has exactly these keys, with whole-block corners, minimum first:
+
+```json
+{"area": {"minX": -256, "minZ": 0, "maxX": 255, "maxZ": 383}, "altitude": 140, "laneSpacing": 96}
+```
+
+`laneSpacing` is optional. A response:
+
+```json
+{"schemaVersion": 1,
+ "survey": {"airshipId": "8ff26128-4042-4a65-af17-7ab6b69f7b7c", "dimension": "minecraft:overworld",
+   "area": {"minX": -256, "minZ": 0, "maxX": 255, "maxZ": 383}, "altitude": 140.0, "laneSpacing": 96,
+   "state": "paused", "reason": "no_player", "message": "No player is near the airship, so no terrain loads around it.",
+   "pass": 0, "legIndex": 3, "legs": [{"x": -255.5, "z": 48.0, "kind": "lane"}],
+   "mappedChunks": 212, "totalChunks": 768, "startedAt": 1765600000000, "updatedAt": 1765600090000},
+ "suggestion": {"laneSpacing": 224, "basis": "Terrain detail is captured 8 chunks around the nearest player.",
+   "altitude": 141.2}}
+```
+
+- `state` is `running`, `paused`, `complete` or `cancelled`. `reason` is set while paused. `message` explains a pause or how it ended.
+- `legs` holds the current pass, the lanes or one fill pass, and `legIndex` the leg being flown. `kind` is `lane` or `fill`; `pass` is 0 for the lanes.
+- `finishedAt` appears once it ends. Times are Unix epoch milliseconds.
+
+Errors are plain text: `400` for a malformed body or an area outside the limits; `404` `No survey for this airship.` for pause, resume or cancel; `409` when telemetry doesn't report the craft, no controller holds it, it lacks Go to, the area is larger than half the detail cache, or the survey has ended; `503` with `Retry-After: 1` when the map isn't running, the server already has 8 surveys, or ship control is off.
+
+### Survey limits
+
+| Limit | Value |
+| --- | --- |
+| Area sides | 16 to 2,048 blocks |
+| Chunks per area | 4,096, and at most half of `detailCacheChunks` |
+| Lane spacing | 32 to 512 blocks |
+| Surveys per server | 8. A new one first replaces a finished one. |
+
+Surveys live in memory and end when the server stops.
+
+### From Java
+
+```java
+import dev.observatory.api.AreaSurveys;
+import dev.observatory.api.ObservatorySurveys;
+
+var surveys = ObservatorySurveys.forServer(server).orElseThrow();
+var survey = surveys.start(shipId, new AreaSurveys.Request(AreaSurveys.Area.of(x1, z1, x2, z2), 140, null));
+// Later: surveys.survey(shipId), pause, resume, cancel.
+```
+
+`start` throws `AreaSurveys.Refused` with a `Reason` when a survey can't start, and `IllegalArgumentException` for an area outside the limits. Any thread may call the methods.
 
 ## Limits and lifetime
 

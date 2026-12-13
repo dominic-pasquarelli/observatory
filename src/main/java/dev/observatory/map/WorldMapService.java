@@ -5,6 +5,8 @@ import dev.observatory.Observatory;
 import dev.observatory.ObservatoryConfig;
 import dev.observatory.api.ObservatoryNavigation;
 import dev.observatory.control.ShipControlService;
+import dev.observatory.control.survey.SurveyManager;
+import dev.observatory.control.survey.SurveyService;
 import dev.observatory.seedmap.SeedMapService;
 import java.io.IOException;
 import java.net.BindException;
@@ -15,6 +17,7 @@ import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.storage.LevelResource;
 import net.neoforged.fml.ModList;
 import net.neoforged.fml.loading.FMLPaths;
@@ -137,7 +140,8 @@ public final class WorldMapService {
             var telemetry = new AirshipHttpApi(server, savedNavigation != null, relay != null);
             var navigation = savedNavigation == null ? null
                     : new NavigationHttp(savedNavigation, System.getenv("OBSERVATORY_MARKER_PUBLISHERS"));
-            var controls = relay == null ? null : new ControlHttp(relay, System.getenv("OBSERVATORY_CONTROLLERS"));
+            var controls = relay == null ? null : new ControlHttp(relay, SurveyService.surveys(server).orElse(null),
+                    System.getenv("OBSERVATORY_CONTROLLERS"));
             String hostVersion = ModList.get().getModContainerById(Observatory.MOD_ID)
                     .map(mod -> mod.getModInfo().getVersion().toString()).orElse("development");
             var browserAssets = new WebMapAssets(FMLPaths.CONFIGDIR.get().resolve("observatory-map"), hostVersion);
@@ -165,6 +169,7 @@ public final class WorldMapService {
             }
             var session = new Session(snapshots, atlas, detailStore, diagnostics, seed, http);
             SESSIONS.put(server, session);
+            SurveyService.link(server, surveyLink(server, detailStore));
             return session;
         } catch (IOException | RuntimeException | Error failure) {
             if (http != null) http.close();
@@ -257,6 +262,7 @@ public final class WorldMapService {
     private static void close(MinecraftServer server) {
         Session session = SESSIONS.remove(server);
         if (session == null) return;
+        SurveyService.link(server, null);
         try {
             session.http().close();
         } finally {
@@ -273,6 +279,22 @@ public final class WorldMapService {
                 }
             }
         }
+    }
+
+    /** Lets area surveys see which chunks have saved detail, and how far around a player it is captured. */
+    private static SurveyService.MapLink surveyLink(MinecraftServer server, MapDetailStore detailStore) {
+        var coverage = new SurveyManager.ChunkCoverage() {
+            @Override public boolean mapped(String dimension, int chunkX, int chunkZ) {
+                return detailStore.ready() && detailStore.hasObservation(dimension, chunkX, chunkZ);
+            }
+
+            @Override public int capacity() { return ObservatoryConfig.detailCacheChunks.get(); }
+        };
+        return new SurveyService.MapLink() {
+            @Override public SurveyManager.ChunkCoverage coverage() { return detailStore.ready() ? coverage : null; }
+
+            @Override public int captureChunks(ServerPlayer player) { return MapSnapshots.detailDistance(player, server); }
+        };
     }
 
     private record Session(MapSnapshots snapshots, MapAtlas atlas, MapDetailStore detailStore,

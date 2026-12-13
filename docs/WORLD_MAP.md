@@ -1,7 +1,7 @@
 ---
 title: Browser world map
 status: living
-updated: 2026-12-10
+updated: 2026-12-13
 ---
 
 # Browser world map
@@ -119,7 +119,8 @@ Select an airship in **Layers**. **Ship controls** appears below its details. A 
   - **All stop** sends at once, without confirmation. **Hold** holds position.
   - The **−25** to **+25** steps send a target altitude, counted from the latest target still in effect or from the airship's current altitude. A target ends the climb even if the browser loses its connection. If the controller only takes climb rates, or the altitude isn't known yet, the steps change the climb rate in blocks per second instead. **Level** stops climbing.
   - Enter a target altitude, climb rate, heading or speed and choose **Go** or **Set**. **−15°** and **+15°** turn from the heading in the field, or from the latest heading target, and send at once. The speed slider covers 0 to 64 blocks per second. Type a higher speed.
-  - **Go to waypoint**, **Fly approach** and **Land at zone** list the dimension's shared waypoints, approaches with a starting gate, and landing zones from **Navigation**.
+  - **Go to**, **Fly approach** and **Land at zone** list the dimension's shared waypoints, approaches with a starting gate, and landing zones from **Navigation**.
+  - **Go to** also takes a point. Choose **Pick on map** and click a spot: X and Z fill in, and Y starts at the airship's altitude, as its cruise height. Check or change them, then choose **Go**. A yellow crosshair marks the point. Esc or **Cancel** stops picking.
 - **Systems** shows the controller's switches, buttons, ranges, selections and winches by group, each with its reported value and when it was reported. A range or selection sends one value when you choose **Apply** or **Set**. A control that the controller marks for confirmation asks first. **Esc** cancels.
 - Each command shows its status next to its control and in **Recent commands**:
 
@@ -138,6 +139,16 @@ Select an airship in **Layers**. **Ship controls** appears below its details. A 
 - The panel refreshes every 2 seconds while it's visible, and every half second while commands are pending. It stops while **Layers** is closed or the tab is hidden. **Navigation** and **Layers** don't open together.
 
 With the management link and a connected controller, while the panel is open, **Page Up** and **Page Down** climb or descend 5 blocks, or change the climb rate by 5 blocks per second. Each press moves one step, and the keys are ignored while you type in a field. There is no **All stop** key, so a stray key press can't stop a ship mid-approach.
+
+### Explore an area
+
+**Explore area**, in **Ship controls**, flies the selected airship back and forth over a rectangle until the map has saved terrain for all of it. Observatory sends each leg to the ship's controller as a **Go to**, so the controller must support Go to a point. Stay aboard: terrain loads around players, so the survey pauses while nobody is near the ship. [How surveys run](SHIP_CONTROL.md#area-surveys)
+
+1. Choose **Draw on map**, click one corner, then the opposite corner. The panel shows the area's size in blocks and chunks, and an estimate of the lanes and distance.
+2. Set **Cruise Y**. It starts at the ship's altitude; pick one clear of hills and buildings, because the controller flies straight between legs. **Lanes every** is optional; it defaults to what the server suggests from how far terrain loads around you.
+3. Choose **Start**. The area and its legs draw on the map, with the leg being flown circled, and the panel shows the chunks mapped and the leg.
+
+The survey runs on the server, so it carries on with the browser closed. It skips parts already mapped, then revisits chunks it missed, up to four times. **Pause**, **Resume** and **Cancel** control it; pausing or finishing asks the controller to hold position. It pauses by itself while nobody is aboard, telemetry is stale or the controller is away, and goes on when that clears. It waits for **Resume** after you send the ship another flight command, when the controller refuses a leg, or when the ship stops getting closer for a minute. Areas can be 16 to 2,048 blocks a side and up to 4,096 chunks. The map's link shows the survey, but only the management link can start or change one.
 
 ### Inspect mobs and structures
 

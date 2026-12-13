@@ -9,9 +9,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import dev.observatory.api.AirshipTelemetry;
+import dev.observatory.api.AreaSurveys;
 import dev.observatory.api.ShipControls;
 import dev.observatory.control.NavigationReferences;
 import dev.observatory.control.ShipControlRelay;
+import dev.observatory.control.survey.SurveyManager;
+import dev.observatory.control.survey.SurveyPlanner;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -289,6 +292,67 @@ class ControlHttpTest {
         var state = new AirshipTelemetry.State(SHIP, dimension, "Test ship", new AirshipTelemetry.Vector(0, 80, 0),
                 null, null, null, null);
         return new AirshipTelemetry.Snapshot(1, System.currentTimeMillis(), 1, 4, "available", false, List.of(state));
+    }
+
+    @Test
+    void surveysAreReadByViewersAndChangedOnlyWithTheManagementKey() throws Exception {
+        String survey = "/api/v1/airships/" + SHIP + "/survey";
+        String body = "{\"area\":{\"minX\":0,\"minZ\":0,\"maxX\":255,\"maxZ\":255},\"altitude\":150,\"laneSpacing\":64}";
+        try (var store = save(); var client = HttpClient.newHttpClient()) {
+            var relay = relay(store);
+            var surveys = new SurveyManager(relay, new SurveyManager.Sources() {
+                @Override public Optional<AirshipTelemetry.Snapshot> telemetry() { return Optional.ofNullable(frame.get()); }
+
+                @Override public SurveyManager.ChunkCoverage coverage() {
+                    return new SurveyManager.ChunkCoverage() {
+                        @Override public boolean mapped(String dimension, int x, int z) { return false; }
+
+                        @Override public int capacity() { return 16_384; }
+                    };
+                }
+            }, System::currentTimeMillis);
+            var controls = new ControlHttp(relay, surveys, "{\"bridge\":\"" + bridge + "\"}");
+            try (var map = MapHttp.builder(MapHttp.payloads(() -> null)).telemetry(null, telemetry).key(read)
+                    .editing(new MapHttp.AirshipEditing(manage, (id, name) -> null)).controls(controls).start(0)) {
+                var idle = json(request(client, map, "GET", survey, read, null));
+                assertFalse(idle.has("survey"));
+                assertEquals(SurveyPlanner.laneSpacing(8), idle.getAsJsonObject("suggestion").get("laneSpacing").getAsInt());
+                for (String token : new String[]{null, read, telemetry, bridge}) {
+                    var refused = request(client, map, "PUT", survey, token, body);
+                    assertEquals(401, refused.statusCode());
+                    assertEquals("Management access key required", refused.body());
+                    assertEquals(401, request(client, map, "POST", survey + "/pause", token, null).statusCode());
+                }
+                assertEquals(401, request(client, map, "GET", survey, bridge, null).statusCode());
+                assertEquals(400, request(client, map, "PUT", survey, manage, body.replace("\"maxZ\":255", "\"maxZ\":255.5")).statusCode());
+                assertEquals(400, request(client, map, "PUT", survey, manage, body.replace("}", ",\"speed\":4}")).statusCode());
+                assertEquals(400, request(client, map, "PUT", survey, manage, body.replace("255", "4095")).statusCode(),
+                        "an area over the chunk limit");
+                var blind = request(client, map, "PUT", survey, manage, body);
+                assertEquals(409, blind.statusCode());
+                assertEquals(AreaSurveys.Reason.NO_TELEMETRY.message(), blind.body());
+
+                frame.set(new AirshipTelemetry.Snapshot(1, System.currentTimeMillis(), 1, 4, "available", false,
+                        List.of(new AirshipTelemetry.State(SHIP, "minecraft:overworld", "Surveyor",
+                                new AirshipTelemetry.Vector(0, 120, 0), null, null, null, null))));
+                assertEquals(409, request(client, map, "PUT", survey, manage, body).statusCode(), "no controller yet");
+                json(request(client, map, "PUT", CONTROLS, bridge, MANIFEST));
+                var started = json(request(client, map, "PUT", survey, manage, body)).getAsJsonObject("survey");
+                assertEquals("running", started.get("state").getAsString());
+                assertEquals(255, started.getAsJsonObject("area").get("maxX").getAsInt());
+                assertEquals("running", json(request(client, map, "GET", survey, telemetry, null))
+                        .getAsJsonObject("survey").get("state").getAsString());
+                assertEquals("paused", json(request(client, map, "POST", survey + "/pause", manage, null))
+                        .getAsJsonObject("survey").get("state").getAsString());
+                assertEquals("running", json(request(client, map, "POST", survey + "/resume", manage, null))
+                        .getAsJsonObject("survey").get("state").getAsString());
+                assertEquals("cancelled", json(request(client, map, "DELETE", survey, manage, null))
+                        .getAsJsonObject("survey").get("state").getAsString());
+                assertEquals(409, request(client, map, "POST", survey + "/resume", manage, null).statusCode());
+                String other = "/api/v1/airships/" + UUID.randomUUID() + "/survey";
+                assertEquals(404, request(client, map, "DELETE", other, manage, null).statusCode());
+            }
+        }
     }
 
     private SavedNavigation save() throws IOException {
