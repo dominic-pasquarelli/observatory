@@ -19,7 +19,7 @@ final class PanelTabs {
     static final List<Group> GROUPS = List.of(
             new Group("mobs", List.of(Tab.NEARBY, Tab.INSPECTOR, Tab.ROUTES)),
             new Group("checks", List.of(Tab.WORLD, Tab.ENCLOSURE, Tab.BEES, Tab.VILLAGE)),
-            new Group("display", List.of(Tab.OVERLAYS, Tab.PALETTE)));
+            new Group("display", List.of(Tab.OVERLAYS, Tab.PALETTE, Tab.SITE)));
 
     /** Every tab once, in the order the navigation column shows them. */
     static final List<Tab> ORDER = order();
@@ -59,6 +59,7 @@ final class PanelTabs {
             case VILLAGE -> "village";
             case OVERLAYS -> "overlays";
             case PALETTE -> "palette";
+            case SITE -> "site";
         });
     }
 }

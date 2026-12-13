@@ -99,6 +99,12 @@ public final class InstantReplace {
         if (!after.isAir() && !after.canBeReplaced()) return;
         BuildPlan plan = BuildMode.plan();
         String broken = BuiltInRegistries.BLOCK.getKey(aimedState.getBlock()).toString();
+        if (plan.bounded()) {
+            // A site plan already says which spots to redo: refill only those, and not with what was there.
+            int wanted = plan.wanted(pos.getX(), pos.getY(), pos.getZ());
+            if (wanted >= 0 && !plan.entries().get(wanted).block().equals(broken)) refill(game, plan, pos, broken);
+            return;
+        }
         var decision = rule.decide(broken, plan.shares().keySet());
         rule = decision.next();
         if (decision.replace()) refill(game, plan, pos, broken);

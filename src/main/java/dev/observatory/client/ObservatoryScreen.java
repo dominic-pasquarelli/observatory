@@ -99,6 +99,7 @@ public final class ObservatoryScreen extends Screen implements PanelHost {
             case ROUTES -> new RoutesSection(this, layout);
             case ENCLOSURE -> new EnclosureSection(this, layout);
             case PALETTE -> new PaletteSection(this, layout);
+            case SITE -> new SiteSection(this, layout);
             case BEES -> new ApiarySection(this, layout);
             case VILLAGE -> new VillageSection(this, layout);
         };

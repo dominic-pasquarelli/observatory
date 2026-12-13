@@ -4,6 +4,7 @@ import dev.observatory.client.gui.PanelStyle;
 import dev.observatory.client.palette.PalettePanel;
 import dev.observatory.client.palette.buildmode.BuildInput;
 import dev.observatory.client.palette.buildmode.BuildMode;
+import dev.observatory.client.palette.site.SiteTools;
 import dev.observatory.model.ApiaryData;
 import dev.observatory.model.InspectionData.AreaScan;
 import dev.observatory.model.InspectionData.Snapshot;
@@ -46,6 +47,12 @@ final class HudCards {
             y = plate(graphics, font, line.text(), y, room, line.bar()) + 2;
         }
         if (BuildMode.marking() != null) return;
+        if (SiteTools.active()) {
+            for (String line : SiteTools.hud()) y = plate(graphics, font, line, y, room, PanelStyle.ACCENT) + 2;
+            String said = SiteTools.message();
+            if (said != null) plate(graphics, font, said, y, room, PanelStyle.WARNING);
+            return;
+        }
         if (!ClientState.enabled) return;
         if (ClientState.inspect) {
             Component key = ClientModEvents.INSPECT.getTranslatedKeyMessage();

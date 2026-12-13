@@ -21,7 +21,7 @@ import java.util.concurrent.CompletableFuture;
 public final class ObservatoryPanel {
     private ObservatoryPanel() {}
 
-    public enum Tab { NEARBY, INSPECTOR, OVERLAYS, WORLD, ROUTES, ENCLOSURE, PALETTE, BEES, VILLAGE }
+    public enum Tab { NEARBY, INSPECTOR, OVERLAYS, WORLD, ROUTES, ENCLOSURE, PALETTE, BEES, VILLAGE, SITE }
     /** {@code ALL} lists mobs and monster spawners; {@code SPAWNERS} lists only the spawners. */
     public enum NearbyCategory { ALL, VILLAGER, LIVESTOCK, HOSTILE, OTHER, SPAWNERS }
     public enum ExportStatus { SAVED, BUSY, NO_OBSERVATION, FAILED }

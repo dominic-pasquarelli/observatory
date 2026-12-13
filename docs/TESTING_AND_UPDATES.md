@@ -149,6 +149,14 @@ Develop with a **64-bit JDK 21**. CI should build distributable JARs and record 
     - Choose a spawner from a **Nearby** row, a farther one than the nearest, and check that the full check is for that spawner. Repeat from a client joined to a dedicated server.
     - Click a trial spawner and check that it says it isn't covered. In the owner's pack, check that modded spawn rules read as not modelled. [Spawner check](SPAWNERS.md) · [ADR 0032](decisions/0032-spawner-check.md)
 
+63. `scripts/site-smoke.sh` repeats the automated part in a clean Survival world: it marks a 5×5 oak deck with **New site** and two clicks, keeps its polished andesite block by clicking it, takes Base from the Palette tab, checks the layout (one kept block, an eight-block accent ring, 24 blocks to place), paints a row on the layer editor by dragging, arms **Build this site**, checks ghosts draw, places the planned block by hand swap, refills a trim block with **Instant replace**, leaves a broken block outside the site empty, and checks the progress count and the saved site file. Then, by hand, and once in the owner's pack:
+    - On an airship deck with Create andesite shafts through it, mark the deck, keep the shaft casing by kind, and give Base, Trim and Accent materials. Check the accent ring hugs each shaft and the trim follows the deck's edge.
+    - Try each preset, **Turn**, a 50% blend and a ramp, and judge whether the result reads as one style. Save a pack and apply it to a second site.
+    - Paint in the world with each brush, with **3×3** and with Shift, and on the layer editor across several layers. Check painted blocks follow the brush and **Erase** returns them to the rules.
+    - Build part of the site in Survival with hand swap and **Instant replace**, and check ghosts disappear as blocks go in and line up with blocks at every side of the site.
+    - Mark a site on an assembled Sable ship, fly the ship, and check the ghosts stay on the deck. Unload and reload the ship and check the Build page says when it can't be found.
+    - Quit and rejoin, and check sites and packs come back. Repeat once on a dedicated server. [Site plans](SITES.md) · [ADR 0033](decisions/0033-site-plans.md)
+
 Only report checks actually run. Where diagnostics estimate reachability or future behavior, validate their labels and limits as well as their rendering.
 
 ## Change-based validation and evidence

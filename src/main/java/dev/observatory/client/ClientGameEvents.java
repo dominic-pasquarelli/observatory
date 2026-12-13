@@ -3,6 +3,9 @@ package dev.observatory.client;
 import dev.observatory.client.palette.BlockColorCatalog;
 import dev.observatory.client.palette.PalettePanel;
 import dev.observatory.client.palette.buildmode.BuildInput;
+import dev.observatory.client.palette.site.SiteGhosts;
+import dev.observatory.client.palette.site.SiteSession;
+import dev.observatory.client.palette.site.SiteTools;
 import dev.observatory.client.palette.buildmode.BuildMode;
 import dev.observatory.client.palette.buildmode.HandSwap;
 import dev.observatory.client.palette.buildmode.InstantReplace;
@@ -84,6 +87,7 @@ public final class ClientGameEvents {
         BlockColorCatalog.tick();
         BuildInput.tick(Minecraft.getInstance());
         InstantReplace.afterTick(Minecraft.getInstance());
+        SiteTools.tick(Minecraft.getInstance());
     }
 
     /** Block traits such as ores and tools come from tags, which each server sends on joining. */
@@ -100,6 +104,8 @@ public final class ClientGameEvents {
         NavigationClient.reset();
         PalettePanel.reset();
         BuildMode.reset();
+        SiteTools.reset();
+        SiteSession.reset();
     }
 
     @SubscribeEvent
@@ -111,6 +117,10 @@ public final class ClientGameEvents {
         }
         if (BuildMode.marking() != null && game.screen == null && game.player != null) {
             markBuild(event, game);
+            return;
+        }
+        if (SiteTools.active() && game.screen == null && game.player != null) {
+            siteTool(event, game);
             return;
         }
         if (!ClientState.enabled || !ClientState.inspect || game.screen != null
@@ -195,9 +205,21 @@ public final class ClientGameEvents {
         }
     }
 
+    /** A Site tool takes left clicks (held, for painting); right returns to the panel. */
+    private static void siteTool(InputEvent.MouseButton.Pre event, Minecraft game) {
+        int button = event.getButton();
+        if (button != GLFW.GLFW_MOUSE_BUTTON_LEFT && button != GLFW.GLFW_MOUSE_BUTTON_RIGHT) return;
+        // Suppress both edges so marking and painting never break, attack, place or use anything.
+        event.setCanceled(true);
+        ClientState.releaseAttack();
+        game.options.keyUse.setDown(false);
+        if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT) SiteTools.leftButton(game, event.getAction() != GLFW.GLFW_RELEASE);
+        else if (event.getAction() == GLFW.GLFW_PRESS) SiteTools.finish();
+    }
+
     @SubscribeEvent
     public static void interaction(InputEvent.InteractionKeyMappingTriggered event) {
-        if ((PalettePanel.picking() || BuildMode.marking() != null) && (event.isAttack() || event.isUseItem() || event.isPickBlock())) {
+        if ((PalettePanel.picking() || BuildMode.marking() != null || SiteTools.active()) && (event.isAttack() || event.isUseItem() || event.isPickBlock())) {
             event.setCanceled(true);
             event.setSwingHand(false);
             ClientState.releaseAttack();
@@ -224,7 +246,10 @@ public final class ClientGameEvents {
     }
 
     @SubscribeEvent
-    public static void renderWorld(RenderLevelStageEvent event) { OverlayRenderer.render(event); }
+    public static void renderWorld(RenderLevelStageEvent event) {
+        OverlayRenderer.render(event);
+        SiteGhosts.render(event);
+    }
 
     @SubscribeEvent
     public static void hud(RenderGuiEvent.Post event) {

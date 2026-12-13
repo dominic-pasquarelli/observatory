@@ -29,6 +29,7 @@ Start with [NEXT](NEXT.md) to resume work. This small index is maintained by han
 | [Village check](VILLAGE_CHECK.md) | Checking a village from a bell or one villager: the walk area, each villager's planned routes now and through a day, where they fall short, and why |
 | [Wander odds](WANDER_ODDS.md) | Where a selected mob's random strolls are likely to go: next-pick odds, area pull and path cost, why deep ground draws more wanders, and which mobs are modelled |
 | [Block color palette](PALETTE.md) | Finding blocks by color, texture tiles and preview walls, gradients, texture mixes, harmonies, effort flags, saved palettes and how block colors and patterns are read |
+| [Site plans](SITES.md) | Marking a real place, keeping blocks, style guides with roles, patterns and blends, style packs, painting, ghosts and building a site, in the world or on a ship |
 | [Compatibility](COMPATIBILITY.md) | Supported-environment policy and limits |
 | [Testing and updates](TESTING_AND_UPDATES.md) | Validation levels, evidence and installation contract |
 | [Roadmap](ROADMAP.md) | Milestone goals and acceptance criteria |

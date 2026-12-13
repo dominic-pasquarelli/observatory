@@ -346,6 +346,7 @@
   "observatory_debug.tabs.purpose.village": "Where villagers can walk",
   "observatory_debug.tabs.purpose.overlays": "What is drawn in the world",
   "observatory_debug.tabs.purpose.palette": "Find and blend block colors",
+  "observatory_debug.tabs.purpose.site": "Plan and build the look of a real place",
   "observatory_debug.overlays.group.inspection": "Inspection",
   "observatory_debug.overlays.group.mobs": "Mob markers",
   "observatory_debug.overlays.group.villagers": "Villagers",

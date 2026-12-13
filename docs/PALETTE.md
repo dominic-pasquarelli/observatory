@@ -10,6 +10,8 @@ The **Palette** tab finds blocks by color. Type a hex color or a block name, tak
 
 With **Build**, the palette also helps you place a mix or gradient: as you place blocks from your inventory, the block the pattern wants at each spot is moved into your hand. **Replace** refills blocks you break with the pattern's block. See [Build with a mix or gradient](#build-with-a-mix-or-gradient).
 
+To plan the look of a whole part of a build, with trim, accents around blocks that must stay and painting by hand, use the **Site** tab, which takes its materials from this one. See [Site plans](SITES.md).
+
 The palette is client-only. It reads your own block models and textures, including resource packs and installed mods, and needs no server permission. Finding blocks never changes the world, your inventory or the server. Only build mode does, and only when you turn it on: it uses your own items and the game's normal placement. [Decision](decisions/0018-client-block-color-palette.md) · [Build mode decision](decisions/0030-palette-build-mode-and-color-picker.md) · [Java calls](CLIENT_API.md#find-blocks-by-color)
 
 ## Open the palette
