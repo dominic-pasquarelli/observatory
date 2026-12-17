@@ -1,7 +1,9 @@
 package dev.observatory.api;
 
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -37,18 +39,38 @@ public final class ShipControls {
     public static final long COMMAND_TIMEOUT_MILLIS = 10_000;
     public static final double MAX_VERTICAL_RATE = 64;
     public static final double MAX_SPEED = 1_024;
+    public static final int MAX_READOUTS = 32;
+    /** A pad stops unless its hold is renewed within this time. */
+    public static final int MIN_HOLD_MILLIS = 500;
+    public static final int MAX_HOLD_MILLIS = 5_000;
+    public static final int DEFAULT_HOLD_MILLIS = 1_500;
 
     public static final String TOGGLE = "toggle";
     public static final String BUTTON = "button";
     public static final String RANGE = "range";
     public static final String SELECT = "select";
     public static final String WINCH = "winch";
+    public static final String PAD = "pad";
 
     public static final String SET = "set";
     public static final String PRESS = "press";
     public static final String EXTEND = "extend";
     public static final String RETRACT = "retract";
     public static final String STOP = "stop";
+    /** Drive a pad in one direction for as long as the sender keeps renewing the command. */
+    public static final String HOLD = "hold";
+    /** End a pad's hold. */
+    public static final String RELEASE = "release";
+
+    /** A pad that is not driving. */
+    public static final String NEUTRAL = "neutral";
+    /** The directions a pad may offer, in display order. */
+    public static final List<String> PAD_DIRECTIONS = List.of("forward", "reverse", "left", "right", "forward-left",
+            "forward-right", "reverse-left", "reverse-right", "up", "down");
+
+    public static final String TONE_GOOD = "good";
+    public static final String TONE_CAUTION = "caution";
+    public static final String TONE_ALERT = "alert";
 
     public static final String EXTENDING = "extending";
     public static final String RETRACTING = "retracting";
@@ -93,12 +115,13 @@ public final class ShipControls {
     private static final Pattern ID = Pattern.compile("[a-z0-9][a-z0-9_-]{0,63}");
     private static final Set<String> ACKNOWLEDGEMENTS = Set.of(ACCEPTED, REJECTED, COMPLETED, FAILED);
     private static final Set<String> MOTIONS = Set.of(EXTENDING, RETRACTING, STOPPED);
+    private static final Set<String> TONES = Set.of(TONE_GOOD, TONE_CAUTION, TONE_ALERT);
     private static final double STEP_TOLERANCE = 1e-6;
 
     private ShipControls() {}
 
     /** A declared control. Each type has its own record. {@link #type()} names it in JSON. */
-    public sealed interface Control permits Toggle, Button, Range, Select, Winch {
+    public sealed interface Control permits Toggle, Button, Range, Select, Winch, Pad {
         String id();
         String label();
         /** Optional section such as Power or Winches. */
@@ -236,10 +259,68 @@ public final class ShipControls {
     }
 
     /**
+     * A direction pad for driving by hand. {@code hold} takes one of {@code directions} and lasts only while the
+     * sender renews it: the relay ends a hold that is not renewed within {@code holdMillis}, and the controller must
+     * then stop. {@code release} ends it at once. With {@code latch}, {@code set} takes a direction or
+     * {@code neutral} and stays until changed. {@code value} is the reported direction, or {@code neutral}.
+     */
+    public record Pad(String id, String label, String group, boolean confirm, String description,
+            List<String> directions, String value, int holdMillis, boolean latch) implements Control {
+        public Pad {
+            id = requireId(id, "Control ID");
+            label = Labels.require(label, MAX_LABEL, "Control label");
+            group = Labels.optional(group, MAX_LABEL, "Control group");
+            description = Labels.optional(description, MAX_DESCRIPTION, "Control description");
+            directions = List.copyOf(Objects.requireNonNull(directions, "directions"));
+            if (directions.isEmpty() || !PAD_DIRECTIONS.containsAll(directions)
+                    || Set.copyOf(directions).size() != directions.size()) {
+                throw new IllegalArgumentException("Pad directions must be distinct and drawn from " + PAD_DIRECTIONS);
+            }
+            if (value == null || !NEUTRAL.equals(value) && !directions.contains(value)) {
+                throw new IllegalArgumentException("Pad value must be neutral or one of its directions");
+            }
+            if (holdMillis < MIN_HOLD_MILLIS || holdMillis > MAX_HOLD_MILLIS) {
+                throw new IllegalArgumentException("Pad holdMillis must be between 500 and 5000");
+            }
+        }
+
+        public Pad(String id, String label, List<String> directions, String value) {
+            this(id, label, null, false, null, directions, value, DEFAULT_HOLD_MILLIS, false);
+        }
+
+        @Override public String type() { return PAD; }
+        @Override public List<String> actions() {
+            return latch ? List.of(HOLD, RELEASE, SET) : List.of(HOLD, RELEASE);
+        }
+    }
+
+    /**
+     * A value the controller reports for display only, such as fuel or who has the helm. {@code value} is a
+     * {@link Flag}, an {@link Amount} or a {@link Text} of at most 48 characters. {@code tone} is null, good, caution
+     * or alert.
+     */
+    public record Readout(String id, String label, String group, Value value, String unit, String tone) {
+        public Readout {
+            id = requireId(id, "Readout ID");
+            label = Labels.require(label, MAX_LABEL, "Readout label");
+            group = Labels.optional(group, MAX_LABEL, "Readout group");
+            if (!(value instanceof Flag || value instanceof Amount || value instanceof Text)) {
+                throw new IllegalArgumentException("Readout value must be a boolean, number or string");
+            }
+            if (value instanceof Text text) Labels.require(text.value(), MAX_LABEL, "Readout value");
+            unit = Labels.optional(unit, MAX_UNIT, "Readout unit");
+            if (tone != null && !TONES.contains(tone)) {
+                throw new IllegalArgumentException("Readout tone must be good, caution or alert");
+            }
+        }
+    }
+
+    /**
      * What a controller can operate on one craft. {@code flight} lists the supported standard intents. Publishing it
      * again renews the hold and updates the reported values.
      */
-    public record Manifest(String label, int ttlSeconds, List<String> flight, List<Control> controls) {
+    public record Manifest(String label, int ttlSeconds, List<String> flight, List<Control> controls, String status,
+            List<Readout> readouts, Map<String, String> unavailable) {
         public Manifest {
             label = Labels.require(label, MAX_LABEL, "Controller label");
             if (ttlSeconds < MIN_TTL_SECONDS || ttlSeconds > MAX_TTL_SECONDS) {
@@ -254,6 +335,25 @@ public final class ShipControls {
             for (var control : controls) {
                 if (!ids.add(control.id())) throw new IllegalArgumentException("Control IDs must be distinct");
             }
+            status = Labels.optional(status, MAX_MESSAGE, "Controller status");
+            readouts = List.copyOf(Objects.requireNonNull(readouts, "readouts"));
+            if (readouts.size() > MAX_READOUTS) throw new IllegalArgumentException("A manifest holds at most 32 readouts");
+            var readoutIds = new HashSet<String>();
+            for (var readout : readouts) {
+                if (!readoutIds.add(readout.id())) throw new IllegalArgumentException("Readout IDs must be distinct");
+            }
+            var reasons = new LinkedHashMap<String, String>();
+            for (var entry : Objects.requireNonNull(unavailable, "unavailable").entrySet()) {
+                if (!ids.contains(entry.getKey()) && !flight.contains(entry.getKey())) {
+                    throw new IllegalArgumentException("unavailable names a control or flight intent the manifest lacks");
+                }
+                reasons.put(entry.getKey(), Labels.require(entry.getValue(), MAX_MESSAGE, "Unavailable reason"));
+            }
+            unavailable = java.util.Collections.unmodifiableMap(reasons);
+        }
+
+        public Manifest(String label, int ttlSeconds, List<String> flight, List<Control> controls) {
+            this(label, ttlSeconds, flight, controls, null, List.of(), Map.of());
         }
 
         public Manifest(String label, List<String> flight, List<Control> controls) {
@@ -265,6 +365,9 @@ public final class ShipControls {
         }
 
         public boolean supports(String intent) { return flight.contains(intent); }
+
+        /** Why the controller will not take commands for this control or intent now, or null. */
+        public String unavailableReason(String id) { return unavailable.get(id); }
     }
 
     /** A command value. The command's control determines which forms it accepts. */
@@ -382,21 +485,44 @@ public final class ShipControls {
      */
     public record Status(UUID airshipId, String dimension, String state, Controller controller, List<String> flight,
             List<Intent> intents, List<Control> controls, int pendingCount, List<Command> history,
-            boolean canCommand) {
+            boolean canCommand, String status, List<Readout> readouts, Map<String, String> unavailable) {
         public Status {
             flight = List.copyOf(flight);
             intents = List.copyOf(intents);
             controls = List.copyOf(controls);
             history = List.copyOf(history);
+            readouts = List.copyOf(readouts);
+            unavailable = java.util.Collections.unmodifiableMap(new LinkedHashMap<>(unavailable));
+        }
+
+        public Status(UUID airshipId, String dimension, String state, Controller controller, List<String> flight,
+                List<Intent> intents, List<Control> controls, int pendingCount, List<Command> history,
+                boolean canCommand) {
+            this(airshipId, dimension, state, controller, flight, intents, controls, pendingCount, history, canCommand,
+                    null, List.of(), Map.of());
         }
     }
+
+    /**
+     * A pad hold that is still in force. The controller drives {@code control} in direction {@code value} only while
+     * the hold is listed, and stops when it is no longer listed or the relay cannot be reached for
+     * {@code remainingMillis}.
+     */
+    public record ActiveHold(UUID commandId, String control, String value, long remainingMillis) {}
 
     /**
      * Commands queued for the fetching controller with a sequence after {@code after}, oldest first. Pass
      * {@code cursor} as the next {@code after}.
      */
-    public record Delivery(UUID airshipId, long after, long cursor, List<Command> commands) {
-        public Delivery { commands = List.copyOf(commands); }
+    public record Delivery(UUID airshipId, long after, long cursor, List<Command> commands, List<ActiveHold> holds) {
+        public Delivery {
+            commands = List.copyOf(commands);
+            holds = List.copyOf(holds);
+        }
+
+        public Delivery(UUID airshipId, long after, long cursor, List<Command> commands) {
+            this(airshipId, after, cursor, commands, List.of());
+        }
     }
 
     /** Why the relay refused a request in its current state. */
@@ -405,6 +531,7 @@ public final class ShipControls {
         NO_CONTROLLER("No controller holds this airship."),
         UNDECLARED_CONTROL("The controller does not declare this control."),
         UNSUPPORTED_INTENT("The controller does not support this flight intent."),
+        CONTROL_UNAVAILABLE("The controller is not taking this command now."),
         UNKNOWN_DIMENSION("The airship's dimension is unknown, so navigation references cannot be checked."),
         UNKNOWN_WAYPOINT("The waypoint does not exist in the airship's dimension."),
         UNKNOWN_APPROACH("The approach does not exist in the airship's dimension."),
@@ -450,10 +577,15 @@ public final class ShipControls {
         if (id.startsWith("flight.")) {
             if (!FLIGHT_INTENTS.contains(id)) throw new IllegalArgumentException("Unknown flight intent");
             if (!manifest.supports(id)) throw new Conflict(Reason.UNSUPPORTED_INTENT);
+            if (manifest.unavailableReason(id) != null) throw new Conflict(Reason.CONTROL_UNAVAILABLE);
             validateIntent(id, request.action(), request.value());
         } else {
             requireId(id, "Control ID");
             var control = manifest.control(id).orElseThrow(() -> new Conflict(Reason.UNDECLARED_CONTROL));
+            // A release always passes, so a stop is never refused.
+            if (manifest.unavailableReason(id) != null && !RELEASE.equals(request.action())) {
+                throw new Conflict(Reason.CONTROL_UNAVAILABLE);
+            }
             validateControl(control, request.action(), request.value());
         }
     }
@@ -516,6 +648,13 @@ public final class ShipControls {
             case Winch winch -> {
                 if (SET.equals(action)) requireAmount(value, winch.min(), winch.max(), "Winch length");
                 else requireNoValue(value);
+            }
+            case Pad pad -> {
+                if (RELEASE.equals(action)) requireNoValue(value);
+                else if (!(value instanceof Text direction) || !(pad.directions().contains(direction.value())
+                        || SET.equals(action) && NEUTRAL.equals(direction.value()))) {
+                    throw new IllegalArgumentException("Pad direction must be one the pad offers");
+                }
             }
         }
     }

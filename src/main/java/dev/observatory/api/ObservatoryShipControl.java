@@ -33,7 +33,10 @@ public interface ObservatoryShipControl {
     /** Ends this controller's hold and expires its queued commands. Returns false when no controller holds the craft. */
     boolean release(String controllerId, UUID airshipId);
 
-    /** Queues a command for the controller that holds the craft, as the management link does. */
+    /**
+     * Queues a command for the controller that holds the craft, as the management link does. Sending a pad's
+     * {@code hold} again with the same {@code requestId} keeps that hold in force.
+     */
     ShipControls.Command send(UUID airshipId, ShipControls.CommandRequest request);
 
     /**

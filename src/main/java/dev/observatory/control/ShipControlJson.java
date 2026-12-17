@@ -22,7 +22,9 @@ import dev.observatory.api.ShipControls.Control;
 import dev.observatory.api.ShipControls.Manifest;
 import dev.observatory.api.ShipControls.Option;
 import dev.observatory.api.ShipControls.Point;
+import dev.observatory.api.ShipControls.Pad;
 import dev.observatory.api.ShipControls.Range;
+import dev.observatory.api.ShipControls.Readout;
 import dev.observatory.api.ShipControls.Select;
 import dev.observatory.api.ShipControls.Toggle;
 import dev.observatory.api.ShipControls.Value;
@@ -44,9 +46,12 @@ public final class ShipControlJson {
             .registerTypeHierarchyAdapter(Value.class, (JsonSerializer<Value>) (value, type, context) -> encodeValue(value))
             .registerTypeHierarchyAdapter(Control.class,
                     (JsonSerializer<Control>) (control, type, context) -> encodeControl(control))
+            .registerTypeAdapter(Readout.class, (JsonSerializer<Readout>) (readout, type, context) -> encodeReadout(readout))
             .create();
     private static final Set<String> MANIFEST_REQUIRED = Set.of("label");
-    private static final Set<String> MANIFEST_OPTIONAL = Set.of("ttlSeconds", "flight", "controls");
+    private static final Set<String> MANIFEST_OPTIONAL = Set.of("ttlSeconds", "flight", "controls", "status", "readouts", "unavailable");
+    private static final Set<String> READOUT_REQUIRED = Set.of("id", "label", "value");
+    private static final Set<String> READOUT_OPTIONAL = Set.of("group", "unit", "tone");
     private static final Set<String> COMMON_REQUIRED = Set.of("id", "label", "type");
     private static final Set<String> COMMON_OPTIONAL = Set.of("group", "confirm", "description");
     private static final Set<String> COMMAND_REQUIRED = Set.of("control", "action", "requestId");
@@ -76,7 +81,37 @@ public final class ShipControlJson {
         for (JsonElement control : optionalArray(body, "controls", ShipControls.MAX_CONTROLS)) {
             controls.add(decodeControl(object(control, "Each control")));
         }
-        return new Manifest(string(body, "label"), ttl == null ? ShipControls.DEFAULT_TTL_SECONDS : ttl, flight, controls);
+        var readouts = new ArrayList<Readout>();
+        for (JsonElement readout : optionalArray(body, "readouts", ShipControls.MAX_READOUTS)) {
+            var fields = object(readout, "Each readout");
+            requireKeys(fields, READOUT_REQUIRED, READOUT_OPTIONAL);
+            Value value = decodeValue(fields.get("value"));
+            if (value == null) throw new IllegalArgumentException("Readout value must be a boolean, number or string");
+            readouts.add(new Readout(string(fields, "id"), string(fields, "label"), optionalString(fields, "group"), value,
+                    optionalString(fields, "unit"), optionalString(fields, "tone")));
+        }
+        var unavailable = new java.util.LinkedHashMap<String, String>();
+        JsonElement reasons = body.get("unavailable");
+        if (reasons != null && !reasons.isJsonNull()) {
+            var fields = object(reasons, "unavailable");
+            if (fields.size() > ShipControls.MAX_CONTROLS + ShipControls.FLIGHT_INTENTS.size()) {
+                throw new IllegalArgumentException("unavailable holds too many entries");
+            }
+            for (String key : fields.keySet()) unavailable.put(key, string(fields, key));
+        }
+        return new Manifest(string(body, "label"), ttl == null ? ShipControls.DEFAULT_TTL_SECONDS : ttl, flight, controls,
+                optionalString(body, "status"), readouts, unavailable);
+    }
+
+    public static JsonObject encodeReadout(Readout readout) {
+        var encoded = new JsonObject();
+        encoded.addProperty("id", readout.id());
+        encoded.addProperty("label", readout.label());
+        if (readout.group() != null) encoded.addProperty("group", readout.group());
+        encoded.add("value", encodeValue(readout.value()));
+        if (readout.unit() != null) encoded.addProperty("unit", readout.unit());
+        if (readout.tone() != null) encoded.addProperty("tone", readout.tone());
+        return encoded;
     }
 
     public static Control decodeControl(JsonObject value) {
@@ -116,7 +151,22 @@ public final class ShipControlJson {
                 yield new Winch(id, label, group, asks, description, number(value, "min"), number(value, "max"),
                         optionalString(value, "unit"), number(value, "value"), optionalString(value, "motion"));
             }
-            default -> throw new IllegalArgumentException("Control type must be toggle, button, range, select or winch");
+            case ShipControls.PAD -> {
+                keys(value, Set.of("directions", "value"), Set.of("holdMillis", "latch"));
+                var directions = new ArrayList<String>();
+                for (JsonElement direction : array(value, "directions", ShipControls.PAD_DIRECTIONS.size())) {
+                    if (!direction.isJsonPrimitive() || !direction.getAsJsonPrimitive().isString()) {
+                        throw new IllegalArgumentException("Pad directions must be strings");
+                    }
+                    directions.add(direction.getAsString());
+                }
+                Integer hold = optionalInteger(value, "holdMillis");
+                Boolean latch = optionalBoolean(value, "latch");
+                yield new Pad(id, label, group, asks, description, directions, string(value, "value"),
+                        hold == null ? ShipControls.DEFAULT_HOLD_MILLIS : hold, latch != null && latch);
+            }
+            default -> throw new IllegalArgumentException(
+                    "Control type must be toggle, button, range, select, winch or pad");
         };
     }
 
@@ -211,6 +261,14 @@ public final class ShipControlJson {
                 if (winch.unit() != null) encoded.addProperty("unit", winch.unit());
                 encoded.addProperty("value", winch.value());
                 if (winch.motion() != null) encoded.addProperty("motion", winch.motion());
+            }
+            case Pad pad -> {
+                var directions = new JsonArray();
+                pad.directions().forEach(directions::add);
+                encoded.add("directions", directions);
+                encoded.addProperty("value", pad.value());
+                encoded.addProperty("holdMillis", pad.holdMillis());
+                encoded.addProperty("latch", pad.latch());
             }
         }
         return encoded;

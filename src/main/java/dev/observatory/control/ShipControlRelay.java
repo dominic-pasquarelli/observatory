@@ -4,7 +4,9 @@ import static dev.observatory.api.ShipControls.ACCEPTED;
 import static dev.observatory.api.ShipControls.COMMAND_TIMEOUT_MILLIS;
 import static dev.observatory.api.ShipControls.CONNECTED;
 import static dev.observatory.api.ShipControls.DISCONNECTED;
+import static dev.observatory.api.ShipControls.COMPLETED;
 import static dev.observatory.api.ShipControls.EXPIRED;
+import static dev.observatory.api.ShipControls.HOLD;
 import static dev.observatory.api.ShipControls.MAX_HISTORY;
 import static dev.observatory.api.ShipControls.MAX_PENDING;
 import static dev.observatory.api.ShipControls.NONE;
@@ -15,6 +17,7 @@ import static dev.observatory.api.ShipControls.SUPERSEDED;
 import dev.observatory.api.ObservatoryShipControl;
 import dev.observatory.api.ShipControls;
 import dev.observatory.api.ShipControls.Acknowledgement;
+import dev.observatory.api.ShipControls.ActiveHold;
 import dev.observatory.api.ShipControls.ApproachStart;
 import dev.observatory.api.ShipControls.Command;
 import dev.observatory.api.ShipControls.CommandRequest;
@@ -166,7 +169,8 @@ public final class ShipControlRelay implements ObservatoryShipControl {
                         || !Objects.equals(original.value(), request.value())) {
                     throw new Conflict(Reason.REQUEST_REUSED);
                 }
-                return original;
+                // Repeating a hold's request keeps it in force.
+                return craft.renew(original, now);
             }
         }
         if (craft == null || !craft.live) throw new Conflict(Reason.NO_CONTROLLER);
@@ -239,7 +243,8 @@ public final class ShipControlRelay implements ObservatoryShipControl {
     private static List<Intent> intents(Manifest manifest) {
         return ShipControls.FLIGHT_INTENTS.stream().map(intent -> {
             String reason = manifest == null ? Reason.NO_CONTROLLER.message()
-                    : manifest.supports(intent) ? null : Reason.UNSUPPORTED_INTENT.message();
+                    : manifest.supports(intent) ? manifest.unavailableReason(intent)
+                    : Reason.UNSUPPORTED_INTENT.message();
             return new Intent(intent, ShipControls.intentActions(intent), reason == null, reason);
         }).toList();
     }
@@ -259,6 +264,8 @@ public final class ShipControlRelay implements ObservatoryShipControl {
         private final UUID id;
         // Commands in sequence order: every unfinished command plus the most recent others.
         private final LinkedHashMap<UUID, Command> commands = new LinkedHashMap<>();
+        // Pad holds in force, by command, with the time each lapses unless renewed.
+        private final Map<UUID, Long> held = new HashMap<>();
         private String controller;
         private Manifest manifest;
         private boolean live;
@@ -274,7 +281,41 @@ public final class ShipControlRelay implements ObservatoryShipControl {
             if (live && now >= expiresAt) end(expiresAt);
             for (var entry : commands.entrySet()) {
                 var command = entry.getValue();
-                if (command.queued() && now >= command.expiresAt()) entry.setValue(withStatus(command, EXPIRED));
+                Long until = held.get(command.commandId());
+                if (until != null && command.pending() && now >= until) {
+                    // Nobody renewed the hold. A controller that started it sees it leave the delivery and stops.
+                    entry.setValue(command.queued() ? withStatus(command, EXPIRED)
+                            : update(command, COMPLETED, "Hold ended.", command.fetchedAt(), until));
+                } else if (command.queued() && now >= command.expiresAt()) {
+                    entry.setValue(withStatus(command, EXPIRED));
+                }
+            }
+            held.keySet().removeIf(commandId -> {
+                var command = commands.get(commandId);
+                return command == null || !command.pending();
+            });
+        }
+
+        /** Keeps a pending hold in force for another hold period. Any other repeated request is returned as it is. */
+        Command renew(Command original, long now) {
+            if (held.containsKey(original.commandId()) && original.pending() && live
+                    && manifest.control(original.control()).orElse(null) instanceof ShipControls.Pad pad) {
+                held.put(original.commandId(), now + pad.holdMillis());
+                touchedAt = now;
+            }
+            return original;
+        }
+
+        /** Ends the pad's holds because a newer pad command takes their place. */
+        private void endHolds(String control, long now) {
+            for (var entry : commands.entrySet()) {
+                var command = entry.getValue();
+                if (!held.containsKey(command.commandId()) || !command.control().equals(control) || !command.pending()) {
+                    continue;
+                }
+                entry.setValue(command.fetchedAt() == null ? withStatus(command, SUPERSEDED)
+                        : update(command, COMPLETED, "Released.", command.fetchedAt(), now));
+                held.remove(command.commandId());
             }
         }
 
@@ -307,6 +348,7 @@ public final class ShipControlRelay implements ObservatoryShipControl {
             expiresAt = at;
             touchedAt = at;
             commands.replaceAll((commandId, command) -> command.pending() ? withStatus(command, EXPIRED) : command);
+            held.clear();
         }
 
         Command requested(UUID requestId) {
@@ -318,7 +360,10 @@ public final class ShipControlRelay implements ObservatoryShipControl {
 
         /** A new set replaces the same control's queued commands that no controller has fetched. */
         Command enqueue(CommandRequest request, long now) {
-            boolean replaces = SET.equals(request.action());
+            var pad = manifest.control(request.control()).orElse(null) instanceof ShipControls.Pad declared
+                    ? declared : null;
+            if (pad != null) endHolds(request.control(), now);
+            boolean replaces = SET.equals(request.action()) || pad != null;
             int pending = 0;
             int replaced = 0;
             for (var command : commands.values()) {
@@ -335,6 +380,7 @@ public final class ShipControlRelay implements ObservatoryShipControl {
                     request.control(), request.action(), request.value(), QUEUED, null, now,
                     now + COMMAND_TIMEOUT_MILLIS, null, null);
             commands.put(command.commandId(), command);
+            if (pad != null && HOLD.equals(request.action())) held.put(command.commandId(), now + pad.holdMillis());
             touchedAt = now;
             prune();
             return command;
@@ -357,8 +403,15 @@ public final class ShipControlRelay implements ObservatoryShipControl {
                 delivered.add(command);
                 cursor = Math.max(cursor, command.sequence());
             }
+            var holds = new ArrayList<ActiveHold>();
+            for (var command : commands.values()) {
+                Long until = held.get(command.commandId());
+                if (until != null && command.pending() && command.value() instanceof Text direction) {
+                    holds.add(new ActiveHold(command.commandId(), command.control(), direction.value(), until - now));
+                }
+            }
             touchedAt = now;
-            return new Delivery(id, after, cursor, delivered);
+            return new Delivery(id, after, cursor, delivered, holds);
         }
 
         Command acknowledge(String controllerId, UUID commandId, Acknowledgement acknowledgement, long now) {
@@ -383,6 +436,7 @@ public final class ShipControlRelay implements ObservatoryShipControl {
             }
             var updated = update(command, next, acknowledgement.message(), command.fetchedAt(), now);
             commands.put(commandId, updated);
+            if (!updated.pending()) held.remove(commandId);
             touchedAt = now;
             prune();
             return updated;
@@ -406,7 +460,9 @@ public final class ShipControlRelay implements ObservatoryShipControl {
             var recent = history.subList(Math.max(0, history.size() - MAX_HISTORY), history.size());
             return new Status(id, dimension, live ? CONNECTED : DISCONNECTED, holder,
                     live ? manifest.flight() : List.of(), live ? intents(manifest) : UNAVAILABLE_INTENTS,
-                    live ? manifest.controls() : List.of(), pending, recent, canCommand);
+                    live ? manifest.controls() : List.of(), pending, recent, canCommand,
+                    live ? manifest.status() : null, live ? manifest.readouts() : List.of(),
+                    live ? manifest.unavailable() : Map.of());
         }
     }
 }

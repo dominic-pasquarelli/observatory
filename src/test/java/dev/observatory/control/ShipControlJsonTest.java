@@ -66,6 +66,59 @@ class ShipControlJsonTest {
     }
 
     @Test
+    void padsReadoutsStatusAndUnavailableReasonsRoundTrip() {
+        var manifest = ShipControlJson.decodeManifest(object("""
+                {"label":"Pilot","flight":["flight.altitude"],"status":"The pilot has the helm.",
+                 "controls":[{"id":"drive","label":"Drive","type":"pad","directions":["forward","reverse","left","right"],
+                   "value":"neutral","latch":true}],
+                 "readouts":[{"id":"fuel","label":"Fuel","group":"Engines","value":62.5,"unit":"%","tone":"caution"},
+                   {"id":"helm","label":"Helm","value":"Cockpit"},{"id":"lift","label":"Lift held","value":true}],
+                 "unavailable":{"drive":"The pilot has the helm.","flight.altitude":"On the ground."}}
+                """));
+        var pad = (ShipControls.Pad) manifest.control("drive").orElseThrow();
+        assertEquals(ShipControls.DEFAULT_HOLD_MILLIS, pad.holdMillis());
+        assertTrue(pad.latch());
+        assertEquals(pad, ShipControlJson.decodeControl(ShipControlJson.encodeControl(pad)));
+        assertEquals(3, manifest.readouts().size());
+        var fuel = ShipControlJson.encodeReadout(manifest.readouts().getFirst());
+        assertEquals(62.5, fuel.get("value").getAsDouble());
+        assertEquals("caution", fuel.get("tone").getAsString());
+        assertEquals("On the ground.", manifest.unavailableReason("flight.altitude"));
+
+        for (String invalid : new String[]{
+                "{\"label\":\"P\",\"controls\":[{\"id\":\"d\",\"label\":\"D\",\"type\":\"pad\",\"directions\":[\"north\"],\"value\":\"neutral\"}]}",
+                "{\"label\":\"P\",\"controls\":[{\"id\":\"d\",\"label\":\"D\",\"type\":\"pad\",\"directions\":[\"left\"],\"value\":\"right\"}]}",
+                "{\"label\":\"P\",\"controls\":[{\"id\":\"d\",\"label\":\"D\",\"type\":\"pad\",\"directions\":[\"left\"],\"value\":\"neutral\",\"holdMillis\":100}]}",
+                "{\"label\":\"P\",\"readouts\":[{\"id\":\"f\",\"label\":\"F\",\"value\":{\"x\":1,\"y\":2,\"z\":3}}]}",
+                "{\"label\":\"P\",\"readouts\":[{\"id\":\"f\",\"label\":\"F\",\"value\":1,\"tone\":\"loud\"}]}",
+                "{\"label\":\"P\",\"readouts\":[{\"id\":\"f\",\"label\":\"F\",\"value\":1},{\"id\":\"f\",\"label\":\"G\",\"value\":2}]}",
+                "{\"label\":\"P\",\"unavailable\":{\"missing\":\"Why\"}}",
+                "{\"label\":\"P\",\"status\":\"two\\nlines\"}",
+        }) {
+            assertThrows(IllegalArgumentException.class, () -> ShipControlJson.decodeManifest(object(invalid)), invalid);
+        }
+    }
+
+    @Test
+    void deliveriesListHoldsAndStatusesCarryReadouts() {
+        var ship = UUID.randomUUID();
+        var hold = new ShipControls.ActiveHold(UUID.randomUUID(), "drive", "forward", 900);
+        var delivery = ShipControlJson.GSON.toJsonTree(new ShipControls.Delivery(ship, 0, 3, java.util.List.of(),
+                java.util.List.of(hold))).getAsJsonObject();
+        var listed = delivery.getAsJsonArray("holds").get(0).getAsJsonObject();
+        assertEquals("forward", listed.get("value").getAsString());
+        assertEquals(900, listed.get("remainingMillis").getAsLong());
+
+        var status = ShipControlJson.GSON.toJsonTree(new ShipControls.Status(ship, null, ShipControls.CONNECTED, null,
+                java.util.List.of(), java.util.List.of(), java.util.List.of(), 0, java.util.List.of(), true, "Ready",
+                java.util.List.of(new ShipControls.Readout("helm", "Helm", null, ShipControls.Value.of("Cockpit"), null,
+                        null)), java.util.Map.of("drive", "Busy."))).getAsJsonObject();
+        assertEquals("Ready", status.get("status").getAsString());
+        assertEquals("Cockpit", status.getAsJsonArray("readouts").get(0).getAsJsonObject().get("value").getAsString());
+        assertEquals("Busy.", status.getAsJsonObject("unavailable").get("drive").getAsString());
+    }
+
+    @Test
     void commandValuesUseTheirNaturalJsonForm() {
         String requestId = UUID.randomUUID().toString().toUpperCase();
         var command = ShipControlJson.decodeCommand(object("{\"control\":\"flight.approach\",\"action\":\"set\","

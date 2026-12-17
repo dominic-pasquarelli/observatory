@@ -1,12 +1,31 @@
 ---
 title: Validation and audit evidence
 status: living
-updated: 2026-12-13
+updated: 2026-12-17
 ---
 
 # Validation and audit evidence
 
 Newest entries first. Record work actually performed: scope, environment, exact checks, actual results, limitations and next action. Do not turn pending tests into passing evidence. [NEXT](NEXT.md) owns the current summary; [testing](TESTING_AND_UPDATES.md) defines evidence levels.
+
+## 2026-12-17 — Alpha.54 hold-to-drive pads, readouts and unavailable controls
+
+Scope: the ship control contract additions of [ADR 0033](decisions/0033-hold-to-drive-pads-readouts-and-unavailable-controls.md): the `pad` control with renewed holds, `status`, `readouts` and `unavailable` on the manifest, `holds` in a controller's delivery, and the browser panel's pad, drive keys, readouts and offered-intent rows.
+
+It covers host tests and the panel in headless Chromium against a mocked relay. It does not cover a real controller, a real flight, a dedicated server or the owner's pack.
+
+Environment: Linux cloud container, Java 21, NeoForge 21.1.265, Node 22, Playwright Chromium with software rendering.
+
+Checks:
+
+- **`./gradlew check`**: passed, 612 Java tests with none failing (606 before). The six new tests cover a hold that lasts only while renewed and can't be revived, a release or newer pad command ending it, a controller failing it, unavailable controls refusing everything but a release, and the JSON forms. `checkApiConsumer` still compiles the example consumer against the changed records.
+- **`node --test "src/test/js/*.test.mjs"`**: 172 of 172 passed (169 before): pad parsing and validation, drive-key diagonals, and readouts, status and unavailable reasons.
+- **`node --test src/test/browser/ship-controls.test.cjs`**: 10 of 10 passed. The new test holds W and sees one hold request repeated with the same `requestId`, a new hold for the W+A diagonal, a `release` on key up and nothing sent afterwards; a pointer hold released when the window loses focus; Cruise sending `set`; and a pad listed in `unavailable` disabled with the controller's reason while Neutral stays enabled.
+- **Documentation:** relative links in the changed documents resolved.
+
+Limitations: the mocked relay doesn't lapse holds, so the lapse is covered only by the Java relay tests with an injected clock. No controller implementation was exercised, and the stop rules depend on the controller following them.
+
+Next action: fly a ship with a controller that declares a pad, as [NEXT](NEXT.md) lists.
 
 ## 2026-12-13 — Alpha.53 spawner check ported onto main
 

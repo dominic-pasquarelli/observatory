@@ -1,8 +1,9 @@
 /**
  * The ship control panel for the selected airship (docs/SHIP_CONTROL.md). A controller on the ship, such as a
  * CC: Tweaked computer, declares its controls and carries out the commands Observatory relays. Observatory never
- * actuates anything. The panel shows the controller's connection, the nine standard flight intents, the controls
- * the controller declares, grouped as it groups them, and recent commands. Every value and status is what the
+ * actuates anything. The panel shows the controller's connection, its status line and readouts, the standard flight
+ * intents it offers, the controls it declares, grouped as it groups them, and recent commands. A direction pad drives
+ * only while it is held: the panel renews the hold, and the relay ends one that stops being renewed. Every value and status is what the
  * controller reports, not proof of a physical effect. Telemetry stays the source of truth for position.
  *
  * `GET /api/v1/airships/{id}/controls` is a feed on the map's session (feed.js). It polls only while the panel is
@@ -33,7 +34,22 @@ const relayStatuses = new Set(["queued", "accepted", ...finalStatuses]);
 // Statuses of a command that didn't or won't take effect, so it can't be the base of the next step.
 const ineffective = new Set(["rejected", "failed", "expired", "superseded", "unsent", "refused"]);
 const states = new Set(["connected", "disconnected", "none"]);
-const controlTypes = new Set(["toggle", "button", "range", "select", "winch"]);
+const controlTypes = new Set(["toggle", "button", "range", "select", "winch", "pad"]);
+/** The directions a pad may offer, with their labels, arrows and place in the pad's grid (row, column). */
+export const padDirections = Object.freeze({
+  "forward-left": { label: "Forward left", arrow: "↖", cell: [1, 1] },
+  forward: { label: "Forward", arrow: "↑", cell: [1, 2] },
+  "forward-right": { label: "Forward right", arrow: "↗", cell: [1, 3] },
+  left: { label: "Left", arrow: "←", cell: [2, 1] },
+  right: { label: "Right", arrow: "→", cell: [2, 3] },
+  "reverse-left": { label: "Reverse left", arrow: "↙", cell: [3, 1] },
+  reverse: { label: "Reverse", arrow: "↓", cell: [3, 2] },
+  "reverse-right": { label: "Reverse right", arrow: "↘", cell: [3, 3] },
+  up: { label: "Up", arrow: "⤒", cell: [1, 4] },
+  down: { label: "Down", arrow: "⤓", cell: [3, 4] }
+});
+const tones = new Set(["good", "caution", "alert"]);
+const holdLimits = Object.freeze({ min: 500, max: 5000, standard: 1500 });
 const motions = new Set(["extending", "retracting", "stopped"]);
 const controlIdPattern = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const navigationIdPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
@@ -139,8 +155,35 @@ export function readControl(value) {
       if (!bounded || !finite(value.value)) return null;
       return { ...control, min: value.min, max: value.max, unit: line(value.unit, 16), value: value.value,
         motion: motions.has(value.motion) ? value.motion : null };
+    case "pad": {
+      const directions = [...new Set(Array.isArray(value.directions) ? value.directions : [])]
+        .filter(direction => Object.hasOwn(padDirections, direction));
+      if (!directions.length) return null;
+      const holdMillis = Number.isInteger(value.holdMillis) && value.holdMillis >= holdLimits.min
+        && value.holdMillis <= holdLimits.max ? value.holdMillis : holdLimits.standard;
+      return { ...control, directions, holdMillis, latch: value.latch === true,
+        value: directions.includes(value.value) ? value.value : "neutral" };
+    }
   }
   return null;
+}
+
+/** A display-only value the controller reports, or null when it doesn't follow the contract. */
+export function readReadout(value) {
+  if (!value || typeof value !== "object" || typeof value.id !== "string" || !controlIdPattern.test(value.id)) return null;
+  const label = line(value.label, 48);
+  const shown = typeof value.value === "string" ? line(value.value, 48)
+    : typeof value.value === "boolean" || finite(value.value) ? value.value : null;
+  if (!label || shown === null) return null;
+  return { id: value.id, label, group: line(value.group, 48), value: shown, unit: line(value.unit, 16),
+    tone: tones.has(value.tone) ? value.tone : null };
+}
+
+/** A readout's value as text. */
+export function readoutText(readout) {
+  if (typeof readout.value === "boolean") return readout.value ? "Yes" : "No";
+  if (typeof readout.value === "string") return readout.value;
+  return formatNumber(readout.value) + (readout.unit ? " " + readout.unit : "");
 }
 
 /** A relayed command with its latest status, or null when it doesn't follow the contract. */
@@ -183,6 +226,7 @@ export function readControls(data, airshipId) {
       ?? (connected ? "The controller does not support this flight intent." : "No controller holds this airship.");
     return [id, { id, enabled, reason }];
   }));
+  const offered = new Set(connected && Array.isArray(data.flight) ? data.flight.filter(id => flightIntents.includes(id)) : []);
   const controls = [];
   for (const value of connected && Array.isArray(data.controls) ? data.controls.slice(0, 64) : []) {
     const control = readControl(value);
@@ -192,7 +236,12 @@ export function readControls(data, airshipId) {
     .sort((a, b) => a.sequence - b.sequence).slice(-32);
   return {
     airshipId, state: data.state, dimension: typeof data.dimension === "string" ? data.dimension : null,
-    controller: readController(data.controller), intents, controls,
+    controller: readController(data.controller), intents, offered, controls,
+    statusLine: connected ? line(data.status, 160) : null,
+    readouts: (connected && Array.isArray(data.readouts) ? data.readouts.slice(0, 32) : []).map(readReadout)
+      .filter((readout, index, all) => readout && all.findIndex(other => other?.id === readout.id) === index),
+    unavailable: new Map(Object.entries(connected && data.unavailable && typeof data.unavailable === "object"
+      ? data.unavailable : {}).map(([id, reason]) => [id, line(reason, 160)]).filter(([, reason]) => reason)),
     pendingCount: Number.isSafeInteger(data.pendingCount) && data.pendingCount >= 0 ? data.pendingCount : 0,
     history, canCommand: data.canCommand === true
   };
@@ -218,6 +267,7 @@ export function controlActions(control) {
   switch (control.type) {
     case "button": return ["press"];
     case "winch": return ["extend", "retract", "stop", "set"];
+    case "pad": return control.latch ? ["hold", "release", "set"] : ["hold", "release"];
     default: return ["set"];
   }
 }
@@ -284,6 +334,10 @@ export function controlProblem(control, action, value) {
     case "winch":
       if (action === "set") return amountProblem(value, control.min, control.max, "Winch length");
       return value == null ? null : "This action takes no value";
+    case "pad":
+      if (action === "release") return value == null ? null : "This action takes no value";
+      return control.directions.includes(value) || action === "set" && value === "neutral" ? null
+        : "Pad direction must be one the pad offers";
   }
   return "Unknown control type";
 }
@@ -301,7 +355,10 @@ export function commandProblem(status, control, action, value) {
     return intent.enabled ? intentProblem(control, action, value) : intent.reason;
   }
   const declared = status.controls.find(candidate => candidate.id === control);
-  return declared ? controlProblem(declared, action, value) : "The controller does not declare this control.";
+  if (!declared) return "The controller does not declare this control.";
+  // A release is a stop, so it is sent even while the controller reports the control unavailable.
+  const unavailable = action === "release" ? null : status.unavailable?.get(control);
+  return unavailable ?? controlProblem(declared, action, value);
 }
 
 /** A range value moved to the nearest whole step from `min` within the bounds. */
@@ -472,6 +529,11 @@ export function describeCommand(entry, { controls = [], targets = flightTargets(
   const control = controls.find(item => item.id === entry.control);
   const label = control?.label ?? entry.control;
   if (entry.action === "press") return "Press " + label;
+  if (control?.type === "pad" || entry.action === "hold" || entry.action === "release") {
+    const direction = padDirections[value]?.label ?? (value === "neutral" ? "Neutral" : value);
+    if (entry.action === "release") return label + ": released";
+    return entry.action === "hold" ? `${label}: ${direction} while held` : `${label} → ${direction}`;
+  }
   if (entry.action !== "set") return label + ": " + entry.action;
   if (typeof value === "boolean") return label + " → " + (value ? "On" : "Off");
   if (control?.type === "select") return label + " → " + (control.options.find(option => option.value === value)?.label ?? value);
@@ -490,8 +552,25 @@ export function reportedValue(control) {
       const motion = control.motion ? " · " + control.motion[0].toUpperCase() + control.motion.slice(1) : "";
       return formatNumber(control.value) + " of " + formatNumber(control.max) + unit + motion;
     }
+    case "pad": return padDirections[control.value]?.label ?? "Neutral";
   }
   return "";
+}
+
+/**
+ * The pad direction for the drive keys held down, or null. W and S are forward and reverse, A and D left and right,
+ * R and F up and down. Two keys make a diagonal when the pad offers it; otherwise the key pressed last wins.
+ * `keys` lists the held keys, oldest first.
+ */
+export function keyDirection(keys, directions) {
+  const single = { w: "forward", s: "reverse", a: "left", d: "right", r: "up", f: "down" };
+  const held = keys.map(key => single[key]).filter(direction => direction && directions.includes(direction));
+  if (!held.length) return null;
+  const latest = held[held.length - 1];
+  const along = held.findLast(direction => direction === "forward" || direction === "reverse");
+  const across = held.findLast(direction => direction === "left" || direction === "right");
+  const diagonal = along && across ? along + "-" + across : null;
+  return diagonal && directions.includes(diagonal) && latest !== "up" && latest !== "down" ? diagonal : latest;
 }
 
 function editingTarget(target) {
@@ -556,6 +635,11 @@ export class ShipControls {
     this.systemsSignature = "";
     this.historySignature = "";
     this.rows = new Map();
+    // The pad hold this tab keeps in force: {control, direction, entry, timer, renewedAt}.
+    this.holding = null;
+    this.driveKeys = [];
+    this.cruise = new Set();
+    this.readoutSignature = "";
     this.drawer = container.closest("details");
     this.feed = createFeed(session, {
       name: "shipControls", cycle: request => this.poll(request), interval: () => this.interval(), timeout: 5000,
@@ -570,8 +654,15 @@ export class ShipControls {
       this.render();
       this.sync(0);
     });
-    document.addEventListener("visibilitychange", () => this.sync(0));
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) this.letGo();
+      this.sync(0);
+    });
     document.addEventListener("keydown", event => this.keydown(event));
+    document.addEventListener("keyup", event => this.keyup(event));
+    // A hold must not outlive the pointer or keys that made it.
+    globalThis.addEventListener?.("blur", () => this.letGo());
+    globalThis.addEventListener?.("pagehide", () => this.letGo());
   }
 
   /**
@@ -590,6 +681,8 @@ export class ShipControls {
     this.ready = ready;
     this.reduced = reduced;
     if (changed) {
+      this.letGo();
+      this.cruise.clear();
       this.feed.stop();
       Object.assign(this, { status: null, etag: null, delayed: false, unavailable: false, confirming: null, problem: null });
       this.drafts.clear();
@@ -753,8 +846,118 @@ export class ShipControls {
       command: null, created, announced: null };
     this.local.set(entry.requestId, entry);
     this.trimLocal();
+    this.sent = entry;
     this.post(entry);
     return true;
+  }
+
+  /**
+   * Starts driving pad `control` in `direction` and keeps the hold in force until `endHold`. A hold already running
+   * in another direction is replaced; the relay ends the earlier one.
+   */
+  startHold(control, direction) {
+    if (this.holding?.control === control && this.holding.direction === direction) return;
+    this.stopRenewing();
+    const pad = this.status?.controls.find(candidate => candidate.id === control);
+    if (!pad || !this.send(control, "hold", direction)) return;
+    const holding = { control, direction, entry: this.sent, renewedAt: Date.now(), holdMillis: pad.holdMillis };
+    holding.timer = setInterval(() => this.renewHold(holding), Math.max(150, Math.floor(pad.holdMillis / 3)));
+    this.holding = holding;
+    this.render();
+  }
+
+  stopRenewing() {
+    if (!this.holding) return null;
+    const holding = this.holding;
+    clearInterval(holding.timer);
+    this.holding = null;
+    return holding;
+  }
+
+  /** Ends the hold on `control` and tells the controller to stop. */
+  endHold(control = this.holding?.control) {
+    const holding = this.holding?.control === control ? this.stopRenewing() : null;
+    if (!holding) return;
+    // The release is sent even when the hold itself never arrived, so a stop is never skipped.
+    this.send(holding.control, "release");
+    this.render();
+  }
+
+  /** Releases every key and any hold, as when the window loses focus. */
+  letGo() {
+    this.driveKeys = [];
+    this.endHold();
+  }
+
+  /** Repeats the hold's request, which keeps it in force on the relay. Stops when the relay or controller ended it. */
+  async renewHold(holding) {
+    const entry = holding.entry;
+    if (this.holding !== holding || entry.state === "sending") return;
+    const lost = message => {
+      if (this.holding !== holding) return;
+      this.stopRenewing();
+      this.driveKeys = [];
+      if (message) this.reportProblem(holding.control, message);
+      else this.render();
+    };
+    if (entry.state !== "sent" || isFinished(this.entryStatus(entry))) {
+      lost(entry.state === "sent" ? entry.command?.message ?? "The controller ended the hold." : entry.error);
+      return;
+    }
+    const abort = new AbortController();
+    const timeout = setTimeout(() => abort.abort(), holding.holdMillis);
+    try {
+      const response = await this.fetch("/api/v1/airships/" + entry.ship + "/commands", {
+        method: "POST", signal: abort.signal, cache: "no-store", credentials: "omit", redirect: "error",
+        referrerPolicy: "no-referrer",
+        headers: { Authorization: "Bearer " + this.managementKey(), "Content-Type": "application/json",
+          Accept: "application/json" },
+        body: JSON.stringify({ control: entry.control, action: entry.action, value: entry.value,
+          requestId: entry.requestId })
+      });
+      if (!response.ok) throw new Error("HTTP " + response.status);
+      const command = readCommand(await response.json());
+      if (!command || command.requestId !== entry.requestId) throw new Error("Unexpected command response");
+      entry.command = command;
+      holding.renewedAt = Date.now();
+      if (isFinished(command.status)) lost(command.message ?? "The controller ended the hold.");
+    } catch {
+      // The relay ends a hold nobody renews, so the ship has stopped by the time this is shown.
+      if (Date.now() - holding.renewedAt > holding.holdMillis) lost("Lost contact with Observatory, so the hold ended.");
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  /** The first pad the controller declares, which the drive keys operate. */
+  keyPad() {
+    return this.status?.controls.find(control => control.type === "pad") ?? null;
+  }
+
+  /** Applies the held drive keys to the pad: hold the direction they make, or let go. */
+  applyDriveKeys() {
+    const pad = this.keyPad();
+    if (!pad) return;
+    const direction = keyDirection(this.driveKeys, pad.directions);
+    if (this.cruise.has(pad.id)) {
+      if (direction) this.request(pad.id, "set", direction, `Cruise ${padDirections[direction].label.toLowerCase()}?`, "Cruise");
+    } else if (direction) this.startHold(pad.id, direction);
+    else this.endHold(pad.id);
+  }
+
+  keyup(event) {
+    const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+    if (!this.driveKeys.includes(key)) return;
+    this.driveKeys = this.driveKeys.filter(held => held !== key);
+    if (!this.cruise.has(this.keyPad()?.id)) this.applyDriveKeys();
+  }
+
+  /** Stops the pad: ends a hold, and clears a latched direction. */
+  neutral(pad) {
+    this.driveKeys = [];
+    if (this.holding?.control === pad.id) this.endHold(pad.id);
+    else if (pad.latch) this.send(pad.id, "set", "neutral");
+    else this.send(pad.id, "release");
   }
 
   /** Sends a request that Observatory didn't receive again, with the same requestId. */
@@ -856,6 +1059,22 @@ export class ShipControls {
 
   keydown(event) {
     if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+    const pad = "wasdrf ".includes(key) && this.visible() && this.commandable() && !editingTarget(event.target)
+      && !(event.target instanceof Element && event.target.closest("button, a, summary") && key === " ") ? this.keyPad() : null;
+    if (pad && key === " ") {
+      event.preventDefault();
+      if (!event.repeat) this.neutral(pad);
+      return;
+    }
+    if (pad && keyDirection([key], pad.directions)) {
+      event.preventDefault();
+      if (!event.repeat && !this.driveKeys.includes(key)) {
+        this.driveKeys.push(key);
+        this.applyDriveKeys();
+      }
+      return;
+    }
     if (event.key !== "PageUp" && event.key !== "PageDown") return;
     if (!this.visible() || !this.commandable() || editingTarget(event.target) || !this.plan().mode) return;
     event.preventDefault();
@@ -906,6 +1125,8 @@ export class ShipControls {
     ui.delayed = h("p", { className: "ship-notice", dataset: { kind: "delayed" }, hidden: true,
       text: "Couldn’t refresh ship controls. Retrying…" });
     ui.live = h("p", { className: "visually-hidden", "aria-live": "polite" });
+    ui.statusLine = h("p", { className: "ship-status-line", hidden: true });
+    ui.readouts = h("dl", { className: "ship-readouts", hidden: true });
     ui.flight = this.buildFlight();
     ui.systems = h("div", { className: "ship-groups" });
     ui.systemsSection = h("section", { className: "ship-section", "aria-label": "Systems" },
@@ -919,11 +1140,13 @@ export class ShipControls {
     ui.keysText = h("span");
     ui.keys = h("p", { className: "ship-caption ship-keys" }, h("kbd", { text: "PgUp" }), " ", h("kbd", { text: "PgDn" }),
       " ", ui.keysText);
-    ui.body = h("div", { className: "ship-body" }, ui.flight, ui.systemsSection);
+    ui.driveKeys = h("p", { className: "ship-caption ship-drive-keys", hidden: true });
+    ui.body = h("div", { className: "ship-body" }, ui.statusLine, ui.readouts, ui.flight, ui.systemsSection);
     // A survey outlives the controller's connection, so its section stays when the flight controls hide.
     this.container.replaceChildren(
       h("div", { className: "ship-header" }, h("h2", { id: titleId, text: "Ship controls" }), ui.state),
-      ui.meta, ui.notice, ui.delayed, ui.body, this.areaSurvey.element, ui.historySection, ui.keys, ui.live);
+      ui.meta, ui.notice, ui.delayed, ui.body, this.areaSurvey.element, ui.historySection, ui.keys, ui.driveKeys,
+      ui.live);
     this.container.addEventListener("keydown", event => {
       if (event.key === "Escape" && this.confirming) {
         event.preventDefault();
@@ -1070,9 +1293,10 @@ export class ShipControls {
     const landRow = this.intentRow("flight.land", "Land at zone",
       this.form(() => this.send("flight.land", "set", ui.zone.value), ui.zone, ui.land), { labelFor: ui.zone.id });
 
+    ui.notOffered = h("p", { className: "ship-caption", hidden: true });
     return h("section", { className: "ship-section ship-flight", "aria-label": "Flight" },
       h("div", { className: "ship-section-heading" }, h("h3", { text: "Flight" })),
-      stopRow, altitudeRow, verticalRow, headingRow, speedRow, gotoRow, approachRow, landRow);
+      stopRow, altitudeRow, verticalRow, headingRow, speedRow, gotoRow, approachRow, landRow, ui.notOffered);
   }
 
   /** Picks a Go to point on the map: it fills X and Z, and Y when it is empty. Go sends it. */
@@ -1211,6 +1435,7 @@ export class ShipControls {
 
     const log = this.log();
     if (connected) {
+      this.renderReadouts();
       this.renderFlight(log, now);
       this.renderSystems(log, now);
     }
@@ -1218,10 +1443,43 @@ export class ShipControls {
     this.renderHistory(log);
   }
 
+  /** The controller's status line and display-only readouts. */
+  renderReadouts() {
+    const { ui, status } = this;
+    setText(ui.statusLine, status.statusLine ?? "");
+    setHidden(ui.statusLine, !status.statusLine);
+    setHidden(ui.readouts, !status.readouts.length);
+    const signature = JSON.stringify(status.readouts);
+    if (signature === this.readoutSignature) return;
+    this.readoutSignature = signature;
+    ui.readouts.replaceChildren(...status.readouts.map(readout => h("div", { className: "ship-readout-item",
+      dataset: { tone: readout.tone ?? "plain", readout: readout.id }, title: readout.group },
+    h("dt", { text: readout.label }), h("dd", { text: readoutText(readout) }))));
+  }
+
+  /** Whether the controller's manifest names `intent`. One it leaves out has no row. */
+  offered(intent) {
+    return this.status?.offered.has(intent) === true;
+  }
+
   renderFlight(log, now) {
     const { ui, status } = this;
     const commandable = this.commandable();
     const targets = this.charts();
+    // Only what this controller flies is shown; the rest is named in one line.
+    const names = { "flight.vertical": "vertical rate", "flight.altitude": "altitude", "flight.heading": "heading",
+      "flight.speed": "speed", "flight.hold": "hold", "flight.stop": "all stop", "flight.goto": "go to",
+      "flight.approach": "approaches", "flight.land": "landing" };
+    const missing = flightIntents.filter(intent => !this.offered(intent));
+    for (const intent of flightIntents) {
+      if (intent !== "flight.stop" && intent !== "flight.hold") setHidden(this.intentRows.get(intent).row, !this.offered(intent));
+    }
+    setHidden(this.intentRows.get("flight.stop").row, !this.offered("flight.stop") && !this.offered("flight.hold"));
+    setHidden(ui.stop, !this.offered("flight.stop"));
+    setHidden(ui.hold, !this.offered("flight.hold"));
+    setHidden(ui.flight, missing.length === flightIntents.length);
+    setText(ui.notOffered, missing.length ? "This controller doesn’t offer: " + missing.map(intent => names[intent]).join(", ") + "." : "");
+    setHidden(ui.notOffered, !missing.length);
     for (const intent of flightIntents) {
       const usable = this.usable(intent);
       const { row, reason, last, problem } = this.intentRows.get(intent);
@@ -1229,7 +1487,7 @@ export class ShipControls {
       setText(problem, issue);
       setHidden(problem, !issue);
       for (const element of this.intentInputs.get(intent)) element.disabled = !usable;
-      const why = commandable && !usable ? status.intents.get(intent).reason : "";
+      const why = commandable && !usable && this.offered(intent) ? status.intents.get(intent).reason : "";
       setText(reason, why);
       setHidden(reason, !why);
       row.dataset.disabled = String(!usable && !(intent === "flight.stop" && this.usable("flight.hold")));
@@ -1344,7 +1602,7 @@ export class ShipControls {
     const groups = groupControls(status.controls);
     const signature = JSON.stringify([this.commandable(), groups.map(group => [group.name, group.controls.map(control =>
       [control.id, control.type, control.label, control.description, control.confirm, control.min, control.max, control.step,
-        control.unit, control.options])])]);
+        control.unit, control.options, control.directions, control.latch])])]);
     setHidden(ui.systemsSection, !status.controls.length);
     if (signature !== this.systemsSignature) {
       const focused = this.container.contains(document.activeElement) ? document.activeElement?.dataset.focus : null;
@@ -1358,6 +1616,15 @@ export class ShipControls {
     if (this.confirming && !status.controls.some(control => control.id === this.confirming.control)) this.confirming = null;
     const reportedAgo = status.controller ? ago(now - status.controller.publishedAt) : "";
     for (const control of status.controls) this.updateControl(control, log, now, reportedAgo);
+    const pad = this.commandable() ? this.keyPad() : null;
+    setHidden(ui.driveKeys, !pad);
+    if (pad && ui.driveKeys.dataset.pad !== pad.id + pad.directions.join()) {
+      ui.driveKeys.dataset.pad = pad.id + pad.directions.join();
+      const keys = [["W", "forward"], ["A", "left"], ["S", "reverse"], ["D", "right"], ["R", "up"], ["F", "down"]]
+        .filter(([, direction]) => pad.directions.includes(direction));
+      ui.driveKeys.replaceChildren(...keys.flatMap(([key]) => [h("kbd", { text: key }), " "]),
+        `drive ${pad.label} while held, and `, h("kbd", { text: "Space" }), " stops it, while this panel is open.");
+    }
   }
 
   /** Builds one control's row. Values are filled in by `updateControl`. */
@@ -1429,6 +1696,64 @@ export class ShipControls {
         } else body = [h("div", { className: "ship-control-head" }, label), form];
         break;
       }
+      case "pad": {
+        // Pointer capture keeps the release coming even when the pointer leaves the button.
+        const press = direction => event => {
+          if (event.button > 0) return;
+          if (this.cruise.has(control.id)) {
+            this.request(control.id, "set", direction, `Cruise ${padDirections[direction].label.toLowerCase()}?`, "Cruise");
+            return;
+          }
+          event.currentTarget.setPointerCapture?.(event.pointerId);
+          this.startHold(control.id, direction);
+        };
+        const lift = () => {
+          if (!this.cruise.has(control.id) && !this.driveKeys.length) this.endHold(control.id);
+        };
+        row.directions = new Map(control.directions.map(direction => {
+          const { label: name, arrow, cell } = padDirections[direction];
+          const button = own(h("button", { type: "button", className: "button ship-pad-key", text: arrow,
+            "aria-label": name, title: name, style: `grid-area: ${cell[0]} / ${cell[1]}`,
+            dataset: { focus: key(direction), direction }, onpointerdown: press(direction), onpointerup: lift,
+            onpointercancel: lift, onlostpointercapture: lift,
+            // Enter and Space on a focused key drive while they are down.
+            onkeydown: event => {
+              if ((event.key === "Enter" || event.key === " ") && !event.repeat) {
+                event.preventDefault();
+                event.stopPropagation();
+                if (this.cruise.has(control.id)) this.request(control.id, "set", direction, `Cruise ${name.toLowerCase()}?`, "Cruise");
+                else this.startHold(control.id, direction);
+              }
+            },
+            onkeyup: event => {
+              if (event.key === "Enter" || event.key === " ") lift();
+            },
+            onblur: lift, oncontextmenu: event => event.preventDefault() }));
+          return [direction, button];
+        }));
+        row.neutral = own(h("button", { type: "button", className: "button ship-pad-key ship-pad-neutral", text: "■",
+          "aria-label": "Neutral", title: "Neutral: stop driving", style: "grid-area: 2 / 2",
+          dataset: { focus: key("neutral") }, onclick: () => this.neutral(row.control) }));
+        const grid = h("div", { className: "ship-pad", role: "group", "aria-labelledby": labelId },
+          [...row.directions.values()], row.neutral);
+        if (control.latch) {
+          row.cruise = own(h("button", { type: "button", role: "switch", className: "ship-switch", "aria-label":
+            "Cruise: keep driving after release", "aria-checked": "false", dataset: { focus: key("cruise") },
+          onclick: () => {
+            if (this.cruise.has(control.id)) this.cruise.delete(control.id);
+            else {
+              this.cruise.add(control.id);
+              this.endHold(control.id);
+            }
+            this.render();
+          } }, h("span", { className: "ship-switch-knob", "aria-hidden": "true" })));
+        }
+        row.mode = h("span", { className: "ship-caption" });
+        body = [h("div", { className: "ship-control-head" }, label,
+          row.cruise ? h("span", { className: "ship-inline" }, h("span", { className: "ship-caption", text: "Cruise" }), row.cruise) : null),
+        grid, row.mode];
+        break;
+      }
       case "select":
         row.select = own(h("select", { "aria-labelledby": labelId, dataset: { focus: key("select") },
           onchange: event => this.drafts.set(key("value"), event.target.value) },
@@ -1472,8 +1797,27 @@ export class ShipControls {
     const row = this.rows.get(control.id);
     if (!row) return;
     row.control = control;
-    const commandable = this.commandable();
+    const unavailable = this.status.unavailable.get(control.id) ?? "";
+    const commandable = this.commandable() && !unavailable;
     for (const element of row.inputs) element.disabled = !commandable;
+    // Neutral stays live: a stop is never refused.
+    if (row.neutral) row.neutral.disabled = !this.commandable();
+    row.element.dataset.unavailable = String(!!unavailable);
+    // The buttons are now disabled and would never report their release, so the hold ends here.
+    if (unavailable && this.holding?.control === control.id) this.endHold(control.id);
+    if (row.directions) {
+      const cruising = this.cruise.has(control.id);
+      const held = this.holding?.control === control.id ? this.holding.direction : null;
+      for (const [direction, button] of row.directions) {
+        button.dataset.held = String(direction === held);
+        button.setAttribute("aria-pressed", String(direction === held || direction === control.value));
+      }
+      row.neutral.setAttribute("aria-pressed", String(!held && control.value === "neutral"));
+      row.cruise?.setAttribute("aria-checked", String(cruising));
+      setText(row.mode, unavailable || (cruising ? "Cruise: a press keeps going until Neutral."
+        : "Drives only while held. Releasing stops it."));
+      row.mode.className = unavailable ? "ship-reason" : "ship-caption";
+    }
     const value = reportedValue(control);
     setText(row.reported, control.type === "button" ? "Reported " + reportedAgo
       : `Reported ${value} · ${reportedAgo}`);
@@ -1507,7 +1851,7 @@ export class ShipControls {
           + (entry.message ? " · " + entry.message : "") }));
       }
     }
-    const issue = this.problemFor(control.id);
+    const issue = this.problemFor(control.id) || (row.directions ? "" : unavailable);
     setText(row.problem, issue);
     setHidden(row.problem, !issue);
     const confirming = this.confirming?.control === control.id ? this.confirming : null;
