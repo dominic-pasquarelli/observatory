@@ -1,7 +1,7 @@
 ---
 title: Browser world map
 status: living
-updated: 2026-12-13
+updated: 2026-12-17
 ---
 
 # Browser world map
@@ -115,13 +115,15 @@ The **SIDs and STARs** layer shows departures as solid lines and arrivals as das
 Select an airship in **Layers**. **Ship controls** appears below its details. A ship can be controlled once a controller on it, such as a CC: Tweaked computer, connects to Observatory. Observatory passes each command to that controller, which carries it out and reports back. The panel shows those reports, not proof that the ship moved. Watch the map and the instruments for the result. [Ship control relay](SHIP_CONTROL.md)
 
 - The header shows the controller, how long ago it last reported, and how many commands are pending. Without a controller, the panel says so and still lists recent commands.
-- **Flight** lists the nine standard flight commands. One that the controller doesn't support is disabled, with the server's reason.
+- Below the header, the controller's own status line and readouts show, such as who has the helm or how much fuel is left. They are what the controller reports.
+- **Flight** lists the standard flight commands this controller offers, and names the ones it doesn't in one line. One that the controller can't take right now is disabled, with its reason.
   - **All stop** sends at once, without confirmation. **Hold** holds position.
   - The **−25** to **+25** steps send a target altitude, counted from the latest target still in effect or from the airship's current altitude. A target ends the climb even if the browser loses its connection. If the controller only takes climb rates, or the altitude isn't known yet, the steps change the climb rate in blocks per second instead. **Level** stops climbing.
   - Enter a target altitude, climb rate, heading or speed and choose **Go** or **Set**. **−15°** and **+15°** turn from the heading in the field, or from the latest heading target, and send at once. The speed slider covers 0 to 64 blocks per second. Type a higher speed.
   - **Go to**, **Fly approach** and **Land at zone** list the dimension's shared waypoints, approaches with a starting gate, and landing zones from **Navigation**.
   - **Go to** also takes a point. Choose **Pick on map** and click a spot: X and Z fill in, and Y starts at the airship's altitude, as its cruise height. Check or change them, then choose **Go**. A yellow crosshair marks the point. Esc or **Cancel** stops picking.
-- **Systems** shows the controller's switches, buttons, ranges, selections and winches by group, each with its reported value and when it was reported. A range or selection sends one value when you choose **Apply** or **Set**. A control that the controller marks for confirmation asks first. **Esc** cancels.
+- A **direction pad** drives the ship by hand. Press and hold an arrow, or hold **W**, **A**, **S** or **D** (**R** and **F** for up and down, where offered); two keys make a diagonal. The ship drives only while you hold, and stops when you let go, switch windows or lose the connection. The square in the middle, or **Space**, is **Neutral**. Where the controller allows it, the **Cruise** switch makes a press keep going until **Neutral**.
+- **Systems** shows the controller's switches, buttons, ranges, selections, winches and pads by group, each with its reported value and when it was reported. A range or selection sends one value when you choose **Apply** or **Set**. A control that the controller marks for confirmation asks first. **Esc** cancels.
 - Each command shows its status next to its control and in **Recent commands**:
 
   | Status | Meaning |

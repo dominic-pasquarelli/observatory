@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   commandLog, commandProblem, controlProblem, currentTarget, describeCommand, displayStatus, flightIntents, flightTargets,
-  groupControls, intentProblem, newRequestId, normalizeHeading, readControls, sendTime, snapRange, stepValue, verticalPlan,
+  groupControls, intentProblem, keyDirection, newRequestId, normalizeHeading, readControls, readoutText, reportedValue, sendTime, snapRange, stepValue, verticalPlan,
   viewOnlyReason
 } from "../../main/resources/observatory-map/ship-controls.js";
 
@@ -280,4 +280,60 @@ test("this tab's requests stay in send order when the server-clock estimate move
   ];
   assert.deepEqual(commandLog([], local).map(entry => entry.control), ["flight.stop", "flight.altitude"]);
   assert.equal(sendTime(9000, first), 9000, "A later estimate is used as it is");
+});
+
+const drive = { id: "drive", type: "pad", label: "Drive", directions: ["forward", "reverse", "left", "right", "forward-left", "north"],
+  value: "forward", latch: true };
+
+test("a pad keeps only known directions and defaults its hold time", () => {
+  const status = readControls(response({ controls: [drive, { ...drive, id: "bad", directions: ["north"] },
+    { ...drive, id: "slow", holdMillis: 99999, value: "sideways", latch: "yes" }] }), ship);
+  assert.deepEqual(status.controls.map(control => control.id), ["drive", "slow"]);
+  const [pad, slow] = status.controls;
+  assert.deepEqual(pad.directions, ["forward", "reverse", "left", "right", "forward-left"]);
+  assert.equal(pad.holdMillis, 1500);
+  assert.equal(reportedValue(pad), "Forward");
+  assert.equal(slow.holdMillis, 1500);
+  assert.equal(slow.value, "neutral");
+  assert.equal(slow.latch, false);
+  assert.equal(controlProblem(pad, "hold", "left"), null);
+  assert.equal(controlProblem(pad, "hold", "neutral"), "Pad direction must be one the pad offers");
+  assert.equal(controlProblem(pad, "set", "neutral"), null);
+  assert.equal(controlProblem(pad, "release", null), null);
+  assert.equal(controlProblem(slow, "set", "left"), "Unsupported action for this control");
+  assert.equal(describeCommand({ control: "drive", action: "hold", value: "left" }, { controls: [pad] }), "Drive: Left while held");
+  assert.equal(describeCommand({ control: "drive", action: "release", value: null }, { controls: [pad] }), "Drive: released");
+  assert.equal(describeCommand({ control: "drive", action: "set", value: "neutral" }, { controls: [pad] }), "Drive → Neutral");
+});
+
+test("drive keys make a diagonal only when the pad offers it", () => {
+  const all = ["forward", "reverse", "left", "right", "forward-left", "up"];
+  assert.equal(keyDirection(["w"], all), "forward");
+  assert.equal(keyDirection(["w", "a"], all), "forward-left");
+  assert.equal(keyDirection(["w", "d"], all), "right");
+  assert.equal(keyDirection(["d", "w"], all), "forward");
+  assert.equal(keyDirection(["w", "a", "r"], all), "up");
+  assert.equal(keyDirection(["f"], all), null);
+  assert.equal(keyDirection([], all), null);
+});
+
+test("readouts, the status line and unavailable reasons come only from a connected controller", () => {
+  const fields = { controls: [drive], status: "The pilot has the helm.",
+    readouts: [{ id: "fuel", label: "Fuel", value: 62.5, unit: "%", tone: "caution" }, { id: "fuel", label: "Again", value: 1 },
+      { id: "helm", label: "Helm", value: "Cockpit", tone: "loud" }, { id: "lift", label: "Lift held", value: true },
+      { id: "bad", label: "Bad", value: { x: 1 } }],
+    unavailable: { drive: "The pilot has the helm.", "flight.altitude": 7 } };
+  const status = readControls({ ...response(fields), canCommand: true }, ship);
+  assert.equal(status.statusLine, "The pilot has the helm.");
+  assert.deepEqual(status.readouts.map(readout => [readout.id, readoutText(readout), readout.tone]),
+    [["fuel", "62.5 %", "caution"], ["helm", "Cockpit", null], ["lift", "Yes", null]]);
+  assert.deepEqual([...status.unavailable], [["drive", "The pilot has the helm."]]);
+  assert.deepEqual([...status.offered], ["flight.altitude", "flight.vertical", "flight.stop"]);
+  // A stop is never refused, whatever the controller reports.
+  assert.equal(commandProblem(status, "drive", "hold", "left"), "The pilot has the helm.");
+  assert.equal(commandProblem(status, "drive", "release", null), null);
+  const gone = readControls(response({ ...fields, state: "disconnected" }), ship);
+  assert.equal(gone.statusLine, null);
+  assert.equal(gone.readouts.length, 0);
+  assert.equal(gone.unavailable.size, 0);
 });

@@ -369,6 +369,105 @@ class ShipControlRelayTest {
         }
     }
 
+    private static final ShipControls.Pad DRIVE = new ShipControls.Pad("drive", "Drive", null, false, null,
+            List.of("forward", "reverse", "left", "right"), ShipControls.NEUTRAL, 1_500, true);
+
+    private static Manifest pilot(Map<String, String> unavailable) {
+        return new Manifest("Pilot", 30, List.of(ShipControls.FLIGHT_ALTITUDE), List.of(DRIVE), "Ready",
+                List.of(new ShipControls.Readout("fuel", "Fuel", null, Value.of(62), "%", ShipControls.TONE_GOOD)),
+                unavailable);
+    }
+
+    private static CommandRequest pad(String action, String direction) {
+        return new CommandRequest(UUID.randomUUID(), "drive", action, direction == null ? null : Value.of(direction));
+    }
+
+    @Test
+    void aPadHoldLastsOnlyWhileItIsRenewed() {
+        relay.publish("bridge", SHIP, pilot(Map.of()));
+        var request = pad(ShipControls.HOLD, "forward");
+        var hold = relay.send(SHIP, request);
+        var delivery = relay.fetch("bridge", SHIP, 0);
+        assertEquals(List.of(hold.commandId()), ids(delivery.commands()));
+        assertEquals(1, delivery.holds().size());
+        assertEquals("forward", delivery.holds().get(0).value());
+        assertEquals(1_500, delivery.holds().get(0).remainingMillis());
+        relay.acknowledge("bridge", SHIP, hold.commandId(), new Acknowledgement(ShipControls.ACCEPTED, null));
+
+        // Each repeat of the same request keeps the hold in force without queuing anything new.
+        for (int i = 0; i < 5; i++) {
+            clock.addAndGet(1_000);
+            assertEquals(hold.commandId(), relay.send(SHIP, request).commandId());
+            var listed = relay.fetch("bridge", SHIP, delivery.cursor());
+            assertTrue(listed.commands().isEmpty());
+            assertEquals(1_500, listed.holds().get(0).remainingMillis());
+        }
+        assertEquals(1, relay.status(SHIP).history().size());
+
+        // Without a renewal the relay ends it, and the controller no longer sees it.
+        clock.addAndGet(1_500);
+        assertTrue(relay.fetch("bridge", SHIP, delivery.cursor()).holds().isEmpty());
+        var ended = find(hold.commandId());
+        assertEquals(ShipControls.COMPLETED, ended.status());
+        assertEquals("Hold ended.", ended.message());
+        // A late renewal does not revive it.
+        assertEquals(ShipControls.COMPLETED, relay.send(SHIP, request).status());
+        assertTrue(relay.fetch("bridge", SHIP, delivery.cursor()).holds().isEmpty());
+    }
+
+    @Test
+    void aReleaseOrANewerPadCommandEndsTheHoldAtOnce() {
+        relay.publish("bridge", SHIP, pilot(Map.of()));
+        var forward = relay.send(SHIP, pad(ShipControls.HOLD, "forward"));
+        relay.fetch("bridge", SHIP, 0);
+        relay.acknowledge("bridge", SHIP, forward.commandId(), new Acknowledgement(ShipControls.ACCEPTED, null));
+        var left = relay.send(SHIP, pad(ShipControls.HOLD, "left"));
+        assertEquals(ShipControls.COMPLETED, find(forward.commandId()).status());
+        // The second hold was never fetched, so the release replaces it and is the only thing delivered.
+        var release = relay.send(SHIP, pad(ShipControls.RELEASE, null));
+        assertEquals(ShipControls.SUPERSEDED, find(left.commandId()).status());
+        var delivery = relay.fetch("bridge", SHIP, 0);
+        assertEquals(List.of(release.commandId()), ids(delivery.commands()));
+        assertTrue(delivery.holds().isEmpty());
+
+        // A latch stays until changed and is no hold.
+        relay.send(SHIP, new CommandRequest(UUID.randomUUID(), "drive", ShipControls.SET, Value.of("reverse")));
+        assertTrue(relay.fetch("bridge", SHIP, 0).holds().isEmpty());
+        assertThrows(IllegalArgumentException.class, () -> relay.send(SHIP, pad(ShipControls.HOLD, "up")));
+        assertThrows(IllegalArgumentException.class, () -> relay.send(SHIP, pad(ShipControls.HOLD, "neutral")));
+    }
+
+    @Test
+    void aControllerThatFailsAHoldEndsIt() {
+        relay.publish("bridge", SHIP, pilot(Map.of()));
+        var request = pad(ShipControls.HOLD, "forward");
+        var hold = relay.send(SHIP, request);
+        relay.fetch("bridge", SHIP, 0);
+        relay.acknowledge("bridge", SHIP, hold.commandId(), new Acknowledgement(ShipControls.ACCEPTED, null));
+        relay.acknowledge("bridge", SHIP, hold.commandId(), new Acknowledgement(ShipControls.FAILED, "The pilot took over."));
+        assertEquals(ShipControls.FAILED, relay.send(SHIP, request).status());
+        assertTrue(relay.fetch("bridge", SHIP, 0).holds().isEmpty());
+    }
+
+    @Test
+    void unavailableControlsRefuseCommandsButNeverARelease() {
+        relay.publish("bridge", SHIP, pilot(Map.of("drive", "The pilot has the helm.",
+                ShipControls.FLIGHT_ALTITUDE, "On the ground.")));
+        assertEquals(Reason.CONTROL_UNAVAILABLE, reason(() -> relay.send(SHIP, pad(ShipControls.HOLD, "forward"))));
+        assertEquals(Reason.CONTROL_UNAVAILABLE,
+                reason(() -> relay.send(SHIP, set(ShipControls.FLIGHT_ALTITUDE, Value.of(90)))));
+        relay.send(SHIP, pad(ShipControls.RELEASE, null));
+        var status = relay.status(SHIP);
+        assertEquals("Ready", status.status());
+        assertEquals("fuel", status.readouts().get(0).id());
+        assertEquals("The pilot has the helm.", status.unavailable().get("drive"));
+        var altitude = status.intents().stream().filter(intent -> intent.id().equals(ShipControls.FLIGHT_ALTITUDE))
+                .findFirst().orElseThrow();
+        assertFalse(altitude.enabled());
+        assertEquals("On the ground.", altitude.reason());
+        assertThrows(IllegalArgumentException.class, () -> pilot(Map.of("horn", "Not declared.")));
+    }
+
     private Manifest withGenerator(boolean on) {
         var controls = new ArrayList<>(BRIDGE.controls());
         controls.set(0, new ShipControls.Toggle("generator", "Generator", on));

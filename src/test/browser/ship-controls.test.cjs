@@ -78,6 +78,9 @@ function controls(canCommand) {
       : { id, actions: ["set"], enabled: false, reason: connected ? "The controller does not support this flight intent."
         : "No controller holds this airship." }),
     controls: connected ? state.manifest.controls : [],
+    ...(connected && state.manifest.status ? { status: state.manifest.status } : {}),
+    readouts: connected ? state.manifest.readouts ?? [] : [],
+    unavailable: connected ? state.manifest.unavailable ?? {} : {},
     pendingCount: state.commands.filter(command => command.status === "queued" || command.status === "accepted").length,
     history: state.commands.slice(-32), canCommand
   };
@@ -215,7 +218,7 @@ async function openShip(management, options = { viewport: { width: 1280, height:
   return { page, panel, errors };
 }
 
-test("renders the manifest as grouped controls with reported values and each disabled intent's reason", async () => {
+test("renders the manifest as grouped controls with reported values and each intent it leaves out named", async () => {
   const { page, panel, errors } = await openShip(true);
   try {
     await expect(panel.locator(".ship-link")).toHaveText("Connected");
@@ -233,9 +236,9 @@ test("renders the manifest as grouped controls with reported values and each dis
     await expect(panel.locator('[data-control="mode"] select')).toHaveValue("cruise");
     await expect(panel.getByRole("button", { name: "Horn" })).toBeEnabled();
     // flight.approach is the one intent the manifest leaves out.
-    const approach = panel.locator('[data-intent="flight.approach"]');
-    await expect(approach.locator(".ship-reason")).toHaveText("The controller does not support this flight intent.");
-    await expect(approach.getByRole("button", { name: "Fly" })).toBeDisabled();
+    await expect(panel.locator('[data-intent="flight.approach"]')).toBeHidden();
+    await expect(panel.locator('[data-intent="flight.goto"]')).toBeVisible();
+    await expect(panel.locator(".ship-flight > .ship-caption")).toHaveText("This controller doesn’t offer: approaches.");
     await expect(panel.locator('[data-intent="flight.goto"] select option')).toContainText(["Select waypoint", "North Pier"]);
     await expect(panel.locator('[data-intent="flight.land"] select option')).toContainText(["Select zone", "Pad A"]);
     // Altitude steps use flight.altitude from the telemetry altitude.
@@ -262,6 +265,66 @@ test("a view-only link shows reported values with every control disabled", async
     await page.waitForTimeout(300);
     assert.equal(state.posts.length, 0);
     assert.ok(state.reads.length > 0 && state.reads.every(read => !read.management));
+    assert.deepEqual(errors, []);
+  } finally {
+    await page.close();
+  }
+});
+
+test("a pad drives only while held, renews the hold and releases it; readouts and reasons show", async () => {
+  state.manifest = { label: "Pilot", flight: ["flight.altitude", "flight.stop"], status: "Ready to fly.",
+    readouts: [{ id: "fuel", label: "Fuel", value: 62, unit: "%", tone: "caution" }, { id: "helm", label: "Helm", value: "Free" }],
+    controls: [{ id: "drive", type: "pad", label: "Drive", group: "Propulsion", confirm: false, holdMillis: 600, latch: true,
+      directions: ["forward", "reverse", "left", "right", "forward-left", "forward-right"], value: "neutral" }] };
+  const { page, panel, errors } = await openShip(true);
+  try {
+    await expect(panel.locator(".ship-status-line")).toHaveText("Ready to fly.");
+    await expect(panel.locator(".ship-readout-item")).toHaveText(["Fuel62 %", "HelmFree"]);
+    await expect(panel.locator('[data-readout="fuel"]')).toHaveAttribute("data-tone", "caution");
+    // Only the two offered intents have rows.
+    await expect(panel.locator('[data-intent="flight.heading"]')).toBeHidden();
+    await expect(panel.locator('[data-intent="flight.altitude"]')).toBeVisible();
+    await expect(panel.getByRole("button", { name: "Hold" })).toBeHidden();
+    await expect(panel.locator(".ship-drive-keys")).toContainText("drive Drive while held");
+
+    // Hold W: one hold command, repeated with the same requestId while the key stays down.
+    await page.locator("#map").focus();
+    await page.keyboard.down("w");
+    await expect(panel.getByRole("button", { name: "Forward", exact: true })).toHaveAttribute("data-held", "true");
+    await expect.poll(() => state.posts.filter(post => post.action === "hold").length, { timeout: 3000 }).toBeGreaterThan(2);
+    const holds = state.posts.filter(post => post.action === "hold");
+    assert.equal(new Set(holds.map(post => post.requestId)).size, 1);
+    assert.equal(holds[0].value, "forward");
+    // Adding A makes the diagonal: a new hold.
+    await page.keyboard.down("a");
+    await expect.poll(() => state.posts.at(-1).value).toBe("forward-left");
+    await page.keyboard.up("a");
+    await page.keyboard.up("w");
+    await expect.poll(() => state.posts.at(-1).action).toBe("release");
+    const count = state.posts.length;
+    await page.waitForTimeout(700);
+    assert.equal(state.posts.length, count, "nothing is renewed after the release");
+
+    // The pointer holds too, and losing the window releases.
+    const right = panel.getByRole("button", { name: "Right", exact: true });
+    await right.dispatchEvent("pointerdown", { button: 0, pointerId: 1 });
+    await expect.poll(() => state.posts.at(-1)).toMatchObject({ action: "hold", value: "right" });
+    await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+    await expect.poll(() => state.posts.at(-1).action).toBe("release");
+
+    // Cruise latches a direction with set, and Space stops it.
+    await panel.getByRole("switch", { name: /Cruise/ }).click();
+    await page.locator("#map").focus();
+    await page.keyboard.press("s");
+    await expect.poll(() => state.posts.at(-1)).toMatchObject({ action: "set", value: "reverse" });
+    await page.keyboard.press("Space");
+    await expect.poll(() => state.posts.at(-1)).toMatchObject({ action: "set", value: "neutral" });
+
+    // When the controller reports the pad unavailable, its keys disable with the reason, but Neutral stays.
+    state.manifest.unavailable = { drive: "The pilot has the helm." };
+    await expect(panel.locator('[data-control="drive"] .ship-reason')).toHaveText("The pilot has the helm.");
+    await expect(right).toBeDisabled();
+    await expect(panel.getByRole("button", { name: "Neutral" })).toBeEnabled();
     assert.deepEqual(errors, []);
   } finally {
     await page.close();

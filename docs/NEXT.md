@@ -1,12 +1,20 @@
 ---
 title: Current work and resume point
 status: living
-updated: 2026-12-13
+updated: 2026-12-17
 ---
 
 # Current work and resume point
 
 ## Active focus
+
+Alpha.54 makes flying a ship from the browser map less clunky, by extending what a controller can declare ([ADR 0033](decisions/0033-hold-to-drive-pads-readouts-and-unavailable-controls.md), [contract](SHIP_CONTROL.md#direction-pads)). No in-game protocol change (still 16), and older controllers' manifests remain valid.
+
+- **Direction pad:** a controller can declare a `pad`. The ship drives only while an arrow or W, A, S, D is held, and a **Cruise** switch keeps a direction where the controller allows it. The relay ends a hold that the browser stops renewing.
+- **Readouts and status:** a controller can report display-only values and one status line, and say why a control or intent can't be used right now. A stop (`release`) is never refused.
+- **Panel:** only the flight intents a controller offers have rows.
+
+Checked by host tests of the relay and JSON forms, the panel's unit tests and its Chromium tests against a mocked relay; see the [audit log](audit-log.md). Not checked: a real controller, a real flight, a dedicated server or the owner's pack. The [CC: Tweaked example](../examples/computercraft/README.md) doesn't declare a pad yet. **Next:** fly a ship with a controller that declares a pad, release mid-drive, and close the tab mid-drive; the ship must stop each time.
 
 Alpha.53 adds the full [spawner check](SPAWNERS.md) to the spawners alpha.50 lists and picks ([ADR 0032](decisions/0032-spawner-check.md)). It was built on an older branch (PR #14) and ported onto alpha.52. Protocol 16, so clients and servers must both run alpha.53.
 

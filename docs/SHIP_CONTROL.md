@@ -1,7 +1,7 @@
 ---
 title: Ship control relay
 status: living
-updated: 2026-12-13
+updated: 2026-12-17
 ---
 
 # Ship control relay
@@ -18,6 +18,8 @@ The browser map shows a **Ship controls** panel for the selected airship. [Contr
 - Each intended command gets a new `requestId`. After a lost response, `429` or `503`, **Retry** sends the same `requestId` again.
 - Climb and descend steps send `flight.altitude` targets when the controller supports them, and change the `flight.vertical` rate otherwise.
 - It checks values against this contract before sending, and asks first for a control with `confirm: true`.
+- A [pad](#direction-pads) drives only while a key or pointer is down. The panel renews the hold while it lasts and sends `release` when it ends, when the window loses focus or when the tab is hidden.
+- It shows the controller's `status` line and `readouts`, and disables a control or intent listed in `unavailable`, with the controller's reason.
 - Statuses come from `history`. A `queued` command with a `fetchedAt` time shows as delivered.
 - **Pick on map** fills a `flight.goto` point's X and Z from a click; **Go** sends it. **Explore area** starts an [area survey](#area-surveys).
 
@@ -63,6 +65,11 @@ The [CC: Tweaked controller example](../examples/computercraft/README.md#run-a-s
   "label": "Bridge computer",
   "ttlSeconds": 30,
   "flight": ["flight.vertical", "flight.hold"],
+  "status": "Pilot aboard. The bridge has the helm.",
+  "readouts": [
+    {"id": "fuel", "label": "Fuel", "group": "Engines", "value": 62, "unit": "%", "tone": "caution"}
+  ],
+  "unavailable": {"cargo": "The hook is locked while under way."},
   "controls": [
     {"id": "generator", "label": "Generator", "group": "Power", "type": "toggle", "value": true},
     {"id": "cargo", "label": "Cargo winch", "group": "Winches", "type": "winch", "min": 0, "max": 32,
@@ -77,6 +84,9 @@ The [CC: Tweaked controller example](../examples/computercraft/README.md#run-a-s
 | `ttlSeconds` | Optional, 5–120 and 30 by default |
 | `flight` | Optional list of the [standard flight intents](#standard-flight-intents) it supports, each at most once |
 | `controls` | Optional list of at most 64 controls with distinct IDs |
+| `status` | Optional single line of up to 160 code points, shown at the top of the panel. Use it for what an operator must know now, such as who has the helm. |
+| `readouts` | Optional list of at most 32 display-only values with distinct IDs. See [Readouts](#readouts). |
+| `unavailable` | Optional object that maps a declared control ID or a listed flight intent to the reason it can't be commanded now, up to 160 code points. See [Unavailable controls](#unavailable-controls). |
 
 Every control has `id`, `label` and `type`, and optional `group`, `confirm` and `description`. IDs use the marker ID syntax: up to 64 lowercase letters, digits, underscores and hyphens, starting with a letter or digit. Labels, groups and option labels are single lines of 1–48 code points. A description has up to 160. `confirm: true` asks the browser to confirm before sending.
 
@@ -87,12 +97,52 @@ Every control has `id`, `label` and `type`, and optional `group`, `confirm` and 
 | `range` | `min` below `max`, optional `step` and `unit`, `value` | `set` with a number from `min` to `max`, a whole number of steps from `min` when `step` is declared |
 | `select` | `options`, 2–16 objects with distinct `value` IDs and a `label`, and the current `value` | `set` with one option value |
 | `winch` | `min` below `max`, optional `unit`, `value` (length), optional `motion` of `extending`, `retracting` or `stopped` | `extend`, `retract` and `stop` without a value, or `set` with a length from `min` to `max` |
+| `pad` | `directions`, the reported `value`, optional `holdMillis` and `latch` | `hold` with a direction, `release` without a value, and with `latch`, `set` with a direction or `neutral`. See [Direction pads](#direction-pads). |
 
 Reported values must lie within their bounds. A `step` must be positive and no larger than the span, and a `unit` has up to 16 code points. The body may be up to 64 KiB.
 
+### Direction pads
+
+A `pad` is for driving by hand. It moves the craft only while someone holds it.
+
+```json
+{"id": "drive", "label": "Drive", "type": "pad", "group": "Propulsion",
+ "directions": ["forward", "reverse", "left", "right", "forward-left", "forward-right"],
+ "value": "neutral", "holdMillis": 1500, "latch": true}
+```
+
+| Field | Value |
+| --- | --- |
+| `directions` | The distinct directions offered, from `forward`, `reverse`, `left`, `right`, `forward-left`, `forward-right`, `reverse-left`, `reverse-right`, `up` and `down` |
+| `value` | The direction the controller reports it is driving, or `neutral` |
+| `holdMillis` | Optional, 500–5,000 and 1,500 by default. A hold that isn't renewed within this time ends. |
+| `latch` | Optional, `false` by default. `true` also offers `set`, which stays until changed. The browser shows it as a **Cruise** switch. |
+
+- **Hold:** `hold` with a direction starts a hold. The sender keeps it in force by repeating the same request, with the same `requestId`, about every third of `holdMillis`. A repeat queues nothing new.
+- **End:** `release` ends the pad's hold at once and is queued for the controller like any command. A newer `hold` or `set` on the pad also ends the earlier hold. A hold that nobody renews ends by itself: `completed` with `Hold ended.` if the controller had started it, `expired` otherwise.
+- **Controller's part:** acknowledge a `hold` as `accepted`, not `completed`, and drive. Every [fetch](#fetch-and-acknowledge) lists the holds still in force under `holds`. **Stop when your hold is no longer listed, when you receive `release`, or when you haven't reached the relay for `holdMillis`.** Report `failed` with a reason to end a hold yourself, for example when a pilot takes over.
+- **Latch:** `set` with a direction is a lasting choice like a `select`, and `set` with `neutral` clears it. It is never a hold.
+
+The relay can't make a controller stop. A controller that ignores `holds` would keep driving, so treat the three stop rules above as required.
+
+### Readouts
+
+A readout is a value shown beside the controls and never commanded: fuel, a mode, who has the helm.
+
+| Field | Value |
+| --- | --- |
+| `id`, `label` | As for a control |
+| `value` | A number, a boolean, or a single-line string of up to 48 code points |
+| `group`, `unit` | Optional, as for a control |
+| `tone` | Optional `good`, `caution` or `alert`, for the browser's color |
+
+### Unavailable controls
+
+`unavailable` tells the commander why a control or flight intent that the controller does offer can't be used right now, for example while someone aboard has the helm. The relay refuses commands for a listed entry with `409` and `The controller is not taking this command now.`, and the read view carries the controller's reason. **A `release` is always accepted**, so a stop is never refused. A key must be a control in `controls` or an intent in `flight`.
+
 ## Standard flight intents
 
-The browser shows all nine intents. Each one is enabled only when the manifest's `flight` list names it.
+The browser shows the intents that the manifest's `flight` list names, and names the rest in one line. A listed intent can still be [unavailable](#unavailable-controls) for a while.
 
 | Intent | Action | Value |
 | --- | --- | --- |
@@ -139,13 +189,13 @@ The response is the queued command:
 
 Times are Unix epoch milliseconds. Absent fields have no value: `value`, `message`, `fetchedAt` (the first fetch by the controller) and `acknowledgedAt` (the latest acknowledgement).
 
-- **Replacement:** a new `set` on a control replaces that control's queued commands that the controller hasn't fetched. They become `superseded`.
+- **Replacement:** a new `set` on a control replaces that control's queued commands that the controller hasn't fetched. They become `superseded`. Every command on a [pad](#direction-pads) does the same.
 - **Limit:** each craft holds at most 64 unfinished commands, which are those `queued` or `accepted`. Another returns `429`. A replaced command frees its place first.
 - **Holder:** `409` with `No controller holds this airship.` means no manifest is current.
 
 ## Fetch and acknowledge
 
-`GET /api/v1/airships/{id}/commands?after=<sequence>` returns the controller's queued commands with a later sequence, oldest first, as `{"schemaVersion", "airshipId", "after", "cursor", "commands"}`. Each entry has the command fields above. The first fetch sets its `fetchedAt`. A queued command stays in the list until it is acknowledged or expires, so `after=0` fetches every unacknowledged command again.
+`GET /api/v1/airships/{id}/commands?after=<sequence>` returns the controller's queued commands with a later sequence, oldest first, as `{"schemaVersion", "airshipId", "after", "cursor", "commands", "holds"}`. `holds` lists every [pad hold](#direction-pads) still in force, whatever the cursor, as `{"commandId", "control", "value", "remainingMillis"}`. The response changes while a hold lasts, so expect `200` rather than `304`. Each entry has the command fields above. The first fetch sets its `fetchedAt`. A queued command stays in the list until it is acknowledged or expires, so `after=0` fetches every unacknowledged command again.
 
 `POST /api/v1/airships/{id}/commands/{commandId}` takes `{"status": "...", "message": "..."}` and returns the updated command. The optional message is a single line of up to 160 code points. The body may be up to 2 KiB.
 
@@ -200,6 +250,7 @@ Repeating the same final report succeeds. A different report on a finished, expi
 - `dimension` is absent while telemetry doesn't report the craft.
 - `intents` always lists the nine standard intents in the order of the table above. A disabled intent has a `reason`.
 - `controls` and `flight` are empty unless `state` is `connected`. Each control carries its `type` and its declared fields.
+- `status`, `readouts` and `unavailable` repeat the manifest's, and are absent or empty unless `state` is `connected`. An intent listed in `unavailable` has `enabled: false` with the controller's reason.
 - `history` holds up to 32 of the most recent commands, oldest first, with their statuses.
 - `canCommand` is `true` only for the management key. Sending also needs a connected controller.
 
@@ -223,7 +274,7 @@ The routes appear in `GET /api/v1/capabilities` with the scopes `telemetry`, `co
 | `401` | `Controller token required`, `Management access key required`, `Map, telemetry or management access key required` |
 | `404` | `Command not found.`, or `No controller holds this airship.` for a `DELETE` |
 | `405` | `Method not allowed`, with `Allow` |
-| `409` | `Another controller holds this airship.`, `No controller holds this airship.`, `The controller does not declare this control.`, `The controller does not support this flight intent.`, `The waypoint does not exist in the airship's dimension.`, `The approach has no such gate.`, `The command expired before it was acknowledged.`, `This requestId was used for a different command.` |
+| `409` | `Another controller holds this airship.`, `No controller holds this airship.`, `The controller does not declare this control.`, `The controller does not support this flight intent.`, `The controller is not taking this command now.`, `The waypoint does not exist in the airship's dimension.`, `The approach has no such gate.`, `The command expired before it was acknowledged.`, `This requestId was used for a different command.` |
 | `413` | `Manifest too large`, `Command too large`, `Acknowledgement too large` |
 | `415` | `Expected JSON` |
 | `429` | `The command queue is full.`, with `Retry-After: 1` |

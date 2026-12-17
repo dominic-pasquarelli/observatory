@@ -748,6 +748,21 @@ button:disabled, select:disabled { opacity: .55; }
 .ship-switch-knob { position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #9eb2be; transition: transform .15s; }
 .ship-switch[aria-checked="true"] { border-color: #4a8a7d; background: #1f5a4e; }
 .ship-switch[aria-checked="true"] .ship-switch-knob { background: #d8fff4; transform: translateX(20px); }
+.ship-status-line { margin: 0; padding: 6px 8px; border-left: 3px solid var(--blue); border-radius: 4px; background: #18232a; color: #e3ecef; font-size: .76rem; line-height: 1.4; }
+.ship-readouts { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 4px; margin: 0; }
+.ship-readout-item { display: grid; gap: 1px; padding: 5px 7px; border: 1px solid var(--divider); border-radius: 6px; background: #18232a; }
+.ship-readout-item dt { overflow: hidden; color: var(--quiet); font-size: .64rem; text-overflow: ellipsis; white-space: nowrap; }
+.ship-readout-item dd { margin: 0; overflow-wrap: anywhere; color: #eef3f4; font: .78rem var(--mono); }
+.ship-readout-item[data-tone="good"] dd { color: var(--teal); }
+.ship-readout-item[data-tone="caution"] { border-color: #715842; }
+.ship-readout-item[data-tone="caution"] dd { color: var(--gold); }
+.ship-readout-item[data-tone="alert"] { border-color: #8a4a44; background: #3a1f1c; }
+.ship-readout-item[data-tone="alert"] dd { color: #ffb4a8; }
+.ship-pad { display: grid; grid-template-columns: repeat(3, 44px) auto; grid-auto-rows: 44px; gap: 4px; justify-content: center; touch-action: none; user-select: none; }
+.ship-controls .ship-pad-key { width: 44px; min-height: 44px; padding: 0; font-size: 1.05rem; touch-action: none; }
+.ship-controls .ship-pad-key[data-held="true"] { border-color: var(--teal); background: #1f5a4e; color: #d8fff4; }
+.ship-controls .ship-pad-neutral { border-color: #8a4a44; color: #ffb4a8; }
+.ship-control[data-unavailable="true"] { opacity: .8; }
 .ship-winch { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
 .ship-meter { flex: 1; max-width: 110px; height: 6px; overflow: hidden; border-radius: 3px; background: #26333b; }
 .ship-meter i { display: block; height: 100%; background: var(--blue); }
